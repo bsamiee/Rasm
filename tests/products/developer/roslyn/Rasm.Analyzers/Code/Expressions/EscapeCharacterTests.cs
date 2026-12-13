@@ -7,7 +7,7 @@ namespace Rasm.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterAnalyzer, EscapeCharacterCodeFix> {
+public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacterAnalyzer, ExpressionsCodeFix> {
 
     // --- [FIXES]
 

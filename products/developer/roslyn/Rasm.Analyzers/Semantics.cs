@@ -1,15 +1,113 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Globalization;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Rasm.Analyzers;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal abstract record Rule {
+    private Rule() { }
+
+    internal abstract void Register(CompilationStartAnalysisContext start);
+
+    internal sealed record Operations<T>(ImmutableArray<OperationKind> Kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule where T : IOperation {
+        internal override void Register(CompilationStartAnalysisContext start) =>
+            start.RegisterOperationAction(analysis => Emit(Find((T)analysis.Operation, analysis), analysis.ReportDiagnostic), Kinds);
+    }
+
+    internal sealed record Nodes(ImmutableArray<SyntaxKind> Kinds, Func<SyntaxNode, SyntaxNodeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+        internal override void Register(CompilationStartAnalysisContext start) =>
+            start.RegisterSyntaxNodeAction(analysis => Emit(Find(analysis.Node, analysis), analysis.ReportDiagnostic), Kinds);
+    }
+
+    internal sealed record Symbols(ImmutableArray<SymbolKind> Kinds, Func<ISymbol, SymbolAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+        internal override void Register(CompilationStartAnalysisContext start) =>
+            start.RegisterSymbolAction(analysis => Emit(Find(analysis.Symbol, analysis), analysis.ReportDiagnostic), Kinds);
+    }
+
+    internal sealed record Trees(Func<SyntaxTree, SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+        internal override void Register(CompilationStartAnalysisContext start) =>
+            start.RegisterSyntaxTreeAction(analysis => Emit(Find(analysis.Tree, analysis), analysis.ReportDiagnostic));
+    }
+
+    internal sealed record Blocks(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : Rule {
+        internal override void Register(CompilationStartAnalysisContext start) =>
+            start.RegisterOperationBlockAction(analysis => Emit(Find(analysis), analysis.ReportDiagnostic));
+    }
+
+    internal sealed record Census<T>(
+        ImmutableArray<OperationKind> Kinds,
+        Func<IOperation, OperationAnalysisContext, IEnumerable<(ISymbol Key, T Seen)>> Sight,
+        Func<OperationBlockAnalysisContext, IEnumerable<(ISymbol Key, T Seen)>> Survey,
+        Func<Ledger<T>, CompilationAnalysisContext, IEnumerable<Diagnostic>> Reduce) : Rule {
+        internal override void Register(CompilationStartAnalysisContext start) {
+            ConcurrentDictionary<ISymbol, ImmutableArray<T>> seen = new(SymbolEqualityComparer.Default);
+            ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
+            void Record(IEnumerable<(ISymbol Key, T Seen)> sightings) =>
+                Emit(sightings, sighting => seen.AddOrUpdate(sighting.Key, [sighting.Seen], (_, held) => held.Add(sighting.Seen)));
+            start.RegisterOperationAction(analysis => Record(Sight(analysis.Operation, analysis)), Kinds);
+            start.RegisterOperationBlockAction(block => {
+                ImmutableArray<IOperation> added = [
+                    .. block.OperationBlocks.Where(static held => held is not (IAttributeOperation or IParameterInitializerOperation)).Select(static held => held switch {
+                        ISymbolInitializerOperation initializer => initializer.Value,
+                        IMethodBodyBaseOperation { BlockBody: { } body } => body,
+                        IMethodBodyBaseOperation { ExpressionBody: { } body } => Sole(body) ?? body,
+                        IBlockOperation { Syntax: ArrowExpressionClauseSyntax } body => Sole(body) ?? body,
+                        _ => held,
+                    }),
+                ];
+                bodies.AddOrUpdate(Member(block.OwningSymbol).OriginalDefinition, added, (_, held) => held.AddRange(added));
+                Record(Survey(block));
+            });
+            start.RegisterCompilationEndAction(end => Emit(Reduce(
+                new Ledger<T>(seen.ToImmutableDictionary(SymbolEqualityComparer.Default), symbol => bodies.TryGetValue(symbol.OriginalDefinition, out ImmutableArray<IOperation> held) ? held : []),
+                end), end.ReportDiagnostic));
+        }
+    }
+}
+
+internal sealed record Ledger<T>(ImmutableDictionary<ISymbol, ImmutableArray<T>> Seen, Func<ISymbol, ImmutableArray<IOperation>> Bodies) {
+    internal IEnumerable<TCase> Cases<TCase>(ISymbol key) where TCase : T => Seen.TryGetValue(key, out ImmutableArray<T> held) ? held.OfType<TCase>() : [];
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+public abstract class RasmAnalyzer(params DiagnosticDescriptor[] rules) : DiagnosticAnalyzer {
+    public sealed override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [.. rules];
+
+    protected virtual GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.None;
+
+    public sealed override void Initialize(AnalysisContext context) {
+        context.EnableConcurrentExecution();
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCode);
+        context.RegisterCompilationStartAction(start => Emit(Rules(start.Compilation), rule => rule.Register(start)));
+    }
+
+    private protected abstract IEnumerable<Rule> Rules(Compilation compilation);
+}
+
+public abstract class RasmSuppressor(params SuppressionDescriptor[] suppressions) : DiagnosticSuppressor {
+    public sealed override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = [.. suppressions];
+
+    public sealed override void ReportSuppressions(SuppressionAnalysisContext context) =>
+        Emit(
+            from diagnostic in context.ReportedDiagnostics
+            from rule in SupportedSuppressions
+            where string.Equals(rule.SuppressedDiagnosticId, diagnostic.Id, StringComparison.Ordinal) && Suppresses(rule, diagnostic, context)
+            select Suppression.Create(rule, diagnostic),
+            context.ReportSuppression);
+
+    private protected abstract bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, SuppressionAnalysisContext context);
+
+    private protected static SyntaxNode? Site(Diagnostic diagnostic, CancellationToken token) =>
+        diagnostic.Location.SourceTree?.GetRoot(token).FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,34 +117,8 @@ internal static class Semantics {
 
     internal static readonly SymbolDisplayFormat s_shown = SymbolDisplayFormat.MinimallyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
-    private static readonly string s_help = typeof(Semantics).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static held => held.Key is "Help").Value;
-
-    internal static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) => $"{s_help}{Path.GetFileName(file)}#L{line.ToString(CultureInfo.InvariantCulture)}";
-
-    internal static ImmutableArray<string> Option(AnalyzerConfigOptionsProvider options, string key) =>
-        options.GlobalOptions.TryGetValue(key, out string? value) ? [.. value.Split(['|'], StringSplitOptions.RemoveEmptyEntries).Select(static held => held.Trim())] : [];
-
-    internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, Func<T, OperationAnalysisContext, IEnumerable<Diagnostic>> found) where T : IOperation =>
-        context.RegisterOperationAction(analysis => found((T)analysis.Operation, analysis).ToList().ForEach(analysis.ReportDiagnostic), kinds);
-
-    internal static void Report<T>(CompilationStartAnalysisContext context, ImmutableArray<OperationKind> kinds, DiagnosticDescriptor rule, Func<T, OperationAnalysisContext, bool> found) where T : IOperation =>
-        Report<T>(context, kinds, (operation, analysis) => found(operation, analysis) ? [Diagnostic.Create(rule, operation.Syntax.GetLocation(), operation.Syntax)] : []);
-
-    internal static void Complete(CompilationStartAnalysisContext context, Func<Func<ISymbol, ImmutableArray<IOperation>>, CompilationAnalysisContext, IEnumerable<Diagnostic>> reduce) {
-        ConcurrentDictionary<ISymbol, ImmutableArray<IOperation>> bodies = new(SymbolEqualityComparer.Default);
-        context.RegisterOperationBlockAction(block => {
-            ImmutableArray<IOperation> added = [
-                .. block.OperationBlocks.Where(static held => held is not (IAttributeOperation or IParameterInitializerOperation)).Select(static held => held switch {
-                    ISymbolInitializerOperation initializer => initializer.Value,
-                    IMethodBodyBaseOperation { BlockBody: { } body } => body,
-                    IMethodBodyBaseOperation { ExpressionBody: { } body } => Sole(body) ?? body,
-                    IBlockOperation { Syntax: ArrowExpressionClauseSyntax } body => Sole(body) ?? body,
-                    _ => held,
-                }),
-            ];
-            bodies.AddOrUpdate(Member(block.OwningSymbol).OriginalDefinition, added, (_, held) => held.AddRange(added));
-        });
-        context.RegisterCompilationEndAction(end => reduce(symbol => bodies.TryGetValue(symbol.OriginalDefinition, out ImmutableArray<IOperation> held) ? held : [], end).ToList().ForEach(end.ReportDiagnostic));
+    internal static void Emit<T>(IEnumerable<T> found, Action<T> apply) {
+        foreach (T item in found) apply(item);
     }
 
     internal static Location Named(IOperation operation) =>
@@ -151,6 +223,18 @@ internal static class Semantics {
 
     internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
 
+    internal static ITypeSymbol? Returning(IOperation site, CancellationToken token) =>
+        Ancestor<IOperation>(site, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+            IAnonymousFunctionOperation function => function.Symbol.ReturnType,
+            ILocalFunctionOperation function => function.Symbol.ReturnType,
+            _ => site.SemanticModel?.GetEnclosingSymbol(site.Syntax.SpanStart, token) switch {
+                IMethodSymbol method => method.ReturnType,
+                IPropertySymbol property => property.Type,
+                IFieldSymbol field => field.Type,
+                _ => null,
+            },
+        };
+
     internal static bool Written(IOperation reference) =>
         Chain(reference, static held => held.Parent as ITupleOperation).Last() switch {
             { Parent: IAssignmentOperation assignment } outer => assignment.Target == outer,
@@ -179,20 +263,4 @@ internal static class Semantics {
             ]),
             _ => null,
         };
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public abstract class RasmAnalyzer(params DiagnosticDescriptor[] rules) : DiagnosticAnalyzer {
-    public sealed override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [.. rules];
-
-    protected virtual GeneratedCodeAnalysisFlags GeneratedCode => GeneratedCodeAnalysisFlags.None;
-
-    public sealed override void Initialize(AnalysisContext context) {
-        context.EnableConcurrentExecution();
-        context.ConfigureGeneratedCodeAnalysis(GeneratedCode);
-        context.RegisterCompilationStartAction(Start);
-    }
-
-    protected abstract void Start(CompilationStartAnalysisContext start);
 }

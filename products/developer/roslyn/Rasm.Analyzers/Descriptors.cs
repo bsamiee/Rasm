@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 
 namespace Rasm.Analyzers;
@@ -36,24 +38,14 @@ internal static class Descriptors {
         "Implicit conversions replace `Fin`, `Either`, `Validation`, or `Try` factory calls, case constructions, and arm casts when overloads and arm types hold.",
         Link());
 
-    internal static readonly DiagnosticDescriptor ErrorTypeNarrowing = new(
+    internal static readonly DiagnosticDescriptor ErrorTypeTest = new(
         "RASM1003",
-        ErrorTypeTitle,
-        "Narrowing `{0}` to `{1}` misses errors inside `ManyErrors`, call `{0}.IsType<{1}>()` or bind fields through `{0}.Filter<{1}>().Head is {1} <name>`",
+        "Type test on `Error`, call `IsType` or `Filter`",
+        "`{0}` misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        ErrorTypeDescription,
-        Link());
-
-    internal static readonly DiagnosticDescriptor ErrorTypeReflection = new(
-        "RASM1003",
-        ErrorTypeTitle,
-        "`{0}.GetType()` misses errors inside `ManyErrors`, call `{0}.IsType<E>()` per case type `E` or bind fields through `{0}.Filter<E>().Head is E <name>`",
-        Categories.LanguageExt,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        ErrorTypeDescription,
+        "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`, one call per case type `E` where `GetType()` reads no type.",
         Link());
 
     internal static readonly DiagnosticDescriptor ValidationRoundTrip = new(
@@ -108,12 +100,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor LiftedContinuation = new(
         "RASM1011",
-        "`IO.lift` thunk, `IO.pure` value, or `Pure` value returned from a continuation, write the value",
-        "`{0}` continuation returns `{1}`, write `{2}`",
+        "`IO.lift` thunk, `IO.pure` value, or `Pure` value lifting what is already evaluated, write the value",
+        "`{1}` lifts what `{0}` already evaluates, write `{2}`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value.",
+        "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value. A thunk returning a local, parameter, or range variable that holds a `Fin` or `Either` lifts it as a value (`IO.lift(fin)`) wherever it sits.",
         Link());
 
     internal static readonly DiagnosticDescriptor MapFlatten = new(
@@ -144,16 +136,6 @@ internal static class Descriptors {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`Atom`, `AtomHashMap`, `AtomSeq`, `AtomQue`, and `Ref` writes serialize themselves, so a `lock`, `Monitor`, semaphore, or reader-writer lock region around one serializes the write twice.",
-        Link());
-
-    internal static readonly DiagnosticDescriptor EffectInSwap = new(
-        "RASM1016",
-        "Effect inside an atom transition, return the next state alone",
-        "`{0}` transition runs an effect that reruns on every compare-and-swap retry, return the next state from a pure transition and run effects on the returned value",
-        Categories.LanguageExt,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "`Swap` and `SwapKey` rerun their transition after a conflicting write, so a transition calling a method whose result it discards, assigning a captured or outer variable, or invoking a delegate it does not return repeats that effect per retry.",
         Link());
 
     internal static readonly DiagnosticDescriptor ErrorMessageMatch = new(
@@ -188,12 +170,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor OptionalFailureField = new(
         "RASM1020",
-        "Optional failure beside a success flag, return a result type",
-        "`{0}` holds an optional failure beside a success flag, return `Fin<T>` or a union with one case per result state",
+        "Optional failure beside a `bool` member, return a result type",
+        "`{0}` holds an optional failure beside `bool` `{1}`, return `Fin<T>` or a union with one case per result state",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Types holding a `bool` success flag beside an optional error, exception, or failure text admit states no result reaches, where `Fin<T>` or one union case per state holds each state alone. Types mapped through `JsonPropertyName` mirror a wire shape and stay.",
+        "Classes, structs, and records storing an instance `bool` beside a stored optional failure (`Option` of an `Error` or `Exception`, a nullable `Error` or `Exception`, `Fin<Unit>`, or `Either` or `Validation` of a failure and `Unit`) admit states no result reaches, where `Fin<T>` or one union case per state holds each state alone. Computed members add no state, and union case records, records implementing an interface, and types mapped through `JsonPropertyName` mirror another shape and stay.",
         Link());
 
     internal static readonly DiagnosticDescriptor PreludeShadow = new(
@@ -218,12 +200,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor ThrownFailureInLift = new(
         "RASM1023",
-        "`ThrowIfFail` inside an `IO.lift` thunk, return the `Fin`",
-        "`{0}.ThrowIfFail()` throws a failure the `IO.lift` thunk can return, return the `Fin` from the thunk",
+        "Fallible value unwrapped where its failure can be returned, bind it",
+        "`{0}` throws a failure its function can return as `{1}`, return `{2}` or bind it through `from <x> in {2}` or `Bind`",
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`IO.lift` takes thunks returning `Fin<A>`, so a thunk unwrapping a `Fin` through `ThrowIfFail` turns an expected failure into an exception the effect catches as `Exceptional`.",
+        "An unwrap that throws on failure (`ThrowIfFail`, `Run`, `RunUnsafe`, `IfFail` with a throwing handler) of a `Fallible` carrier, inside a function returning a result or effect, or inside a thunk whose consumer has an overload taking a function returning the carrier (`IO.lift`, `Try.lift`), turns an expected failure into an exception caught as `Exceptional`.",
         Link());
 
     internal static readonly DiagnosticDescriptor TriedDispose = new(
@@ -238,12 +220,12 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor ClosedCatchAll = new(
         "RASM1101",
-        "Catch-all arm over smart enum or union, call `Switch` or `Map`",
-        "Catch-all arm over `{0}` hides unhandled cases, call generated `Switch` or `Map` with one argument per case",
+        "Catch-all arm or type test over smart enum or union, call generated `Switch`",
+        "{0} over `{1}` hides unhandled cases, call generated `{2}`",
         Categories.Thinktecture,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm.",
+        "Switches over Thinktecture unions or smart enums with an arm naming a case hold no catch-all arm, and `is` or `as` tests choosing a value over union cases call generated `Switch`, or `SwitchPartially` where they test one case of a type generating partial overloads.",
         Link());
 
     internal static readonly DiagnosticDescriptor ThrowingFactory = new(
@@ -419,30 +401,20 @@ internal static class Descriptors {
         "Delegates `Func` or `Action` express, with no attribute, `ref`, `out`, `in`, `params`, pointer, optional, or repeated parameter type, no event handler shape, and at most sixteen parameters, add a name the call site does not read.",
         Link());
 
-    internal static readonly DiagnosticDescriptor MutableMember = new(
+    internal static readonly DiagnosticDescriptor MutableState = new(
         "RASM3018",
-        "Member changes after construction, write `init` or `readonly`",
-        "`{0}` holds a member that changes after construction, write `init`, `readonly`, or `required` `{{ get; init; }}`, and implement a host interface setter explicitly",
+        "State changes after construction, write `init`, `readonly`, or `static readonly`",
+        "`{0}` holds {1} state that changes after construction, write {2}",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Setters, non-readonly fields of records and visible fields of classes and structs, required fields, and positional record structs without `readonly` let state change after construction. Overrides, explicit interface implementations, writable collection properties, private setters of classes, and internal setters of derived classes stay.",
-        Link());
-
-    internal static readonly DiagnosticDescriptor MutableStatic = new(
-        "RASM3019",
-        "Mutable static state, declare immutable values",
-        "`{0}` is mutable static state every caller in the process shares, declare `static readonly` immutable values, return next state from each operation, or share an `Atom` its owner creates once",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Static fields without `readonly` or `const`, static events, and static properties with a setter hold state every caller in the process writes.",
+        "Instance setters, non-readonly fields of records and visible fields of classes and structs, required fields, and positional record structs without `readonly` let state change after construction, and static fields without `readonly` or `const`, static events, and static properties with a setter hold state every caller in the process writes. Overrides, explicit interface implementations, writable collection properties, private setters of classes, internal setters of derived classes, and visible static fields CA2211 owns stay.",
         Link());
 
     internal static readonly DiagnosticDescriptor SameNameEnumMapping = new(
         "RASM3020",
         "Enum converted to another enum by member name, map by strategy",
-        "`{0}` converts between enums by member name, delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay",
+        "`{0}` converts to `{1}` by member name, delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -491,7 +463,7 @@ internal static class Descriptors {
         Link());
 
     internal static readonly DiagnosticDescriptor SentinelRecord = new(
-        "RASM3102",
+        "RASM3103",
         SentinelTitle,
         SentinelMessage,
         Categories.CSharp,
@@ -551,24 +523,14 @@ internal static class Descriptors {
         "C# 13 and later write U+001B as `\\e` in character and string literals, in place of a `\\u001B`, `\\U0000001B`, or `\\x1B` escape, a cast of its code point to `char`, `Convert.ToChar`, or `char.ConvertFromUtf32`.",
         Link());
 
-    internal static readonly DiagnosticDescriptor TrailingCommaMissing = new(
+    internal static readonly DiagnosticDescriptor TrailingComma = new(
         "RASM3117",
-        TrailingCommaTitle,
-        "`{0}` closes a list on a line below its last element, end that element with a comma",
+        "Trailing comma out of place, end a list closing below its last element with one and a single-line list without",
+        "`{0}` closes a {1} list, {2} the trailing comma of its last element",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        TrailingCommaDescription,
-        Link());
-
-    internal static readonly DiagnosticDescriptor TrailingCommaStray = new(
-        "RASM3117",
-        TrailingCommaTitle,
-        "`{0}` closes a single-line list, drop its trailing comma",
-        Categories.CSharp,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        TrailingCommaDescription,
+        "A list's own opening and closing tokens decide its trailing comma: one whose closing token sits on a line below its last element ends that element with a comma, one whose tokens share a line ends without one, and one whose closing token follows its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.",
         Link());
 
     internal static readonly DiagnosticDescriptor StoredCollectionView = new(
@@ -599,6 +561,36 @@ internal static class Descriptors {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "`#pragma warning disable` and `[SuppressMessage]` in source hide a finding at its site, where the cause gets fixed or a rule flagging correct code gets rebuilt where it is configured.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor QueryBind = new(
+        "RASM3121",
+        "Query binds a value only to return it, call `Bind` or `SelectMany`",
+        "`{0}` binds `{1}` only to return it, write `{2}.{3}({4} => {5})`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A query of two `from` clauses selecting its second range variable unchanged compiles to `SelectMany` with an extra projection, where `Bind`, or `SelectMany` when no `Bind` applies, states the one continuation.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor FoldedSum = new(
+        "RASM3122",
+        "Fold restates a sum, call `Sum`",
+        "`{0}` restates a sum, write `{1}.Sum({2} => {3})`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "`Fold` and `Aggregate` from a zero seed of `int`, `long`, `float`, `double`, or `decimal` adding a term that reads no accumulator restate `Sum` over a selector, which also checks `int` and `long` overflow.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor RetriedEffect = new(
+        "RASM3123",
+        "Effect or resource built where a retry or race discards it, build it once",
+        "`{0}` can run `{1}` more than once and drops every losing result undisposed, create it under one lock and add the winner alone, or hold `Lazy<T>` with `ExecutionAndPublication`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Atom and `Ref` transitions rerun after a conflicting write, and get-or-add factories (`ConcurrentDictionary`, `AtomHashMap`, `ImmutableInterlocked`, `LazyInitializer`, `Lazy` under `PublicationOnly`) run once per racing caller, so a transition or factory performing an effect or creating a disposable, or an eager value a get-or-add call can drop creating one, repeats the effect or leaks each losing resource.",
         Link());
 
     // --- [RHINO]
@@ -713,16 +705,6 @@ internal static class Descriptors {
         "`RhinoMath.UnsetValue`, `UnsetSingle`, `UnsetIntIndex`, and the `Unset` members of RhinoCommon geometry types stand for no value inside RhinoCommon, so a parameter default, fallback, or equality test with one restates a validity test the type states.",
         Link());
 
-    internal static readonly DiagnosticDescriptor UiThreadRead = new(
-        "RASM2301",
-        "UI or document read in a solver-thread `Process`, run on the UI thread",
-        "`{0}` reads {1} inside `Process`, which Grasshopper 2 runs on solver threads, set `Threading = ThreadingState.UiSingleThreaded` in the constructor or read it once in `PreProcess(Solution)`",
-        Categories.Grasshopper,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true,
-        "Grasshopper 2 runs component solutions on background threads unless the constructor sets `ThreadingState.UiSingleThreaded`, so `Process` reading `RhinoDoc`, an Eto control, or a `RhinoApp` UI member races the UI thread.",
-        Link());
-
     internal static readonly DiagnosticDescriptor CachedInstance = new(
         "RASM2201",
         "Cached Eto instance disposed, read it without a release",
@@ -733,11 +715,45 @@ internal static class Descriptors {
         "Fonts, brushes, pens, cursors, and icons from `SystemFonts`, `Fonts`, `Brushes`, `Pens`, `Cursors`, and `SystemIcons` reach no `Dispose` call, `using`, or LanguageExt `use`, as Eto returns one cached instance to every caller.",
         Link());
 
+    internal static readonly DiagnosticDescriptor UiThreadRead = new(
+        "RASM2301",
+        "UI or document read in a solver-thread `Process`, run on the UI thread",
+        "`{0}` reads {1} inside `Process`, which Grasshopper 2 runs on solver threads, set `Threading = ThreadingState.UiSingleThreaded` in the constructor or read it once in `PreProcess(Solution)`",
+        Categories.Grasshopper,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Grasshopper 2 runs component solutions on background threads unless its constructor or a base component's sets `ThreadingState.UiSingleThreaded`, so `Process` reading `RhinoDoc`, an Eto control, or a `RhinoApp` UI member races the UI thread.",
+        Link(),
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    // --- [SUPPRESSIONS]
+
+    internal static readonly SuppressionDescriptor NestedUnionCase = new(
+        "RASMS1034",
+        "CA1034",
+        "Thinktecture union cases nest inside the union they close over, and callers name each case through its union.");
+
+    internal static readonly SuppressionDescriptor GeneratedStatic = new(
+        "RASMS1000",
+        "CA1000",
+        "Thinktecture generates static factories and members on its generic types, which callers reach through the type's arguments.");
+
+    internal static readonly SuppressionDescriptor CoveredEnumSwitch = new(
+        "RASMS8524",
+        "CS8524",
+        "A switch expression naming every declared member of a non-`[Flags]` enum holds no discard arm, which RASM3002 deletes, and CS8509 still reports a switch missing a named member.");
+
+    internal static readonly SuppressionDescriptor NamedEnumSwitch = new(
+        "RASMS0072",
+        "IDE0072",
+        "RASM3004 owns switch expressions over enums and names each member in arms joined by `or` in place of a fallback arm.");
+
+    internal static readonly SuppressionDescriptor MeasuredTrailingComma = new(
+        "RASMS0007",
+        "MA0007",
+        "RASM3117 decides each list's trailing comma from its own opening and closing tokens, `with` initializers included, where MA0007 asks for one on every multi-line list.");
+
     // --- [TEXTS]
-
-    private const string ErrorTypeTitle = "Type test on `Error`, call `IsType` or `Filter`";
-
-    private const string ErrorTypeDescription = "Classify `Error` values able to hold `ManyErrors` with `IsType` or `Filter` over casts, type tests, switch arms, or `GetType()`.";
 
     private const string FoldMessage = "Fold `{0}` into its one reader `{1}` and rebuild `{1}` around it";
 
@@ -747,7 +763,8 @@ internal static class Descriptors {
 
     private const string SentinelDescription = "Absence is `Option`, a nullable, or a case holding only the facts its path supplies. Record members receive no sentinel (`Guid.Empty`, `DateTime.MinValue`, `NaN`, an empty string a reader compares), no optional parameter defaults to a constant of its own type or owner or to `default` of a value `Option` holds, and no coalesce, `IfNone`, or `None` arm yields an empty string for absence, outside a method whose whole body converts its one `Option` parameter for a host.";
 
-    private const string TrailingCommaTitle = "Trailing comma out of place, end a list closing below its last element with one and a single-line list without";
+    // --- [LINKS]
 
-    private const string TrailingCommaDescription = "A list's own opening and closing tokens decide its trailing comma: one whose closing token sits on a line below its last element ends that element with a comma, one whose tokens share a line ends without one, and one whose closing token follows its last element on that element's line takes either. Object, collection, array, and `with` initializers, collection expressions, anonymous objects, switch expressions, property patterns, and enums are lists.";
+    private static string Link([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
+        FormattableString.Invariant($"{typeof(Descriptors).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(static data => data.Key is "Help").Value}{Path.GetFileName(file)}#L{line}");
 }

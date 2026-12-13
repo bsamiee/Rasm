@@ -68,13 +68,13 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
             internal static double GuardedCatchAll(Shape shape, bool fallback) => shape switch { Shape.Circle circle => circle.Radius, _ when fallback => 1d, {|#8:_ => 0d|} };
         }
         """,
-        Diagnostic("RASM1101").WithLocation(0).WithArguments("Shape"),
-        Diagnostic("RASM1101").WithLocation(1).WithArguments("Shape"),
-        Diagnostic("RASM1101").WithLocation(2).WithArguments("Tier"),
-        Diagnostic("RASM1101").WithLocation(3).WithArguments("Channel"),
-        Diagnostic("RASM1101").WithLocation(4).WithArguments("Channel"),
-        Diagnostic("RASM1101").WithLocation(5).WithArguments("Region"),
-        Diagnostic("RASM1101").WithLocation(6).WithArguments("TextOrCount"),
-        Diagnostic("RASM1101").WithLocation(7).WithArguments("Shape"),
-        Diagnostic("RASM1101").WithLocation(8).WithArguments("Shape"));
+        Diagnostic("RASM1101").WithLocation(0).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic("RASM1101").WithLocation(1).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic("RASM1101").WithLocation(2).WithArguments("Catch-all arm", "Tier", "Switch"),
+        Diagnostic("RASM1101").WithLocation(3).WithArguments("Catch-all arm", "Channel", "Switch"),
+        Diagnostic("RASM1101").WithLocation(4).WithArguments("Catch-all arm", "Channel", "Switch"),
+        Diagnostic("RASM1101").WithLocation(5).WithArguments("Catch-all arm", "Region", "Switch"),
+        Diagnostic("RASM1101").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "Switch"),
+        Diagnostic("RASM1101").WithLocation(7).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic("RASM1101").WithLocation(8).WithArguments("Catch-all arm", "Shape", "Switch"));
 }

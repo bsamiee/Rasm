@@ -29,7 +29,8 @@ public sealed class PlugInShells : IIncrementalGenerator {
         IncrementalValueProvider<(Compilation Compilation, (string Body, ImmutableArray<(string Type, string? Exposed)> Shells) Declared)> scope = context.CompilationProvider.Combine(
             context.AnalyzerConfigOptionsProvider.Select(static (options, _) => (
                 options.GlobalOptions.TryGetValue("build_property.PlugInBody", out string? body) ? body : "",
-                Option(options, "build_property.PlugInShellTypes").Select(static row => row.Split('=') is { Length: 2 } parts ? (parts[0], parts[1]) : (row, null)).ToImmutableArray())));
+                (options.GlobalOptions.TryGetValue("build_property.PlugInShellTypes", out string? types) ? types.Split(['|'], StringSplitOptions.RemoveEmptyEntries) : [])
+                    .Select(static row => row.Trim()).Select(static row => row.Split('=') is { Length: 2 } parts ? (parts[0], parts[1]) : (row, null)).ToImmutableArray())));
         context.RegisterSourceOutput(
             context.SyntaxProvider.CreateSyntaxProvider(
                     static (node, _) => node is ClassDeclarationSyntax { BaseList: not null, Parent: BaseNamespaceDeclarationSyntax or CompilationUnitSyntax },

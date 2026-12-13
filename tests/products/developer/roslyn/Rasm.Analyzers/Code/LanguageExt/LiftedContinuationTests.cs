@@ -112,7 +112,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
         """);
 
     [Fact]
-    public Task LiftsTheValueOfAFinOrEitherThunkAndKeepsOneBoundOnAnExplicitlyTypedLift() => VerifyCodeFixAsync(
+    public Task LiftsTheValueOfAFinOrEitherThunkAndOfAThunkReturningAnEvaluatedFin() => VerifyCodeFixAsync(
         """
         using LanguageExt;
         using LanguageExt.Common;
@@ -124,7 +124,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                 from text in source
                 from parsed in {|#2:IO.lift(() => Parse(text))|}
                 select parsed;
-            internal static IO<int> Kept(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => IO.lift(() => parsed));
+            internal static IO<int> Rebound(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => {|#3:IO.lift(() => parsed)|});
 
             private static Fin<int> Parse(string text) => text.Length;
             private static Either<Error, int> Halve(string text) => text.Length / 2;
@@ -134,6 +134,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
             Diagnostic().WithLocation(0).WithArguments("Bind", "IO.lift(() => Parse(text))", "IO.lift(Parse(text))"),
             Diagnostic().WithLocation(1).WithArguments("Bind", "IO.lift(() => Halve(text))", "IO.lift(Halve(text))"),
             Diagnostic().WithLocation(2).WithArguments("SelectMany", "IO.lift(() => Parse(text))", "IO.lift(Parse(text))"),
+            Diagnostic().WithLocation(3).WithArguments("parsed", "IO.lift(() => parsed)", "IO.lift(parsed)"),
         ],
         """
         using LanguageExt;
@@ -146,7 +147,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                 from text in source
                 from parsed in IO.lift(Parse(text))
                 select parsed;
-            internal static IO<int> Kept(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => IO.lift(() => parsed));
+            internal static IO<int> Rebound(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => IO.lift(parsed));
 
             private static Fin<int> Parse(string text) => text.Length;
             private static Either<Error, int> Halve(string text) => text.Length / 2;

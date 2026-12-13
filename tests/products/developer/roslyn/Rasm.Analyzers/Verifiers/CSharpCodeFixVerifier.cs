@@ -60,22 +60,6 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
 public abstract class CSharpCodeFixVerifier<TAnalyzer, TCodeFix> : CodeFixVerifier<TAnalyzer, TCodeFix, CSharpCodeFixTest<TAnalyzer, TCodeFix>, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new()
     where TCodeFix : CodeFixProvider, new() {
-    private static readonly ImmutableArray<DiagnosticDescriptor> s_supported = new TAnalyzer().SupportedDiagnostics;
-
-    protected new DiagnosticResult Diagnostic() =>
-        s_supported switch {
-            [var single] => new(single),
-            [var first, ..] when s_supported.All(descriptor => string.Equals(descriptor.Id, first.Id, StringComparison.Ordinal)) => new(first.Id, first.DefaultSeverity),
-            _ => throw new InvalidOperationException($"{typeof(TAnalyzer).Name} declares {s_supported.Length} diagnostics; pass an explicit diagnostic id."),
-        };
-
-    protected new DiagnosticResult Diagnostic(string diagnosticId) =>
-        s_supported.Where(descriptor => string.Equals(descriptor.Id, diagnosticId, StringComparison.Ordinal)).ToImmutableArray() switch {
-            [var single] => new(single),
-            [var first, ..] => new(first.Id, first.DefaultSeverity),
-            _ => throw new InvalidOperationException($"{typeof(TAnalyzer).Name} does not declare diagnostic `{diagnosticId}`."),
-        };
-
     protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
         VerifyAsync(new() { TestCode = source }, expected);
 

@@ -2,7 +2,7 @@ using Rasm.Analyzers.Code;
 using Rasm.Analyzers.Tests.Verifiers;
 using Xunit;
 
-namespace Rasm.Analyzers.Tests.Code.Callbacks;
+namespace Rasm.Analyzers.Tests.Code.State;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

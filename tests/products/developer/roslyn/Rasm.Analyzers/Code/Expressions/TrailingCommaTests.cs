@@ -6,7 +6,7 @@ namespace Rasm.Analyzers.Tests.Code.Expressions;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnalyzer, TrailingCommaCodeFix> {
+public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnalyzer, ExpressionsCodeFix> {
 
     // --- [MULTILINE]
 
@@ -67,12 +67,12 @@ public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnal
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithMessage("`}` closes a list on a line below its last element, end that element with a comma"),
+            Diagnostic().WithLocation(0).WithMessage("`}` closes a multi-line list, add the trailing comma of its last element"),
             Diagnostic().WithLocation(1),
             Diagnostic().WithLocation(2),
             Diagnostic().WithLocation(3),
             Diagnostic().WithLocation(4),
-            Diagnostic().WithLocation(5).WithMessage("`]` closes a list on a line below its last element, end that element with a comma"),
+            Diagnostic().WithLocation(5).WithMessage("`]` closes a multi-line list, add the trailing comma of its last element"),
             Diagnostic().WithLocation(6),
             Diagnostic().WithLocation(7),
             Diagnostic().WithLocation(8),
@@ -158,12 +158,12 @@ public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnal
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithMessage("`}` closes a single-line list, drop its trailing comma"),
+            Diagnostic().WithLocation(0).WithMessage("`}` closes a single-line list, drop the trailing comma of its last element"),
             Diagnostic().WithLocation(1),
             Diagnostic().WithLocation(2),
             Diagnostic().WithLocation(3),
             Diagnostic().WithLocation(4),
-            Diagnostic().WithLocation(5).WithMessage("`]` closes a single-line list, drop its trailing comma"),
+            Diagnostic().WithLocation(5).WithMessage("`]` closes a single-line list, drop the trailing comma of its last element"),
             Diagnostic().WithLocation(6),
             Diagnostic().WithLocation(7),
             Diagnostic().WithLocation(8),

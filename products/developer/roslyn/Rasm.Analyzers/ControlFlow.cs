@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -11,11 +10,10 @@ namespace Rasm.Analyzers;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ControlFlow {
-    private static readonly ConditionalWeakTable<Compilation, ControlFlow> s_compilations = new();
     private readonly ConcurrentDictionary<SyntaxNode, ControlFlowGraph?> _graphs = [];
     private readonly ConcurrentDictionary<ControlFlowGraph, Scope> _scopes = [];
 
-    internal static ControlFlow For(Compilation compilation) => s_compilations.GetValue(compilation, static _ => new());
+    internal static ControlFlow For(Compilation compilation) => Known<ControlFlow>.For(compilation, static _ => new());
 
     internal static Value At(IOperation operation) => new(operation, default);
 
@@ -43,28 +41,14 @@ internal sealed class ControlFlow {
             _ => definitions,
         });
 
-    internal bool Precedes(IOperation first, IOperation last, IOperation within, CancellationToken token) {
-        IEnumerable<(int Block, int Before)> Positions(Scope held, IOperation operation) =>
-            held == Find(operation switch { IAnonymousFunctionOperation { Parent: { } parent } => parent, _ => operation }, token) ? held.Located(operation)
-                : Ancestor<IAnonymousFunctionOperation>(operation, static _ => true) switch { { } outer => Positions(held, outer), null => [] };
-        return Find(within, token) is { } scope && Positions(scope, first).ToImmutableArray() is var origins && scope.Reaches(
-            from position in Positions(scope, last) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
+    internal bool Precedes(IOperation first, IOperation last, IOperation within, CancellationToken token) =>
+        Find(within, token) is { } scope && Placed(scope, first, token).ToImmutableArray() is var origins && scope.Reaches(
+            from position in Placed(scope, last, token) from state in scope.StatesByBlock[position.Block] select (state, position.Before),
             (state, before) => (origins.Any(origin => origin.Block == scope.States[state].Block && origin.Before < before), state), token).Any();
-    }
 
     internal static IEnumerable<T> Trace<TNode, T>(
-        IEnumerable<TNode> seeds, Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token) {
-        HashSet<TNode> visited = [];
-        LinkedList<TNode> pending = new(seeds);
-        while ((depthFirst ? pending.Last : pending.First) is { Value: var current } node) {
-            token.ThrowIfCancellationRequested();
-            pending.Remove(node);
-            if (!visited.Add(current)) continue;
-            (IEnumerable<TNode> next, IEnumerable<T> found) = step(current);
-            foreach (T item in found) yield return item;
-            foreach (TNode child in next) pending.AddLast(child);
-        }
-    }
+        IEnumerable<TNode> seeds, Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token) =>
+        Chain(new Walk<TNode, T>([], [], (seeds, [])), walk => walk.Advance(step, depthFirst, token)).SelectMany(static walk => walk.Step.Found);
 
     internal ImmutableArray<Optional<Value>> Sources(Value value, CancellationToken token) =>
         value.Operation switch {
@@ -80,8 +64,9 @@ internal sealed class ControlFlow {
         };
 
     internal ImmutableArray<ISymbol> Targets(Value value, CancellationToken token) =>
-        [.. Trace<Value, ISymbol?>([value], current => Sources(current, token) switch {
-            var sources => (sources.Where(static source => source.HasValue).Select(static source => source.Value), sources.All(static source => source.HasValue) ? [] : [
+        [.. Trace<Value, ISymbol?>([value], current => Sources(current, token) is var sources && sources.All(static source => source.HasValue)
+            ? (sources.Select(static source => source.Value), [])
+            : (sources.Where(static source => source.HasValue).Select(static source => source.Value), [
                 current.Operation switch {
                     IAnonymousFunctionOperation function => function.Symbol,
                     IFlowAnonymousFunctionOperation function => function.Symbol,
@@ -89,8 +74,7 @@ internal sealed class ControlFlow {
                     IParameterReferenceOperation parameter => parameter.Parameter.OriginalDefinition,
                     _ => null,
                 },
-            ]),
-        }, depthFirst: false, token).OfType<ISymbol>().Distinct(SymbolEqualityComparer.Default)];
+            ]), depthFirst: false, token).OfType<ISymbol>().Distinct(SymbolEqualityComparer.Default)];
 
     internal bool Guarded(IOperation operation, Func<Value, bool, bool> guards, CancellationToken token) =>
         operation.Parent is { } parent && ((Find(parent, token) is { } scope
@@ -98,9 +82,15 @@ internal sealed class ControlFlow {
                 .Select(static point => point.Block).ToImmutableArray() is { IsEmpty: false } blocks && !blocks.Any(scope.Open(guards, token).Contains))
             || (Ancestor<IAnonymousFunctionOperation>(operation, static _ => true) is { } outer && Guarded(outer, guards, token)));
 
-    private Scope? Find(IOperation operation, CancellationToken token) {
-        static bool Owns(IOperation held) => held is { Parent: null } or IAnonymousFunctionOperation or ILocalFunctionOperation;
-        ControlFlowGraph? Graph(IOperation owner) => _graphs.GetOrAdd(owner.Syntax, syntax => (owner, Ancestor<IOperation>(owner, Owns) is { } outer ? Graph(outer) : null) switch {
+    private Scope? Find(IOperation operation, CancellationToken token) =>
+        Graph(Owns(operation) ? operation : Ancestor<IOperation>(operation, Owns)!, token) switch { { } graph => _scopes.GetOrAdd(graph, held => new Scope(held, token)), null => null };
+
+    private IEnumerable<(int Block, int Before)> Placed(Scope held, IOperation operation, CancellationToken token) =>
+        held == Find(operation switch { IAnonymousFunctionOperation { Parent: { } parent } => parent, _ => operation }, token) ? held.Located(operation)
+            : Ancestor<IAnonymousFunctionOperation>(operation, static _ => true) switch { { } outer => Placed(held, outer, token), null => [] };
+
+    private ControlFlowGraph? Graph(IOperation owner, CancellationToken token) =>
+        _graphs.GetOrAdd(owner.Syntax, syntax => (owner, Ancestor<IOperation>(owner, Owns) is { } outer ? Graph(outer, token) : null) switch {
             (ILocalFunctionOperation function, { } enclosing) => enclosing.GetLocalFunctionControlFlowGraph(function.Symbol, token),
             (IAnonymousFunctionOperation function, { } enclosing) => enclosing.GetAnonymousFunctionControlFlowGraph(
                 enclosing.Blocks.SelectMany(static block => block.Operations.Append(block.BranchValue).OfType<IOperation>())
@@ -109,8 +99,8 @@ internal sealed class ControlFlow {
             (ILocalFunctionOperation or IAnonymousFunctionOperation, null) => null,
             _ => ControlFlowGraph.Create(syntax, owner.SemanticModel!, token),
         });
-        return Graph(Owns(operation) ? operation : Ancestor<IOperation>(operation, Owns)!) switch { { } graph => _scopes.GetOrAdd(graph, held => new Scope(held, token)), null => null };
-    }
+
+    private static bool Owns(IOperation held) => held is { Parent: null } or IAnonymousFunctionOperation or ILocalFunctionOperation;
 
     private static ImmutableArray<Optional<Value>> Reached(Scope scope, IOperation at, int? context, Func<IOperation, IOperation?> definition, CancellationToken token) =>
         [.. scope.Reaches<Value?>(
@@ -131,11 +121,17 @@ internal sealed class ControlFlow {
         _ => null,
     };
 
+    private sealed record Walk<TNode, T>(ImmutableList<TNode> Frontier, ImmutableHashSet<TNode> Seen, (IEnumerable<TNode> Next, IEnumerable<T> Found) Step) {
+        internal Walk<TNode, T>? Advance(Func<TNode, (IEnumerable<TNode> Next, IEnumerable<T> Found)> step, bool depthFirst, CancellationToken token) =>
+            (depthFirst ? Frontier.InsertRange(0, Step.Next.Reverse()) : Frontier.AddRange(Step.Next), token.IsCancellationRequested) switch {
+                (_, true) => throw new OperationCanceledException(token),
+                ([], _) => null,
+                ([var current, ..] frontier, _) when Seen.Contains(current) => new(frontier.RemoveAt(0), Seen, ([], [])),
+                ([var current, ..] frontier, _) => new(frontier.RemoveAt(0), Seen.Add(current), step(current)),
+            };
+    }
+
     internal sealed record Value(IOperation Operation, (Scope Scope, int State)? Context) {
-        internal IOperation Operation { get; } = Operation;
-
-        internal (Scope Scope, int State)? Context { get; } = Context;
-
         internal Value With(IOperation child) => new(child, Context);
 
         internal bool Originates(Value source, CancellationToken token) =>
@@ -157,36 +153,29 @@ internal sealed class ControlFlow {
                 block.Operations.Append(block.BranchValue).OfType<IOperation>(), static held => (held.ChildOperations, [held]), depthFirst: true, token).Reverse()))];
             Positions = Events.SelectMany(static (events, block) => events.Select((value, before) => (value.Syntax.Span, Block: block, Before: before)))
                 .ToLookup(static point => point.Span, static point => (point.Block, point.Before));
-            List<(int Block, int? Continuation)> states = [];
-            ConcurrentDictionary<(int Block, int? Continuation), int> indexes = [];
-            HashSet<int> reached = [];
-            HashSet<int> blocks = [];
-            int State(int block, int? continuation) => indexes.GetOrAdd((block, continuation), added => {
-                states.Add(added);
-                return states.Count - 1;
-            });
-            Predecessors = (
-                from seed in graph.Blocks
-                where seed.IsReachable && !blocks.Contains(seed.Ordinal)
-                from edge in Trace<int, (int State, int Next)>([State(seed.Ordinal, default)], state => {
-                    (int ordinal, int? continuation) = states[state];
-                    reached.Add(state);
-                    blocks.Add(ordinal);
-                    ImmutableArray<int> next = [..
-                        from branch in new[] { graph.Blocks[ordinal].FallThroughSuccessor, graph.Blocks[ordinal].ConditionalSuccessor }
-                        from entered in (branch, continuation) switch {
-                            ({ Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => new[] { resumed },
-                            ({ Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
-                                [regions.Reverse().Aggregate(State(destination.Ordinal, continuation), (exit, region) => State(region.FirstBlockOrdinal, exit))],
-                            _ => [],
-                        }
-                        select entered];
-                    return (next, next.Select(entered => (state, entered)));
-                }, depthFirst: false, token)
-                select edge).ToLookup(static edge => edge.Next, static edge => edge.State);
-            States = [.. states];
-            StatesByBlock = reached.ToLookup(state => states[state].Block);
+            IEnumerable<Point> Next(Point state) =>
+                from branch in new[] { graph.Blocks[state.Block].FallThroughSuccessor, graph.Blocks[state.Block].ConditionalSuccessor }
+                from entered in (branch, state.Continuation) switch {
+                    ({ Semantics: ControlFlowBranchSemantics.StructuredExceptionHandling }, { } resumed) => [resumed],
+                    ({ Destination: { IsReachable: true } destination, FinallyRegions: var regions }, _) =>
+                        [regions.Reverse().Aggregate(new Point(destination.Ordinal, state.Continuation), static (exit, region) => new Point(region.FirstBlockOrdinal, exit))],
+                    _ => Enumerable.Empty<Point>(),
+                }
+                select entered;
+            ImmutableArray<Point> stepped = [.. graph.Blocks.Where(static block => block.IsReachable).Aggregate(
+                (Points: ImmutableArray<Point>.Empty, Blocks: ImmutableHashSet<int>.Empty),
+                (held, seed) => !held.Blocks.Contains(seed.Ordinal)
+                    && Trace<Point, Point>([new Point(seed.Ordinal, null)], state => (Next(state), [state]), depthFirst: false, token).ToImmutableArray() is var found
+                        ? (held.Points.AddRange(found), held.Blocks.Union(found.Select(static point => point.Block)))
+                        : held).Points.Distinct()];
+            ImmutableArray<Point> points = [.. stepped.SelectMany(static point => Chain(point, static held => held.Continuation)).Distinct()];
+            ImmutableDictionary<Point, int> indexes = points.Select(static (point, index) => (point, index)).ToImmutableDictionary(static held => held.point, static held => held.index);
+            Predecessors = (from state in stepped from entered in Next(state) select (State: indexes[state], Entered: indexes[entered])).ToLookup(static edge => edge.Entered, static edge => edge.State);
+            States = [.. points.Select(point => (point.Block, point.Continuation is { } continuation ? indexes[continuation] : (int?)null))];
+            StatesByBlock = stepped.ToLookup(static point => point.Block, point => indexes[point]);
         }
+
+        private sealed record Point(int Block, Point? Continuation);
 
         internal ImmutableArray<ImmutableArray<IOperation>> Events { get; }
 

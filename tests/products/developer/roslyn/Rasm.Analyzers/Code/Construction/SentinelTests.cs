@@ -14,6 +14,8 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
 
     private static readonly DiagnosticResult s_reported = new("RASM3102", DiagnosticSeverity.Error);
 
+    private static readonly DiagnosticResult s_recorded = new("RASM3103", DiagnosticSeverity.Error);
+
     // --- [RECORDS]
 
     [Fact]
@@ -64,13 +66,13 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
             }
             """,
         ExpectedDiagnostics = {
-            s_reported.WithLocation(0).WithArguments("Entry", "Guid.Empty"),
-            s_reported.WithLocation(1).WithArguments("Entry", "default"),
-            s_reported.WithLocation(2).WithArguments("Entry", "Guid.Empty"),
-            s_reported.WithLocation(3).WithArguments("Entry", "Guid.Empty"),
-            s_reported.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
-            s_reported.WithLocation(7).WithArguments("Entry", "Guid.Empty"),
-            s_reported.WithLocation(8).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(0).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(1).WithArguments("Entry", "default"),
+            s_recorded.WithLocation(2).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(3).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(6).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(7).WithArguments("Entry", "Guid.Empty"),
+            s_recorded.WithLocation(8).WithArguments("Entry", "Guid.Empty"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -101,7 +103,7 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
             }
             """),
         }, },
-        ExpectedDiagnostics = { s_reported.WithLocation(0).WithArguments("Entry", "\"\"") },
+        ExpectedDiagnostics = { s_recorded.WithLocation(0).WithArguments("Entry", "\"\"") },
     }.RunAsync(TestContext.Current.CancellationToken);
 
     // --- [FALLBACKS]

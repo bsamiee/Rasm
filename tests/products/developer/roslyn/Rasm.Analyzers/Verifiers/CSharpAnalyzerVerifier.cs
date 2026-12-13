@@ -63,22 +63,6 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
 
 public abstract class CSharpAnalyzerVerifier<TAnalyzer> : AnalyzerVerifier<TAnalyzer, CSharpAnalyzerTest<TAnalyzer>, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new() {
-    private static readonly ImmutableArray<DiagnosticDescriptor> s_supported = new TAnalyzer().SupportedDiagnostics;
-
-    protected new DiagnosticResult Diagnostic() =>
-        s_supported switch {
-            [var single] => new(single),
-            [var first, ..] when s_supported.All(descriptor => string.Equals(descriptor.Id, first.Id, StringComparison.Ordinal)) => new(first.Id, first.DefaultSeverity),
-            _ => throw new InvalidOperationException($"{typeof(TAnalyzer).Name} declares {s_supported.Length} diagnostics; pass an explicit diagnostic id."),
-        };
-
-    protected new DiagnosticResult Diagnostic(string diagnosticId) =>
-        s_supported.Where(descriptor => string.Equals(descriptor.Id, diagnosticId, StringComparison.Ordinal)).ToImmutableArray() switch {
-            [var single] => new(single),
-            [var first, ..] => new(first.Id, first.DefaultSeverity),
-            _ => throw new InvalidOperationException($"{typeof(TAnalyzer).Name} does not declare diagnostic `{diagnosticId}`."),
-        };
-
     protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
         VerifyAsync(new() { TestCode = source }, expected);
 

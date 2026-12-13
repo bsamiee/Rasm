@@ -7,7 +7,7 @@ namespace Rasm.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [ExportCodeFixProvider(LanguageNames.CSharp)]
-public sealed class CatchAllArmCodeFix() : RasmCodeFix((
-    "RASM3002",
+public sealed class CatchAllArmCodeFix() : RasmCodeFix(new Fix(
+    Descriptors.CoveredCatchAll,
     static (site, _) => FormattableString.Invariant($"Delete `{site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!}`"),
     Edited(static (editor, site, _, _) => editor.RemoveNode(site.FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!, SyntaxRemoveOptions.KeepExteriorTrivia | SyntaxRemoveOptions.KeepUnbalancedDirectives | SyntaxRemoveOptions.AddElasticMarker))));

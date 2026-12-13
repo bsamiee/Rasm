@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
@@ -15,15 +14,15 @@ namespace Rasm.Analyzers.Code;
 
 [ExportCodeFixProvider(LanguageNames.CSharp)]
 public sealed class LanguageExtCodeFix() : RasmCodeFix(
-    ("RASM1001", static (site, _) => FormattableString.Invariant($"Replace `{site}` with `{Unlifted(site)!}`"), Edited(Unlift)),
-    ("RASM1004", static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()` round trip"), Edited(Unwrap)),
-    ("RASM1005", static (site, _) => {
-        SeparatedSyntaxList<CollectionElementSyntax> elements = ((CollectionExpressionSyntax)site).Elements;
-        return FormattableString.Invariant($"Replace `{site}` with `{((SpreadElementSyntax)elements[0]).Expression}.Add({elements[1]})`");
-    }, Edited(Append)),
-    ("RASM1007", static (site, _) => FormattableString.Invariant($"Replace `{Narrowing(site)}` with `{Narrowed(Narrowing(site))}`"), Edited(Unnarrow)),
-    ("RASM1011", static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()}` without its lift"), Edited(Continue)),
-    ("RASM1013", static (_, _) => "Apply failure predicate through @catch", Edited(Recover))) {
+    new Fix(Descriptors.ResultLift, static (site, _) => FormattableString.Invariant($"Replace `{site}` with `{Unlifted(site)!}`"), Edited(Unlift)),
+    new Fix(Descriptors.ValidationRoundTrip, static (site, _) => FormattableString.Invariant($"Delete `{Called(site)}()` round trip"), static (document, diagnostics, cancellation) =>
+        Edited(Unwrap)(document, [.. diagnostics.SelectMany(static diagnostic => diagnostic.AdditionalLocations.Select(hop => Diagnostic.Create(diagnostic.Descriptor, hop)))], cancellation)),
+    new Fix(Descriptors.SeqSpread, static (site, _) => site is CollectionExpressionSyntax { Elements: [SpreadElementSyntax spread, var item] }
+        ? FormattableString.Invariant($"Replace `{site}` with `{spread.Expression}.Add({item})`")
+        : FormattableString.Invariant($"Append to `{site}` through `Add`"), Edited(Append)),
+    new Fix(Descriptors.RedundantNarrowing, static (site, _) => FormattableString.Invariant($"Replace `{Narrowing(site)}` with `{Narrowed(Narrowing(site))}`"), Edited(Unnarrow)),
+    new Fix(Descriptors.LiftedContinuation, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()}` without its lift"), Edited(Continue)),
+    new Fix(Descriptors.CatchPredicate, static (_, _) => "Apply failure predicate through @catch", Edited(Recover))) {
 
     // --- [CALLS]
 
@@ -35,10 +34,11 @@ public sealed class LanguageExtCodeFix() : RasmCodeFix(
             _ => null,
         };
 
-    private static SimpleNameSyntax Called(SyntaxNode site) {
-        ExpressionSyntax expression = site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression;
-        return expression is MemberAccessExpressionSyntax access ? access.Name : (SimpleNameSyntax)expression;
-    }
+    private static SimpleNameSyntax Called(SyntaxNode site) =>
+        site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression switch {
+            MemberAccessExpressionSyntax access => access.Name,
+            var expression => (SimpleNameSyntax)expression,
+        };
 
     private static ExpressionSyntax Receiver(InvocationExpressionSyntax call) =>
         call.ArgumentList.Arguments.Count is 0 ? ((MemberAccessExpressionSyntax)call.Expression).Expression : call.ArgumentList.Arguments[0].Expression;
@@ -78,89 +78,74 @@ public sealed class LanguageExtCodeFix() : RasmCodeFix(
     private static ExpressionSyntax Lifted(InvocationExpressionSyntax step) =>
         step.ArgumentList.Arguments[0].Expression is LambdaExpressionSyntax { ExpressionBody: { } body } ? body : step.ArgumentList.Arguments[0].Expression;
 
-    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) {
-        InvocationExpressionSyntax located = site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!;
-        if (diagnostic.Properties.ContainsKey(nameof(LetClauseSyntax))) {
-            Replaced(editor, located.Parent!, static (current, _) => {
-                FromClauseSyntax from = (FromClauseSyntax)current;
-                InvocationExpressionSyntax step = (InvocationExpressionSyntax)from.Expression;
-                return current.CopyAnnotationsTo(SyntaxFactory.LetClause(
-                    SyntaxFactory.Token(from.FromKeyword.LeadingTrivia, SyntaxKind.LetKeyword, from.FromKeyword.TrailingTrivia),
-                    from.Identifier,
-                    SyntaxFactory.Token(from.InKeyword.LeadingTrivia, SyntaxKind.EqualsToken, from.InKeyword.TrailingTrivia),
-                    Kept(step, Lifted(step)))).WithAdditionalAnnotations(Formatter.Annotation);
-            });
-            return;
-        }
-        Replaced(editor, located, (current, generator) => {
-            InvocationExpressionSyntax call = (InvocationExpressionSyntax)current;
-            ExpressionSyntax argument = call.ArgumentList.Arguments[0].Expression;
-            return current.CopyAnnotationsTo(diagnostic.Properties.TryGetValue(nameof(IMethodSymbol), out string? name) switch {
-                _ when diagnostic.Properties.ContainsKey(nameof(IParameterReferenceOperation)) => Extracted(call, ((MemberAccessExpressionSyntax)call.Expression).Expression),
-                true when name is not null && (InvocationExpressionSyntax)((LambdaExpressionSyntax)argument).ExpressionBody! is var step
-                    && call.ReplaceNode(step, Kept(step, Lifted(step))) is var mapped && (MemberAccessExpressionSyntax)mapped.Expression is var access =>
-                    mapped.WithExpression(access.WithName(diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
+    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
+        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
+            { Parent: FromClauseSyntax clause } when diagnostic.Properties.ContainsKey(nameof(LetClauseSyntax)) => clause,
+            var located => located,
+        }, (current, generator) => current.CopyAnnotationsTo<SyntaxNode>(current switch {
+            FromClauseSyntax { Expression: InvocationExpressionSyntax step } from => SyntaxFactory.LetClause(
+                SyntaxFactory.Token(from.FromKeyword.LeadingTrivia, SyntaxKind.LetKeyword, from.FromKeyword.TrailingTrivia),
+                from.Identifier,
+                SyntaxFactory.Token(from.InKeyword.LeadingTrivia, SyntaxKind.EqualsToken, from.InKeyword.TrailingTrivia),
+                Kept(step, Lifted(step))),
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } call when diagnostic.Properties.ContainsKey(nameof(IParameterReferenceOperation)) =>
+                Extracted(call, access.Expression),
+            InvocationExpressionSyntax { ArgumentList.Arguments: [{ Expression: LambdaExpressionSyntax { ExpressionBody: InvocationExpressionSyntax step } }, ..] } call
+                when diagnostic.Properties.TryGetValue(nameof(IMethodSymbol), out string? name) && name is not null =>
+                call.ReplaceNode(step, Kept(step, Lifted(step))) switch {
+                    { Expression: MemberAccessExpressionSyntax access } mapped => mapped.WithExpression(access.WithName(diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
                         ? SyntaxFactory.GenericName(SyntaxFactory.Identifier(default, name, default), SyntaxFactory.TypeArgumentList(
                             Punctuation(SyntaxKind.LessThanToken), SyntaxFactory.SingletonSeparatedList(SyntaxFactory.ParseTypeName(type)), Punctuation(SyntaxKind.GreaterThanToken))).WithAdditionalAnnotations(Simplifier.Annotation).WithTriviaFrom(access.Name)
                         : Identifier(generator, name).WithTriviaFrom(access.Name))),
-                _ => call.ReplaceNode(argument, Kept(argument, Lifted(call))),
-            }).WithAdditionalAnnotations(Formatter.Annotation);
-        });
-    }
+                    var mapped => mapped,
+                },
+            InvocationExpressionSyntax { ArgumentList.Arguments: [{ Expression: var argument }, ..] } call => call.ReplaceNode(argument, Kept(argument, Lifted(call))),
+            _ => current,
+        }).WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [ROUND_TRIPS]
 
     private static void Unwrap(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        diagnostic.AdditionalLocations.Select(location => Site(editor.OriginalRoot, location)).ToList().ForEach(hop =>
-            Replaced(editor, hop, (current, _) => {
-                ExpressionSyntax value = Extracted(current, Unwrapped(Receiver((InvocationExpressionSyntax)current)));
-                return current.CopyAnnotationsTo(hop.Parent is LambdaExpressionSyntax ? value : Parenthesized(value))
-                    .WithAdditionalAnnotations(Formatter.Annotation);
-            }));
+        Replaced(editor, site, (current, _) => current.CopyAnnotationsTo(
+            Extracted(current, Unwrapped(Receiver((InvocationExpressionSyntax)current))) is var value && site.Parent is LambdaExpressionSyntax ? value : Parenthesized(value))
+            .WithAdditionalAnnotations(Formatter.Annotation));
 
     // --- [SPREADS]
 
     private static void Append(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
-        Replaced(editor, site, static (current, generator) => {
-            CollectionExpressionSyntax collection = (CollectionExpressionSyntax)current;
-            SpreadElementSyntax spread = (SpreadElementSyntax)collection.Elements[0];
-            SyntaxToken separator = collection.Elements.GetSeparator(0);
-            ExpressionSyntax item = ((ExpressionElementSyntax)collection.Elements[1]).Expression;
-            InvocationExpressionSyntax call = Invoked(Access(Parenthesized(Extracted(spread, spread.Expression)), Identifier(generator, "Add")),
+        Replaced(editor, site, static (current, generator) =>
+            current is CollectionExpressionSyntax { Elements: [SpreadElementSyntax spread, ExpressionElementSyntax { Expression: var item }] } collection
+            && collection.Elements.GetSeparator(0) is var separator
+            && Invoked(Access(Parenthesized(Extracted(spread, spread.Expression)), Identifier(generator, "Add")),
                 [item.WithTrailingTrivia(item.GetTrailingTrivia().Concat(Following(collection.Elements.GetSeparators().Skip(1)
-                    .SelectMany(static separator => separator.LeadingTrivia.Concat(separator.TrailingTrivia)).Concat(collection.CloseBracketToken.LeadingTrivia))))]);
-            return current.CopyAnnotationsTo(call
-                .WithLeadingTrivia(collection.OpenBracketToken.LeadingTrivia.Concat(Relocated(collection.OpenBracketToken.TrailingTrivia)).Concat(call.GetLeadingTrivia()))
-                .WithArgumentList(call.ArgumentList
-                    .WithOpenParenToken(call.ArgumentList.OpenParenToken.WithLeadingTrivia(separator.LeadingTrivia)
-                        .WithTrailingTrivia(Relocated(separator.TrailingTrivia)))
-                    .WithCloseParenToken(call.ArgumentList.CloseParenToken
-                        .WithTrailingTrivia(collection.CloseBracketToken.TrailingTrivia))))
-                .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation);
-        });
+                    .SelectMany(static held => held.LeadingTrivia.Concat(held.TrailingTrivia)).Concat(collection.CloseBracketToken.LeadingTrivia))))]) is var call
+                ? current.CopyAnnotationsTo(call
+                    .WithLeadingTrivia(collection.OpenBracketToken.LeadingTrivia.Concat(Relocated(collection.OpenBracketToken.TrailingTrivia)).Concat(call.GetLeadingTrivia()))
+                    .WithArgumentList(call.ArgumentList
+                        .WithOpenParenToken(call.ArgumentList.OpenParenToken.WithLeadingTrivia(separator.LeadingTrivia)
+                            .WithTrailingTrivia(Relocated(separator.TrailingTrivia)))
+                        .WithCloseParenToken(call.ArgumentList.CloseParenToken
+                            .WithTrailingTrivia(collection.CloseBracketToken.TrailingTrivia))))
+                    .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation)
+                : current);
 
     // --- [RECOVERIES]
 
-    private static void Recover(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) {
-        IInvocationOperation operation = (IInvocationOperation)editor.SemanticModel.GetOperation(site, cancellation)!;
-        ImmutableArray<ITypeSymbol> types = ((INamedTypeSymbol)((INamedTypeSymbol)operation.TargetMethod.Parameters[1].Type).DelegateInvokeMethod!.ReturnType).TypeArguments;
-        IMethodSymbol method = (IMethodSymbol)DocumentationCommentId.GetFirstSymbolForDeclarationId(
-            "M:LanguageExt.Prelude.catch``2(System.Func{LanguageExt.Common.Error,System.Boolean},System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
-            editor.SemanticModel.Compilation)!;
-        ImmutableArray<string> names = [.. operation.Arguments.Select(argument => method.Parameters[argument.Parameter!.Ordinal].Name)];
-        Replaced(editor, site, (rewritten, generator) => {
-            InvocationExpressionSyntax current = (InvocationExpressionSyntax)rewritten;
-            ExpressionSyntax source = Extracted(current.Expression, ((MemberAccessExpressionSyntax)current.Expression).Expression);
-            InvocationExpressionSyntax recovery = Invoked(Access(TypeExpression(generator, method.ContainingType),
-                SyntaxFactory.GenericName(Identifier(generator, method.Name).Identifier,
-                    SyntaxFactory.TypeArgumentList(Punctuation(SyntaxKind.LessThanToken), Separated(types.Select(type => TypeExpression(generator, type))), Punctuation(SyntaxKind.GreaterThanToken)))), []);
-            SeparatedSyntaxList<ArgumentSyntax> arguments = SyntaxFactory.SeparatedList(current.ArgumentList.Arguments.Zip(names, (argument, name) =>
-                argument.WithNameColon((argument.NameColon ?? SyntaxFactory.NameColon(Identifier(generator, name), Punctuation(SyntaxKind.ColonToken))) switch {
-                    var colon => colon.WithName(Identifier(generator, name).WithTriviaFrom(colon.Name)),
-                })), current.ArgumentList.Arguments.GetSeparators());
-            return current.CopyAnnotationsTo(Parenthesized(SyntaxFactory.BinaryExpression(SyntaxKind.BitwiseOrExpression, source, Punctuation(SyntaxKind.BarToken),
-                    recovery.WithArgumentList(current.ArgumentList.WithArguments(arguments)))))
-                .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation);
-        });
-    }
+    private static void Recover(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) =>
+        Replaced(editor, site, (rewritten, generator) =>
+            (editor.SemanticModel.GetOperation(site, cancellation), DocumentationCommentId.GetFirstSymbolForDeclarationId(
+                "M:LanguageExt.Prelude.catch``2(System.Func{LanguageExt.Common.Error,System.Boolean},System.Func{LanguageExt.Common.Error,LanguageExt.Traits.K{``0,``1}})",
+                editor.SemanticModel.Compilation), rewritten) is (IInvocationOperation operation, IMethodSymbol method, InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } current)
+            && operation.TargetMethod.Parameters[1].Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: INamedTypeSymbol { TypeArguments: var types } }
+                ? current.CopyAnnotationsTo(Parenthesized(SyntaxFactory.BinaryExpression(SyntaxKind.BitwiseOrExpression, Extracted(access, access.Expression), Punctuation(SyntaxKind.BarToken),
+                    Invoked(Access(TypeExpression(generator, method.ContainingType), SyntaxFactory.GenericName(Identifier(generator, method.Name).Identifier,
+                        SyntaxFactory.TypeArgumentList(Punctuation(SyntaxKind.LessThanToken), Separated(types.Select(type => TypeExpression(generator, type))), Punctuation(SyntaxKind.GreaterThanToken)))), [])
+                        .WithArgumentList(current.ArgumentList.WithArguments(SyntaxFactory.SeparatedList(
+                            current.ArgumentList.Arguments.Zip(operation.Arguments, (argument, held) => (Argument: argument, Name: Identifier(generator, method.Parameters[held.Parameter!.Ordinal].Name)))
+                                .Select(static named => named.Argument.WithNameColon(named.Argument.NameColon is { } colon
+                                    ? colon.WithName(named.Name.WithTriviaFrom(colon.Name))
+                                    : SyntaxFactory.NameColon(named.Name, Punctuation(SyntaxKind.ColonToken)))),
+                            current.ArgumentList.Arguments.GetSeparators()))))))
+                    .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation)
+                : rewritten);
 }

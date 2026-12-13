@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -10,39 +8,38 @@ namespace Rasm.Analyzers.Rhino;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UiThreadReadAnalyzer() : RasmAnalyzer(Descriptors.UiThreadRead) {
-    protected override void Start(CompilationStartAnalysisContext start) {
-        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(start.Compilation);
-        if (types.GetOrCreateTypeByMetadataName("Grasshopper2.Components.Component") is not { } component
-            || Declared(start.Compilation, "M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess)").FirstOrDefault() is not { } process
-            || Declared(start.Compilation, "P:Grasshopper2.Components.Component.Threading").FirstOrDefault() is not { } threading
-            || Declared(start.Compilation, "F:Grasshopper2.Components.ThreadingState.UiSingleThreaded").FirstOrDefault() is not { } single) return;
-        INamedTypeSymbol? document = types.GetOrCreateTypeByMetadataName("Rhino.RhinoDoc");
-        INamedTypeSymbol? application = types.GetOrCreateTypeByMetadataName("Rhino.RhinoApp");
-        INamedTypeSymbol? widget = types.GetOrCreateTypeByMetadataName("Eto.Forms.Widget");
-        IAssemblySymbol? interfaces = types.GetOrCreateTypeByMetadataName("Rhino.UI.Dialogs")?.ContainingAssembly;
-        bool Interface(ITypeSymbol? type) => type is not null && ((widget is not null && Derives(type, widget)) || Same(type.ContainingAssembly, interfaces));
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        HostTypes host = HostTypes.For(compilation);
+        bool Control(ITypeSymbol? type) => host.Widget is { } widget && Derives(type, widget);
+        bool Hosted(ITypeSymbol? type) => type?.ContainingNamespace is { } space && Containers(compilation.GetCompilationNamespace(space)).Any(held => Same(held, host.Interface));
         string? Read(ISymbol member) =>
-            member.ContainingType switch {
-                { } owner when document is not null && Derives(owner, document) => "the Rhino document",
-                { } owner when Interface(owner) => "an Eto control",
-                { } owner when Same(owner, application) && Interface(member switch { IMethodSymbol method => method.ReturnType, IPropertySymbol property => property.Type, IFieldSymbol field => field.Type, _ => null }) => "a `RhinoApp` UI member",
+            (member.ContainingType, member switch { IMethodSymbol method => method.ReturnType, IPropertySymbol property => property.Type, IFieldSymbol field => field.Type, _ => null }) switch {
+                ({ } owner, _) when host.RhinoDoc is { } document && Derives(owner, document) => "the Rhino document",
+                ({ } owner, _) when Control(owner) => "an Eto control",
+                ({ } owner, _) when Hosted(owner) => "a Rhino UI member",
+                ({ } owner, var type) when Same(owner, host.RhinoApp) && (Control(type) || Hosted(type)) => "a `RhinoApp` UI member",
                 _ => null,
             };
-        start.RegisterSymbolStartAction(symbol => {
-            if (symbol.Symbol is not INamedTypeSymbol type || !Derives(type, component)) return;
-            ConcurrentBag<Diagnostic> reads = [];
-            ConcurrentBag<IOperation> pinned = [];
-            symbol.RegisterOperationAction(analysis =>
-                ((analysis.Operation, analysis.ContainingSymbol) switch {
-                    (ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value: var value } assignment, IMethodSymbol { MethodKind: MethodKind.Constructor })
-                        when Same(written, threading) && Stripped(value) is IFieldReferenceOperation { Field: var state } && Same(state, single) => [assignment],
-                    _ => Enumerable.Empty<IOperation>(),
-                }).ToList().ForEach(pinned.Add), OperationKind.SimpleAssignment);
-            symbol.RegisterOperationAction(analysis =>
-                (analysis.ContainingSymbol is IMethodSymbol method && Overridden(method).Any(held => Same(held, process)) && Target(analysis.Operation) is { } member && Read(member) is { } read
-                    ? [Diagnostic.Create(Descriptors.UiThreadRead, analysis.Operation.Syntax.GetLocation(), member.Name, read)]
-                    : Enumerable.Empty<Diagnostic>()).ToList().ForEach(reads.Add), OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.EventReference);
-            symbol.RegisterSymbolEndAction(end => (pinned.IsEmpty ? reads : []).ToList().ForEach(end.ReportDiagnostic));
-        }, SymbolKind.NamedType);
+        return host.Component is not null
+            && Declared(compilation, "M:Grasshopper2.Components.Component.Process(Grasshopper2.Components.IDataAccess)") is [var process, ..]
+            && Declared(compilation, "P:Grasshopper2.Components.Component.Threading") is [var threading, ..]
+            && Declared(compilation, "F:Grasshopper2.Components.ThreadingState.UiSingleThreaded") is [var single, ..]
+            ? [new Rule.Census<IOperation>(
+                [OperationKind.SimpleAssignment, OperationKind.Invocation, OperationKind.PropertyReference, OperationKind.FieldReference, OperationKind.EventReference],
+                (operation, analysis) => (operation, analysis.ContainingSymbol) switch {
+                    (ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value: var value }, IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner })
+                        when Same(written, threading) && Stripped(value) is IFieldReferenceOperation { Field: var state } && Same(state, single) => [(owner, operation)],
+                    (_, IMethodSymbol { IsOverride: true, ContainingType: var owner } method) when Overridden(method).Any(held => Same(held, process)) && Target(operation) is { } member && Read(member) is not null =>
+                        [(owner, operation)],
+                    _ => [],
+                },
+                static _ => [],
+                (ledger, _) => (
+                    from component in ledger.Seen
+                    where !Bases(component.Key as ITypeSymbol).Any(held => ledger.Cases<ISimpleAssignmentOperation>(held.OriginalDefinition).Any())
+                    from read in component.Value
+                    select Target(read) is { } member && Read(member) is { } seen ? Diagnostic.Create(Descriptors.UiThreadRead, read.Syntax.GetLocation(), member.Name, seen) : null)
+                    .OfType<Diagnostic>())]
+            : [];
     }
 }

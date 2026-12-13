@@ -9,8 +9,8 @@ namespace Rasm.Analyzers.Code;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StatementAnalyzer() : RasmAnalyzer(Descriptors.Statement) {
-    protected override void Start(CompilationStartAnalysisContext start) {
-        ImmutableArray<INamedTypeSymbol> spans = [.. new[] { "System.Span`1", "System.ReadOnlySpan`1" }.Select(start.Compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        ImmutableArray<INamedTypeSymbol> spans = [.. new[] { "System.Span`1", "System.ReadOnlySpan`1" }.Select(compilation.GetTypeByMetadataName).OfType<INamedTypeSymbol>()];
         bool Spanned(ITypeSymbol? type) => type is not null && Among(type.OriginalDefinition, spans);
         static bool Hosted(ISymbol owner) =>
             owner is IMethodSymbol { ReturnsVoid: true } method
@@ -36,7 +36,7 @@ public sealed class StatementAnalyzer() : RasmAnalyzer(Descriptors.Statement) {
             };
         bool Exempt(IOperation operation, ISymbol owner) =>
             Hosted(owner) || Chain(operation, static held => held.Parent).OfType<ILoopOperation>().Any(loop => Kernel(loop, owner));
-        Report<IOperation>(start, [OperationKind.Loop, OperationKind.Conditional, OperationKind.Switch, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment,
+        return [new Rule.Operations<IOperation>([OperationKind.Loop, OperationKind.Conditional, OperationKind.Switch, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment,
             OperationKind.Increment, OperationKind.Decrement, OperationKind.CoalesceAssignment], (operation, analysis) =>
             (Exempt(operation, analysis.ContainingSymbol) ? default : operation switch {
                 ILoopOperation loop => (Head: loop.Syntax.GetFirstToken().ValueText, Kind: "loop", Form: "a query or `Fold`"),
@@ -50,6 +50,6 @@ public sealed class StatementAnalyzer() : RasmAnalyzer(Descriptors.Statement) {
                 _ => default,
             }) is { Head: { } head, Kind: var kind, Form: var form }
                 ? [Diagnostic.Create(Descriptors.Statement, operation.Syntax.GetFirstToken().GetLocation(), head, kind, form)]
-                : []);
+                : [])];
     }
 }

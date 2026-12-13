@@ -6,7 +6,7 @@ namespace Rasm.Analyzers.Tests.Code.LanguageExt;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class OptionToNullableTests : CSharpAnalyzerVerifier<OptionHandlerAnalyzer> {
+public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAnalyzer> {
 
     // --- [RASM1008]
 

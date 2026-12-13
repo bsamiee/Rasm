@@ -3,7 +3,6 @@
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 RASM1015 | Code.LanguageExt | Error | AtomUnderLockAnalyzer
-RASM1016 | Code.LanguageExt | Error | EffectInSwapAnalyzer
 RASM1017 | Code.LanguageExt | Error | ErrorMessageMatchAnalyzer
 RASM1018 | Code.LanguageExt | Error | ErrorMessageTemplateAnalyzer
 RASM1019 | Code.LanguageExt | Error | FinInEffectAnalyzer
@@ -25,14 +24,17 @@ RASM2021 | Rhino.RhinoCommon | Error | UnsetSentinelAnalyzer
 RASM2301 | Rhino.Grasshopper | Error | UiThreadReadAnalyzer
 RASM3016 | Code.CSharp | Error | DefaultComparisonAnalyzer
 RASM3017 | Code.CSharp | Error | FuncEquivalentDelegateAnalyzer
-RASM3018 | Code.CSharp | Error | MutableMemberAnalyzer
-RASM3019 | Code.CSharp | Error | MutableStaticAnalyzer
+RASM3018 | Code.CSharp | Error | MutableStateAnalyzer
 RASM3020 | Code.CSharp | Error | SameNameEnumMappingAnalyzer
 RASM3021 | Code.CSharp | Error | SelfNestingStateAnalyzer
-RASM3022 | Code.CSharp | Error | AliasQualifierAnalyzer
+RASM3022 | Code.CSharp | Error | QualifiedNameAnalyzer
+RASM3103 | Code.CSharp | Error | SentinelAnalyzer
 RASM3118 | Code.CSharp | Error | StoredCollectionViewAnalyzer
 RASM3119 | Code.CSharp | Error | StatementAnalyzer
 RASM3120 | Code.CSharp | Error | SuppressionAnalyzer
+RASM3121 | Code.CSharp | Error | QueryBindAnalyzer
+RASM3122 | Code.CSharp | Error | FoldedSumAnalyzer
+RASM3123 | Code.CSharp | Error | RetriedEffectAnalyzer
 
 ### Removed Rules
 

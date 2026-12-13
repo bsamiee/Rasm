@@ -10,21 +10,8 @@ namespace Rasm.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class QualifiedNameAnalyzer() : RasmAnalyzer(Descriptors.ShadowedName, Descriptors.QualifiedName, Descriptors.RenamedType) {
-    protected override void Start(CompilationStartAnalysisContext start) {
-        start.RegisterSyntaxNodeAction(
-            static node =>
-                (node.Node is UsingDirectiveSyntax { Alias: not null } directive
-                && node.SemanticModel.GetDeclaredSymbol(directive, node.CancellationToken) is { Target: var target } alias
-                && !string.Equals(alias.Name, target.Name, StringComparison.Ordinal)
-                    ? [Diagnostic.Create(Descriptors.RenamedType, directive.GetLocation(), alias.Name, target switch {
-                        INamespaceSymbol => "namespace",
-                        INamedTypeSymbol { IsTupleType: true } => "tuple",
-                        INamedTypeSymbol { TypeKind: TypeKind.Delegate } => "delegate",
-                        _ => "type",
-                    })]
-                    : Enumerable.Empty<Diagnostic>()).ToList().ForEach(node.ReportDiagnostic),
-            SyntaxKind.UsingDirective);
+public sealed class QualifiedNameAnalyzer() : RasmAnalyzer(Descriptors.ShadowedName, Descriptors.QualifiedName, Descriptors.RenamedType, Descriptors.AliasQualifier) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         ConcurrentDictionary<SyntaxTree, ILookup<string, SimpleNameSyntax>> unqualified = new();
         ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<INamespaceSymbol, bool>> ambiguous = new();
         static bool Looked(SimpleNameSyntax name) =>
@@ -35,62 +22,58 @@ public sealed class QualifiedNameAnalyzer() : RasmAnalyzer(Descriptors.ShadowedN
                 MemberBindingExpressionSyntax => false,
                 _ => true,
             };
-        start.RegisterSyntaxNodeAction(
-            node => {
-                (ExpressionSyntax Left, SimpleNameSyntax Right)? parts = node.Node switch {
-                    QualifiedNameSyntax qualified => (qualified.Left, qualified.Right),
-                    MemberAccessExpressionSyntax access => (access.Expression, access.Name),
-                    _ => null,
-                };
-                if (parts is not (var left, var right)
-                    || (node.Node.Parent is QualifiedNameSyntax { Left: var outer } && outer == node.Node)
-                    || (node.Node.Parent is MemberAccessExpressionSyntax { Expression: var receiver } && receiver == node.Node)
-                    || node.Node.Ancestors().Any(static held => held is UsingDirectiveSyntax)
-                    || (node.Node.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is { Name: var declared } && declared.Span.Contains(node.Node.Span)))
-                    return;
-                CancellationToken token = node.CancellationToken;
-                SemanticModel model = node.SemanticModel;
-                ISymbol? owner = model.GetSymbolInfo(left, token).Symbol;
-                if (owner is not (INamespaceSymbol or INamedTypeSymbol) || Sourced(owner)) return;
-                ImmutableArray<ISymbol> scopes = [.. model.GetImportScopes(node.Node.SpanStart, token).SelectMany(static scope => scope.Imports).Select(static import => import.NamespaceOrType)];
-                if ((owner is INamedTypeSymbol) != Among(owner, scopes) || model.GetSymbolInfo(right, token).Symbol is not { } target || target is INamespaceSymbol) return;
-                bool typed = SyntaxFacts.IsInNamespaceOrTypeContext((ExpressionSyntax)node.Node);
-                ImmutableArray<ISymbol> visible = [..
-                    from found in model.LookupSymbols(node.Node.SpanStart, name: right.Identifier.ValueText)
-                    where !Same(found, target) && (!typed || found is INamespaceOrTypeSymbol or IAliasSymbol)
-                    where !Same(found switch {
-                        IFieldSymbol field => field.Type,
-                        IPropertySymbol property => property.Type,
-                        ILocalSymbol local => local.Type,
-                        IParameterSymbol parameter => parameter.Type,
-                        _ => null,
-                    }, target)
-                    select found];
-                ILookup<string, SimpleNameSyntax> used = unqualified.GetOrAdd(
-                    node.Node.SyntaxTree,
-                    tree => tree.GetRoot(token).DescendantNodes().OfType<SimpleNameSyntax>().Where(Looked).ToLookup(static held => held.Identifier.ValueText, StringComparer.Ordinal));
-                bool Ambiguous(INamedTypeSymbol member) =>
-                    used[member.Name].Any(held => held.Arity == member.Arity && model.GetAliasInfo(held, token) is null
+        static bool Outermost(ExpressionSyntax node) =>
+            node.Parent switch {
+                QualifiedNameSyntax { Left: var outer } => outer != node,
+                MemberAccessExpressionSyntax { Expression: var receiver } => receiver != node,
+                _ => true,
+            }
+            && !node.Ancestors().Any(static held => held is UsingDirectiveSyntax)
+            && !(node.FirstAncestorOrSelf<BaseNamespaceDeclarationSyntax>() is { Name: var declared } && declared.Span.Contains(node.Span));
+        static ISymbol? Typed(ISymbol found) =>
+            found switch {
+                IFieldSymbol field => field.Type,
+                IPropertySymbol property => property.Type,
+                ILocalSymbol local => local.Type,
+                IParameterSymbol parameter => parameter.Type,
+                _ => null,
+            };
+        IEnumerable<Diagnostic> Qualified(ExpressionSyntax node, ExpressionSyntax left, SimpleNameSyntax right, SemanticModel model, CancellationToken token) {
+            bool Ambiguous(INamedTypeSymbol member) =>
+                unqualified.GetOrAdd(node.SyntaxTree, tree => tree.GetRoot(token).DescendantNodes().OfType<SimpleNameSyntax>().Where(Looked).ToLookup(static held => held.Identifier.ValueText, StringComparer.Ordinal))[member.Name]
+                    .Any(held => held.Arity == member.Arity && model.GetAliasInfo(held, token) is null
                         && model.GetSymbolInfo(held, token).Symbol is INamedTypeSymbol { ContainingType: null } bound && !Same(bound, member));
-                if (visible.FirstOrDefault(static found => found is not IAliasSymbol && Sourced(found)) is { } shadowing)
-                    node.ReportDiagnostic(Diagnostic.Create(Descriptors.ShadowedName, node.Node.GetLocation(), node.Node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString()));
-                else if (visible.IsEmpty && owner is INamespaceSymbol space
-                    && !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.Node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
-                    && !ambiguous.GetOrAdd(node.Node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, importedSpace => importedSpace.GetTypeMembers().Any(Ambiguous)))
-                    node.ReportDiagnostic(Diagnostic.Create(Descriptors.QualifiedName, node.Node.GetLocation(), node.Node, owner.ToDisplayString(), right));
-            },
-            SyntaxKind.QualifiedName,
-            SyntaxKind.SimpleMemberAccessExpression);
+            return model.GetSymbolInfo(left, token).Symbol is INamespaceOrTypeSymbol owner && !Sourced(owner)
+                && (owner is INamedTypeSymbol) == Among(owner, model.GetImportScopes(node.SpanStart, token).SelectMany(static scope => scope.Imports).Select(static import => import.NamespaceOrType).ToImmutableArray())
+                && model.GetSymbolInfo(right, token).Symbol is { } target and not INamespaceSymbol
+                && SyntaxFacts.IsInNamespaceOrTypeContext(node) is var typed
+                && model.LookupSymbols(node.SpanStart, name: right.Identifier.ValueText)
+                    .Where(found => !Same(found, target) && (!typed || found is INamespaceOrTypeSymbol or IAliasSymbol) && !Same(Typed(found), target)).ToImmutableArray() is var visible
+                ? (visible.FirstOrDefault(static found => found is not IAliasSymbol && Sourced(found)), visible.IsEmpty, owner) switch {
+                    ({ } shadowing, _, _) => [Diagnostic.Create(Descriptors.ShadowedName, node.GetLocation(), node, shadowing.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), owner.ToDisplayString())],
+                    (null, true, INamespaceSymbol space)
+                        when !space.GetTypeMembers().Select(static member => member.Name).Intersect(model.LookupSymbols(node.SpanStart).Where(Sourced).Select(static symbol => symbol.Name), StringComparer.Ordinal).Any()
+                        && !ambiguous.GetOrAdd(node.SyntaxTree, static _ => new(SymbolEqualityComparer.Default)).GetOrAdd(space, imported => imported.GetTypeMembers().Any(Ambiguous)) =>
+                        [Diagnostic.Create(Descriptors.QualifiedName, node.GetLocation(), node, owner.ToDisplayString(), right)],
+                    _ => [],
+                }
+                : [];
+        }
+        return [new Rule.Nodes([SyntaxKind.UsingDirective, SyntaxKind.AliasQualifiedName, SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression], (node, analysis) =>
+            node switch {
+                UsingDirectiveSyntax { Alias: not null } directive =>
+                    analysis.SemanticModel.GetDeclaredSymbol(directive, analysis.CancellationToken) is { Target: var target } alias && !string.Equals(alias.Name, target.Name, StringComparison.Ordinal)
+                        ? [Diagnostic.Create(Descriptors.RenamedType, directive.GetLocation(), alias.Name, target switch {
+                            INamespaceSymbol => "namespace",
+                            INamedTypeSymbol { IsTupleType: true } => "tuple",
+                            INamedTypeSymbol { TypeKind: TypeKind.Delegate } => "delegate",
+                            _ => "type",
+                        })]
+                        : [],
+                AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } qualified => [Diagnostic.Create(Descriptors.AliasQualifier, qualified.GetLocation(), qualified)],
+                QualifiedNameSyntax qualified when Outermost(qualified) => Qualified(qualified, qualified.Left, qualified.Right, analysis.SemanticModel, analysis.CancellationToken),
+                MemberAccessExpressionSyntax access when Outermost(access) => Qualified(access, access.Expression, access.Name, analysis.SemanticModel, analysis.CancellationToken),
+                _ => [],
+            })];
     }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AliasQualifierAnalyzer() : RasmAnalyzer(Descriptors.AliasQualifier) {
-    protected override void Start(CompilationStartAnalysisContext start) =>
-        start.RegisterSyntaxNodeAction(
-            static node =>
-                (node.Node is AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } qualified
-                    ? [Diagnostic.Create(Descriptors.AliasQualifier, qualified.GetLocation(), qualified)]
-                    : Enumerable.Empty<Diagnostic>()).ToList().ForEach(node.ReportDiagnostic),
-            SyntaxKind.AliasQualifiedName);
 }

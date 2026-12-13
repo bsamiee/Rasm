@@ -15,7 +15,7 @@ namespace Rasm.Analyzers.Code;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [ExportCodeFixProvider(LanguageNames.CSharp)]
-public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (site, generator) => $"Inline `{generator.GetName(site)}`", Folded)) {
+public sealed class SingleReaderCodeFix() : RasmCodeFix(new Fix(Descriptors.SingleReader, static (site, generator) => $"Inline `{generator.GetName(site)}`", Folded)) {
     private static async Task<Document> Folded(Document document, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
@@ -26,14 +26,11 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
         ];
         ImmutableDictionary<SyntaxNode, ImmutableDictionary<SyntaxNode, ExpressionSyntax>> bindings = moves.ToImmutableDictionary(
             static move => move.Declaration,
-            move => {
-                cancellation.ThrowIfCancellationRequested();
-                return move.Declaration is MethodDeclarationSyntax && model.GetOperation(move.Site, cancellation) is IInvocationOperation call
-                    && model.GetOperation(move.Declaration, cancellation)!.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
-                        .ToLookup<IParameterReferenceOperation, IParameterSymbol, SyntaxNode>(static reference => reference.Parameter, static reference => reference.Syntax, SymbolEqualityComparer.Default) is var uses
-                    ? (from argument in call.Arguments from use in uses[argument.Parameter!] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax)).ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value)
-                    : [];
-            });
+            move => move.Declaration is MethodDeclarationSyntax && model.GetOperation(move.Site, cancellation) is IInvocationOperation call
+                && model.GetOperation(move.Declaration, cancellation)!.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
+                    .ToLookup<IParameterReferenceOperation, IParameterSymbol, SyntaxNode>(static reference => reference.Parameter, static reference => reference.Syntax, SymbolEqualityComparer.Default) is var uses
+                ? (from argument in call.Arguments from use in uses[argument.Parameter!] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax)).ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value)
+                : []);
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(document);
         ImmutableDictionary<SyntaxNode, ImmutableDictionary<SyntaxNode, TypeSyntax>> typings = moves.ToImmutableDictionary(
             static move => move.Declaration,
@@ -51,10 +48,7 @@ public sealed class SingleReaderCodeFix() : RasmCodeFix(("RASM3001", static (sit
             allowParallelEdges: false).SourceFirstTopologicalSort().Aggregate(
             root.TrackNodes(moves.SelectMany(static move => new[] { move.Declaration, move.Site }).Concat(bindings.Values.SelectMany(static bound => bound.Keys.Concat(bound.Values)))
                 .Concat(typings.Values.SelectMany(static typed => typed.Keys))),
-            (current, declaration) => {
-                cancellation.ThrowIfCancellationRequested();
-                return Inlined(current, declaration, declarations[declaration], bindings[declaration], typings[declaration], generator, model, cancellation);
-            });
+            (current, declaration) => Inlined(current, declaration, declarations[declaration], bindings[declaration], typings[declaration], generator, model, cancellation));
         return document.WithSyntaxRoot(inlined);
     }
 

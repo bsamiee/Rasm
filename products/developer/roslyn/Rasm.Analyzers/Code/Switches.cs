@@ -10,51 +10,54 @@ namespace Rasm.Analyzers.Code;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchAllArmAnalyzer() : RasmAnalyzer(Descriptors.CoveredCatchAll, Descriptors.FallbackCatchAll) {
-    protected override void Start(CompilationStartAnalysisContext start) {
-        INamedTypeSymbol? flags = WellKnownTypeProvider.GetOrCreate(start.Compilation).GetOrCreateTypeByMetadataName("System.FlagsAttribute");
-        static IEnumerable<object?> Constants(IOperation test, CancellationToken token) {
-            token.ThrowIfCancellationRequested();
-            IEnumerable<object?> found = test switch {
-                IConstantPatternOperation { Value.ConstantValue: { HasValue: true } constant } => [constant.Value],
-                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Constants(either.RightPattern, token).Concat(Constants(either.LeftPattern, token)),
-                _ => [],
-            };
-            foreach (object? constant in found) yield return constant;
-        }
-        INamedTypeSymbol? Exhaustible(ITypeSymbol? type) =>
-            type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Sourced(subject) && (flags is null || Marked(subject, flags) is null) ? subject : null;
-        static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named) =>
-            [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
-        static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
-        IEnumerable<Diagnostic> Enumerated(IOperation operation, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> arms, CancellationToken token) =>
-            operation is ISwitchExpressionOperation { Value.Type: var type } && Exhaustible(type) is { } subject
-            && arms.Where(static arm => arm.Guard is null).Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Constants(test, token)).ToImmutableHashSet() is { IsEmpty: false } named
-            && Unnamed(subject, named) is var unnamed && (unnamed.IsEmpty ? Descriptors.CoveredCatchAll : Descriptors.FallbackCatchAll) is var rule
-                ? arms.Where(arm => CatchesAll(arm, token) || (arm is { Guard: null, Test: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded, token).Any()))
-                    .Select(arm => Diagnostic.Create(rule, arm.Arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)))
-                : [];
-        IEnumerable<Diagnostic> Chained(IConditionalOperation top, CancellationToken token) {
-            IOperation? Next(IConditionalOperation link) => link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null);
-            return Tested(top.Condition) is ( { } opened, _) && Exhaustible(opened.Type) is { } subject
-                && !(top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Tested(outer.Condition, opened) is not null)
-                && !(Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Tested(previous.Condition, opened) is not null)
-                && Chain(top, link => {
-                    token.ThrowIfCancellationRequested();
-                    return Next(link) is IConditionalOperation next && Tested(next.Condition, opened) is not null ? next : null;
-                }).ToImmutableArray() is { Length: >= 2 } links && Next(links.Last()) is { } fallback
-                && Unnamed(subject, [.. links.SelectMany(link => Tested(link.Condition, opened) is (_, var more) ? more : [])]) is { IsEmpty: false } unnamed
-                    ? [Diagnostic.Create(Descriptors.FallbackCatchAll, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))]
-                    : [];
-        }
-        Report<IConditionalOperation>(start, [OperationKind.Conditional], (conditional, analysis) => Chained(conditional, analysis.CancellationToken));
-        Report<IOperation>(start, [OperationKind.SwitchExpression], (operation, analysis) =>
-            Dispatch(operation) is (_, var arms) ? Enumerated(operation, arms, analysis.CancellationToken) : []);
-    }
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) => [
+        new Rule.Operations<IConditionalOperation>([OperationKind.Conditional], (top, _) =>
+            Opened(top.Condition) is ( { } opened, _) && Exhaustible(opened.Type, compilation) is { } subject
+            && !(top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Retests(outer.Condition, opened))
+            && !(Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Retests(previous.Condition, opened))
+            && Chain(top, link => Successor(link) is IConditionalOperation next && Retests(next.Condition, opened) ? next : null).ToImmutableArray() is [_, .., var last] links
+            && Successor(last) is { } fallback
+            && Unnamed(subject, [.. links.SelectMany(static link => Opened(link.Condition) is (_, var named) ? named : [])]) is { IsEmpty: false } unnamed
+                ? [Diagnostic.Create(Descriptors.FallbackCatchAll, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))]
+                : []),
+        new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], (switched, _) =>
+            Enumerated(switched, compilation) is ( { } subject, var unnamed)
+                ? switched.Arms
+                    .Where(static arm => CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any()))
+                    .Select(arm => Diagnostic.Create(unnamed.IsEmpty ? Descriptors.CoveredCatchAll : Descriptors.FallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)))
+                : []),
+    ];
+
+    // --- [ENUMS]
+
+    internal static (INamedTypeSymbol Subject, ImmutableArray<IFieldSymbol> Unnamed)? Enumerated(ISwitchExpressionOperation switched, Compilation compilation) =>
+        Exhaustible(switched.Value.Type, compilation) is { } subject
+        && switched.Arms.Where(static arm => arm.Guard is null).SelectMany(static arm => Constants(arm.Pattern)).ToImmutableHashSet() is { IsEmpty: false } named
+            ? (subject, Unnamed(subject, named))
+            : null;
+
+    private static INamedTypeSymbol? Exhaustible(ITypeSymbol? type, Compilation compilation) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Sourced(subject)
+        && Marked(subject, WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.FlagsAttribute")) is null
+            ? subject
+            : null;
+
+    private static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, IReadOnlyCollection<object?> named) =>
+        [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
+
+    private static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
+
+    private static IEnumerable<object?> Constants(IPatternOperation test) =>
+        test switch {
+            IConstantPatternOperation { Value.ConstantValue: { HasValue: true } constant } => [constant.Value],
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => [.. Constants(either.LeftPattern), .. Constants(either.RightPattern)],
+            _ => [],
+        };
 
     // --- [BRANCHES]
 
-    private static (IOperation Subject, ImmutableArray<object?> Named)? Tested(IOperation condition, IOperation? opened = null) {
-        (IOperation Subject, ImmutableArray<object?> Named)? tested = Stripped(condition) switch {
+    private static (IOperation Subject, ImmutableArray<object?> Named)? Opened(IOperation condition) =>
+        Stripped(condition) switch {
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals } binary => (Stripped(binary.LeftOperand), Stripped(binary.RightOperand)) switch {
                 ( { ConstantValue.HasValue: false } subject, { ConstantValue: { HasValue: true } constant }) => (subject, [constant.Value]),
                 ( { ConstantValue: { HasValue: true } constant }, { ConstantValue.HasValue: false } subject) => (subject, [constant.Value]),
@@ -63,8 +66,9 @@ public sealed class CatchAllArmAnalyzer() : RasmAnalyzer(Descriptors.CoveredCatc
             IIsPatternOperation { Value: var subject, Pattern: var pattern } when Disjunction(pattern) is { IsEmpty: false } named => (Stripped(subject), named),
             _ => null,
         };
-        return tested is ( { } held, _) && (opened is null || (SymbolEqualityComparer.Default.Equals(held.Type, opened.Type) && held.Syntax.IsEquivalentTo(opened.Syntax))) ? tested : null;
-    }
+
+    private static bool Retests(IOperation condition, IOperation opened) =>
+        Opened(condition) is ( { } held, _) && SymbolEqualityComparer.Default.Equals(held.Type, opened.Type) && held.Syntax.IsEquivalentTo(opened.Syntax);
 
     private static ImmutableArray<object?> Disjunction(IPatternOperation pattern) =>
         pattern switch {
@@ -74,32 +78,39 @@ public sealed class CatchAllArmAnalyzer() : RasmAnalyzer(Descriptors.CoveredCatc
             _ => [],
         };
 
+    private static IOperation? Successor(IConditionalOperation link) => link.WhenFalse ?? (Exits(link.WhenTrue) ? Sibling(link, 1) : null);
+
     private static IOperation? Sibling(IOperation link, int offset) =>
         link.Parent is IBlockOperation { Operations: var steps } && steps.IndexOf(link) + offset is var at and >= 0 && at < steps.Length ? steps[at] : null;
 
     private static bool Exits(IOperation? branch) =>
-        branch is IReturnOperation or IThrowOperation or IBranchOperation or IExpressionStatementOperation { Operation: IThrowOperation }
-        || (branch is IBlockOperation { Operations: { IsEmpty: false } steps } && Exits(steps[steps.Length - 1]));
+        branch switch {
+            IReturnOperation or IThrowOperation or IBranchOperation or IExpressionStatementOperation { Operation: IThrowOperation } => true,
+            IBlockOperation { Operations: [.., var last] } => Exits(last),
+            _ => false,
+        };
 
     // --- [ARMS]
 
-    internal static bool CatchesAll((IOperation Arm, IOperation? Test, IOperation? Guard) arm, CancellationToken cancellation) =>
-        arm is { Guard: null, Test: null or IPatternOperation } && (arm.Test is not IPatternOperation pattern || Open(pattern, cancellation));
+    internal static bool CatchesAll(IOperation? test, IOperation? guard) =>
+        guard is null && test switch {
+            null => true,
+            IPatternOperation pattern => Open(pattern),
+            _ => false,
+        };
 
-    private static bool Open(IPatternOperation pattern, CancellationToken cancellation) {
-        static bool Whole(ITypeSymbol? matched, IPatternOperation tested) =>
-            matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
-        cancellation.ThrowIfCancellationRequested();
-        return pattern switch {
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern, cancellation) || Open(either.RightPattern, cancellation),
-            IBinaryPatternOperation both => Open(both.LeftPattern, cancellation) && Open(both.RightPattern, cancellation),
-            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty
-                && recursive.DeconstructionSubpatterns.All(child => Open(child, cancellation)),
+    private static bool Open(IPatternOperation pattern) =>
+        pattern switch {
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern) || Open(either.RightPattern),
+            IBinaryPatternOperation both => Open(both.LeftPattern) && Open(both.RightPattern),
+            IRecursivePatternOperation recursive => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
             IDiscardPatternOperation => true,
             IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
             ITypePatternOperation type => Whole(type.MatchedType, type),
             INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
             _ => false,
         };
-    }
+
+    private static bool Whole(ITypeSymbol? matched, IPatternOperation tested) =>
+        matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
 }

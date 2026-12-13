@@ -11,19 +11,26 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Rasm.Analyzers;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal readonly record struct Fix(
+    DiagnosticDescriptor Rule,
+    Func<SyntaxNode, SyntaxGenerator, string> Title,
+    Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Change);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGenerator, string> Title, Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Change)[] fixes) : CodeFixProvider {
+public abstract class RasmCodeFix : CodeFixProvider {
+    private readonly ImmutableDictionary<string, Fix> _fixes;
 
-    // --- [RULES]
-
-    private readonly ImmutableDictionary<string, Func<SyntaxNode, SyntaxGenerator, string>> _titles = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Title, StringComparer.Ordinal);
-
-    private readonly ImmutableDictionary<string, Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>>> _changes = fixes.ToImmutableDictionary(static fix => fix.Id, static fix => fix.Change, StringComparer.Ordinal);
+    private protected RasmCodeFix(params Fix[] fixes) {
+        _fixes = fixes.ToImmutableDictionary(static fix => fix.Rule.Id, StringComparer.Ordinal);
+        FixableDiagnosticIds = [.. _fixes.Keys];
+    }
 
     // --- [REGISTRATION]
 
-    public sealed override ImmutableArray<string> FixableDiagnosticIds { get; } = [.. fixes.Select(static fix => fix.Id)];
+    public sealed override ImmutableArray<string> FixableDiagnosticIds { get; }
 
     public sealed override FixAllProvider GetFixAllProvider() =>
         FixAllProvider.Create((context, document, diagnostics) =>
@@ -33,8 +40,9 @@ public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGene
     public sealed override async Task RegisterCodeFixesAsync(CodeFixContext context) {
         SyntaxNode root = (await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false))!;
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(context.Document);
-        context.Diagnostics.ToList().ForEach(diagnostic => context.RegisterCodeFix(
-            CodeAction.Create(_titles[diagnostic.Id](Site(root, diagnostic.Location), generator), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic));
+        foreach (Diagnostic diagnostic in context.Diagnostics)
+            context.RegisterCodeFix(
+                CodeAction.Create(_fixes[diagnostic.Id].Title(Site(root, diagnostic.Location), generator), token => FixedAsync(context.Document, diagnostic.Id, [diagnostic], token), diagnostic.Id), diagnostic);
     }
 
     // --- [SYNTAX]
@@ -58,7 +66,7 @@ public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGene
     private protected static SyntaxToken Punctuation(SyntaxKind kind) => SyntaxFactory.Token(default, kind, default);
 
     private protected static SeparatedSyntaxList<T> Separated<T>(IEnumerable<T> nodes) where T : SyntaxNode =>
-        nodes.ToImmutableArray() switch { var items => SyntaxFactory.SeparatedList(items, items.Skip(1).Select(static _ => Punctuation(SyntaxKind.CommaToken))) };
+        SyntaxFactory.SeparatedList<T>(nodes.SelectMany(static IEnumerable<SyntaxNodeOrToken> (node, index) => index is 0 ? [node] : [Punctuation(SyntaxKind.CommaToken), node]));
 
     protected static IdentifierNameSyntax Identifier(SyntaxGenerator generator, string name) => ((IdentifierNameSyntax)generator.IdentifierName(name)).WithoutTrivia();
 
@@ -77,32 +85,30 @@ public abstract class RasmCodeFix(params (string Id, Func<SyntaxNode, SyntaxGene
     protected static Func<Document, ImmutableArray<Diagnostic>, CancellationToken, Task<Document>> Edited(Action<DocumentEditor, SyntaxNode, Diagnostic, CancellationToken> edit) =>
         async (document, diagnostics, cancellation) => {
             DocumentEditor editor = await DocumentEditor.CreateAsync(document, cancellation).ConfigureAwait(false);
-            diagnostics.OrderBy(static diagnostic => diagnostic.Location.SourceSpan.End).ThenBy(static diagnostic => diagnostic.Location.SourceSpan.Length).ToList()
-                .ForEach(diagnostic => edit(editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation));
+            foreach (Diagnostic diagnostic in diagnostics.OrderBy(static diagnostic => diagnostic.Location.SourceSpan.End).ThenBy(static diagnostic => diagnostic.Location.SourceSpan.Length))
+                edit(editor, Site(editor.OriginalRoot, diagnostic.Location), diagnostic, cancellation);
             return editor.GetChangedDocument();
         };
 
     protected static void Replaced(DocumentEditor editor, SyntaxNode site, Func<SyntaxNode, SyntaxGenerator, SyntaxNode> replace) {
-        SyntaxToken previous = site.GetFirstToken().GetPreviousToken();
-        if (previous.Parent is not { } parent) {
-            editor.ReplaceNode(site, replace);
-            return;
-        }
-        SyntaxNode owner = site.Ancestors().First(parent.AncestorsAndSelf().Contains);
         editor.TrackNode(site);
-        editor.ReplaceNode(owner, (current, generator) => {
-            SyntaxNode at = current.GetCurrentNode(site)!;
-            SyntaxToken before = at.GetFirstToken().GetPreviousToken();
-            SyntaxNode replacement = replace(at, generator);
-            SyntaxTriviaList leading = replacement.GetLeadingTrivia();
-            int moved = before.TrailingTrivia.Any(SyntaxKind.EndOfLineTrivia) ? 0 : leading.TakeWhile(static trivia => !trivia.IsKind(SyntaxKind.EndOfLineTrivia)).Count() + 1;
-            return current.ReplaceSyntax([at], (_, _) => replacement.WithLeadingTrivia(leading.Skip(moved)),
-                [before], (_, rewritten) => rewritten.WithTrailingTrivia(rewritten.TrailingTrivia.Concat(leading.Take(moved))), trivia: null, computeReplacementTrivia: null);
-        });
+        editor.ReplaceNode(
+            site.GetFirstToken().GetPreviousToken().Parent is { } parent ? site.Ancestors().First(parent.AncestorsAndSelf().Contains) : site,
+            (current, generator) => {
+                SyntaxNode at = current.GetCurrentNode(site)!;
+                SyntaxToken before = at.GetFirstToken().GetPreviousToken();
+                SyntaxNode replacement = replace(at, generator);
+                SyntaxTriviaList leading = replacement.GetLeadingTrivia();
+                int moved = before.Parent is null || before.TrailingTrivia.Any(SyntaxKind.EndOfLineTrivia) ? 0 : leading.TakeWhile(static trivia => !trivia.IsKind(SyntaxKind.EndOfLineTrivia)).Count() + 1;
+                return current.ReplaceSyntax(
+                    [at], (_, _) => replacement.WithLeadingTrivia(leading.Skip(moved)),
+                    before.Parent is null ? [] : [before], (_, rewritten) => rewritten.WithTrailingTrivia(rewritten.TrailingTrivia.Concat(leading.Take(moved))),
+                    trivia: null, computeReplacementTrivia: null);
+            });
     }
 
     private async Task<Document> FixedAsync(Document document, string id, ImmutableArray<Diagnostic> diagnostics, CancellationToken cancellation) {
-        Document changed = await _changes[id](document, diagnostics, cancellation).ConfigureAwait(false);
+        Document changed = await _fixes[id].Change(document, diagnostics, cancellation).ConfigureAwait(false);
         Document simplified = await Simplifier.ReduceAsync(changed, Simplifier.Annotation, cancellationToken: cancellation).ConfigureAwait(false);
         return await Formatter.FormatAsync(simplified, Formatter.Annotation, cancellationToken: cancellation).ConfigureAwait(false);
     }

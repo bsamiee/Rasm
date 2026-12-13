@@ -24,10 +24,10 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             internal static bool Boxed(object value) => value is Expected;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("error", "Expected"),
-        Diagnostic().WithLocation(1).WithArguments("error", "Expected"),
-        Diagnostic().WithLocation(2).WithArguments("error", "Expected"),
-        Diagnostic().WithLocation(3).WithArguments("error"));
+        Diagnostic().WithLocation(0).WithArguments("error is Expected", "error", "Expected"),
+        Diagnostic().WithLocation(1).WithArguments("error is Expected expected", "error", "Expected"),
+        Diagnostic().WithLocation(2).WithArguments("(Expected)error", "error", "Expected"),
+        Diagnostic().WithLocation(3).WithArguments("error.GetType()", "error", "E"));
 
     [Fact]
     public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
@@ -47,7 +47,7 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|#0:item is Expected|});
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("item", "Expected"));
+        Diagnostic().WithLocation(0).WithArguments("item is Expected", "item", "Expected"));
 
     [Fact]
     public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
@@ -69,6 +69,6 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("error", "Expected"),
-        Diagnostic().WithLocation(1).WithArguments("error", "Expected"));
+        Diagnostic().WithLocation(0).WithArguments("Expected", "error", "Expected"),
+        Diagnostic().WithLocation(1).WithArguments("Expected", "error", "Expected"));
 }

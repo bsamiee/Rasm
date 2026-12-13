@@ -8,7 +8,8 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Sources">
-        <Compile Include="../**/*.Fixes.cs;../CodeFixes.cs" />
+        <Compile Include="../**/*.Fixes.cs;../CodeFixes.cs;../Descriptors.cs" />
+        <AdditionalFiles Include="../AnalyzerReleases.Shipped.md;../AnalyzerReleases.Unshipped.md" />
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Authoring">

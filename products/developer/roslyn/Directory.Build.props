@@ -29,4 +29,8 @@
         <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
         <PackageReference Include="System.Collections.Immutable" />
     </ItemGroup>
+
+    <ItemGroup Label="Help Links">
+        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)/blob/$(PackageId)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildProjectDirectory)', 'AnalyzerReleases.Shipped.md'))/').Replace('\', '/'))" />
+    </ItemGroup>
 </Project>
