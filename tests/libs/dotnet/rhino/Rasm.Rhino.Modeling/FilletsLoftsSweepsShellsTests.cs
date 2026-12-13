@@ -20,7 +20,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
         BrepFace second = box.Faces[adjacent[1]];
         FilletContact contact = new FilletContact.Faces(first, Midpoint(first), second, Midpoint(second), 1d) { SecondRadius = Some(2d) };
         Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Rational(),
-            new FilletOptions { TangentChain = tangentChain, Split = split }))).Failed<Fault<RhinoReason>>();
+            new FilletOptions { TangentChain = tangentChain, Split = split }))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unsupported, failure.Reason);
     }
 
@@ -36,7 +36,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
         FilletContact contact = railContact
             ? new FilletContact.Rail(first, edge, second, Midpoint(second))
             : new FilletContact.FaceCurve(first, Midpoint(first), edge, edge.Domain.Mid, 1d);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Rational(), new FilletOptions { TangentChain = true }))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Rational(), new FilletOptions { TangentChain = true }))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unsupported, failure.Reason);
     }
 
@@ -46,7 +46,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
         BrepEdge edge = box.Edges[0];
         BrepFace face = box.Faces[edge.AdjacentFaces()[0]];
         FilletContact contact = new FilletContact.FaceCurve(face, Midpoint(face), edge, edge.Domain.Mid, 1d);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Lines(), new FilletOptions { Split = FilletSurfaceSplitType.Split }))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Fillets.Surface(ModelGrid.Model, contact, new FilletSection.Lines(), new FilletOptions { Split = FilletSurfaceSplitType.Split }))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unsupported, failure.Reason);
     }
 
@@ -77,7 +77,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
             new LoftEnds.Tangent(),
         ];
         Seq<Fin<SubD>> outcomes = await unsupported.TraverseM(ends => IO.liftAsync(_ => RhinoHost.RunSafeAsync(new Loft([first, second]) { Ends = ends }.ToSubD(2, corners: true, creases: false)))).As().RunAsync(TestContext.Current.CancellationToken);
-        Assert.All(outcomes, static outcome => Assert.Equal(RhinoReason.Unsupported, outcome.Failed<Fault<RhinoReason>>().Reason));
+        Assert.All(outcomes, static outcome => Assert.Equal(RhinoReason.Unsupported, outcome.RequireFailure().Single<Fault<RhinoReason>>().Reason));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
     public async Task PipeHasNoSubDLowering() {
         using LineCurve rail = new(Point3d.Origin, new Point3d(0, 0, 30));
         SweepDefinition pipe = new SweepDefinition.Pipe(rail, new Law.Constant(2d), new Spacing.Count(2));
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(pipe.ToSubD(ModelGrid.Model, corners: false))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(pipe.ToSubD(ModelGrid.Model, corners: false))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unsupported, failure.Reason);
     }
 
@@ -113,7 +113,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
         SweepRail rail = useSurface ? SweepRail.Along(trim) : new SweepRail(trim.Edge) { Alignment = new Alignment.Frenet() };
         using LineCurve shape = new(rail.Path.PointAtStart, rail.Path.PointAtStart + new Vector3d(0, 0, 4));
         SweepDefinition sweep = new SweepDefinition.Unplaced(rail, [shape]);
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(sweep.ToSubD(ModelGrid.Model, corners: false))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(sweep.ToSubD(ModelGrid.Model, corners: false))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Unsupported, failure.Reason);
     }
 
@@ -151,7 +151,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
     [Fact]
     public async Task InvalidRemovedFaceIndexFailsBeforeShellConstruction() {
         using Brep box = new Box(new BoundingBox(0, 0, 0, 30, 20, 10)).ToBrep();
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Shells.Shell(ModelGrid.Model, box, [0, box.Faces.Count], 1d))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Shells.Shell(ModelGrid.Model, box, [0, box.Faces.Count], 1d))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.OutOfRange, failure.Reason);
         Assert.Equal(Some(1), failure.Index);
     }
@@ -182,7 +182,7 @@ public sealed class FilletsLoftsSweepsShellsTests {
         BlendEdge unambiguous = new(plane.Edges[0], BlendContinuity.Position);
         BlendEdge first = firstAmbiguous ? ambiguous : unambiguous;
         BlendEdge second = firstAmbiguous ? unambiguous : ambiguous;
-        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Shells.BlendShape(first, first.Edge.Domain.Mid, second, second.Edge.Domain.Mid))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> failure = (await RhinoHost.RunSafeAsync(Shells.BlendShape(first, first.Edge.Domain.Mid, second, second.Edge.Domain.Mid))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Mismatched, failure.Reason);
     }
 

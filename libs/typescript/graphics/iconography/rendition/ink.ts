@@ -29,8 +29,6 @@ const Layer = Schema.TaggedUnion({
     Text: { region: Region, paint: Paint, opacity: Unit },
 });
 
-class Extent extends Schema.Opaque<Extent>()(Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent })) {}
-
 class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
     canvas: Box.check(Schema.makeFilter((box) => !box.isEmpty, { expected: 'canvas of positive width and height' })),
     layers: Schema.Array(Layer),
@@ -39,14 +37,14 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({
 
     static readonly Paint = Paint;
     static readonly Layer = Layer;
-    static readonly Extent = Extent;
+    static readonly Extent = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
 
     // --- [MEASUREMENTS]
 
     outline(): Region {
         return outlined(this);
     }
-    extent(): Option.Option<Extent> {
+    extent(): Option.Option<typeof Ink.Extent.Type> {
         const outline = this.outline();
         return Option.all({ bounds: outline.bounds(), moments: outline.moments() }).pipe(
             Option.map(({ bounds, moments: { centroid } }) => ({

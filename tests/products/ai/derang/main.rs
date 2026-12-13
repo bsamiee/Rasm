@@ -13,7 +13,7 @@ use rmcp::service::{ClientInitializeError, RunningService, ServiceError};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt as _};
 use rstest::rstest;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
@@ -86,8 +86,16 @@ impl Fixture {
     }
 
     fn session(&self, action: &str, target: Value) -> Value {
-        let fields = json!({ "action": action, "language": self.language.to_string(), "breakpoints": [{ "file": self.file, "statement": self.statement }] });
-        Value::Object(target.as_object().into_iter().chain(fields.as_object()).flatten().map(|(name, value)| (name.clone(), value.clone())).collect())
+        let target = match target {
+            Value::Object(fields) => fields,
+            _ => Map::new(),
+        };
+        Value::Object(
+            target
+                .into_iter()
+                .chain([("action".into(), json!(action)), ("language".into(), json!(self.language.to_string())), ("breakpoints".into(), json!([{ "file": self.file, "statement": self.statement }]))])
+                .collect(),
+        )
     }
 
     async fn location(&self) -> Result<String, TestError> {

@@ -20,6 +20,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
 
 use super::{answer, ask, converse, runtime, spoken, tool_call};
@@ -38,6 +39,7 @@ struct Debugging {
     held: usize,
     edits: Vec<(String, usize, bool)>,
     _agent: Child,
+    _adapter: JoinSet<Result<(), Box<dyn Error + Send + Sync>>>,
     _folder: TempDir,
 }
 
@@ -110,7 +112,8 @@ async fn debugging(held: usize) -> Result<Debugging, Box<dyn Error>> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
-    drop(tokio::spawn(adapter(listener)));
+    let mut serving = JoinSet::new();
+    _ = serving.spawn(adapter(listener));
     let mut agent = Command::new(env!("CARGO_BIN_FILE_DERANG"))
         .arg("--folder")
         .arg(folder.path())
@@ -136,7 +139,7 @@ async fn debugging(held: usize) -> Result<Debugging, Box<dyn Error>> {
         let change = if added { json!({"session": session, "add": [{"file": SOURCE, "line": line}]}) } else { json!({"session": session, "remove": [format!("{SOURCE}:{line}")]}) };
         (tool_call(id, "breakpoints", object(change)), line, added)
     });
-    Ok(Debugging { wire: Mutex::new(wire), held, edits: edits.collect(), _agent: agent, _folder: folder })
+    Ok(Debugging { wire: Mutex::new(wire), held, edits: edits.collect(), _agent: agent, _adapter: serving, _folder: folder })
 }
 
 async fn toggle(debugging: &Debugging) -> Result<Vec<String>, LinesCodecError> { converse(&debugging.wire, debugging.edits.iter().map(|(request, _, _)| request)).await }

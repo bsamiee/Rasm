@@ -352,7 +352,7 @@ impl Environment {
             None => folder.clone(),
         };
         let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root, _toolchain_lease: None };
-        match inherited.find_program("flakenv").await? {
+        match inherited.program("flakenv").await {
             Ok(program) => {
                 let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
                 let overlay = flakenv.decode::<BTreeMap<String, Option<String>>>(&inherited.folder, &flakenv.run(&inherited).await?)?;
@@ -363,35 +363,32 @@ impl Environment {
                 let variables = merged.into_iter().filter(|(key, _)| key != "_FLAKENV_GCROOT" && key != "MallocSpaceEfficient").collect();
                 Ok(Self { variables, _toolchain_lease: toolchain_lease, ..inherited })
             }
-            Err(which::Error::CannotFindBinaryPath) if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) => Ok(inherited),
-            Err(source) => Err(Fault::Missing { name: "flakenv", folder: inherited.folder, source }.into()),
+            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))
+                if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>
+                Ok(inherited),
+            Err(error) => Err(error),
         }
     }
 
-    async fn find_program(&self, name: &'static str) -> Result<Result<Utf8PathBuf, which::Error>, DerangError> {
+    async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
         let path = cfg_select! {
             windows => self.variables.iter().find_map(|(key, value)| key.eq_ignore_ascii_case(OsStr::new("PATH")).then_some(value)),
             _ => self.variables.get(OsStr::new("PATH")),
         };
         let (search, folder) = (path.cloned(), self.folder.clone());
-        match task::spawn_blocking(move || which::which_in(name, search, folder)).await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic())) {
-            Ok(found) => Ok(Ok(Utf8PathBuf::try_from(found).map_err(FromPathBufError::into_io_error)?)),
-            Err(source) => Ok(Err(source)),
-        }
+        let found = task::spawn_blocking(move || which::which_in(name, search, folder)).await.unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic())).map_err(|source| Fault::Missing {
+            name,
+            folder: self.folder.clone(),
+            source,
+        })?;
+        Ok(Utf8PathBuf::try_from(found).map_err(FromPathBufError::into_io_error)?)
     }
 
     async fn has_program(&self, name: &'static str) -> Result<bool, DerangError> {
-        match self.find_program(name).await? {
+        match self.program(name).await {
             Ok(_) => Ok(true),
-            Err(which::Error::CannotFindBinaryPath) => Ok(false),
-            Err(source) => Err(Fault::Missing { name, folder: self.folder.clone(), source }.into()),
-        }
-    }
-
-    async fn program(&self, name: &'static str) -> Result<Utf8PathBuf, DerangError> {
-        match self.find_program(name).await? {
-            Ok(path) => Ok(path),
-            Err(source) => Err(Fault::Missing { name, folder: self.folder.clone(), source }.into()),
+            Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
@@ -506,11 +503,11 @@ impl Environment {
                 (Transport::Stdio(Invocation::new(binary.as_str(), iter::empty::<&str>())), None)
             }
             Language::Cpp => {
-                let invocation = match self.find_program("lldb-dap").await? {
+                let invocation = match self.program("lldb-dap").await {
                     Ok(binary) => Ok(Invocation::new(binary.as_str(), iter::empty::<&str>())),
                     #[cfg(target_os = "macos")]
-                    Err(which::Error::CannotFindBinaryPath) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
-                    Err(source) => Err(Fault::Missing { name: "lldb-dap", folder: self.folder.clone(), source }),
+                    Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. })) => Ok(Invocation::new("xcrun", ["lldb-dap"])),
+                    Err(error) => Err(error),
                 }?;
                 (Transport::Stdio(invocation), None)
             }
@@ -627,16 +624,20 @@ impl TargetProcess {
     }
 
     async fn debugger_pipe(&self) -> Result<Option<&Utf8Path>, DerangError> {
-        let (folder, prefix) = (self.temporary.clone(), format!("clr-debug-pipe-{}-", self.pid));
-        let listing = (!self.suspended).then(|| {
-            task::spawn_blocking(move || match fs_err::read_dir(folder) {
-                Ok(entries) => entries.map_ok(|entry| entry.file_name()).process_results(|mut names| names.any(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes()))),
+        let listing = async {
+            match fs_err::tokio::read_dir(&self.temporary).await {
+                Ok(entries) => {
+                    let prefix = format!("clr-debug-pipe-{}-", self.pid);
+                    let names = stream::try_unfold(entries, async |mut listing| Ok::<_, io::Error>(listing.next_entry().await?.map(|entry| (entry.file_name(), listing))));
+                    let matches = names.try_filter(|name| ready(name.as_encoded_bytes().starts_with(prefix.as_bytes())));
+                    Ok(pin!(matches).try_next().await?.is_some())
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
                 Err(error) => Err(error),
-            })
-        });
-        let listed = OptionFuture::from(listing).await.transpose().unwrap_or_else(|joined| panic::resume_unwind(joined.into_panic()));
-        Ok(listed.transpose()?.is_none_or(identity).then_some(&self.temporary))
+            }
+        };
+        let listed = OptionFuture::from((!self.suspended).then_some(listing)).await.transpose()?;
+        Ok(listed.is_none_or(identity).then_some(&self.temporary))
     }
 
     async fn debugpy(&self, environment: &Environment, children: bool) -> Result<SocketAddr, DerangError> {

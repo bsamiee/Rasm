@@ -12,7 +12,7 @@ namespace Rasm.UI.Input;
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 internal abstract partial record Gesture {
-    internal KeyModifiers Modifiers { get; init; } = KeyModifiers.Empty;
+    internal KeyModifiers Modifiers { get; init; } = KeyModifiers.Unmodified;
 
     internal virtual Option<Gesture> Accumulated(Gesture increment) => None;
 

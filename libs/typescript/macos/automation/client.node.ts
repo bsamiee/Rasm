@@ -187,12 +187,18 @@ const make = Effect.fnUntraced(function* (client: RpcClient.FromGroup<typeof Rpc
                         Array.matchLeft(failed, {
                             onEmpty: () => AutomationError.of({ _tag: 'Cancelled' }, `launch ${payload.url.href}`),
                             onNonEmpty: (head, rest) =>
-                                Array.isReadonlyArrayEmpty(rest)
-                                    ? head
-                                    : AutomationError.of(head.reason, head.subject, {
-                                          values: [...head.values, ...rest.map(Struct.get('message'))],
-                                          ...Struct.pick(head, ['recoverySuggestion', 'cause']),
-                                      }),
+                                Array.match(rest, {
+                                    onEmpty: () => head,
+                                    onNonEmpty: (following) => {
+                                        const messages = following.map(Struct.get('message'));
+                                        return AutomationError.make({
+                                            reason: head.reason,
+                                            values: [...head.values, ...messages],
+                                            message: [head.message, ...messages].join('\n'),
+                                            ...Struct.pick(head, ['recoverySuggestion', 'cause']),
+                                        });
+                                    },
+                                }),
                         }),
                     ),
             });

@@ -166,7 +166,7 @@ public sealed class LayoutWiresAndDragsTests {
             from refused in (Wires.Route<StraightRoute>()
                 >> IO.liftAsync(static () => Wires.Route<OrthogonalRoute>().Bracket().RunSafeAsync().AsTask())).Bracket()
             select (refused, WireShape.ShapeType));
-        Assert.Equal(RhinoReason.Taken, taken.Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Taken, taken.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Null(restored);
     }
 

@@ -26,8 +26,6 @@ const F26DOT6 = 2 ** -6;
 
 const Offset = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 / 2 }));
 
-class Crispness extends Schema.Opaque<Crispness>()(Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) })) {}
-
 class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>('PixelFit')({
     scale: Schema.Finite.check(Schema.isGreaterThan(0)),
     origin: Point,
@@ -35,11 +33,11 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
 }) {
     // --- [SCHEMAS]
 
-    static readonly Crispness = Crispness;
+    static readonly Crispness = Schema.Struct({ edges: Offset, stems: Offset, aligned: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) });
 
     // --- [MEASUREMENTS]
 
-    crispness(ink: Ink): Crispness {
+    crispness(ink: Ink): typeof PixelFit.Crispness.Type {
         const roundoff = Path.Tolerance.binary32(ink.canvas.reach);
         const edges = edgesOf(ink.outline(), roundoff).map(({ axis, at, span: [from, to] }) => ({ length: to - from, offset: offGrid(pixel(this, axis, at)) }));
         const stems = [...ink.layers.filter(Ink.Layer.guards.Stroke).map(({ stroke }) => stroke.width), ...stemsOf(edgesOf(surfaceOf(ink), roundoff), roundoff).map(({ low, high }) => high.at - low.at)];

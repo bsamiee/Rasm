@@ -112,8 +112,6 @@ const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, engine: { readon
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Contrast extends Schema.Opaque<Contrast>()(Schema.Struct(Struct.Record(Struct.keys(CONTRAST_HANDLERS), Schema.optionalKey(Schema.Finite)))) {}
-
 class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Color')({
     space: Schema.String.pipe(
         Schema.decodeTo(Schema.instanceOf(ColorSpace), {
@@ -126,7 +124,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 }) {
     // --- [SCHEMAS]
 
-    static readonly Contrast = Contrast;
+    static readonly Contrast = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_HANDLERS), Schema.optionalKey(Schema.Finite)));
 
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(Schema.toType(Color), {
@@ -164,7 +162,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         text: { WCAG21: 4.5, APCA: 60 },
         large: { WCAG21: 3, APCA: 45 },
         ui: { WCAG21: 3, APCA: 30 },
-    } as const satisfies Record<string, Contrast>;
+    } as const satisfies Record<string, typeof Color.Contrast.Type>;
 
     static readonly jnd = 0.02;
 
@@ -312,15 +310,15 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return CONTRAST_HANDLERS[algorithm](view(background.withAlpha(1)), view(this.compositeOver(background)));
     }
 
-    margin(backdrops: readonly Color[], level: Contrast, view: (color: Color) => Color = Function.identity): number {
+    margin(backdrops: readonly Color[], level: typeof Color.Contrast.Type, view: (color: Color) => Color = Function.identity): number {
         return foldContrast(this, { backdrops, level, view, initial: Number.ReducerMin.initialValue, combine: (least, measured, minimum) => Number.ReducerMin.combine(least, measured / minimum) });
     }
 
-    shortfall(backdrops: readonly Color[], level: Contrast, view: (color: Color) => Color = Function.identity): number {
+    shortfall(backdrops: readonly Color[], level: typeof Color.Contrast.Type, view: (color: Color) => Color = Function.identity): number {
         return foldContrast(this, { backdrops, level, view, initial: 0, combine: (worst, measured, minimum) => Number.max(worst, minimum - measured) });
     }
 
-    meetsMinimum(backdrops: readonly Color[], level: Contrast, view?: (color: Color) => Color): boolean {
+    meetsMinimum(backdrops: readonly Color[], level: typeof Color.Contrast.Type, view?: (color: Color) => Color): boolean {
         return this.margin(backdrops, level, view) >= 1;
     }
 
@@ -332,7 +330,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     nearest(
         candidates: Array.NonEmptyReadonlyArray<Color>,
-        { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: Contrast | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
+        { method = '2000', background, level = {}, separation }: { readonly method?: Methods; readonly background?: Color | undefined; readonly level?: typeof Color.Contrast.Type | undefined; readonly separation?: { readonly method: Methods; readonly minimum: number } | undefined } = {},
     ) {
         const effective = this.compositeOver(background);
         const backdrops = Array.fromNullishOr(background);
@@ -390,7 +388,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     static readonly solve = <A>(curve: (t: number) => A, accepts: (value: A) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<A> =>
         Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (reached) => bisect({ pass: end, fail: start, best: reached, curve, accepts })));
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: Contrast; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: typeof Color.Contrast.Type; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
         const oklch = this.to(spaces.OKLCH);
         const start = Color.clampUnit(oklch.coords[0] ?? 0);
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);
@@ -440,7 +438,7 @@ const foldContrast = (
         combine,
     }: {
         readonly backdrops: readonly Color[];
-        readonly level: Contrast;
+        readonly level: typeof Color.Contrast.Type;
         readonly view: (color: Color) => Color;
         readonly initial: number;
         readonly combine: (current: number, measured: number, minimum: number) => number;

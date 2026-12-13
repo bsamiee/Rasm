@@ -64,7 +64,7 @@ const preferStatePseudoClass = LintRule.make({
     name: 'prefer-state-pseudo-class',
     fixable: true,
     messages: {
-        rejected: (attribute: string, pseudo: string) => `Unexpected "[${attribute}]"; "${pseudo}" states the element state`,
+        rejected: (attribute: string, pseudo: string) => `Use "${pseudo}" for the equivalent "[${attribute}]" state`,
     },
     options: {},
     compile: Function.constVoid,

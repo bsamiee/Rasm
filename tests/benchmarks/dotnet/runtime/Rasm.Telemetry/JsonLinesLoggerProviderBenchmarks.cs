@@ -20,11 +20,11 @@ public partial class JsonLinesLoggerProviderBenchmarks {
     private const string Service = "rasm-benchmark";
     private const string Category = "Rasm.Telemetry.Benchmarks";
     private DirectoryInfo? _folder;
+    private ConfigurationManager? _settings;
     private ServiceProvider? _services;
     private ILogger? _logger;
     private Action<ILogger, LogLevel> _write = static (_, _) => { };
-    private string _path = "";
-    private ulong _expected;
+    private string? _path;
 
     [ParamsSource(nameof(Cases))]
     public JsonLinesLoggerProviderCase Case { get; init; } = Cases().First();
@@ -33,16 +33,21 @@ public partial class JsonLinesLoggerProviderBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        DirectoryInfo folder = Directory.CreateTempSubdirectory("rasm-telemetry-benchmark-");
-        IConfiguration settings = new ConfigurationBuilder().AddInMemoryCollection([new KeyValuePair<string, string?>("OUTPUT_DIR", folder.FullName)]).Build();
-        ServiceProvider services = new ServiceCollection().AddLogging(builder => builder.AddJsonLines(settings, Service, None, [Category])).BuildServiceProvider();
-        (_folder, _services, _path) = (folder, services, Path.Join(UserFolder.Log.Of(settings, Service), $"{Service}.log"));
-        _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(Category);
-        _write = Case.Values switch {
-            1 => static (logger, level) => Placed(logger, level, "A-101"),
-            _ => static (logger, level) => Placed(logger, level, "A-101", "A", "L01", "1:100", "C", "P1-RSM", 12, 0.75d),
-        };
-        _expected = Digest();
+        try {
+            _folder = Directory.CreateTempSubdirectory(nameof(JsonLinesLoggerProviderBenchmarks));
+            _settings = new ConfigurationManager();
+            _settings["OUTPUT_DIR"] = _folder.FullName;
+            _services = new ServiceCollection().AddLogging(builder => builder.AddJsonLines(_settings, Service, None, [Category])).BuildServiceProvider();
+            _logger = _services.GetRequiredService<ILoggerFactory>().CreateLogger(Category);
+            _path = Path.Join(UserFolder.Log.Of(_settings, Service), $"{Service}.log");
+            _write = Case.Values switch {
+                1 => static (logger, level) => Placed(logger, level, "A-101"),
+                _ => static (logger, level) => Placed(logger, level, "A-101", "A", "L01", "1:100", "C", "P1-RSM", 12, 0.75d),
+            };
+        } catch {
+            Release();
+            throw;
+        }
     }
 
     [Benchmark]
@@ -52,29 +57,38 @@ public partial class JsonLinesLoggerProviderBenchmarks {
     }
 
     [GlobalCleanup]
-    public void Verify() {
-        DigestValidator.RequireEqual(Case.Name, _expected, Digest());
-        ProceduralFixtures.Required(_services).Dispose();
-        ProceduralFixtures.Required(_folder).Delete(recursive: true);
+    public void Verify() => Release(() => {
+        string path = ProceduralFixtures.Required(_path);
+        string? first = File.Exists(path) ? File.ReadLines(path).FirstOrDefault() : null;
+        DigestValidator.Require(Case.Name, (Case.Level, first) switch {
+            (LogLevel.Debug, null) => true,
+            (LogLevel.Information, { } line) => Matches(JsonElement.Parse(line)),
+            _ => false,
+        });
+    });
+
+    private bool Matches(JsonElement record) {
+        (string body, JsonElement attributes) = Case.Values switch {
+            1 => ("Placed sheet A-101", JsonSerializer.SerializeToElement(new { Sheet = "A-101" })),
+            _ => ("Placed sheet A-101 of A on L01 at 1:100 revision C in P1-RSM with 12 sheets at 0.75 coverage",
+                JsonSerializer.SerializeToElement(new { Sheet = "A-101", Discipline = "A", Storey = "L01", Scale = "1:100", Revision = "C", Series = "P1-RSM", Count = 12, Coverage = 0.75d })),
+        };
+        return record.GetProperty("severity_number").GetInt32() is 9
+            && record.GetProperty("severity_text").ValueEquals("INFO")
+            && record.GetProperty("scope").ValueEquals(Category)
+            && record.GetProperty("resource").GetProperty("service.name").ValueEquals(Service)
+            && record.GetProperty("body").ValueEquals(body)
+            && JsonElement.DeepEquals(record.GetProperty("attributes"), attributes);
     }
 
-    private ulong Digest() {
-        _ = Log();
-        Seq<string> lines = File.Exists(_path) ? Lines(_path) : [];
-        DigestValidator.Require(Case.Name, (Case.Level, lines.IsEmpty) is (LogLevel.Debug, true) or (LogLevel.Information, false));
-        return TelemetryFixtures.Digest(Case.Name, lines.Last.Map(Record).IfNone("filtered"));
-    }
-
-    private static Seq<string> Lines(string path) {
-        using StreamReader reader = new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        return toSeq(reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries));
-    }
-
-    private static string Record(string line) {
-        using JsonDocument record = JsonDocument.Parse(line);
-        JsonElement root = record.RootElement;
-        return string.Join(' ', Seq(root.GetProperty("severity_text").GetString() ?? "", root.GetProperty("body").GetString() ?? "")
-            + toSeq(root.TryGetProperty("attributes", out JsonElement attributes) ? attributes.EnumerateObject().Select(static attribute => attribute.Name).Order(StringComparer.Ordinal) : Enumerable.Empty<string>()));
+    private void Release(Action? verify = null) {
+        try {
+            using ConfigurationManager? settings = _settings;
+            _services?.Dispose();
+            verify?.Invoke();
+        } finally {
+            _folder?.Delete(recursive: true);
+        }
     }
 
     [LoggerMessage(Message = "Placed sheet {Sheet}")]

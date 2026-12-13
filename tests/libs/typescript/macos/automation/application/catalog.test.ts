@@ -46,7 +46,7 @@ const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listin
 const warning = (log: Logger.Options<unknown>) => ({
     severity: log.logLevel,
     message: log.message,
-    subject: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('subject'))),
+    failure: Cause.findErrorOption(log.cause).pipe(Option.filter(Schema.is(AutomationError)), Option.map(Struct.get('message'))),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -219,17 +219,17 @@ describe('Application catalog synchronization', () => {
     );
 
     it.effect(
-        'warns once per unreadable bundle subject across updates and still reports newly unreadable subjects',
+        'deduplicates equivalent installation failures across updates and reports distinct failures',
         Effect.fnUntraced(function* () {
             const first = AutomationError.of({ _tag: 'Absent' }, 'broken-a');
-            const repeated = AutomationError.of({ _tag: 'Undelivered' }, 'broken-a');
+            const repeated = AutomationError.of({ _tag: 'Absent' }, 'broken-a');
             const second = AutomationError.of({ _tag: 'Absent' }, 'broken-b');
             const { offered, logs } = yield* catalog(listing([editor], [first]));
             yield* TestClock.adjust(0);
-            assert.deepStrictEqual((yield* Queue.takeAll(logs)).map(warning), [{ severity: 'Warn', message: ['application bundle left out of listing'], subject: Option.some('broken-a') }]);
+            assert.deepStrictEqual((yield* Queue.takeAll(logs)).map(warning), [{ severity: 'Warn', message: ['application bundle left out of listing'], failure: Option.some('broken-a absent') }]);
             yield* SubscriptionRef.set(offered, listing([palette], [repeated, second]));
             yield* TestClock.adjust(0);
-            assert.deepStrictEqual((yield* Queue.takeAll(logs)).map(warning), [{ severity: 'Warn', message: ['application bundle left out of listing'], subject: Option.some('broken-b') }]);
+            assert.deepStrictEqual((yield* Queue.takeAll(logs)).map(warning), [{ severity: 'Warn', message: ['application bundle left out of listing'], failure: Option.some('broken-b absent') }]);
         }),
     );
 });

@@ -236,7 +236,7 @@ describe('automation protocol', () => {
 
     it('normalizes spoofed and mutated causes and constructs ForeignError instances', () => {
         const statedCodec = Schema.toCodecJson(AutomationError.Stated);
-        const spoofed = { _tag: 'AutomationError', reason: { _tag: 'Absent' }, subject: 's', values: [], message: 'spoofed' };
+        const spoofed = { _tag: 'AutomationError', reason: { _tag: 'Absent' }, values: [], message: 'spoofed' };
         const redecodedSpoofed = AutomationError.of({ _tag: 'Absent' }, 'window', { cause: spoofed }).pipe(Schema.encodeSync(statedCodec), (encoded) => Schema.decodeSync(statedCodec, STRICT)(encoded));
         assert.strictEqual(errorCause(redecodedSpoofed.cause)?.name, 'Defect');
 
@@ -283,13 +283,11 @@ describe('automation protocol', () => {
         const validSearch = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(Array.headNonEmpty(fixture.errors.search));
         const depth3 = {
             _tag: 'AutomationError',
-            subject: 'd0',
             reason: 'refused',
             values: [],
             message: 'd0 refused',
             cause: {
                 _tag: 'AutomationError',
-                subject: 'd1',
                 reason: 'refused',
                 values: [],
                 message: 'd1 refused',
@@ -298,7 +296,6 @@ describe('automation protocol', () => {
         };
         const depth1 = {
             _tag: 'AutomationError',
-            subject: 'd0',
             reason: 'refused',
             values: [],
             message: 'd0 refused',

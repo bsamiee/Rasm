@@ -47,7 +47,7 @@ public sealed record Timeline<TItem>(PlotPlane.Track Plane, Seq<Lane<TItem>> Lan
     public Option<Func<Edit<float>, IO<Unit>>> Scrubbed { get; init; }
     public Option<AxisRange> Preview { get; init; }
     public Option<Func<Edit<AxisRange>, IO<Unit>>> Previewed { get; init; }
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Func<Edit<Selection>, IO<Unit>> Selected { get; init; } = static _ => IO.pure(unit);
     public Option<Func<TItem, View>> Face { get; init; }
     public Func<Lane<TItem>, Seq<View>> Toggles { get; init; } = static _ => [];

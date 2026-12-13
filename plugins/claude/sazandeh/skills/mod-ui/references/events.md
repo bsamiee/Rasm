@@ -64,10 +64,11 @@ Every layer and handler reads the library's services and the platform services b
 - `Engine.cwd`, `root`, and `id` read the session, and `plugin` holds `name`, `root`, `tools`, and `agents`
 - `Engine.agents` keys the session's live agents by id, `limits` reads agent bounds, `messages(agent)` a conversation, `repo` the repository
 - `Ui` from `@rasm/claude-harness/session/ui`: `draft`, `panes`, `placed`, `theme`, `ask`, `focus`, `scroll`, `Ui.Answer`, and `Ui.paint`
-- Import `Ledger` from `@rasm/claude-harness/session/ledger` and provide it with `Layer.effect(Ledger, Ledger.make)` so `track(e, next(e))` records in `uses`
+- Provide `Ledger` from `@rasm/claude-harness/session/ledger` with `Layer.effect(Ledger, Ledger.make)`
+- `ledger.track(e, next(e))` records each call in `ledger.uses`
   - Call's tool, agent, Bash command, times, commit, and file changes
   - Programs a Bash command ran, when the mod's layer holds `Bash`
 - `FileSystem`, `Path`, `ChildProcessSpawner`, `KeyValueStore`, `ConfigProvider`: Effect platform services over the engine with child `pid`, `stdin`
-- Import `Bash` from `@rasm/claude-harness/session/bash` and provide it with `Layer.effect(Bash, Bash.make())`. Use `shell(agent)` to read or execute commands with the agent's shell, environment, and working directory
-- `exec` of `Bash.shell` runs one parsed command as the Bash tool's shell would, and its handle holds the program's pid
+- Provide `Bash` from `@rasm/claude-harness/session/bash` with `Layer.effect(Bash, Bash.make())`
+- `bash.shell(agent)` offers `read` and `exec` using the agent's shell, environment, and working directory, and each child handle holds its pid
 - `exec` needs the plugin's `hooks/main.wasm`

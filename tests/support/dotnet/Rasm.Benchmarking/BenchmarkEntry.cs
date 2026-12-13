@@ -19,8 +19,21 @@ public static class BenchmarkEntry {
         private bool Filtered => options.Filters.Any() || options.AttributeNames.Any() || options.AllCategories.Any() || options.AnyCategories.Any() || options.AnyJobCategories.Any();
     }
 
-    public static Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host, CancellationToken cancellationToken = default) =>
-        RunAsync(assembly, args, Configured(host, ResolveArtifactsPath(assembly)), cancellationToken);
+    public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host) {
+        using CancellationTokenSource interruption = new();
+        ConsoleCancelEventHandler onInterrupt = (_, request) => {
+            request.Cancel = !interruption.IsCancellationRequested;
+            interruption.Cancel();
+        };
+        Console.CancelKeyPress += onInterrupt;
+        try {
+            return await RunAsync(assembly, args, Configured(host, ResolveArtifactsPath(assembly)), interruption.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (interruption.IsCancellationRequested) {
+            return 130;
+        } finally {
+            Console.CancelKeyPress -= onInterrupt;
+        }
+    }
 
     public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken = default) {
         BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);

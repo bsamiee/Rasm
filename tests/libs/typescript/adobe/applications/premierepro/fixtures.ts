@@ -82,7 +82,9 @@ const Fixture = {
         const names = [...Record.values(constants.ProjectEvent), ...Record.values(constants.SequenceEvent)];
         const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = UxpHostFixture.makeEmitter({
             onAdd: () => {
-                names.every((name) => emitter.listenerCount(String(name)) > 0) && Deferred.doneUnsafe(ready, Effect.void);
+                if (names.every((name) => emitter.listenerCount(String(name)) > 0)) {
+                    Deferred.doneUnsafe(ready, Effect.void);
+                }
             },
         });
         const EventManager = {

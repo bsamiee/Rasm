@@ -34,8 +34,8 @@ public sealed class FramesAndMorphsTests {
 
     [Fact]
     public void ThroughLawRequiresAtLeastTwoDistinctStations() {
-        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([]).Failed<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0.25, 1d), (0.25, 2d)]).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0.25, 1d), (0.25, 2d)]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Theory]
@@ -44,7 +44,7 @@ public sealed class FramesAndMorphsTests {
     [InlineData(1d, double.NaN)]
     [InlineData(1d, double.NegativeInfinity)]
     public void ThroughLawRejectsNonFiniteKeyCoordinates(double at, double value) =>
-        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)]).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     // --- [STATIONS]
 
@@ -80,7 +80,7 @@ public sealed class FramesAndMorphsTests {
     [InlineData(3, double.NaN)]
     [InlineData(3, double.PositiveInfinity)]
     public void PolarCountOrSweepOutsideItsDomainIsOutOfRange(int count, double sweep) =>
-        Assert.Equal(RhinoReason.OutOfRange, new Frames.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, new Frames.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Fact]
     public void LinearStationsTranslateWithoutRotatingAndNormalizeTheirIndices() {
@@ -110,7 +110,7 @@ public sealed class FramesAndMorphsTests {
     [InlineData(17.001)]
     public void ParameterOutsideTheCurveDomainIsRejectedAtItsIndex(double outside) {
         using LineCurve rail = new(Point3d.Origin, new Point3d(20, 0, 0)) { Domain = new Interval(7, 17) };
-        Fault<RhinoReason> fault = new Frames.Along(new SweepRail(rail), new Spacing.Parameters([7d, outside, 17d])).Stations(ModelGrid.Model).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = new Frames.Along(new SweepRail(rail), new Spacing.Parameters([7d, outside, 17d])).Stations(ModelGrid.Model).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 

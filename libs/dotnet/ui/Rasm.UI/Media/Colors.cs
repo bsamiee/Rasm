@@ -178,9 +178,10 @@ internal static class Colors {
 
     extension(SKColorSpace target) {
         internal SKColorFilter ColorMatrix(ReadOnlySpan<float> srgb) {
-            SKColorFilter matrix = SKColorFilter.CreateColorMatrix(srgb);
-            if (!target.GammaIsLinear) return matrix;
-            using (matrix) {
+            return target.GammaIsLinear ? Linearized(srgb) : SKColorFilter.CreateColorMatrix(srgb);
+
+            static SKColorFilter Linearized(ReadOnlySpan<float> coefficients) {
+                using SKColorFilter matrix = SKColorFilter.CreateColorMatrix(coefficients);
                 using SKColorFilter encoded = SKColorFilter.CreateLinearToSrgbGamma();
                 using SKColorFilter decoded = SKColorFilter.CreateSrgbToLinearGamma();
                 using SKColorFilter inner = SKColorFilter.CreateCompose(matrix, encoded);

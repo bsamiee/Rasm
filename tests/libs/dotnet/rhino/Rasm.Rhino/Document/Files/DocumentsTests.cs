@@ -29,7 +29,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     [Fact]
     public async Task ArchiveScopeClosesItsDocumentWhenTheBodyFailsAndKeepsTheBodyError() {
         (uint serial, Fin<Point3d[]> read) = await ArchivedAsync(static _ => IO.fail<Point3d[]>(s_refused));
-        Assert.Equal(s_refused, read.Failed<Error>());
+        Assert.Equal(s_refused, read.RequireFailure().Single<Error>());
         Assert.False(await OpenAsync(serial));
     }
 
@@ -45,7 +45,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
     public async Task LiveScopeLeavesTheDocumentItWasGivenOpenWhenTheBodyFails() {
         RhinoDoc doc = await fixtures.TakeAsync(Headless);
         uint serial = doc.RuntimeSerialNumber;
-        Assert.Equal(s_refused, await Documents.With(new DocumentSource.Live(doc), static _ => IO.fail<uint>(s_refused)).FailAsync<Error>());
+        Assert.Equal(s_refused, (await Documents.With(new DocumentSource.Live(doc), static _ => IO.fail<uint>(s_refused)).RequireFailureAsync()).Single<Error>());
         Assert.True(await OpenAsync(serial));
     }
 
@@ -54,14 +54,14 @@ public sealed class DocumentsTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string template = Path.Combine(folder.FullName, "template.txt");
         await File.WriteAllTextAsync(template, nameof(HeadlessTemplateOfAnotherFormatFailsAsUnreadable), TestContext.Current.CancellationToken);
-        Assert.Equal(RhinoReason.Unreadable, (await IO.lift(InputPath.Of(template)).Bind(static path => Documents.With(new DocumentSource.Headless(Some(path)), static doc => IO.pure(doc.RuntimeSerialNumber))).FailAsync<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(RhinoReason.Unreadable, ((await IO.lift(InputPath.Of(template)).Bind(static path => Documents.With(new DocumentSource.Headless(Some(path)), static doc => IO.pure(doc.RuntimeSerialNumber))).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
     }
 
     // --- [SCRIPTS]
 
     [Fact]
     public async Task ScriptedRefusesAHeadlessDocumentAsUnsupported() =>
-        Assert.Equal(RhinoReason.Unsupported, (await RhinoHost.Headless(static held => IO.lift(() => Documents.Scripted(held))).FailAsync<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(RhinoReason.Unsupported, ((await RhinoHost.Headless(static held => IO.lift(() => Documents.Scripted(held))).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]

@@ -76,12 +76,12 @@ public sealed partial class Interpolation {
             return fun((int index) => {
                 double third = (at[index] - at[index - 1]) / 3d;
                 SKPoint next = knots[index];
-                return (knots[index - 1] + Tangent(at[index - 1], third), next - Tangent(at[index], third), next);
+                return (First: knots[index - 1] + Tangent(at[index - 1], third), Second: next - Tangent(at[index], third), End: next);
             });
         }) || Bump.Filter(_ => knots.Count >= 2).Map(along => fun((int index) => {
             (Vector2 from, Vector2 to) = ((Vector2)knots[index - 1], (Vector2)knots[index]);
             float middle = (along.Of(from) + along.Of(to)) / 2f;
-            return ((SKPoint)along.With(from, middle), (SKPoint)along.With(to, middle), (SKPoint)to);
+            return (First: (SKPoint)along.With(from, middle), Second: (SKPoint)along.With(to, middle), End: (SKPoint)to);
         }));
         controls.Match(
             Some: segment => {

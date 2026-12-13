@@ -44,7 +44,6 @@ class ForeignError extends Schema.Error<ForeignError, { readonly brand: unique s
 
 class AutomationError extends Schema.TaggedError<AutomationError, { readonly brand: unique symbol }>()('AutomationError', {
     reason: Reason.check(Schema.makeFilter(Reason.matchOrElse({ Reported: ({ code, module }) => (module === undefined ? !Record.has(ACTIONABLE_BY_REASON, code) : module !== 'AutomationError') }, Function.constTrue), { expected: 'non-colliding AutomationError reason' })),
-    subject: Schema.String,
     message: Schema.String,
     ...Struct.pick(ForeignError.fields, ['recoverySuggestion', 'cause']),
     values: Schema.Array(Schema.String),
@@ -55,7 +54,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
         reason: AutomationError['reason'],
         subject: string,
         { values = [], message = [subject, String.noCase(reason._tag === 'Reported' ? reason.code : reason._tag), ...Array.match(values, { onEmpty: Array.empty, onNonEmpty: (all) => [all.join(', ')] })].join(' '), ...rest }: Partial<Pick<AutomationError, 'values' | 'message' | 'recoverySuggestion' | 'cause'>> = {},
-    ): AutomationError => AutomationError.make({ reason, subject, values, message, ...rest });
+    ): AutomationError => AutomationError.make({ reason, values, message, ...rest });
     static readonly normalize = (cause: unknown): CauseValue =>
         Match.value(cause).pipe(
             Match.when(Schema.is(AutomationError.Thrown), (error) => error),
@@ -97,7 +96,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
                     }),
                 ),
                 encode: SchemaGetter.transform((error) => ({
-                    ...Struct.pick(error, ['subject', 'values', 'recoverySuggestion']),
+                    ...Struct.pick(error, ['values', 'recoverySuggestion']),
                     message: error.message,
                     cause: error.cause,
                     ...AutomationError.fields.reason.matchOrElse(error.reason, { Reported: ({ code, module = AutomationError.identifier }) => ({ _tag: module, reason: code }) }, ({ _tag }) => ({ _tag: AutomationError.identifier, reason: String.uncapitalize(_tag) })),

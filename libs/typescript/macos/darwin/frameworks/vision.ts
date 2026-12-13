@@ -183,14 +183,12 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                     const parsed = yield* decodeVisionReply(text).pipe(Effect.mapError((cause) => invalid(cause.message, cause)));
                     return yield* Match.value(parsed).pipe(
                         Match.when(isFailure, ({ $error }) =>
-                            Effect.fail(
-                                Match.value($error.reason).pipe(
-                                    Match.when('unsupported', () => PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error })),
-                                    Match.when('cancelled', () => Effect.interrupt),
-                                    Match.whenOr('malformed', 'encoding', () => invalid($error.message, $error)),
-                                    Match.when('vision', () => PlatformError.systemError({ _tag: 'Unknown', ...call(start.name), description: $error.message, cause: $error })),
-                                    Match.exhaustive,
-                                ),
+                            Match.value($error.reason).pipe(
+                                Match.when('unsupported', () => Effect.fail(PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error }))),
+                                Match.when('cancelled', () => Effect.interrupt),
+                                Match.whenOr('malformed', 'encoding', () => Effect.fail(invalid($error.message, $error))),
+                                Match.when('vision', () => Effect.fail(PlatformError.systemError({ _tag: 'Unknown', ...call(start.name), description: $error.message, cause: $error }))),
+                                Match.exhaustive,
                             ),
                         ),
                         Match.orElse((value) => decodeSuccess(value).pipe(Effect.mapError((cause) => invalid(cause.message, cause)))),

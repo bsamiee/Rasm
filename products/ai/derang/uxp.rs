@@ -1,11 +1,9 @@
 use core::future::ready;
-use core::iter;
 #[cfg(target_os = "macos")]
 use core::mem::DropGuard;
 use core::net::{Ipv4Addr, SocketAddr};
 #[cfg(target_os = "macos")]
 use core::num::NonZero;
-use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
 use std::error::Report;
@@ -188,27 +186,6 @@ struct Connecting {
     connected: Vec<String>,
 }
 
-impl Connecting {
-    fn heard(self, frame: Option<Frame>, wanted: &[String], boot: Boot) -> ControlFlow<Result<u64, Vec<String>>, Self> {
-        match frame {
-            Some(Frame::DidAddRuntimeClient { id, app }) if wanted.contains(&app.app_id) =>
-                if self.confirmed {
-                    ControlFlow::Break(Ok(id))
-                } else {
-                    ControlFlow::Continue(Self { selected: self.selected.or(Some(id)), ..self })
-                },
-            Some(Frame::DidAddRuntimeClient { app, .. }) => ControlFlow::Continue(Self { connected: iter::chain(self.connected, [app.app_id]).collect(), ..self }),
-            Some(Frame::DidCompleteConnection) => match (self.selected, boot) {
-                (Some(id), Boot::Running | Boot::Started) => ControlFlow::Break(Ok(id)),
-                (None, Boot::Running) => ControlFlow::Break(Err(self.connected)),
-                (None, Boot::Started) => ControlFlow::Continue(Self { confirmed: true, ..self }),
-            },
-            Some(Frame::Reply { .. } | Frame::Other) => ControlFlow::Continue(self),
-            None => ControlFlow::Break(Err(self.connected)),
-        }
-    }
-}
-
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, thiserror::Error)]
@@ -340,16 +317,33 @@ impl Service {
     async fn connect(stream: TcpStream, wanted: Vec<String>, boot: Boot) -> Result<Self, UxpError> {
         let address = stream.peer_addr()?;
         let (mut socket, _) = client_async(format!("ws://{address}/socket/cli"), stream).await?;
-        let steps = stream::unfold(Some((frames(&mut socket), Connecting::default())), async |state| {
-            let (mut messages, held) = state?;
-            Some(match messages.try_next().await.map(|frame| held.heard(frame, &wanted, boot)) {
-                Ok(ControlFlow::Continue(held)) => (Ok(None), Some((messages, held))),
-                Ok(ControlFlow::Break(decided)) => (Ok(Some(decided)), None),
-                Err(error) => (Err(error), None),
-            })
-        });
-        let decided = pin!(steps.try_filter_map(|decided| ready(Ok(decided)))).try_next().await?.ok_or(UxpError::Closed)?;
-        Ok(Self { socket, client: decided.map_err(|connected| UxpError::Host { wanted, connected })?, requests: 0 })
+        let mut held = Connecting::default();
+        let client = {
+            let announcements = frames(&mut socket).map_ok(Some).chain(stream::iter([Ok(None)])).try_filter_map(|frame| {
+                ready(match (frame, held.confirmed, held.selected, boot) {
+                    (Some(Frame::DidAddRuntimeClient { id, app }), confirmed, selected, _) if wanted.contains(&app.app_id) =>
+                        if confirmed {
+                            Ok(Some(id))
+                        } else {
+                            held.selected = selected.or(Some(id));
+                            Ok(None)
+                        },
+                    (Some(Frame::DidAddRuntimeClient { app, .. }), _, _, _) => {
+                        held.connected.push(app.app_id);
+                        Ok(None)
+                    }
+                    (Some(Frame::DidCompleteConnection), _, Some(id), _) => Ok(Some(id)),
+                    (Some(Frame::DidCompleteConnection), _, None, Boot::Started) => {
+                        held.confirmed = true;
+                        Ok(None)
+                    }
+                    (Some(Frame::Reply { .. } | Frame::Other), _, _, _) => Ok(None),
+                    (Some(Frame::DidCompleteConnection), _, None, Boot::Running) | (None, _, _, _) => Err(UxpError::Host { wanted: wanted.clone(), connected: core::mem::take(&mut held.connected) }),
+                })
+            });
+            pin!(announcements).try_next().await?.ok_or(UxpError::Closed)?
+        };
+        Ok(Self { socket, client, requests: 0 })
     }
 
     async fn request<T>(&mut self, action: &'static str, fields: Value) -> Result<T, UxpError>
@@ -455,7 +449,7 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                 if opened.take().is_some_and(|ready| ready.send(Ok(())).is_ok()) {
                     let serving = async {
                         let drained = reload.run_until_cancelled(frames(&mut service.socket).try_for_each(|_| ready(Ok(())))).await.transpose()?;
-                        OptionFuture::from(drained.is_none().then(|| async {
+                        OptionFuture::from(drained.is_none().then_some(async {
                             let Loaded { plugin_session_id } = answered(service.request("reload", json!({ "pluginSessionId": session.as_str() }))).await?;
                             session = plugin_session_id;
                             frames(&mut service.socket).try_for_each(|_| ready(Ok(()))).await

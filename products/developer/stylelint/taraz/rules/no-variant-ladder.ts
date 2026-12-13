@@ -150,7 +150,7 @@ const noVariantLadder = LintRule.make({
             .flatMap(([family, members]) =>
                 Array.match(members, {
                     onEmpty: Array.empty,
-                    onNonEmpty: ([{ variant }]) => (typeof variant === 'number' ? REPORTS.number(family, members, options) : REPORTS.string(family, members, options)),
+                    onNonEmpty: ([{ variant }]) => [...REPORTS[typeof variant === 'number' ? 'number' : 'string'](family, members, options)],
                 }),
             ),
 });

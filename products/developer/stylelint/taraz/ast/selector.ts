@@ -85,14 +85,14 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
         Match.withReturnType<string>(),
         Match.when(
             (item): item is selectorParser.Pseudo => item.type === 'pseudo' && item.nodes.length > 0,
-            (pseudo, _node, target, replacement) => `${pseudo.rawSpaceBefore}${pseudo.value}(${pseudo.nodes.map((child) => Selector.replace(child, target, replacement)).join(',')})${pseudo.rawSpaceAfter}`,
+            (pseudo, _node, target, replacement) => `${pseudo.rawSpaceBefore}${pseudo.value}(${pseudo.nodes.map((child) => Selector.#replace(child, target, replacement)).join(',')})${pseudo.rawSpaceAfter}`,
         ),
-        Match.when({ type: 'root' }, (root, _node, target, replacement) => root.nodes.map((child) => Selector.replace(child, target, replacement)).join(',')),
-        Match.when({ type: 'selector' }, (selector, _node, target, replacement) => selector.nodes.map((child) => Selector.replace(child, target, replacement)).join('')),
+        Match.when({ type: 'root' }, (root, _node, target, replacement) => root.nodes.map((child) => Selector.#replace(child, target, replacement)).join(',')),
+        Match.when({ type: 'selector' }, (selector, _node, target, replacement) => selector.nodes.map((child) => Selector.#replace(child, target, replacement)).join('')),
         Match.orElse((leaf) => leaf.toString()),
     );
 
-    static replace(node: selectorParser.Node, target: selectorParser.Node, replacement: string): string {
+    static #replace(node: selectorParser.Node, target: selectorParser.Node, replacement: string): string {
         return node === target ? `${node.rawSpaceBefore}${replacement}${node.rawSpaceAfter}` : Selector.#children(node, target, replacement);
     }
 
@@ -111,7 +111,7 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly ast: Option.Op
             ast.nodes.length === 1
                 ? Selector.nodes(ast).flatMap((node) =>
                       pick(node).pipe(
-                          Option.map(({ wildcard, variant }) => ({ family: Selector.#normalize(Selector.replace(ast, node, wildcard)), variant, node, ast })),
+                          Option.map(({ wildcard, variant }) => ({ family: Selector.#normalize(Selector.#replace(ast, node, wildcard)), variant, node, ast })),
                           Option.toArray,
                       ),
                   )

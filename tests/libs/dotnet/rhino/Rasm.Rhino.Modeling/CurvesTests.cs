@@ -23,21 +23,21 @@ public sealed class CurvesTests {
     [InlineData(0)]
     [InlineData(1)]
     public void FewerThanTwoParametersFailsAsOutOfRange(int count) =>
-        Assert.Equal(RhinoReason.OutOfRange, AscendingParameters.Validated(toSeq(Enumerable.Repeat(2d, count))).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, AscendingParameters.Validated(toSeq(Enumerable.Repeat(2d, count))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
     [Theory]
     [InlineData(2d)]
     [InlineData(1d)]
     [InlineData(double.NaN)]
     public void NonIncreasingPairFailsAtItsIndex(double last) {
-        Fault<RhinoReason> fault = AscendingParameters.Validated([0d, 2d, last]).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = AscendingParameters.Validated([0d, 2d, last]).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
     [Fact]
     public void FunctionRejectsBreaksOutsideItsDomainOrAtAnEndpoint() {
-        Assert.Equal(RhinoReason.OutOfRange, ParametricCurve.Function.Validated(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d), [1d]).Failed<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.OutOfRange, ParametricCurve.Function.Validated(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d), [5d]).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, ParametricCurve.Function.Validated(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d), [1d]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, ParametricCurve.Function.Validated(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d), [5d]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [EVALUATION]
@@ -90,7 +90,7 @@ public sealed class CurvesTests {
     [InlineData(1.001)]
     public void NormalizedLengthOutsideEitherEndFailsAsOutOfRange(double fraction) {
         using LineCurve line = new(Point3d.Origin, new Point3d(8d, 2d, 0d));
-        Assert.Equal(RhinoReason.OutOfRange, CurveEvaluation.Resolve(line, new CurveAddress.Along(CurveMeasure.NormalizedLength, fraction)).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, CurveEvaluation.Resolve(line, new CurveAddress.Along(CurveMeasure.NormalizedLength, fraction)).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]
@@ -103,8 +103,8 @@ public sealed class CurvesTests {
         CurveJet jet = CurveEvaluation.Jet(curve, at, 1, CurveEvaluationSide.Default).ThrowIfFail();
         Assert.InRange(jet.At.Point.DistanceTo(new Point3d(3d, 1.5, 0d)), 0d, ModelGrid.Model.Absolute);
         Assert.Equal(4.5, CurveEvaluation.LengthAt(curve, at).ThrowIfFail(), ModelGrid.Model.Absolute);
-        Assert.Equal(RhinoReason.OutOfRange, CurveEvaluation.Resolve(curve, new CurveAddress.OnSegment(2, 0d)).Failed<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.Mismatched, CurveEvaluation.Resolve(segment, new CurveAddress.OnSegment(0, 0d)).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, CurveEvaluation.Resolve(curve, new CurveAddress.OnSegment(2, 0d)).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Mismatched, CurveEvaluation.Resolve(segment, new CurveAddress.OnSegment(0, 0d)).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class CurvesTests {
     [InlineData(1.5)]
     public async Task AdjacentChamfersTouchingOrOverlappingFailAsOutOfRange(double before) {
         using Curve path = new PolylineCurve([Point3d.Origin, new Point3d(4d, 0d, 0d), new Point3d(4d, 2d, 0d), new Point3d(8d, 2d, 0d)]);
-        Fault<RhinoReason> fault = await CurveConstruction.Chamfer(ModelGrid.Model, before, 1d).Run(path).FailAsync<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await CurveConstruction.Chamfer(ModelGrid.Model, before, 1d).Run(path).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
@@ -215,13 +215,13 @@ public sealed class CurvesTests {
     public void InvoluteRejectsEvenASingleKinkAtAClosedSeam() {
         using NurbsCurve loop = NurbsCurve.Create(periodic: false, 3, [Point3d.Origin, new Point3d(3d, 0d, 0d), new Point3d(0d, 3d, 0d), Point3d.Origin]);
         Assert.True(loop.IsClosed);
-        Assert.Equal(RhinoReason.Invalid, ParametricCurve.Involute.Validated(ModelGrid.Model, loop, loop.Domain.Mid).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, ParametricCurve.Involute.Validated(ModelGrid.Model, loop, loop.Domain.Mid).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]
     public void EvoluteRejectsACubicWithAnInteriorInflection() {
         using NurbsCurve cubic = NurbsCurve.Create(periodic: false, 3, [new Point3d(-3d, -1d, 0d), new Point3d(-1d, 1d, 0d), new Point3d(1d, -1d, 0d), new Point3d(3d, 1d, 0d)]);
-        Assert.Equal(RhinoReason.Invalid, ParametricCurve.Evolute.Validated(ModelGrid.Model, cubic).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, ParametricCurve.Evolute.Validated(ModelGrid.Model, cubic).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Fact]

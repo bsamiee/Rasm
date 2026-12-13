@@ -15,20 +15,6 @@ const BY_DISTANCE = Order.mapInput(Number.Order, (hit: { readonly distance: numb
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class Sample extends Schema.Opaque<Sample>()(
-    Schema.Struct({
-        point: Point,
-        tangent: Schema.Option(Point),
-        normal: Schema.Option(Point),
-        curvature: Schema.Option(Schema.Finite),
-        t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-        contour: Schema.Natural,
-        segment: Schema.Natural,
-    }),
-) {}
-
-class Closest extends Schema.Opaque<Closest>()(Schema.Struct({ ...Sample.fields, distance: Box.Extent, offset: Box.Extent })) {}
-
 class ContourMeasure {
     readonly index: number;
     readonly closed: boolean;
@@ -57,7 +43,7 @@ class ContourMeasure {
 
     // --- [QUERIES]
 
-    at(distance: number): Sample {
+    at(distance: number): typeof PathMeasure.Sample.Type {
         const local = this.#position(distance);
         const span = Array.getUnsafe(
             this.#spans,
@@ -65,7 +51,7 @@ class ContourMeasure {
         );
         return sample(span, Number.clamp(getTAtLength(span.points, local - span.start), { minimum: 0, maximum: 1 }), this.index);
     }
-    closest(target: Point): Closest {
+    closest(target: Point): typeof PathMeasure.Closest.Type {
         const point = Point.toTuple(target);
         const { span, t, distance } = refine(this.#tree, target, (item) => {
             const nearest = Array.getUnsafe(this.#spans, item);
@@ -122,8 +108,16 @@ class PathMeasure {
 
     // --- [SCHEMAS]
 
-    static readonly Sample = Sample;
-    static readonly Closest = Closest;
+    static readonly Sample = Schema.Struct({
+        point: Point,
+        tangent: Schema.Option(Point),
+        normal: Schema.Option(Point),
+        curvature: Schema.Option(Schema.Finite),
+        t: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+        contour: Schema.Natural,
+        segment: Schema.Natural,
+    });
+    static readonly Closest = PathMeasure.Sample.mapFields(Struct.assign({ distance: Box.Extent, offset: Box.Extent }));
 
     // --- [CONSTRUCTORS]
 
@@ -131,7 +125,7 @@ class PathMeasure {
 
     // --- [QUERIES]
 
-    at(distance: number): Option.Option<Sample> {
+    at(distance: number): Option.Option<typeof PathMeasure.Sample.Type> {
         const clamped = Number.clamp(distance, { minimum: 0, maximum: this.length });
         return Option.map(Option.liftPredicate(this.#entries, Array.isReadonlyArrayNonEmpty), (entries) => {
             const { contour, start } = Array.getUnsafe(
@@ -141,7 +135,7 @@ class PathMeasure {
             return contour.at(Number.clamp(clamped - start, { minimum: 0, maximum: contour.length }));
         });
     }
-    closest(target: Point): Option.Option<Closest> {
+    closest(target: Point): Option.Option<typeof PathMeasure.Closest.Type> {
         return Option.map(Option.liftPredicate(this.#entries, Array.isReadonlyArrayNonEmpty), (entries) =>
             refine(this.#tree, target, (item) => {
                 const { contour, start } = Array.getUnsafe(entries, item);
@@ -169,7 +163,7 @@ const decodePoint = Schema.decodeUnknownOption(Point);
 
 const direction = (vector: readonly number[] | undefined): Option.Option<Point> => decodePoint({ x: vector?.[0], y: vector?.[1] });
 
-const sample = ({ points, segment }: Span, t: number, contour: number): Sample => ({
+const sample = ({ points, segment }: Span, t: number, contour: number): typeof PathMeasure.Sample.Type => ({
     point: Point.fromTuple(evalDeCasteljau(points, t)),
     tangent: direction(unitTangent(points, t)),
     normal: direction(unitNormal(points, t)),

@@ -8,8 +8,8 @@ namespace Rasm.Drafting;
 
 public sealed record DraftingConvention {
     private DraftingConvention(Length binding, Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
-        string zoneLetters, Func<Length, Length, Length, Seq<Length>> divisions, Option<Length> topRightZonesUpTo = default, Option<(Length Reach, Length TitleBlock)> centering = default) =>
-        (Binding, Border, RowsFromTop, ColumnsFromRight, TopRightZonesUpTo, Centering, Lettering, Terminator, Revisions, ZoneLetters, Divisions) =
+        string zoneLetters, Func<Length, Length, Length, Seq<Length>> divisions, Option<Length> topRightZonesUpTo = default, Option<(Length Reach, Length TitleBlock)> centering = default)
+        => (Binding, Border, RowsFromTop, ColumnsFromRight, TopRightZonesUpTo, Centering, Lettering, Terminator, Revisions, ZoneLetters, Divisions) =
         (binding, border, rowsFromTop, columnsFromRight, topRightZonesUpTo, centering, lettering, terminator, revisions, zoneLetters, divisions);
 
     public Length Binding { get; }
@@ -53,8 +53,8 @@ public sealed record DraftingConvention {
             select first + (pitch * k));
 
     public static Fin<DraftingConvention> Validated(Length binding, Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
-        string zoneLetters, Func<Length, Length, Length, Seq<Length>> divisions, Option<Length> topRightZonesUpTo = default, Option<(Length Reach, Length TitleBlock)> centering = default) =>
-        (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
+        string zoneLetters, Func<Length, Length, Length, Seq<Length>> divisions, Option<Length> topRightZonesUpTo = default, Option<(Length Reach, Length TitleBlock)> centering = default)
+        => (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
                 DraftingReason.Measure, (binding, border, topRightZonesUpTo, centering)),
          Fault.Unless(zoneLetters.Length > 0 && toHashSet(zoneLetters).Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
             .Apply((_, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
@@ -98,8 +98,8 @@ public abstract partial class SheetSize {
         private Custom(string name, (Length Short, Length Long) sides, DraftingConvention convention) : base(sides, convention) => Name = name;
         public override string Name { get; }
 
-        public static Fin<Custom> Validated(string name, Length width, Length height, DraftingConvention convention) =>
-            name.Trim() switch {
+        public static Fin<Custom> Validated(string name, Length width, Length height, DraftingConvention convention)
+            => name.Trim() switch {
                 var trimmed => (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
                      Fault.Unless(!Standard.TryGet(trimmed, out _), DraftingReason.Repeated, name),
                      Fault.Unless(
@@ -137,14 +137,14 @@ public abstract partial record FrameMark {
 
 public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, DraftingConvention Convention) {
     public (Length Width, Length Height) Extent => Orientation.Extent(Size);
-    public PaperRectangle Field =>
-        Extent switch {
+    public PaperRectangle Field
+        => Extent switch {
             var (width, height) => (Left: UnitMath.Min(Convention.Binding, width), Bottom: UnitMath.Min(Convention.Border, height)) switch {
                 var (left, bottom) => new(left, bottom, UnitMath.Max(left, width - Convention.Border), UnitMath.Max(bottom, height - Convention.Border)),
             },
         };
-    public ZoneGrid Zones =>
-        (Extent, Field) switch {
+    public ZoneGrid Zones
+        => (Extent, Field) switch {
             var ((width, height), drawing) => new(Convention.Divisions(width, drawing.Left, drawing.Right), Convention.Divisions(height, drawing.Bottom, drawing.Top), Convention,
                 Convention.TopRightZonesUpTo.ForAll(limit => Size.Sides.Short > limit)),
         };
@@ -162,18 +162,18 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
         }
     }
 
-    public Option<string> Locate(Length x, Length y) =>
-        Some(Field).Filter(drawing => x >= drawing.Left && x <= drawing.Right && y >= drawing.Bottom && y <= drawing.Top)
+    public Option<string> Locate(Length x, Length y)
+        => Some(Field).Filter(drawing => x >= drawing.Left && x <= drawing.Right && y >= drawing.Bottom && y <= drawing.Top)
             .Map(_ => Zones switch { var zones => zones.Row(zones.Rows.Filter(division => division <= y).Count) + zones.Column(zones.Columns.Filter(division => division <= x).Count) });
 
-    public static Option<Sheet> Match(Seq<SheetSize> sizes, Length width, Length height, Length tolerance) =>
-        (from size in sizes from orientation in toSeq(SheetOrientation.Items) select new Sheet(size, orientation, size.Convention))
+    public static Option<Sheet> Match(Seq<SheetSize> sizes, Length width, Length height, Length tolerance)
+        => (from size in sizes from orientation in toSeq(SheetOrientation.Items) select new Sheet(size, orientation, size.Convention))
             .Find(sheet => sheet.Extent.Width.Equals(width, tolerance) && sheet.Extent.Height.Equals(height, tolerance));
 
     private static Seq<FrameMark> Edges(
         Seq<Length> divisions, (Length Near, Length Far) span, Length edge, Length letter, Func<int, string> label, Func<Length, Length, (Length X, Length Y)> at,
-        Seq<(Length Inner, Length Outer, bool Zoned, Option<Length> Reach)> bands) =>
-        (from band in bands
+        Seq<(Length Inner, Length Outer, bool Zoned, Option<Length> Reach)> bands)
+        => (from band in bands
          where band.Zoned
          from mark in divisions.Map(division => (FrameMark)new FrameMark.Stroke(LineWeight.Wide, [at(division, band.Inner), at(division, band.Outer)]))
              + span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map((zone, index) =>

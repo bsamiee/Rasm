@@ -114,14 +114,14 @@ public static class Arrangements {
 
         static (Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> Spots, Seq<(float Left, float Right)> Contour) Shaped(Hierarchy node) =>
             node.Members.Head.Match(
-                None: () => (Seq((node, Vector2.Zero, Option<Vector2>.None)), Seq((0f, 0f))),
                 Some: first => {
                     var (spots, contour) = node.Members.Tail.Fold(Shaped(first), static (held, branch) => Joined(held, Shaped(branch)));
                     Seq<float> roots = spots.Choose(static spot => spot.From.IsNone ? Some(spot.At.X) : None);
                     Vector2 shift = new(-(roots.Head.IfNone(0f) + roots.Last.IfNone(0f)) / 2f, 1f);
                     return ((node, Vector2.Zero, Option<Vector2>.None).Cons(spots.Map(spot => Moved(spot, shift) switch { var moved => (moved.Node, moved.At, moved.From | Some(Vector2.Zero)) })),
                         (Left: 0f, Right: 0f).Cons(contour.Map(depth => (Left: depth.Left + shift.X, Right: depth.Right + shift.X))));
-                });
+                },
+                None: () => (Seq((node, Vector2.Zero, Option<Vector2>.None)), Seq((0f, 0f))));
     }
 
     private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Seq<Hierarchy> items, SKRect rect) =>

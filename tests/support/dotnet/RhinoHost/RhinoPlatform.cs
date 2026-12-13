@@ -116,7 +116,7 @@ internal static partial class RhinoProcess {
             return new ValueTask(s_booted.WaitAsync(environment.Token)).ToUnit();
         });
 
-    internal static IO<A> Finished<A>(IO<A> work, string phase, Action<string> write) =>
+    internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write) =>
         (from ran in work.Try().runFin.As()
          from faults in RhinoFaults.Current.Checked(phase, write).Try().runFin.As()
          from stopped in Stopped.Try().runFin.As()

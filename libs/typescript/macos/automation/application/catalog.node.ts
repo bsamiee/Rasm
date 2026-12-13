@@ -97,7 +97,11 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
     yield* SubscriptionRef.changes(server.installed).pipe(
         Stream.map(Struct.get('unreadable')),
         Stream.flattenIterable,
-        Stream.mapAccum(HashSet.empty<string>, (logged, failure) => (HashSet.has(logged, failure.subject) ? [logged, []] : [HashSet.add(logged, failure.subject), [failure]])),
+        Stream.mapAccum(HashSet.empty<Pick<AutomationError, 'reason' | 'values' | 'message'>>, (logged, failure) => {
+            const { reason, values, message } = failure;
+            const key = { reason, values, message };
+            return HashSet.has(logged, key) ? [logged, []] : [HashSet.add(logged, key), [failure]];
+        }),
         Stream.runForEach((failure) => Effect.logWarning('application bundle left out of listing', Cause.fail(failure))),
         Effect.forkScoped,
     );

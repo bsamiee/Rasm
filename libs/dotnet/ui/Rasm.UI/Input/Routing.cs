@@ -43,7 +43,7 @@ internal sealed record Routing {
     internal static Routing Idle { get; } = new();
 
     internal Option<SKPoint> Pointer { get; init; }
-    internal KeyModifiers Modifiers { get; init; } = KeyModifiers.Empty;
+    internal KeyModifiers Modifiers { get; init; } = KeyModifiers.Unmodified;
     internal Option<PointerCapture> Capture { get; init; }
     internal Option<Latch> Latch { get; init; }
     internal Option<Focus> Focus { get; init; }

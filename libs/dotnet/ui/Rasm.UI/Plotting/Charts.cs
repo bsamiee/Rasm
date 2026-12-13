@@ -222,7 +222,7 @@ public sealed record Chart(PlotPlane Plane, Seq<Plotted> Series) {
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
     public Option<Selection> Shown { get; init; }
     public Option<Func<Edit<Selection>, IO<Unit>>> Toggled { get; init; }
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public Fin<View> Drawn(CultureInfo culture) =>

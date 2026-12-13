@@ -53,7 +53,7 @@ public sealed class MeasurementsTests {
     [InlineData(double.NegativeInfinity)]
     public void DensityPastZeroOrNotFiniteFailsAsOutOfRange(double density) {
         using Point point = new(Point3d.Origin);
-        Assert.Equal(RhinoReason.OutOfRange, MassSubject.Validated(new MassSource.Shape(point), density, []).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.OutOfRange, MassSubject.Validated(new MassSource.Shape(point), density, []).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [GENERATORS]

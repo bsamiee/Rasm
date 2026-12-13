@@ -149,7 +149,7 @@ public sealed class ControlsTests {
         TreeItem root = new("root", [branch1, branch2]);
 
         HashSet<string> opened = ["root", "branch-1"];
-        Seq<Row<TreeItem>> rows = Row.Flatten<TreeItem>(
+        Seq<Row<TreeItem>> rows = Row.Flatten(
             [root],
             static node => node.Children,
             static node => new Key.Named(node.Name),
@@ -184,7 +184,7 @@ public sealed class ControlsTests {
             new Content<Seq<TableRow>>.Ready(items),
             static row => new Key.Named(row.Id),
             columns,
-            static keys => new Part.Choice(keys, Selection.Empty, static _ => IO.pure(unit))) {
+            static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
             Realized = [new Key.Named("r1"), new Key.Named("r2"), new Key.Named("r3")],
             Sort = [new ColumnSort(groupCol, Descending: false), new ColumnSort(nameCol, Descending: false)],
         };
@@ -210,7 +210,7 @@ public sealed class ControlsTests {
             new(new Content<Seq<TableRow>>.Ready([new("r1", "one", "g")]),
                 static row => new Key.Named(row.Id),
                 [new Column<TableRow>(colA, new View.Text(["Alpha"])) { Width = new Sizing.Fixed(120f), Text = Some<Func<TableRow, string>>(static row => row.Name) }],
-                static keys => new Part.Choice(keys, Selection.Empty, static _ => IO.pure(unit))) {
+                static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
                 Sort = sort,
                 Sorted = Some<Func<Edit<Seq<ColumnSort>>, IO<Unit>>>(edit => IO.lift(() => {
                     edit.Value.IfSome(next => sort = next);
@@ -292,7 +292,7 @@ public sealed class ControlsTests {
         (Seq<float> moved, _) = handles.Points.Moved(
             [20f, 60f],
             [new HandlePoint(new Key.Ordinal(0u), new Vector2(83f, 0.5f))],
-            KeyModifiers.Empty);
+            KeyModifiers.Unmodified);
         Assert.Equal(Seq(60f, 60f), moved);
     }
 
@@ -313,7 +313,7 @@ public sealed class ControlsTests {
         (Seq<float> moved, _) = handles.Points.Moved(
             [42.5f],
             [new HandlePoint(new Key.Ordinal(0u), new Vector2(55.25f, 0.5f))],
-            KeyModifiers.Empty);
+            KeyModifiers.Unmodified);
         Assert.Equal(Seq(55.25f), moved);
     }
 
@@ -443,7 +443,7 @@ public sealed class ControlsTests {
         (Seq<ClipItem> shifted, _) = handles.Points.Moved(
             [clip, mark],
             [new HandlePoint(new Key.Ordinal(0u), new Vector2(35f, 0.5f)), new HandlePoint(new Key.Ordinal(3u), new Vector2(70f, 0.5f))],
-            KeyModifiers.Empty);
+            KeyModifiers.Unmodified);
         Assert.Equal(new Timing.Clip(new AxisRange(30f, 40f)), shifted[0].Timing);
         Assert.Equal(new Timing.Point(70f, StyleRole.Handle), shifted[1].Timing);
 
@@ -453,7 +453,7 @@ public sealed class ControlsTests {
                 new HandlePoint(new Key.Ordinal(1u), new Vector2(25f, 0.5f)),
                 new HandlePoint(new Key.Ordinal(2u), new Vector2(35f, 0.5f)),
             ],
-            KeyModifiers.Empty);
+            KeyModifiers.Unmodified);
         Assert.Equal(new Timing.Clip(new AxisRange(25f, 35f)), simultaneousRight[0].Timing);
 
         (Seq<ClipItem> simultaneousLeft, _) = handles.Points.Moved(
@@ -462,7 +462,7 @@ public sealed class ControlsTests {
                 new HandlePoint(new Key.Ordinal(2u), new Vector2(8f, 0.5f)),
                 new HandlePoint(new Key.Ordinal(1u), new Vector2(2f, 0.5f)),
             ],
-            KeyModifiers.Empty);
+            KeyModifiers.Unmodified);
         Assert.Equal(new Timing.Clip(new AxisRange(2f, 8f)), simultaneousLeft[0].Timing);
     }
 
@@ -477,10 +477,10 @@ public sealed class ControlsTests {
 
     [Fact]
     public void DiffDrawnPairsOrderedHunksWithLinkedScroll() {
-        CodeView left = new(["a", "b", "c", "d"], static keys => new Part.Choice(keys, Selection.Empty, static _ => IO.pure(unit))) {
+        CodeView left = new(["a", "b", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
             Realized = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u), new Key.Ordinal(3u)],
         };
-        CodeView right = new(["a", "B1", "B2", "c", "d"], static keys => new Part.Choice(keys, Selection.Empty, static _ => IO.pure(unit))) {
+        CodeView right = new(["a", "B1", "B2", "c", "d"], static keys => new Part.Choice(keys, Selection.Unselected, static _ => IO.pure(unit))) {
             Realized = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u), new Key.Ordinal(3u), new Key.Ordinal(4u)],
         };
         Key diffKey = new Key.Named("diff");

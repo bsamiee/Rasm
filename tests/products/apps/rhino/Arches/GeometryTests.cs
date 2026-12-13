@@ -23,9 +23,9 @@ public sealed class GeometryTests {
 
     [Fact]
     public void ZeroLengthParallelNormalAndZeroNormalAreRejectedAsDegenerate() {
-        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, Point3d.Origin, Vector3d.ZAxis).Failed<Fault<ArchReason>>().Reason);
-        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, new(1d, 0d, 0d), Vector3d.XAxis).Failed<Fault<ArchReason>>().Reason);
-        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, new(1d, 0d, 0d), Vector3d.Zero).Failed<Fault<ArchReason>>().Reason);
+        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, Point3d.Origin, Vector3d.ZAxis).RequireFailure().Single<Fault<ArchReason>>().Reason);
+        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, new(1d, 0d, 0d), Vector3d.XAxis).RequireFailure().Single<Fault<ArchReason>>().Reason);
+        Assert.Equal(ArchReason.Degenerate, ArchSpan.Validated(Point3d.Origin, new(1d, 0d, 0d), Vector3d.Zero).RequireFailure().Single<Fault<ArchReason>>().Reason);
     }
 
     // --- [PROFILES]
@@ -112,7 +112,7 @@ public sealed class GeometryTests {
     [Fact]
     public async Task BodyWithConcaveRingAtItsRadiusFailsBeforeProducingStones() {
         ArchState state = Circular(ArchBody.Validated(5d, 2d, 5, None).ThrowIfFail()) with { Choice = ArchChoice.First(Arch.Tented) };
-        Assert.Equal(ArchReason.RingThick, (await ArchGeometry.Body(s_tolerance, state).FailAsync<Fault<ArchReason>>()).Reason);
+        Assert.Equal(ArchReason.RingThick, ((await ArchGeometry.Body(s_tolerance, state).RequireFailureAsync()).Single<Fault<ArchReason>>()).Reason);
     }
 
     // --- [FIXTURES]

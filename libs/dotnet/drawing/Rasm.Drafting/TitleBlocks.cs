@@ -25,19 +25,19 @@ public sealed partial class RevisionIndex {
     public RevisionAlphabet Alphabet { get; }
     public int Ordinal { get; }
 
-    public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal) =>
-        Fault.Unless(ordinal >= 1 && ordinal <= alphabet.Count, DraftingReason.RevisionOrdinal, (ordinal, alphabet.Count)).Map(_ => new RevisionIndex(alphabet, ordinal));
+    public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal)
+        => Fault.Unless(ordinal >= 1 && ordinal <= alphabet.Count, DraftingReason.RevisionOrdinal, (ordinal, alphabet.Count)).Map(_ => new RevisionIndex(alphabet, ordinal));
 
-    public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text) =>
-        text.ToUpperInvariant() switch {
+    public static Fin<RevisionIndex> FromLetters(RevisionAlphabet alphabet, string text)
+        => text.ToUpperInvariant() switch {
             var letters when letters.Length < 1 || letters.Length > alphabet.MaxLetters || letters.AsSpan().ContainsAnyExcept(alphabet.Letters) => Fault.Of(DraftingReason.RevisionLetters, letters),
             var letters => new RevisionIndex(alphabet, toSeq(letters).Fold(0, (ordinal, letter) => (ordinal * alphabet.Symbols.Length) + alphabet.Symbols.IndexOf(letter, StringComparison.Ordinal) + 1)),
         };
 
     public Fin<RevisionIndex> Next() => Validated(Alphabet, Ordinal + 1);
 
-    public override string ToString() =>
-        string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
+    public override string ToString()
+        => string.Concat(LanguageExt.List.unfold(Ordinal, rest => rest is 0 ? None : Some((Alphabet.Symbols[(rest - 1) % Alphabet.Symbols.Length], (rest - 1) / Alphabet.Symbols.Length))).Reverse());
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -102,8 +102,8 @@ public abstract partial class TitleField {
         public static readonly Custom Client = new("Client", mandatory: false, TitleFormat.Text);
         public static readonly Custom Checker = new("Checker", mandatory: false, TitleFormat.Text);
 
-        public static Fin<Custom> Validated(string name, bool mandatory, TitleFormat format) =>
-            name.Trim() switch {
+        public static Fin<Custom> Validated(string name, bool mandatory, TitleFormat format)
+            => name.Trim() switch {
                 var trimmed => (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name), Fault.Unless(!Iso7200.TryGet(trimmed, out _), DraftingReason.Repeated, name))
                     .Apply((_, _) => new Custom(trimmed, mandatory, format)).As(),
             };
@@ -114,8 +114,8 @@ public sealed record TitleBlock {
     private TitleBlock(HashMap<TitleField, TitleValue> values) => Values = values;
     public HashMap<TitleField, TitleValue> Values { get; }
 
-    public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) =>
-        (Fault.Unless(toHashSet(fields).Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
+    public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries)
+        => (Fault.Unless(toHashSet(fields).Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),
          fields.Traverse(field => entries.Find(field).Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
                  Some: text => field.Format.Parse(alphabet, text).Map(value => Some((Field: field, Value: value))).MapFail(error => Fault.Of(DraftingReason.TitleInvalid, field.Name, inner: error)),
                  None: () => Fault.Unless(!field.Mandatory, DraftingReason.TitleMissing, field.Name).Map(static _ => Option<(TitleField Field, TitleValue Value)>.None))).As(),

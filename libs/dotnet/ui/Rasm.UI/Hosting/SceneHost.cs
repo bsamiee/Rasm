@@ -23,16 +23,14 @@ public sealed class SceneHost : IDisposable {
         internal void Damaged(Seq<SKRect> rects) =>
             rects.Iter(rect => _damage.Op(SKRectI.Intersect(SKRectI.Ceiling(_device.MapRect(rect), outwards: true), info.Rect), SKRegionOperation.Union));
 
-        internal Fin<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, Duration now) {
-            if (_damage.IsEmpty) return surface;
-            surface.Canvas.ResetMatrix();
-            surface.Canvas.Scale(scale);
-            return Painter.Paint(surface.Canvas, cache, mount, _damage, now, popup).Map(_ => {
-                surface.Flush(submit: true);
-                _damage.SetEmpty();
-                return surface;
-            });
-        }
+        internal IO<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, Duration now) =>
+            _damage.IsEmpty ? IO.pure(surface)
+                : from reset in IO.lift(surface.Canvas.ResetMatrix)
+                  from scaled in IO.lift(() => surface.Canvas.Scale(scale))
+                  from painted in IO.lift(() => Painter.Paint(surface.Canvas, cache, mount, _damage, now, popup))
+                  from submitted in IO.lift(() => surface.Flush(submit: true))
+                  from cleared in IO.lift(_damage.SetEmpty)
+                  select surface;
 
         public void Dispose() {
             _damage.Dispose();
@@ -42,8 +40,6 @@ public sealed class SceneHost : IDisposable {
     }
 
     private sealed record Session {
-        internal static Session Empty { get; } = new();
-
         internal Option<View> View { get; init; }
         internal Option<(Host Host, StyleSheet Sheet)> Hosting { get; init; }
         internal Option<Mount> Current { get; init; }
@@ -58,7 +54,7 @@ public sealed class SceneHost : IDisposable {
     private readonly ITimer _timer;
     private readonly Shaping _shaping;
     private readonly Lock _gate = new();
-    private Session _session = Session.Empty;
+    private Session _session = new();
     private HashMap<Option<Seq<Key>>, Raster> _rasters;
 
     public SceneHost(SceneBackend backend, TimeProvider clock, Seq<SKTypeface> embedded = default) {
@@ -89,7 +85,7 @@ public sealed class SceneHost : IDisposable {
         Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Receive(input, at))));
 
     public IO<Unit> Released =>
-        from held in IO.lift(() => Stored(static held => (Session.Empty, held)))
+        from held in IO.lift(() => Stored(static held => (new Session(), held)))
         from cleared in IO.lift(() => Cleared(held))
         from stopped in held.Running.Traverse(static run => run(false)).As()
         select unit;
@@ -152,14 +148,14 @@ public sealed class SceneHost : IDisposable {
     public IO<Option<SKSurface>> Paint(float scale, Option<Seq<Key>> popup = default) =>
         from held in IO.lift(() => Volatile.Read(ref _session))
         from now in Now
-        from drawn in IO.lift((from current in held.Current
-                               from frame in popup.Match(
-                                   Some: path => current.Hosted.Find(hosted => hosted is Hosted.Popup && hosted.Path == path).Map(static hosted => hosted.Frame),
-                                   None: Some(SKRect.Create(current.Host.Size)))
-                               let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
-                               where info.Width > 0 && info.Height > 0
-                               select (Mount: current, Origin: frame.Location, Info: info))
-            .Traverse(target => Rastered(popup, target.Info, scale, target.Origin).Bind(raster => raster.Drawn(target.Mount, popup, now))).As())
+        from drawn in (from current in held.Current
+                       from frame in popup.Match(
+                           Some: path => current.Hosted.Find(hosted => hosted is Hosted.Popup && hosted.Path == path).Map(static hosted => hosted.Frame),
+                           None: Some(SKRect.Create(current.Host.Size)))
+                       let info = Capture.Info(frame.Size, scale, current.Scene.Extended, _backend.Format)
+                       where info.Width > 0 && info.Height > 0
+                       select (Mount: current, Origin: frame.Location, Info: info))
+            .Traverse(target => IO.lift(() => Rastered(popup, target.Info, scale, target.Origin)).Bind(raster => raster.Drawn(target.Mount, popup, now))).As()
         from linked in held.Current.Traverse(current => Linked(held.Running, current)).As()
         select drawn;
 

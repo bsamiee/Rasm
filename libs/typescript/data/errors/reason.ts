@@ -85,7 +85,7 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     // --- [REPORTING]
 
-    static attributes(error: Pick<ReasonError, 'reason' | 'subject'>): Record.ReadonlyRecord<string, AttributePrimitive | readonly AttributePrimitive[]> {
+    static attributes(error: Pick<ReasonError, 'reason'> & Partial<Pick<ReasonError, 'subject'>>): Record.ReadonlyRecord<string, AttributePrimitive | readonly AttributePrimitive[]> {
         return {
             ...Record.fromEntries(
                 Array.filterMap(Record.toEntries<string, unknown>(Struct.omit(error.reason, ['_tag'])), ([field, value]) => {
@@ -93,7 +93,7 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
                     return Result.fromOption(isArray(value) ? Option.map(Option.all(value.map(toPrimitiveAttribute)), entry) : Option.map(toPrimitiveAttribute(value), entry), Function.constVoid);
                 }),
             ),
-            subject: error.subject,
+            ...Struct.pick(error, ['subject']),
             reason: error.reason._tag,
         };
     }

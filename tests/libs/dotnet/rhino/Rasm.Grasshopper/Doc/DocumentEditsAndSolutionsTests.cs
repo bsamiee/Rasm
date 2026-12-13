@@ -92,7 +92,7 @@ public sealed class DocumentEditsAndSolutionsTests {
             from refused in Solutions.Paused([], IO.liftAsync(() => Solutions.Run(placed.Document, SolutionMode.Headless).RunSafeAsync().AsTask()))
             from solved in Solutions.Run(placed.Document, SolutionMode.Headless)
             select (refused, Subtraction.Solved(placed.Component))).Bracket());
-        Assert.Equal(RhinoReason.Declined, declined.Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Declined, declined.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Equal(Seq(8.0), output);
     }
 
@@ -101,20 +101,20 @@ public sealed class DocumentEditsAndSolutionsTests {
     private static IO<Document> Inert => use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close));
 
     private static Unit AssertRestored(Relay a, Relay b, int before, Document document, Fin<Unit> result) {
-        Assert.Equal(RhinoReason.Declined, result.Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Declined, result.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Equal(("source", "target", before), (a.UserName, b.UserName, document.Undo.CentralUndoSequence.Count()));
         return unit;
     }
 
     private static Unit AssertDisconnected(Relay a, Relay b, Fin<Unit> result) {
-        Assert.Equal(RhinoReason.Invalid, result.Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, result.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Empty(a.Outputs.Forwards);
         Assert.Empty(b.Inputs.Forwards);
         return unit;
     }
 
     private static Unit AssertAttached(Subtraction component, IParameter input, Fin<Unit> result) {
-        Assert.Equal(RhinoReason.Invalid, result.Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, result.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Same(input, component.Parameters.Input(0));
         Assert.Same(component.Document, input.Document);
         return unit;

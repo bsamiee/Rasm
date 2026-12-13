@@ -33,8 +33,8 @@ const glyphsOf = ({ characters }: Pick<Text, 'characters'>) => {
                 return { mark: Predicate.isString(contents) && MARK.test(contents), separator: !Predicate.isString(contents) || SEPARATOR.test(contents), extent: character.endHorizontalOffset - character.horizontalOffset } as const;
             }),
         );
-    const read = new Map<number, ReturnType<typeof laid>>();
-    return (at: number) => read.get(at) ?? read.set(at, at >= 0 && at < characters.length ? laid(at) : Option.none()).get(at) ?? Option.none();
+    const read: Partial<Record<number, ReturnType<typeof laid>>> = {};
+    return (at: number) => (read[at] ??= at >= 0 && at < characters.length ? laid(at) : Option.none());
 };
 const runStart = (glyphs: Glyphs, end: number, holds: Predicate.Predicate<Option.Option.Value<ReturnType<Glyphs>>>) => end - Array.unfold(end - 1, (at) => glyphs(at).pipe(Option.filter(holds), Option.as([at, at - 1] as const))).length;
 const gap = (glyphs: Glyphs, boundary: number) =>

@@ -20,7 +20,7 @@ public sealed class InputAndDispatchTests {
     [Fact]
     public void ShortcutSpelledFormatsModifiersAndKeyNamesForCurrentPlatform() {
         Shortcut enter = new(ConsoleKey.Enter, new KeyModifiers(Primary: true, Alternate: true, Shift: true));
-        Shortcut letter = new(ConsoleKey.K, KeyModifiers.Empty with { Primary = true });
+        Shortcut letter = new(ConsoleKey.K, KeyModifiers.Unmodified with { Primary = true });
         (string expectedEnter, string expectedLetter) = OperatingSystem.IsMacOS()
             ? ("⌥⇧⌘↩", "⌘K")
             : ("Ctrl+Alt+Shift+Enter", "Ctrl+K");
@@ -31,7 +31,7 @@ public sealed class InputAndDispatchTests {
     [Fact]
     public void InputEventPointedClassifiesSecondaryPrimaryHoverCommitAndCancel() {
         PointerSample sample = new(new SKPoint(12f, 24f));
-        KeyModifiers mods = KeyModifiers.Empty with { Shift = true };
+        KeyModifiers mods = KeyModifiers.Unmodified with { Shift = true };
 
         Option<InputEvent> secondary = InputEvent.Pointed(Edit.Of(EditPhase.Begin, sample), primary: false, secondary: true, clicks: 1, mods);
         InputEvent.Perform menu = Assert.IsType<InputEvent.Perform>(secondary.IfNone(static () => throw new InvalidOperationException()));
@@ -39,21 +39,21 @@ public sealed class InputAndDispatchTests {
         Assert.Equal(new Input.Target.At(sample.At), menu.Target);
         Assert.Equal(mods, menu.Modifiers);
 
-        Option<InputEvent> primary = InputEvent.Pointed(Edit.Of(EditPhase.Begin, sample), primary: true, secondary: false, clicks: 2, KeyModifiers.Empty);
+        Option<InputEvent> primary = InputEvent.Pointed(Edit.Of(EditPhase.Begin, sample), primary: true, secondary: false, clicks: 2, KeyModifiers.Unmodified);
         InputEvent.Pointer pressed = Assert.IsType<InputEvent.Pointer>(primary.IfNone(static () => throw new InvalidOperationException()));
         Assert.Equal(2, pressed.Clicks);
 
-        Option<InputEvent> hovered = InputEvent.Pointed(Edit.Of(EditPhase.Preview, sample), primary: false, secondary: false, clicks: 0, KeyModifiers.Empty);
+        Option<InputEvent> hovered = InputEvent.Pointed(Edit.Of(EditPhase.Preview, sample), primary: false, secondary: false, clicks: 0, KeyModifiers.Unmodified);
         Assert.IsType<InputEvent.Hover>(hovered.IfNone(static () => throw new InvalidOperationException()));
 
-        Assert.True(InputEvent.Pointed(Edit.Of(EditPhase.Commit, sample), primary: false, secondary: false, clicks: 0, KeyModifiers.Empty).IsNone);
-        Assert.IsType<InputEvent.Pointer>(InputEvent.Pointed(Edit.Cancel<PointerSample>(), primary: false, secondary: false, clicks: 0, KeyModifiers.Empty).IfNone(static () => throw new InvalidOperationException()));
+        Assert.True(InputEvent.Pointed(Edit.Of(EditPhase.Commit, sample), primary: false, secondary: false, clicks: 0, KeyModifiers.Unmodified).IsNone);
+        Assert.IsType<InputEvent.Pointer>(InputEvent.Pointed(Edit.Cancel<PointerSample>(), primary: false, secondary: false, clicks: 0, KeyModifiers.Unmodified).IfNone(static () => throw new InvalidOperationException()));
     }
 
     [Fact]
     public void InputEventKeyedResolvesElementShortcutBeforeDefaultKeyBindings() {
         using Shaping shaping = new();
-        Shortcut shortcut = new(ConsoleKey.Tab, KeyModifiers.Empty with { Shift = true });
+        Shortcut shortcut = new(ConsoleKey.Tab, KeyModifiers.Unmodified with { Shift = true });
         View save = new Part.Press(static _ => IO.pure(unit)).Drawn(new View.Box {
             Key = new Key.Named("save"),
             Width = new Sizing.Fixed(60f),

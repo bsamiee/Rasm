@@ -28,6 +28,6 @@ public sealed class SessionTests {
     [Fact]
     public async Task ExceptionOnTheMainThreadReturnsAsTheRunFailure() {
         InvalidOperationException thrown = new(nameof(ExceptionOnTheMainThreadReturnsAsTheRunFailure));
-        Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnUiThread().FailAsync<Error>()).ToException());
+        Assert.Same(thrown, ((await IO.lift(Unit () => throw thrown).OnUiThread().RequireFailureAsync()).Single<Error>()).ToException());
     }
 }

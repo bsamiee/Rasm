@@ -50,17 +50,16 @@ pub(crate) fn tool_call(id: i64, name: &'static str, arguments: JsonObject) -> S
 
 pub(crate) fn client(method: &str, name: &str) -> Result<Client, Box<dyn Error>> {
     let accept = format!("{JSON_MIME_TYPE}, {EVENT_STREAM_MIME_TYPE}");
-    let headers = Iterator::try_collect::<HeaderMap>(
-        &mut [
-            (ACCEPT.as_str(), accept.as_str()),
-            (CONTENT_TYPE.as_str(), JSON_MIME_TYPE),
-            (HEADER_MCP_PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str()),
-            (HEADER_MCP_METHOD, method),
-            (HEADER_MCP_NAME, name),
-        ]
-        .into_iter()
-        .map(|(key, value)| Ok::<_, Box<dyn Error>>((HeaderName::try_from(key)?, HeaderValue::try_from(value)?))),
-    )?;
+    let headers = [
+        (ACCEPT.as_str(), accept.as_str()),
+        (CONTENT_TYPE.as_str(), JSON_MIME_TYPE),
+        (HEADER_MCP_PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str()),
+        (HEADER_MCP_METHOD, method),
+        (HEADER_MCP_NAME, name),
+    ]
+    .into_iter()
+    .map(|(key, value)| Ok::<_, Box<dyn Error>>((HeaderName::try_from(key)?, HeaderValue::try_from(value)?)))
+    .collect::<Result<HeaderMap, _>>()?;
     Ok(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers).build()?)
 }
 
@@ -72,10 +71,14 @@ pub(crate) async fn post(http: &Client, endpoint: &Url, body: &Bytes) -> reqwest
 pub(crate) async fn ask<S>(wire: &mut Framed<S, LinesCodec>, request: &str) -> Result<String, LinesCodecError>
 where S: AsyncRead + AsyncWrite + Unpin {
     wire.send(request).await?;
-    wire.try_filter(|line| ready(matches!(decoded::<Envelope>(line.as_bytes(), "message envelope"), Ok(Envelope { id: Some(_), method: None }))))
-        .try_next()
-        .await?
-        .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof).into())
+    wire.try_filter_map(|line| {
+        ready(
+            decoded::<Envelope>(line.as_bytes(), "message envelope").map(|Envelope { id, method }| (id.is_some() && method.is_none()).then_some(line)).map_err(|error| io::Error::other(error).into()),
+        )
+    })
+    .try_next()
+    .await?
+    .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof).into())
 }
 
 pub(crate) async fn converse<S>(wire: &Mutex<Framed<S, LinesCodec>>, requests: impl IntoIterator<Item = &String>) -> Result<Vec<String>, LinesCodecError>

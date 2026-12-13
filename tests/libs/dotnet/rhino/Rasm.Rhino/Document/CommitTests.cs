@@ -38,7 +38,7 @@ public sealed class CommitTests {
     public Task FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord() =>
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(FailedCommitUndoesItsWritesKeepsTheBodyErrorAndLeavesNoRecord), None))
-            from failure in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)).Failed<Error>())
+            from failure in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)).RequireFailure().Single<Error>())
             from checkedState in IO.lift(() => {
                 Assert.Same(refused, failure);
                 Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
@@ -55,7 +55,7 @@ public sealed class CommitTests {
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(FailedCommitAfterACommittedOneKeepsTheEarlierRecordAndItsWrite), None))
             from kept in Commits.Commit(doc, "Add A", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), []))
-            from failure in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Refused", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("B"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)).Failed<Error>())
+            from failure in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Refused", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("B"), []) >> IO.fail<Layer>(refused)).RunSafeAsync(environment)).RequireFailure().Single<Error>())
             from checkedState in IO.lift(() => {
                 Assert.Same(refused, failure);
                 Assert.Equal(Assert.Single(kept.Record.ToSeq()), Assert.Single(doc.GetUndoRecords()).SerialNumber);
@@ -69,7 +69,7 @@ public sealed class CommitTests {
     public Task CommitInADocumentWithUndoRecordingOffFailsAsUnavailableBeforeWriting() =>
         RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            from fault in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), [])).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
+            from fault in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", new RedrawPolicy.Silent(), Rows.Add(doc, Layers.Kind, Some("A"), [])).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from verified in IO.lift(() => {
                 Assert.Equal(RhinoReason.Unavailable, fault.Reason);
                 Assert.Equal(RhinoMath.UnsetIntIndex, doc.Layers.FindByFullPath("A", RhinoMath.UnsetIntIndex));
@@ -109,7 +109,7 @@ public sealed class CommitTests {
         RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from refused in IO.lift(static () => new Fault<RhinoReason>(nameof(SuppressedRedrawIsRestoredAfterTheBodyFails), None))
             from set in IO.lift(() => doc.Views.EnableRedraw(enabled, redrawDocument: false, redrawLayers: false))
-            from failure in IO.liftVAsync(async environment => (await Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.fail<Unit>(refused)).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
+            from failure in IO.liftVAsync(async environment => (await Commits.WithinRedraw(doc, new RedrawPolicy.Suppressed(Deferred: false, RepaintLayers: false), IO.fail<Unit>(refused)).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from restored in IO.lift(() => {
                 Assert.Same(refused, failure);
                 Assert.Equal(enabled, doc.Views.RedrawEnabled);

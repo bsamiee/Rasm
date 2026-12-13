@@ -21,12 +21,13 @@ internal sealed record Morph<T>(T From, T To, Duration Start, TimingCurve Curve)
 
     internal bool Settled(Duration now) => Curve.At(now - Start).IsNone;
 
-    internal Morph<T> Retargeted(T to, Duration now, TimingCurve curve, Func<T, T, float> distance) {
-        if (To.Equals(to)) return this;
-        T at = At(now);
-        float remaining = distance(at, to);
-        return new(at, to, now, curve.WithVelocity(remaining is 0f ? 0d : Curve.At(now - Start).Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining));
-    }
+    internal Morph<T> Retargeted(T to, Duration now, TimingCurve curve, Func<T, T, float> distance) =>
+        To.Equals(to) ? this : At(now) switch {
+            var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
+                0f => 0d,
+                var remaining => Curve.At(now - Start).Map(static held => held.Rate).IfNone(0d) * distance(From, To) / remaining,
+            })),
+        };
 }
 
 internal sealed record Tween(SKRect Frame, Fraction Alpha) : IInterpolated<Tween> {
@@ -149,15 +150,14 @@ internal sealed record Animations {
         Option<Morph<Tween>> Moved(Morph<Tween> open, TimingCurve curve) =>
             Some((open with { From = Aligned(open.From), To = Aligned(open.To) }).Retargeted(target, now, curve, Tween.Distance)).Filter(static moved => moved.From != moved.To);
         Morph<Tween> Rested(Tween from) => new(from, from, now, new TimingCurve.Instant());
-        return from curve in Some(layout.Style.Transition).Filter(static transition => transition.Animates)
-               from transition in Transitions.Find(layout.Path).Match(
+        return Some(layout.Style.Transition).Filter(static transition => transition.Animates)
+            .Bind(curve => Transitions.Find(layout.Path).Match(
                    Some: open => Moved(open, curve),
                    None: () => prior.Index.Find(layout.Path).Match(
-                       Some: was => Tween.Of(was) != target ? Moved(Rested(Tween.Of(was)), curve) : None,
+                       Some: was => Some(Tween.Of(was)).Filter(start => start != target).Bind(start => Moved(Rested(start), curve)),
                        None: () => layout.Path.Count > 1 && prior.Index.ContainsKey(layout.Path.Init)
                            ? Moved(Rested(target with { Alpha = Exiting.Find(layout.Path).Map(left => left.Opacity.At(now)).IfNone(Fraction.MinValue) }), curve)
-                           : None))
-               select transition;
+                           : None)));
     }
 
     private HashMap<Seq<Key>, ExitTransition> Departed(Scene prior, Scene next, Duration now) {

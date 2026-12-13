@@ -61,7 +61,7 @@ public abstract partial record ImageFile {
         private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
         public static IO<Document> From(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) =>
-            from keys in IO.lift(s_keys.TryGetValue(depth, out var format)
+            from keys in IO.lift(s_keys.TryGetValue(depth, out (uint Layers, uint Transparency) format)
                 ? Fin.Succ(format)
                 : Fault.Of(ImagingReason.Unsupported, depth))
             from counted in IO.lift(Counted(layers) switch { var records => Fault.Unless(records <= 8000, ImagingReason.Oversize, records) })
@@ -154,7 +154,7 @@ public abstract partial record ImageFile {
                 fields.Write((uint)name.Length);
                 fields.Write(Encoding.Unicode.GetBytes(name));
                 fields.Write(new byte[unicode - sizeof(uint) - (sizeof(char) * name.Length)]);
-                (section.IsEmpty ? section : Seq(s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count)).Concat(section))
+                (section.IsEmpty ? section : Seq(s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count)).Concat(in section))
                     .Iter(fields.Write);
             });
             return (Written(writer => {

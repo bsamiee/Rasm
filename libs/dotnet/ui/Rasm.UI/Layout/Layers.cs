@@ -47,7 +47,7 @@ internal static class LayerStack {
             (from placed in PlacedLayer.Of(layer)
              let opening = opened.Find(layer.Path)
              where placed.Layer.Trigger.IsNone || opening.IsSome
-             from anchor in opening.Flatten().Map(static at => SKRect.Create(at, SKSize.Empty)) | placed.Anchor.Match(
+             from anchor in opening.Flatten().Map(static at => SKRect.Create(at, SKSize.Empty)) || placed.Anchor.Match(
                  Some: path => from target in held.Index.Find(path) from place in held.Places.Find(path) select place.Transform.MapRect(Place.Absolute(target.Frame, place.Origin)),
                  None: () => Some(window))
              let laid = Laid(pass, layer, placed.Layer, anchor, window)

@@ -187,6 +187,8 @@ const CASES: Record.ReadonlyRecord<
             `import { defineRule } from '@oxlint/plugins'; export const rule = defineRule({ create: (context) => ({ IfStatement: (node) => { if (node.alternate !== null) { context.report({ node }); } } }) });`,
             `export class Scope extends Base { [Symbol.dispose]() { if (this.open) { this.close(); } } }`,
             `element.addEventListener('keydown', ({ key }) => { if (key === 'Escape') { hide(); } });`,
+            `import { Deferred, Effect } from 'effect'; register({ onAdd: () => { if (ready()) { Deferred.doneUnsafe(opened, Effect.void); } } });`,
+            `import { offerUnsafe } from 'effect/Queue'; element.addEventListener('message', (event) => { if (wanted(event)) { offerUnsafe(queue, event); } });`,
             `const onKeyUp = (event: KeyboardEvent): void => { if (event.key === 'Alt') { event.preventDefault(); } }; addEventListener('keyup', onKeyUp); removeEventListener('keyup', onKeyUp);`,
             `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
             `import { Effect } from 'effect'; import { NodeRuntime } from '@effect/platform-node/NodeRuntime'; export const io = 1; if (import.meta.main) { NodeRuntime.runMain(Effect.gen(function* () { return yield* Effect.succeed(io); })); }`,
@@ -217,6 +219,8 @@ const CASES: Record.ReadonlyRecord<
                 ],
             },
             { code: `import { Effect } from 'effect';\nif (import.meta.main) { run(Effect.succeed(1)); } else { load(); }`, errors: [['effect', 2]] },
+            { code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`, errors: [['value', 2]] },
+            { code: `import { Deferred } from 'effect';\nregister({ onAdd: () => { if (ready()) { run(Deferred.succeed(opened, true)); } } });`, errors: [['effect', 2]] },
             { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
         ],
     },
@@ -386,7 +390,10 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             {
                 code: `import { Effect } from 'effect';\nEffect.acquireRelease(Effect.succeed(new Worker(url)), terminate);\nconst worker = new Worker(url);\nEffect.acquireUseRelease(Effect.sync(() => worker), dispatch, terminate);`,
-                errors: [['eager', 2], ['eager', 4]],
+                errors: [
+                    ['eager', 2],
+                    ['eager', 4],
+                ],
             },
             {
                 code: `import { acquireRelease, succeed } from 'effect/Effect';\nimport { openSync as fd } from 'node:fs';\nconst alreadyOpen = succeed(fd(path, 'r'));\nacquireRelease(alreadyOpen, close);`,
@@ -566,15 +573,28 @@ const CASES: Record.ReadonlyRecord<
         invalid: [
             {
                 code: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
-                errors: [['dropped', 2], ['timeout', 3], ['timeout', 4], ['defaulted', 5]],
+                errors: [
+                    ['dropped', 2],
+                    ['timeout', 3],
+                    ['timeout', 4],
+                    ['defaulted', 5],
+                ],
             },
             {
                 code: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nimport { setTimeout as wait } from 'node:timers/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nEffect.timeoutOption('2 seconds')(Effect.promise(() => wait(50)));\nconst load = (url: string) => Effect.promise(() => fetch(url));`,
-                errors: [['dropped', 4], ['timeout', 5], ['dropped', 6]],
+                errors: [
+                    ['dropped', 4],
+                    ['timeout', 5],
+                    ['dropped', 6],
+                ],
             },
             {
                 code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise(() => fetch(new Request('https://example.test')));\nEffect.promise((...signals) => fetch('https://example.test', { signal: signals[0] }));`,
-                errors: [['dropped', 2], ['dropped', 3], ['defaulted', 4]],
+                errors: [
+                    ['dropped', 2],
+                    ['dropped', 3],
+                    ['defaulted', 4],
+                ],
             },
         ],
     },

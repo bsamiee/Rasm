@@ -13,7 +13,7 @@ public sealed record PointerSample(SKPoint At) {
 }
 
 public sealed record KeyModifiers(bool Primary, bool Alternate, bool Shift) {
-    public static KeyModifiers Empty { get; } = new(Primary: false, Alternate: false, Shift: false);
+    public static KeyModifiers Unmodified { get; } = new(Primary: false, Alternate: false, Shift: false);
 }
 
 public sealed record Shortcut(ConsoleKey Key, KeyModifiers Modifiers) {
@@ -106,7 +106,7 @@ public abstract partial record Target {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record InputEvent {
-    public KeyModifiers Modifiers { get; init; } = KeyModifiers.Empty;
+    public KeyModifiers Modifiers { get; init; } = KeyModifiers.Unmodified;
 
     public sealed record Pointer(Edit<PointerSample> Stroke, int Clicks) : InputEvent;
 

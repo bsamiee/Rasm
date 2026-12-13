@@ -17,8 +17,8 @@ const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
 const READY = [LISTED, INSTANCES] as const;
 const MALFORMED = { _tag: 'instances', read: 'not an instance snapshot' } as const;
 const LAUNCHED = { _tag: 'launched', instance: PROCESS.instance, identifier: APP.identifier, created: true } as const;
-const FAILURE = { _tag: 'AutomationError', subject: 'canvas', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample' } as const;
-const SECOND_FAILURE = { _tag: 'AutomationError', subject: 'palette', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
+const FAILURE = { _tag: 'AutomationError', reason: 'notOpen', values: ['document'], message: 'document not open', recoverySuggestion: 'choose a sample' } as const;
+const SECOND_FAILURE = { _tag: 'AutomationError', reason: 'noChangeSeen', values: [], message: 'palette unchanged' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -235,7 +235,7 @@ describe('AutomationClient launch stream', () => {
             yield* peer.finish(request.id);
             const result = yield* Fiber.join(launch);
             const failure = yield* pipe(result, Option.liftPredicate(Schema.is(AutomationError)), Effect.fromOption);
-            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, values: failure.values }, { reason: { _tag: 'Cancelled' }, subject: `launch ${APP_URL}`, values: [] });
+            assert.deepStrictEqual({ reason: failure.reason, message: failure.message, values: failure.values }, { reason: { _tag: 'Cancelled' }, message: `launch ${APP_URL} cancelled`, values: [] });
         }),
     );
 
@@ -249,7 +249,10 @@ describe('AutomationClient launch stream', () => {
             yield* peer.finish(request.id);
             const result = yield* Fiber.join(launch);
             const failure = yield* pipe(result, Option.liftPredicate(Schema.is(AutomationError)), Effect.fromOption);
-            assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject, values: failure.values, recoverySuggestion: failure.recoverySuggestion }, { reason: { _tag: 'NotOpen' }, subject: 'canvas', values: ['document', 'palette unchanged'], recoverySuggestion: 'choose a sample' });
+            assert.deepStrictEqual(
+                { reason: failure.reason, message: failure.message, values: failure.values, recoverySuggestion: failure.recoverySuggestion },
+                { reason: { _tag: 'NotOpen' }, message: 'document not open\npalette unchanged', values: ['document', 'palette unchanged'], recoverySuggestion: 'choose a sample' },
+            );
         }),
     );
 });

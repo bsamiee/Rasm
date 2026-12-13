@@ -34,8 +34,10 @@ public static class Row {
         Part.Choice chosen = choice(rows.Map(static row => row.Key));
         View Face(Row<TItem> row) => drawn(row) with { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) };
         return wraps
-            ? (chosen with { Items = chosen.Items.Filter(keyed.ContainsKey).Strict() }).Drawn(member =>
-                new View.Flex(PhysicalAxis.Vertical, chosen.Items.Choose(key => keyed.Find(key).Map(row => member(Face(row), key)))) { Width = Sizing.Grow.Unit })
+            ? chosen.Items.Choose(keyed.Find).Strict() switch {
+                var shown => (chosen with { Items = shown.Map(static row => row.Key) }).Drawn(shown.Map(Face),
+                    static members => new View.Flex(PhysicalAxis.Vertical, members) { Width = Sizing.Grow.Unit }),
+            }
             : chosen.Drawn(keyed, Face, PhysicalAxis.Vertical, new Tracks([Sizing.Grow.Unit]), realized) switch {
                 var lazy => rows.Head.Bind(row => Face(row).Role).Match(Some: role => lazy with { Rows = role }, None: () => lazy),
             };

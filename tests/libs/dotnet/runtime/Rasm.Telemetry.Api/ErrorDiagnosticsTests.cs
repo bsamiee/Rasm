@@ -121,17 +121,17 @@ public sealed class ErrorDiagnosticsTests {
         Assert.Equal(42, value);
         Assert.Equal(ActivityStatusCode.Unset, stopped[^1].Status);
 
-        Fault<DiagnosticReason> fault = await source.Span("fail-expected", IO.fail<int>(Fault.Of(DiagnosticReason.Broken, "slot"))).FailAsync<Fault<DiagnosticReason>>();
+        Fault<DiagnosticReason> fault = (await source.Span("fail-expected", IO.fail<int>(Fault.Of(DiagnosticReason.Broken, "slot"))).RequireFailureAsync()).Single<Fault<DiagnosticReason>>();
         Assert.Equal(Some(DiagnosticReason.Broken), fault.Reason);
         Assert.Equal(ActivityStatusCode.Error, stopped[^1].Status);
         Assert.Equal("slot broken", stopped[^1].StatusDescription);
 
-        Error exceptional = await source.Span("fail-ex", IO.lift<int>(static () => throw new InvalidOperationException("bad arg"))).FailAsync<Error>();
+        Error exceptional = (await source.Span("fail-ex", IO.lift<int>(static () => throw new InvalidOperationException("bad arg"))).RequireFailureAsync()).Single<Error>();
         Assert.True(exceptional.HasException<InvalidOperationException>());
         Assert.Equal(ActivityStatusCode.Error, stopped[^1].Status);
         Assert.Single(stopped[^1].Events, static entry => entry.Name is "exception");
 
-        Error cancelled = await source.Span("cancel", IO.fail<int>(Errors.Cancelled)).FailAsync<Error>();
+        Error cancelled = (await source.Span("cancel", IO.fail<int>(Errors.Cancelled)).RequireFailureAsync()).Single<Error>();
         Assert.True(cancelled.IsCancellation);
         Assert.Equal(ActivityStatusCode.Unset, stopped[^1].Status);
     }

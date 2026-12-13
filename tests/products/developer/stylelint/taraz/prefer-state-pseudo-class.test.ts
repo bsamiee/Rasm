@@ -16,14 +16,14 @@ harness.createTestRule({ ruleName: 'taraz/prefer-state-pseudo-class' })({
             code: 'details[open], dialog[open] { display: block; }',
             fixed: 'details:open, dialog:open { display: block; }',
             warnings: [
-                { message: 'Unexpected "[open]"; ":open" states the element state (taraz/prefer-state-pseudo-class)', line: 1, column: 22, endLine: 1, endColumn: 28 },
-                { message: 'Unexpected "[open]"; ":open" states the element state (taraz/prefer-state-pseudo-class)', line: 1, column: 8, endLine: 1, endColumn: 14 },
+                { message: 'Use ":open" for the equivalent "[open]" state (taraz/prefer-state-pseudo-class)', line: 1, column: 22, endLine: 1, endColumn: 28 },
+                { message: 'Use ":open" for the equivalent "[open]" state (taraz/prefer-state-pseudo-class)', line: 1, column: 8, endLine: 1, endColumn: 14 },
             ],
         },
         {
             code: ':is(select, textarea)[required] { color: inherit; }',
             fixed: ':is(select, textarea):required { color: inherit; }',
-            message: 'Unexpected "[required]"; ":required" states the element state (taraz/prefer-state-pseudo-class)',
+            message: 'Use ":required" for the equivalent "[required]" state (taraz/prefer-state-pseudo-class)',
             line: 1,
             column: 22,
             endLine: 1,

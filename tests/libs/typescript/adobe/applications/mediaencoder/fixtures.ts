@@ -54,7 +54,9 @@ const Fixture = {
         const queue: ObservedEmitter = UxpHostFixture.makeEmitter({
             accepts,
             onAdd: () => {
-                QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0) && Deferred.doneUnsafe(queueReady, Effect.void);
+                if (QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0)) {
+                    Deferred.doneUnsafe(queueReady, Effect.void);
+                }
             },
         });
         const folder: ObservedEmitter = UxpHostFixture.makeEmitter({

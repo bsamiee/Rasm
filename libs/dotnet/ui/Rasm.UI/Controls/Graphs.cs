@@ -62,7 +62,7 @@ public sealed record Graph<TNode>(Seq<TNode> Nodes, Func<TNode, Key> Key, Func<T
     public Seq<Wire> Wires { get; init; }
     public Seq<Group> Groups { get; init; }
     public PhysicalAxis Flow { get; init; } = PhysicalAxis.Horizontal;
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
     public Option<Socket> Hovered { get; init; }
     public Option<Func<Option<Socket>, IO<Unit>>> Hover { get; init; }

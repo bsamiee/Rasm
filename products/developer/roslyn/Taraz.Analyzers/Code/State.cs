@@ -259,7 +259,13 @@ public sealed class RetriedEffectAnalyzer() : RuleAnalyzer(Descriptors.RetriedEf
                 _ => false,
             };
         static bool Owned(IOperation? target, ISymbol owner) =>
-            target is not null && Variable(Stripped(target)) is (ILocalSymbol or IParameterSymbol) and { } variable && Containers(variable).Skip(1).Any(held => Same(held, owner));
+            target is not null && (Stripped(target) switch {
+                IDeclarationExpressionOperation declared => Owned(declared.Expression, owner),
+                ITupleOperation tuple => tuple.Elements.All(element => Owned(element, owner)),
+                IDiscardOperation => true,
+                var held => Variable(held) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } variable
+                    && Containers(variable).Skip(1).Any(scope => Same(scope, owner)),
+            });
         bool Effect(IOperation step, ISymbol owner) =>
             step switch {
                 IExpressionStatementOperation { Operation: IInvocationOperation call } => !Owned(call.TargetMethod.IsExtensionMethod ? Receiver(call) : call.Instance, owner),

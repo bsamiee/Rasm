@@ -111,7 +111,7 @@ internal sealed class LanguageExtTypes {
             { IsStatic: false } => definition.ContainingType,
             _ => null,
         }) is INamedTypeSymbol { TypeArguments: [.., var element] } carrier
-        && Wrapper(carrier) && SymbolEqualityComparer.Default.Equals(definition.ReturnType, element)
+        && Wrapper(carrier) && SymbolEqualityComparer.Default.Equals(definition.ReturnType, element) && !Same(definition.ReturnType, carrier)
         && definition.Parameters.Skip(definition.IsExtensionMethod ? 1 : 0).All(static parameter => parameter.IsOptional);
 
     internal IOperation? Narrowed(IOperation operation) =>

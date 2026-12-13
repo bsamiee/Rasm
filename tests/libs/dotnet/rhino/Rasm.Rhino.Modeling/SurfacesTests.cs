@@ -98,7 +98,7 @@ public sealed class SurfacesTests {
     [InlineData(0.5, 2.001)]
     public async Task JetRejectsCoordinatesOutsideEitherIndependentDomain(double u, double v) {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0d, 1d), new Interval(0d, 2d));
-        Assert.Equal(RhinoReason.OutOfRange, (await SurfaceEvaluation.Jet(plane, new Point2d(u, v), 1).FailAsync<Fault<RhinoReason>>()).Reason);
+        Assert.Equal(RhinoReason.OutOfRange, ((await SurfaceEvaluation.Jet(plane, new Point2d(u, v), 1).RequireFailureAsync()).Single<Fault<RhinoReason>>()).Reason);
     }
 
     // --- [ISOCURVES]

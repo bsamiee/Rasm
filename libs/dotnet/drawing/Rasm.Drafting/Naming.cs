@@ -52,10 +52,10 @@ public abstract partial record NameLayout {
 
     public sealed record Delimited(char Separator) : NameLayout {
         internal override (int Kind, char Symbol) OrderKey => (0, Separator);
-        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) =>
-            string.Join(Separator, fields.Map(entries.Find).Somes());
-        internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text) =>
-            Some(fields.Fold(
+        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries)
+            => string.Join(Separator, fields.Map(entries.Find).Somes());
+        internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text)
+            => Some(fields.Fold(
                     (Tokens: toSeq(text.Split(Separator)), Entries: HashMap<NameField, string>()),
                     static (state, field) => state.Tokens.Head.Filter(token => field.Fits(token.Length)).Match(Some: token => (state.Tokens.Tail, state.Entries.Add(field, token)), None: () => state)))
                 .Filter(static state => state.Tokens.IsEmpty)
@@ -64,13 +64,13 @@ public abstract partial record NameLayout {
 
     public sealed record Positional(char Pad) : NameLayout {
         internal override (int Kind, char Symbol) OrderKey => (1, Pad);
-        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries) =>
-            string.Concat(fields
+        internal override string Compose(Seq<NameField> fields, HashMap<NameField, string> entries)
+            => string.Concat(fields
                 .Map((field, index) => (Entry: entries.Find(field), Width: index == fields.Count - 1 ? 0 : field.MaxWidth.IfNone(0)))
                 .AsEnumerable().Reverse().SkipWhile(static slot => slot.Entry.IsNone).Reverse()
                 .Select(slot => slot.Entry.Match(Some: entry => entry.PadRight(slot.Width, Pad), None: () => new string(Pad, slot.Width))));
-        internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text) =>
-            from sliced in fields.Init.FoldM(
+        internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text)
+            => from sliced in fields.Init.FoldM(
                     (Remaining: text, Slices: Seq<(NameField Field, string Value)>()),
                     (state, field) => (state.Remaining, field.MaxWidth.IfNone(state.Remaining.Length)) switch {
                         ("", _) => Some(state),
@@ -139,8 +139,8 @@ public sealed record NamingStandard {
         new("view", FieldRole.Code, MinWidth: 3, MaxWidth: 3, Required: false, Upper + Lower),
     ]);
 
-    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields) =>
-        (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, name),
+    public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields)
+        => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, name),
          Fault.Unless(!fields.IsEmpty && toHashSet(fields.Map(static field => field.Key)).Count == fields.Count && fields.Filter(static field => field.Role == FieldRole.Sequence).Count <= 1, DraftingReason.Repeated, fields.Map(static field => field.Key)),
          fields.Map(static (field, index) => Fault.Unless(field.MinWidth >= 1 && field.MaxWidth.ForAll(max => max >= field.MinWidth), DraftingReason.NameBroken, (field.MinWidth, field.MaxWidth), index)).Traverse(static held => held).As())
             .Apply((_, _, _) => new NamingStandard(name.Trim(), layout, fields)).As();
@@ -158,21 +158,21 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     public string Text => Standard.Layout.Compose(Standard.Fields, Fields);
 
-    public Seq<StandardName> Path =>
-        Standard.Fields.Filter(static nameField => !nameField.Required)
+    public Seq<StandardName> Path
+        => Standard.Fields.Filter(static nameField => !nameField.Required)
             .Map(nameField => Fields.Find(nameField).Map(value => (Field: nameField, Value: value))).Somes()
             .Scan(Fields.Filter(static (nameField, _) => nameField.Required), static (prefix, entry) => prefix.Add(entry.Field, entry.Value))
             .Map(fields => Validated(Standard, fields).ToOption()).Somes();
 
-    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields) =>
-        Fault.Unless(
+    public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields)
+        => Fault.Unless(
                 standard.Fields.ForAll(field => fields.Find(field).Match(Some: field.Allows, None: () => !field.Required))
                     && standard.Layout.Split(standard.Fields, standard.Layout.Compose(standard.Fields, fields)) == Some(fields),
                 DraftingReason.NameBroken, fields)
             .Map(_ => new StandardName(standard, fields));
 
-    public static Fin<StandardName> From(NamingStandard standard, string text) =>
-        from fields in standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text))
+    public static Fin<StandardName> From(NamingStandard standard, string text)
+        => from fields in standard.Layout.Split(standard.Fields, text).ToFin(Fault.Of(DraftingReason.NameBroken, text))
         from name in Validated(standard, fields)
         from canonical in Fault.Unless(string.Equals(name.Text, text, StringComparison.Ordinal), DraftingReason.NameBroken, text)
         select name;
@@ -191,26 +191,27 @@ public sealed partial class StandardName : IComparable<StandardName> {
                select renumbered;
     }
 
-    public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets) =>
-        from members in toSeq(sheets.OrderBy(static entry => entry.Number).GroupBy(static entry => entry.Number.Series)).Map(static series => toSeq(series))
-        from position in members.Map((entry, index) => (entry.Sheet, Ordinal: index + 1, members.Count))
-        select position;
+    public static Seq<(TSheet Sheet, int Ordinal, int Count)> Positions<TSheet>(Seq<(TSheet Sheet, StandardName Number)> sheets)
+        => toSeq(from series in sheets.OrderBy(static entry => entry.Number).GroupBy(static entry => entry.Number.Series)
+              let count = series.Count()
+              from item in series.Index()
+              select (item.Item.Sheet, item.Index + 1, count));
 
-    public int CompareTo(StandardName? other) =>
-        other is null ? 1
+    public int CompareTo(StandardName? other)
+        => other is null ? 1
         : CompareStandard(Standard, other.Standard) is var standard and not 0 ? standard
         : Standard.Fields.Map(field => (Fields.Find(field).Case, other.Fields.Find(field).Case) switch { (string left, string right) => field.Role.Compare(left, right), (string, _) => 1, (_, string) => -1, _ => 0 })
             .Find(static order => order is not 0).IfNone(0);
 
-    private static int CompareStandard(NamingStandard left, NamingStandard right) =>
-        ReferenceEquals(left, right) ? 0
+    private static int CompareStandard(NamingStandard left, NamingStandard right)
+        => ReferenceEquals(left, right) ? 0
         : string.CompareOrdinal(left.Name, right.Name) is var name and not 0 ? name
         : left.Layout.OrderKey.CompareTo(right.Layout.OrderKey) is var layout and not 0 ? layout
         : left.Fields.Count.CompareTo(right.Fields.Count) is var count and not 0 ? count
         : left.Fields.Zip(right.Fields).Map(static pair => CompareField(pair.First, pair.Second)).Find(static order => order is not 0).IfNone(0);
 
-    private static int CompareField(NameField left, NameField right) =>
-        string.CompareOrdinal(left.Key, right.Key) is var key and not 0 ? key
+    private static int CompareField(NameField left, NameField right)
+        => string.CompareOrdinal(left.Key, right.Key) is var key and not 0 ? key
         : left.MinWidth.CompareTo(right.MinWidth) is var min and not 0 ? min
         : left.MaxWidth.CompareTo(right.MaxWidth) is var max and not 0 ? max
         : left.Required.CompareTo(right.Required) is var required and not 0 ? required
@@ -224,12 +225,12 @@ public sealed partial class StandardName : IComparable<StandardName> {
 
     public override string ToString() => Text;
 
-    private (NamingStandard Standard, HashMap<NameField, string> Fields) Series =>
-        (Standard, toHashMap(Standard.Fields.TakeWhile(static nameField => nameField.Role != FieldRole.Sequence)
+    private (NamingStandard Standard, HashMap<NameField, string> Fields) Series
+        => (Standard, toHashMap(Standard.Fields.TakeWhile(static nameField => nameField.Role != FieldRole.Sequence)
             .Map(nameField => Fields.Find(nameField).Map(value => (nameField, value))).Somes()));
 
-    private Option<(NameField Field, string Text, int Value)> Sequence =>
-        from nameField in Standard.Fields.Find(static nameField => nameField.Role == FieldRole.Sequence)
+    private Option<(NameField Field, string Text, int Value)> Sequence
+        => from nameField in Standard.Fields.Find(static nameField => nameField.Role == FieldRole.Sequence)
         from text in Fields.Find(nameField)
         from value in nameField.Role.Rank(text)
         select (nameField, text, value);

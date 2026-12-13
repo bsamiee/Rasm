@@ -18,7 +18,7 @@ namespace Rasm.UI.Controls;
 public sealed record GradientEditor(ColorRamp Value, Func<Edit<ColorRamp>, IO<Unit>> Edited) {
     private static readonly PlotPlane.Track s_track = PlotPlane.Track.Unit(PhysicalAxis.Horizontal);
 
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public View Drawn =>
@@ -48,7 +48,7 @@ public sealed record CurveEditor(PlotPlane.Cartesian Plane, Seq<Vector2> Knots, 
     public Option<Samples> Underlay { get; init; }
     public Seq<View> Background { get; init; }
     public DataSeries Series { get; init; } = new(0);
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
     public View Drawn =>

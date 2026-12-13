@@ -257,18 +257,18 @@ public sealed partial class Theme {
     internal SKColorF Legible(RoleStyle style, SKColorF under, SKColorF color, Tone tone) =>
         style.States.Contains(StyleState.Disabled) ? color : s_lifted.GetOrAdd((color, under, Floor(tone), Configuration), Lift);
 
-    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) {
-        if (held.Color.Contrast(held.Ground) >= held.Ratio) return held.Color;
-        (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
-        double floor = held.Ground.WithAlpha(1f).ToUnicolour().Oklch.L;
-        Seq<(double From, double To)> spans = lightness >= floor ? [(lightness, 1d), (floor, 0d)] : [(lightness, 0d), (floor, 1d)];
-        return spans.Find(span => Margin(span.From) < 0d && Margin(span.To) >= 0d).Bind(span => Brent.TryFindRoot(Margin, span.From, span.To, Accuracy, 100, out double shade) ? Some(At(shade)) : None)
-            .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(color => color.Contrast(held.Ground)));
+    private static SKColorF Lift((SKColorF Color, SKColorF Ground, double Ratio, Configuration Gamut) held) =>
+        Some(held.Color).Filter(color => color.Contrast(held.Ground) >= held.Ratio).IfNone(() => {
+            (double lightness, double chroma, double hue) = held.Color.ToUnicolour().Oklch.Tuple;
+            double floor = held.Ground.WithAlpha(1f).ToUnicolour().Oklch.L;
+            Seq<(double From, double To)> spans = lightness >= floor ? [(lightness, 1d), (floor, 0d)] : [(lightness, 0d), (floor, 1d)];
+            return spans.Find(span => Margin(span.From) < 0d && Margin(span.To) >= 0d).Bind(span => Brent.TryFindRoot(Margin, span.From, span.To, Accuracy, 100, out double shade) ? Some(At(shade)) : None)
+                .IfNone(() => spans.Map(static span => span.To).Map(At).MaxBy(color => color.Contrast(held.Ground)));
 
-        SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(held.Gamut);
+            SKColorF At(double shade) => new Unicolour(ColourSpace.Oklch, shade, chroma, hue, held.Color.Alpha).Mapped(held.Gamut);
 
-        double Margin(double shade) => At(shade).Contrast(held.Ground) - held.Ratio - Accuracy;
-    }
+            double Margin(double shade) => At(shade).Contrast(held.Ground) - held.Ratio - Accuracy;
+        });
 }
 
 public sealed record Scheme {

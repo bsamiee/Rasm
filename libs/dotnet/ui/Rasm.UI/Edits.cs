@@ -47,7 +47,7 @@ public sealed class Edit : Traversable<Edit> {
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
 public abstract partial record Selection {
-    public static Selection Empty { get; } = new Many([]);
+    public static Selection Unselected { get; } = new Many([]);
 
     public Option<Key> Lead => Switch(one: static one => one.Selected, many: static many => many.Focus);
 

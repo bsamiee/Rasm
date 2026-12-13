@@ -84,7 +84,10 @@ const noImperative = Rule.make(import.meta.url, {
             const owner = sourceCode.getScope(node).variableScope.block;
             const [only, ...rest] = node.consequent.type === 'BlockStatement' ? node.consequent.body : [node.consequent];
             const isGuard = node.alternate === null && only?.type === 'ThrowStatement' && rest.length === 0 && !Members.imported(sourceCode);
-            const isEffect = Nodes.has(sourceCode, node, { matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee) !== undefined), enters: isBody });
+            const isEffect = Nodes.has(sourceCode, node, {
+                matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee)?.name.endsWith('Unsafe') === false),
+                enters: isBody,
+            });
             const isTraversal = owner.parent?.type === 'CallExpression' && owner.parent.arguments.some((argument) => argument === owner) && Nodes.key(owner.parent.callee) === 'forEach';
             const isProcedure = procedures
                 .getOrInsertComputed(sourceCode.ast, () => new Map())

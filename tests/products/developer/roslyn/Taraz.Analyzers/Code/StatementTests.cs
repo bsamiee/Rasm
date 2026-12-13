@@ -40,7 +40,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
             }
         }
 
-        internal sealed record Output(int[] Values);
+        internal sealed record Output(ReadOnlyMemory<int> Values);
         """);
 
     [Fact]
@@ -100,4 +100,33 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
         Diagnostic().WithLocation(3).WithArguments("for", "loop", "a query or `Fold`"),
         Diagnostic().WithLocation(4).WithArguments("for", "loop", "a query or `Fold`"),
         Diagnostic().WithLocation(5).WithArguments("result", "reassigned local", "one binding per value, or `with` for a changed copy"));
+
+    [Fact]
+    public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using SkiaSharp;
+
+        internal static class Drawing {
+            internal static void Clear(bool refresh, SKCanvas canvas) {
+                if (refresh)
+                    canvas.Clear();
+            }
+
+            internal static void Layer(SKCanvas canvas, SKPaint paint, bool blend) {
+                using SKAutoCanvasRestore scope = new(canvas, true);
+                if (blend)
+                    canvas.SaveLayer(paint);
+                canvas.DrawPaint(paint);
+            }
+
+            internal static void Duplicate(bool refresh, Action draw) {
+                {|#0:if|} (refresh) {
+                    draw();
+                    draw();
+                }
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("if", "statement conditional", "a `switch` or `?:` expression"));
 }

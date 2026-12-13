@@ -151,11 +151,11 @@ public sealed class CoreStateTests {
     [Fact]
     public void SelectionSupportsSingleToggleShiftSpanAndRename() {
         Seq<Key> ordered = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d")];
-        KeyModifiers plain = KeyModifiers.Empty;
+        KeyModifiers plain = KeyModifiers.Unmodified;
         KeyModifiers primary = plain with { Primary = true };
         KeyModifiers shift = plain with { Shift = true };
 
-        Selection start = Selection.Empty.Pressed(ordered, ordered[1], plain, clicked: true);
+        Selection start = Selection.Unselected.Pressed(ordered, ordered[1], plain, clicked: true);
         Assert.True(start.Holds(ordered[1]));
         Assert.Equal(Some(ordered[1]), start.Lead);
 
@@ -194,15 +194,15 @@ public sealed class CoreStateTests {
         Key stray = new Key.Named("ghost");
         HashSet<Key> covered = [ordered[1], stray];
 
-        Selection.Many plain = Assert.IsType<Selection.Many>(Selection.Empty.Enclosed(ordered, covered, KeyModifiers.Empty));
+        Selection.Many plain = Assert.IsType<Selection.Many>(Selection.Unselected.Enclosed(ordered, covered, KeyModifiers.Unmodified));
         Assert.Equal(HashSet(ordered[1]), plain.Selected);
         Assert.False(plain.Holds(stray));
 
-        Selection.Many added = Assert.IsType<Selection.Many>(new Selection.Many([ordered[0]]).Enclosed(ordered, covered, KeyModifiers.Empty with { Shift = true }));
+        Selection.Many added = Assert.IsType<Selection.Many>(new Selection.Many([ordered[0]]).Enclosed(ordered, covered, KeyModifiers.Unmodified with { Shift = true }));
         Assert.Equal(HashSet(ordered[0], ordered[1]), added.Selected);
         Assert.False(added.Holds(stray));
 
-        Selection.Many toggled = Assert.IsType<Selection.Many>(new Selection.Many([ordered[1]]).Enclosed(ordered, covered, KeyModifiers.Empty with { Primary = true }));
+        Selection.Many toggled = Assert.IsType<Selection.Many>(new Selection.Many([ordered[1]]).Enclosed(ordered, covered, KeyModifiers.Unmodified with { Primary = true }));
         Assert.True(toggled.Selected.IsEmpty);
         Assert.False(toggled.Holds(stray));
     }

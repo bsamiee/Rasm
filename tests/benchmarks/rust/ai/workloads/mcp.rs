@@ -2,6 +2,7 @@ use core::error::Error;
 use core::future::ready;
 use core::iter;
 use core::net::Ipv4Addr;
+use std::io;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -31,6 +32,7 @@ use tokio::io::DuplexStream;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 use tokio_util::codec::{Framed, LinesCodec, LinesCodecError};
 use url::Url;
 
@@ -113,6 +115,7 @@ struct Requests {
     request: Request,
     endpoint: Url,
     calls: Vec<(Client, Bytes, String)>,
+    _server: JoinSet<io::Result<()>>,
 }
 
 struct Submissions {
@@ -167,7 +170,8 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
     let service = hub.http(address, Arc::new(LocalSessionManager::default()), StreamableHttpServerConfig::default());
-    drop(tokio::spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future()));
+    let mut server = JoinSet::new();
+    _ = server.spawn(axum::serve(listener, axum::Router::new().nest_service("/mcp", service)).into_future());
     let calls = (0..clients).map(|client_index| {
         let id = client_index.strict_cast();
         match request {
@@ -179,7 +183,7 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
                 Ok((client(ReadResourceRequestMethod::VALUE, ASSET)?, Bytes::from(message(id, ReadResourceRequest::new(ReadResourceRequestParams::new(ASSET).with_meta(meta())))), asset.clone())),
         }
     });
-    Ok(Requests { request, endpoint: Url::parse(&format!("http://{address}/mcp"))?, calls: calls.process_results(|calls| calls.collect())? })
+    Ok(Requests { request, endpoint: Url::parse(&format!("http://{address}/mcp"))?, calls: calls.collect::<Result<_, _>>()?, _server: server })
 }
 
 async fn exchange(requests: &Requests) -> reqwest::Result<Vec<(StatusCode, Bytes)>> {

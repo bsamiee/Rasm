@@ -30,7 +30,7 @@ const decodeReport = Schema.decodeUnknownSync(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const run = promisify(execFile);
+const run = promisify<typeof execFile.__promisify__>(execFile);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

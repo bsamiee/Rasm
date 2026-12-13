@@ -13,16 +13,16 @@ public sealed partial class DrawingScale {
     public Length ToModel(Length paper) => paper / _value;
     public Length ToPaper(Length model) => model * _value;
 
-    public static Fin<DrawingScale> Validated(QuantityValue ratio) =>
-        Fault.Unless(QuantityValue.IsFinite(ratio) && ratio > QuantityValue.Zero, DraftingReason.ScaleRatio, ratio).Map(_ => new DrawingScale(ratio));
+    public static Fin<DrawingScale> Validated(QuantityValue ratio)
+        => Fault.Unless(QuantityValue.IsFinite(ratio) && ratio > QuantityValue.Zero, DraftingReason.ScaleRatio, ratio).Map(_ => new DrawingScale(ratio));
 
-    public static Fin<DrawingScale> Parse(string text) =>
-        text.Split(':') is [var paper, var model]
+    public static Fin<DrawingScale> Parse(string text)
+        => text.Split(':') is [var paper, var model]
             ? (Term(text, paper), Term(text, model)).Apply(static (paper, model) => QuantityValue.FromTerms(paper, model)).As().Bind(Validated)
             : Fault.Of(DraftingReason.ScaleRatio, text);
 
-    private static Fin<BigInteger> Term(string text, string term) =>
-        BigInteger.TryParse(term, NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && !value.IsZero ? value : Fault.Of(DraftingReason.ScaleRatio, text);
+    private static Fin<BigInteger> Term(string text, string term)
+        => BigInteger.TryParse(term, NumberStyles.None, CultureInfo.InvariantCulture, out BigInteger value) && !value.IsZero ? value : Fault.Of(DraftingReason.ScaleRatio, text);
 
     public override string ToString() => Terms switch { var (paper, model) => string.Create(CultureInfo.InvariantCulture, $"{paper}:{model}") };
 }
@@ -42,21 +42,21 @@ public sealed record ScaleSeries {
         Seq(60, 50, 40, 30, 20, 10).Map(static feet => Length.FromInches(1) / Length.FromFeet(feet)).Traverse(DrawingScale.Validated).As().ThrowIfFail(),
         static _ => Length.FromInches(1), static member => member.ToModel(Length.FromInches(1)));
 
-    public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation) =>
-        Fault.Unless(!members.IsEmpty, DraftingReason.Repeated, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
+    public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
+        => Fault.Unless(!members.IsEmpty, DraftingReason.Repeated, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
 
-    public Option<DrawingScale> Read(string text) =>
-        text.Trim() switch { var notation => Members.Find(member => Notation(member).Exists(value => string.Equals(value, notation, StringComparison.OrdinalIgnoreCase))) };
+    public Option<DrawingScale> Read(string text)
+        => text.Trim() switch { var notation => Members.Find(member => Notation(member).Exists(value => string.Equals(value, notation, StringComparison.OrdinalIgnoreCase))) };
 
-    public Option<DrawingScale> Nearest(double ratio, double tolerance) =>
-        Some(ratio)
+    public Option<DrawingScale> Nearest(double ratio, double tolerance)
+        => Some(ratio)
             .Filter(_ => double.IsFinite(ratio) && ratio > 0d && double.IsFinite(tolerance) && tolerance >= 0d)
             .Map(valid => Members.Map(member => (Member: member, Error: double.Abs(double.Log(((QuantityValue)member).ToDouble() / valid)))).MinBy(static entry => entry.Error))
             .Filter(best => best.Error <= double.LogP1(tolerance))
             .Map(static best => best.Member);
 
-    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, Length> paper, Func<DrawingScale, Length> model) =>
-        (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => QuantityValue.Reduce(side.Inches) switch { var (_, denominator) => denominator })]) switch {
+    private static ScaleSeries Imperial(Seq<DrawingScale> members, Func<DrawingScale, Length> paper, Func<DrawingScale, Length> model)
+        => (int)Euclid.LeastCommonMultiple([.. (members.Map(paper) + members.Map(model)).Map(static side => QuantityValue.Reduce(side.Inches) switch { var (_, denominator) => denominator })]) switch {
             var denominator => new(members, scale => Some((Paper: paper(scale), Model: model(scale))).Filter(sides => QuantityValue.IsInteger(sides.Paper.Inches * denominator) && QuantityValue.IsInteger(sides.Model.Inches * denominator))
                 .Map(sides => $"{sides.Paper.FeetInches.ToArchitecturalString(denominator)} = {sides.Model.FeetInches.ToArchitecturalString(denominator)}")),
         };

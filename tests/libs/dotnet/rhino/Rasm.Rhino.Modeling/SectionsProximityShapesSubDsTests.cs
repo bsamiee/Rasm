@@ -14,7 +14,7 @@ public sealed class SectionsProximityShapesSubDsTests {
     [InlineData(4)]
     public void MeshFieldRequiresOneScalarPerVertex(int count) {
         using Mesh mesh = FieldTriangle();
-        Fault<RhinoReason> fault = MeshField.Validated(mesh, toSeq(Enumerable.Repeat(1d, count))).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = MeshField.Validated(mesh, toSeq(Enumerable.Repeat(1d, count))).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Mismatched, fault.Reason);
     }
 
@@ -23,7 +23,7 @@ public sealed class SectionsProximityShapesSubDsTests {
         using Mesh mesh = FieldTriangle();
         mesh.TextureCoordinates.Clear();
 
-        Assert.Equal(RhinoReason.Mismatched, MeshField.Validated(mesh, [0d, 4d, 8d]).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Mismatched, MeshField.Validated(mesh, [0d, 4d, 8d]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     [Theory]
@@ -34,7 +34,7 @@ public sealed class SectionsProximityShapesSubDsTests {
         using Mesh mesh = FieldTriangle();
         Seq<double> values = toSeq(Enumerable.Range(0, 3).Select(index => index == vertex ? scalar : index));
 
-        Fault<RhinoReason> fault = MeshField.Validated(mesh, values).Failed<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = MeshField.Validated(mesh, values).RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(vertex)), (fault.Reason, fault.Index));
     }
 
@@ -84,7 +84,7 @@ public sealed class SectionsProximityShapesSubDsTests {
     public void CloudCannotBypassItsSectionSpecificSettings() {
         using PointCloud cloud = new([Point3d.Origin]);
 
-        Assert.Equal(RhinoReason.Mismatched, SectionSubject.Shape.Of(cloud).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Mismatched, SectionSubject.Shape.Of(cloud).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     private static Mesh FieldTriangle() {
@@ -169,7 +169,7 @@ public sealed class SectionsProximityShapesSubDsTests {
     public void EmptyUnboundedSearchIsMissingButAnEmptyBoundedSearchIsNotAnError() {
         using LineCurve line = new(Point3d.Origin, new Point3d(10, 0, 0));
 
-        Assert.Equal(RhinoReason.Missing, Proximity.Nearest<Curve>(line, [], None).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Missing, Proximity.Nearest<Curve>(line, [], None).RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Empty(Proximity.Nearest<Curve>(line, [], Some(2d)).ThrowIfFail().ToSeq());
     }
 
@@ -177,7 +177,7 @@ public sealed class SectionsProximityShapesSubDsTests {
     public void EmptyPointCloudAlsoDistinguishesABoundedMissFromUnboundedFailure() {
         using PointCloud cloud = new();
 
-        Assert.Equal(RhinoReason.Missing, Proximity.Nearest(cloud, Point3d.Origin, None).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Missing, Proximity.Nearest(cloud, Point3d.Origin, None).RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Empty(Proximity.Nearest(cloud, Point3d.Origin, Some(2d)).ThrowIfFail().ToSeq());
     }
 
@@ -212,8 +212,8 @@ public sealed class SectionsProximityShapesSubDsTests {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using Brep sheet = surface.ToBrep();
 
-        Assert.Equal(RhinoReason.Invalid, Interior.Closed.Validated(mesh).Failed<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.Invalid, Interior.Solid.Validated(sheet).Failed<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, Interior.Closed.Validated(mesh).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        Assert.Equal(RhinoReason.Invalid, Interior.Solid.Validated(sheet).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
     // --- [SHAPES]
@@ -353,7 +353,7 @@ public sealed class SectionsProximityShapesSubDsTests {
         uint[] lower = [.. subd.Edges.Where(static edge => AtHeight(edge, 0d)).Select(static edge => edge.Id)];
 
         Assert.Equal(4, lower.Length);
-        Fault<RhinoReason> fault = await SubDs.Bridge(lower[0], lower[1]).Run(subd).FailAsync<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await SubDs.Bridge(lower[0], lower[1]).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Repeated, fault.Reason);
         Assert.Equal((2, 8), (subd.Faces.Count, subd.Edges.Count));
     }
@@ -366,7 +366,7 @@ public sealed class SectionsProximityShapesSubDsTests {
 
         Assert.Equal(4, subd.Edges.Count(static edge => AtHeight(edge, 0d)));
         Assert.Equal(3, subd.Edges.Count(static edge => AtHeight(edge, 8d)));
-        Fault<RhinoReason> fault = await SubDs.Bridge(lower, upper).Run(subd).FailAsync<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await SubDs.Bridge(lower, upper).Run(subd).RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal(RhinoReason.Mismatched, fault.Reason);
         Assert.Equal((2, 7), (subd.Faces.Count, subd.Edges.Count));
     }

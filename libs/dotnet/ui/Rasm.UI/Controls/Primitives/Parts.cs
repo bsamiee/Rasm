@@ -262,24 +262,24 @@ public abstract record Part {
 
         internal override Option<Reply> Began(Gesture gesture, HitTarget aim) =>
             aim.Frame.Bind(frame => gesture.SwitchPartially(
-                (Viewport: this, Frame: frame, aim.Owner.Layout.Styled(StyleRole.Handle).Metrics),
-                @default: static (held, _) => held.Viewport.Panning(held.Frame, held.Metrics),
+                (Viewport: this, Frame: frame, Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
+                @default: static (held, _) => held.Viewport.Panning(held.Frame, held.Style),
                 press: static (held, press) =>
                     press.Clicks >= 2 ? held.Viewport.Tracking(held.Frame, (start, next) => next.SwitchPartially(
                         (held.Viewport, held.Frame, Start: start),
                         @default: static (_, _) => Option<PlotPlane>.None,
                         press: static (state, _) => state.Viewport.Cycled(state.Frame, state.Start)))
                     : held.Viewport.Boxed ? held.Viewport.Boxing(held.Frame)
-                    : held.Viewport.Panning(held.Frame, held.Metrics)).Began(gesture));
+                    : held.Viewport.Panning(held.Frame, held.Style)).Began(gesture));
 
         internal override Option<Reply> Performed(Gesture gesture, HitTarget aim) =>
             from frame in aim.Frame
             from move in gesture.SwitchPartially(
-                (Viewport: this, Frame: frame, Center: new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), aim.Owner.Layout.Styled(StyleRole.Handle).Metrics),
+                (Viewport: this, Frame: frame, Center: new SKPoint(aim.Owner.Bounds.MidX, aim.Owner.Bounds.MidY), Style: aim.Owner.Layout.Styled(StyleRole.Handle)),
                 @default: static (_, _) => Option<Func<PlotPlane, Option<PlotPlane>>>.None,
-                scroll: static (held, wheel) => held.Viewport.Wheeled(held.Frame, wheel, held.Metrics, notch: true),
+                scroll: static (held, wheel) => held.Viewport.Wheeled(held.Frame, wheel, held.Style, notch: true),
                 perform: static (held, perform) => perform.Act.SwitchPartially(
-                    (held.Viewport, held.Frame, held.Center, Notch: held.Metrics[Metric.Notch], Extent: held.Metrics[Metric.Extent], Fine: perform.Modifiers.Primary ? held.Metrics[Metric.Fine] : 1f),
+                    (held.Viewport, held.Frame, held.Center, Notch: held.Style.Metrics[Metric.Notch], Extent: held.Style.Metrics[Metric.Extent], Fine: perform.Modifiers.Primary ? held.Style.Metrics[Metric.Fine] : 1f),
                     @default: static (state, act) => act.Toward.Map<Func<PlotPlane, Option<PlotPlane>>>(toward => start => toward.Granularity.Distance(state.Extent, state.Frame.Pixels(toward.Along)).Match(
                         Some: distance => state.Viewport.Panned(state.Frame, start, state.Center + (SKPoint)(toward.Along.With(Vector2.Zero, toward.Sign) * distance), state.Center),
                         None: () => from bound in state.Viewport.Bounds.Bind(bounds => bounds.Dimension(toward.Along))
@@ -308,20 +308,20 @@ public abstract record Part {
                 Preview = static view => view.Box.Map(static box => (Figure)box),
             };
 
-        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Panning(PlotFrame frame, HashMap<Metric, float> metrics) =>
+        private Session<(PlotPlane Plane, Option<Figure.Region> Box)> Panning(PlotFrame frame, RoleStyle style) =>
             Tracking(frame, (start, gesture) => gesture.SwitchPartially(
-                (Viewport: this, Frame: frame, Start: start, Metrics: metrics),
+                (Viewport: this, Frame: frame, Start: start, Style: style),
                 @default: static (_, _) => Option<PlotPlane>.None,
                 press: static (held, press) => held.Viewport.Panned(held.Frame, held.Start, press.From, press.At),
-                scroll: static (held, slid) => held.Viewport.Wheeled(held.Frame, slid, held.Metrics, notch: false).Bind(move => move(held.Start)),
+                scroll: static (held, slid) => held.Viewport.Wheeled(held.Frame, slid, held.Style, notch: false).Bind(move => move(held.Start)),
                 magnify: static (held, pinched) => held.Frame.At(pinched.About).Bind(about => held.Viewport.Zoomed(held.Start, about, 1f / (1f + pinched.Magnification)))));
 
         // --- [MOVES]
 
-        private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, HashMap<Metric, float> metrics, bool notch) =>
+        private Option<Func<PlotPlane, Option<PlotPlane>>> Wheeled(PlotFrame frame, Gesture.Scroll scroll, RoleStyle style, bool notch) =>
             (MathF.Abs(scroll.Delta.X) > MathF.Abs(scroll.Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical) switch {
                 var along => scroll.Modifiers.Primary || (notch && along.Map(horizontal: false, vertical: Free.Contains(along)))
-                    ? Some(Notched(frame, scroll.At, metrics[Metric.Notch], -along.Of(scroll.Delta) / metrics[Metric.Extent]))
+                    ? Some(Notched(frame, scroll.At, style.Metrics[Metric.Notch], -along.Of(scroll.Delta) / style.Metrics[Metric.Extent]))
                     : Free.Contains(along) ? Some<Func<PlotPlane, Option<PlotPlane>>>(start => Panned(frame, start, scroll.At, scroll.At + (SKPoint)scroll.Delta)) : None,
             };
 

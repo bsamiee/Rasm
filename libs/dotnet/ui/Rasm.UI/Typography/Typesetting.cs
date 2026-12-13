@@ -512,28 +512,26 @@ internal static class Typesetting {
         using SKPaint background = new();
         using SKPaint handle = new() { Color = raster.SelectionHandleColor };
         float scale = raster.SelectionHandleScale;
+        (TextRange Range, SKColorF Color)? selection = set.Selection.ToNullable();
         (from line in set.Lines.AsEnumerable() from run in line.Runs.AsEnumerable() select (line.Y, line.Metrics.Height, run.Run, run.X)).ForEach(held => {
             (float top, float height, Typeset.Run run, float x) = held;
             if (run.Kind is FontRunKind.Normal && run.Style.BackgroundColor != SKColors.Transparent) {
                 background.ColorF = run.Style.BackgroundColor;
                 canvas.DrawRect(SKRect.Create(x, top, run.Width, height), background);
             }
-            (from selected in set.Selection
-             where run.Kind is not FontRunKind.Ellipsis && selected.Range.Maximum > run.Text.Start && selected.Range.Minimum < run.End
-             let startX = x + run.Caret(int.Max(run.Text.Start, selected.Range.Minimum))
-             let endX = x + run.Caret(int.Min(run.End, selected.Range.Maximum))
-             select (selected.Range, selected.Color, From: startX, To: endX)).Iter(selected => {
-                 float bottom = top + height;
-                 background.ColorF = selected.Color;
-                 canvas.DrawRect(new SKRect(float.Min(selected.From, selected.To), top, float.Max(selected.From, selected.To), bottom), background);
-                 if (scale > 0f && selected.Range.Minimum >= run.Text.Start && selected.Range.Minimum < run.End) Handle(new SKPoint(selected.From, top));
-                 if (scale > 0f && selected.Range.Maximum > run.Text.Start && selected.Range.Maximum <= run.End) Handle(new SKPoint(selected.To, bottom));
+            if (selection is not (TextRange selected, SKColorF color) || run.Kind is FontRunKind.Ellipsis || selected.Maximum <= run.Text.Start || selected.Minimum >= run.End) return;
+            float startX = x + run.Caret(int.Max(run.Text.Start, selected.Minimum));
+            float endX = x + run.Caret(int.Min(run.End, selected.Maximum));
+            float bottom = top + height;
+            background.ColorF = color;
+            canvas.DrawRect(new SKRect(float.Min(startX, endX), top, float.Max(startX, endX), bottom), background);
+            if (scale > 0f && selected.Minimum >= run.Text.Start && selected.Minimum < run.End) Handle(new SKPoint(startX, top));
+            if (scale > 0f && selected.Maximum > run.Text.Start && selected.Maximum <= run.End) Handle(new SKPoint(endX, bottom));
 
-                 void Handle(SKPoint edge) {
-                     canvas.DrawRect(new SKRect(edge.X - scale, top, edge.X + scale, bottom), handle);
-                     canvas.DrawCircle(edge, 5f * scale, handle);
-                 }
-             });
+            void Handle(SKPoint edge) {
+                canvas.DrawRect(new SKRect(edge.X - scale, top, edge.X + scale, bottom), handle);
+                canvas.DrawCircle(edge, 5f * scale, handle);
+            }
         });
         using SKPaint fill = new() { IsAntialias = raster.Edging is not SKFontEdging.Alias };
         using SKPaint halo = new() { Style = SKPaintStyle.Stroke, StrokeCap = SKStrokeCap.Square, StrokeJoin = SKStrokeJoin.Round, IsAntialias = fill.IsAntialias };
@@ -550,30 +548,30 @@ internal static class Typesetting {
             halo.MaskFilter = blur;
             if (outlined) canvas.DrawText(blob, at.X, at.Y, halo);
             canvas.DrawText(blob, at.X, at.Y, fill);
-            (run.Kind is FontRunKind.Normal ? Some(run.Style.LetterSpacing * alignment) : None)
-                .Iter(inset => Decorated(run, blob, at - new SKPoint(inset, 0f), inset, outlined));
+            if (run.Kind is not FontRunKind.Normal) return;
+            float inset = run.Style.LetterSpacing * alignment;
+            Decorated(run, blob, at - new SKPoint(inset, 0f), inset, outlined);
         });
 
         void Decorated(Typeset.Run run, SKTextBlob blob, SKPoint at, float inset, bool outlined) {
+            float begin = run.Origin;
+            float end = begin + run.Width;
             if (run.Style.StrikeThrough is not StrikeThroughStyle.None)
                 Rule((run.Metrics.StrikeoutPosition ?? 0f) - run.Rise, float.Max(1f, run.Metrics.StrikeoutThickness ?? 1f), dashed: false);
-            if (run.Style.Underline is UnderlineStyle.None) return;
+            UnderlineStyle underline = run.Style.Underline;
+            if (underline is UnderlineStyle.None) return;
             float thickness = float.Max(1f, run.Metrics.UnderlineThickness ?? 1f);
             float y = float.Max(1f, run.Metrics.UnderlinePosition ?? 0f) - run.Rise;
-            if (run.Style.Underline is not UnderlineStyle.Gapped) {
-                Rule(y, run.Style.Underline is UnderlineStyle.ImeTargetConverted ? thickness * 2f : thickness, run.Style.Underline is UnderlineStyle.ImeInput or UnderlineStyle.ImeConverted);
-                return;
-            }
-            float[][] gaps = [.. blob.GetIntercepts(y - (thickness / 2f), y + thickness).Chunk(2)];
-            gaps.Select(gap => gap[1] + inset + thickness).Prepend(run.Origin)
-                .Zip(gaps.Select(gap => gap[0] + inset - thickness).Append(run.Origin + run.Width))
-                .ForEach(gap => Stroke(gap.First, gap.Second, y, thickness));
+            Rule(y, underline is UnderlineStyle.ImeTargetConverted ? thickness * 2f : thickness, underline is UnderlineStyle.ImeInput or UnderlineStyle.ImeConverted,
+                underline is UnderlineStyle.Gapped ? blob.GetIntercepts(y - (thickness / 2f), y + thickness) : []);
 
-            void Rule(float position, float weight, bool dashed) {
+            void Rule(float position, float weight, bool dashed, ReadOnlySpan<float> intercepts = default) {
                 using SKPathEffect? dash = dashed ? SKPathEffect.CreateDash([weight, weight], weight) : null;
                 fill.PathEffect = dash;
                 halo.PathEffect = dash;
-                Stroke(run.Origin, run.Origin + run.Width, position, weight);
+                for (int index = 0; index <= intercepts.Length; index += 2)
+                    Stroke(index is 0 ? begin : intercepts[index - 1] + inset + weight,
+                        index == intercepts.Length ? end : intercepts[index] + inset - weight, position, weight);
             }
 
             void Stroke(float from, float to, float position, float weight) {

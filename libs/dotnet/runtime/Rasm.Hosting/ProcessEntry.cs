@@ -45,11 +45,11 @@ public static partial class ProcessEntry {
         Terminations terminations = new(logger, [sdk.LoggerProvider], [sdk.TracerProvider], [sdk.MeterProvider]);
         terminations.Start();
         try {
-            using (activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None)))
-                return program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
-                    logger.Failed(error, name);
-                    return 1;
-                });
+            using Activity? active = activities.StartActivity($"{name}.{nameof(Run)}", ActivityKind.Internal, ProcessEnvironment.Extract(None));
+            return program(new ProcessServices(name, settings, loggers, activities)).RunSafe().IfFail(error => {
+                logger.Failed(error, name);
+                return 1;
+            });
         } finally {
             terminations.Stop();
         }

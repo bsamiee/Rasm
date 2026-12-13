@@ -170,18 +170,21 @@ public abstract partial record PlotPlane : IInterpolated<PlotPlane> {
             float turn = MathF.CopySign(360f, frame.Matrix.ScaleX * frame.Matrix.ScaleY);
             float start = across.Head.Map(static span => span.Low).IfNone(0f) * turn;
             float sweep = extent * turn;
-            up.Iter(ring => {
-                if (extent >= 1f) {
-                    path.FillType = SKPathFillType.EvenOdd;
-                    path.AddCircle(center.X, center.Y, half * ring.High);
-                    if (ring.Low > 0f) path.AddCircle(center.X, center.Y, half * ring.Low);
-                    return;
-                }
+            bool circle = extent >= 1f;
+            if (circle && !up.IsEmpty) path.FillType = SKPathFillType.EvenOdd;
+            up.Iter(circle ? Circle : Wedge);
+
+            void Circle((float Low, float High) ring) {
+                path.AddCircle(center.X, center.Y, half * ring.High);
+                if (ring.Low > 0f) path.AddCircle(center.X, center.Y, half * ring.Low);
+            }
+
+            void Wedge((float Low, float High) ring) {
                 path.ArcTo(Oval(center, half * ring.High), start, sweep, forceMoveTo: true);
                 if (ring.Low > 0f) path.ArcTo(Oval(center, half * ring.Low), start + sweep, -sweep, forceMoveTo: false);
                 else path.LineTo(center);
                 path.Close();
-            });
+            }
         }
 
         private protected override Option<PlotPlane> Over(Func<PhysicalAxis, Axis, Option<Axis>> map) =>

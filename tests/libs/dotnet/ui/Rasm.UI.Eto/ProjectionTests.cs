@@ -69,7 +69,7 @@ public sealed class ProjectionTests {
             using Shaping shaping = new();
             View root = new View.Flex(PhysicalAxis.Vertical, Seq(keypad, digit).Map(static number => new Part.Press(static _ => IO.pure(unit)).Drawn(new View.Box {
                 Key = new Key.Named(number.ToString()),
-                Accessible = new Accessible { Shortcut = new Shortcut(number, KeyModifiers.Empty) },
+                Accessible = new Accessible { Shortcut = new Shortcut(number, KeyModifiers.Unmodified) },
             })));
             Host host = new(new SKSize(80f, 40f), Projection.Themed().ThrowIfFail(), Visibility.Active, StyleRole.Panel, CultureInfo.InvariantCulture);
             Mount mount = Mount.Create(host, StyleSheet.Empty, root, shaping).ThrowIfFail();

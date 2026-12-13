@@ -7,7 +7,7 @@ namespace Rasm.Testing;
 
 public static class Expect {
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason =>
-        result.FailedAll<Fault<TReason>>()
+        result.RequireFailure().Failures<Fault<TReason>>()
             .Find(fault => fault.Reason.Exists(reason => Equals(reason, expected)))
             .IfNone(() => throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}"));
 
@@ -18,25 +18,29 @@ public static class Expect {
         IO.liftVAsync(_ => effect.RunAsync(TestContext.Current.CancellationToken)).RunSafeAsync();
 
     extension<T>(Fin<T> result) {
-        public TError Failed<TError>() where TError : Error =>
-            result.FailedAll<TError>() switch {
-                [var single] => single,
-                var matches => throw FailException.ForFailure($"expected one {typeof(TError).Name}, got {matches.Count} in {result}"),
-            };
-
-        public Seq<TError> FailedAll<TError>() where TError : Error =>
+        public Error RequireFailure() =>
             result switch {
-                Fin<T>.Fail { Error: var error } when error.FoldM<Seq, TError>(static leaf =>
-                    leaf.Filter<TError>() is TError { IsEmpty: false } matched ? Seq(matched) : []).As().Strict() is { IsEmpty: false } matches => matches,
-                var other => throw FailException.ForFailure($"expected {typeof(TError).Name}, the result gave {other}"),
+                Fin<T>.Fail { Error: var failure } => failure,
+                var success => throw FailException.ForFailure($"expected a failure, the result gave {success}"),
             };
     }
 
     extension<T>(IO<T> effect) {
-        public async Task<TError> FailAsync<TError>() where TError : Error =>
-            (await RunSafeAsync(effect).ConfigureAwait(false)).Failed<TError>();
+        public async Task<Error> RequireFailureAsync() =>
+            (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
+    }
 
-        public async Task<Seq<TError>> FailAllAsync<TError>() where TError : Error =>
-            (await RunSafeAsync(effect).ConfigureAwait(false)).FailedAll<TError>();
+    extension(Error failure) {
+        public TError Single<TError>() where TError : Error =>
+            failure.Failures<TError>() switch {
+                [var single] => single,
+                var matches => throw FailException.ForFailure($"expected one {typeof(TError).Name}, got {matches.Count} in {failure}"),
+            };
+
+        public Seq<TError> Failures<TError>() where TError : Error =>
+            failure.FoldM<Seq, TError>(static leaf => leaf.Filter<TError>() is TError { IsEmpty: false } matched ? Seq(matched) : []).As().Strict() switch {
+                { IsEmpty: false } matches => matches,
+                _ => throw FailException.ForFailure($"expected {typeof(TError).Name}, the failure gave {failure}"),
+            };
     }
 }

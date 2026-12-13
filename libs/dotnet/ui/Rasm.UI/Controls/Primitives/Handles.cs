@@ -107,7 +107,7 @@ public sealed record Handles<TValue>(TValue Value, Points<TValue> Points, Func<E
     private static readonly Key s_background = new Key.Named("background");
     private static readonly Key s_layer = new Key.Named("handles");
 
-    public Selection Selection { get; init; } = Selection.Empty;
+    public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
     public Option<Marquee> Marquee { get; init; }
     public Option<CursorShape> BackgroundCursor { get; init; }

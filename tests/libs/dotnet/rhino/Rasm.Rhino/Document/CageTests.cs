@@ -26,7 +26,7 @@ public sealed class CageTests(Fixtures fixtures) {
                 from dot in IO.lift(Conversions.Required(Conversions.Present(doc.Objects.AddTextDot("Reference", Point3d.Origin))))
                 select (captive, dot))
             from undo in IO.lift(() => toSeq(doc.GetUndoRecords()).Map(static record => record.SerialNumber).Strict())
-            from fault in IO.liftVAsync(async environment => (await Definition.Edit(doc, [], [before.Value.captive, before.Value.dot]).RunSafeAsync(environment)).Failed<Fault<RhinoReason>>())
+            from fault in IO.liftVAsync(async environment => (await Definition.Edit(doc, [], [before.Value.captive, before.Value.dot]).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from capture in CageCapture.Of(doc, before.Value.captive)
             from verified in IO.lift(() => {
                 Assert.Equal(RhinoReason.Declined, fault.Reason);
