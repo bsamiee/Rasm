@@ -22,4 +22,8 @@
         <PackageReference Include="BenchmarkDotNet.Annotations" />
         <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Benchmarking/Rasm.Benchmarking.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Analyzer Configuration">
+        <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)benchmarks.globalconfig" /> <!-- global_level 101 lays benchmark options over the repository .globalconfig -->
+    </ItemGroup>
 </Project>
