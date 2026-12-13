@@ -15,7 +15,7 @@ interface ContentUiHandle<K extends keyof HTMLElementTagNameMap = keyof HTMLElem
     readonly surface: HTMLElementTagNameMap[K];
     readonly signal: AbortSignal;
     readonly setCss: (css: string | readonly string[]) => void;
-    readonly reveal: () => void;
+    readonly reveal: () => boolean;
 }
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,24 +42,23 @@ const localize = (root: HTMLElement): void => {
         });
 };
 
-const replaceSheet = (sheet: CSSStyleSheet | undefined, text: string): CSSStyleSheet => {
-    if (sheet !== undefined && sheetText.get(sheet) === text) {
-        return sheet;
-    }
-    const next = sheet ?? new CSSStyleSheet();
-    next.replaceSync(text);
-    sheetText.set(next, text);
-    return next;
-};
+const replaceSheet = (sheet: CSSStyleSheet | undefined, text: string): CSSStyleSheet =>
+    Option.fromUndefinedOr(sheet).pipe(
+        Option.filter((held) => sheetText.get(held) === text),
+        Option.getOrElse(() => {
+            const next = sheet ?? new CSSStyleSheet();
+            next.replaceSync(text);
+            sheetText.set(next, text);
+            return next;
+        }),
+    );
 
 const applySheets = (root: ShadowRoot, css: string | readonly string[]): void => {
     const current = root.adoptedStyleSheets;
     const [existing] = current;
     const base = existing ?? replaceSheet(undefined, '@layer reset, tokens, base, components, motion; @layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } } }');
     const next = [base, ...Array.ensure(css).map((text, index) => replaceSheet(current[index + 1], text))];
-    if (next.length !== current.length || next.some((sheet, index) => sheet !== current[index])) {
-        Object.assign(root, { adoptedStyleSheets: next } satisfies Partial<ShadowRoot>);
-    }
+    Object.assign(root, next.length !== current.length || next.some((sheet, index) => sheet !== current[index]) ? ({ adoptedStyleSheets: next } satisfies Partial<ShadowRoot>) : {});
 };
 
 const deepActive = (root: DocumentOrShadowRoot): Option.Option<Element> =>
@@ -74,7 +73,7 @@ const deepActive = (root: DocumentOrShadowRoot): Option.Option<Element> =>
 
 const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, inner: deepActive(document) });
 
-const connectSurface = <K extends keyof HTMLElementTagNameMap>(element: HTMLElementTagNameMap[K], { container, host, root, signal }: { readonly container: HTMLElement; readonly host: HTMLElement; readonly root: ShadowRoot; readonly signal: AbortSignal }): void => {
+const connectSurface = <K extends keyof HTMLElementTagNameMap>(element: HTMLElementTagNameMap[K], { container, host, root, signal }: { readonly container: HTMLElement; readonly host: HTMLElement; readonly root: ShadowRoot; readonly signal: AbortSignal }): HTMLElementTagNameMap[K] => {
     focusState.set(host, focused());
     const refresh = (): void => {
         if (document.activeElement !== host) {
@@ -132,6 +131,7 @@ const connectSurface = <K extends keyof HTMLElementTagNameMap>(element: HTMLElem
     );
     root.append(element);
     container.append(host);
+    return element;
 };
 
 const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Option.Option<ContentUiHandle<K>> =>
@@ -139,7 +139,6 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
         const container = yield* Option.fromNullishOr(document instanceof HTMLDocument ? document.documentElement : null);
         const host = document.querySelector<HTMLElement>(options.tag) ?? document.createElement(options.tag);
         const root = browser.dom.openOrClosedShadowRoot(host) ?? host.attachShadow({ mode: options.mode });
-        const surface = yield* Option.liftPredicate(root.querySelector(options.surface) ?? document.createElement(options.surface), (node) => 'popover' in node);
         const signal = Option.fromUndefinedOr(signals.get(host)).pipe(
             Option.filter(({ aborted }) => !aborted),
             Option.getOrElse(() => {
@@ -163,37 +162,19 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
                 return controller.signal;
             }),
         );
-        const reveal = (): void => {
-            if (!surface.isConnected) {
-                return;
-            }
-            Object.assign(surface, { inert: false } satisfies Partial<HTMLElement>);
-            surface.togglePopover(true);
-        };
-        if (!surface.isConnected) {
-            connectSurface(surface, { container, host, root, signal });
-        }
+        const surface = yield* Option.fromNullishOr(root.querySelector(options.surface)).pipe(Option.orElse(() => Option.liftPredicate(document.createElement(options.surface), (node) => 'popover' in node).pipe(Option.map((node) => connectSurface(node, { container, host, root, signal })))));
         applySheets(root, options.css);
         surface.style.setProperty('--page-zoom', `${options.zoom}`);
-        if (options.deferred !== true) {
-            reveal();
-        }
-        if (options.deferred === true && !surface.matches(':popover-open')) {
-            Object.assign(surface, { inert: true } satisfies Partial<HTMLElement>);
-        }
-        return { surface, signal, setCss: (next) => applySheets(root, next), reveal };
+        Object.assign(surface, { inert: options.deferred === true && (surface.inert || !surface.matches(':popover-open')) } satisfies Partial<HTMLElement>).togglePopover(options.deferred !== true || surface.matches(':popover-open'));
+        return { surface, signal, setCss: (next) => applySheets(root, next), reveal: () => surface.isConnected && Object.assign(surface, { inert: false } satisfies Partial<HTMLElement>).togglePopover(true) };
     });
 
-const close = (surface: HTMLElement): void => {
-    if (surface.matches(':popover-open')) {
-        surface.hidePopover();
-        return;
-    }
-    const root = surface.getRootNode();
-    if (root instanceof ShadowRoot) {
-        root.host.remove();
-    }
-};
+const close = (surface: HTMLElement): void =>
+    surface.matches(':popover-open')
+        ? surface.hidePopover()
+        : Option.liftPredicate(surface.getRootNode(), (root) => root instanceof ShadowRoot)
+              .pipe(Option.match({ onNone: () => surface, onSome: ({ host }) => host }))
+              .remove();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

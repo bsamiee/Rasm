@@ -130,17 +130,16 @@ const SCRIPT_MODES = {
         ),
     script: (context: Parameters<typeof compileIife>[0], { id, entry, plugins, scripts }: { readonly id: string; readonly entry: string; readonly plugins: readonly PluginOption[]; readonly scripts: Map<string, { readonly fileName: string; readonly entry: string; readonly code: string }> }) => {
         const rel = normalizePath(relative(context.environment.config.root, entry));
-        if (rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) {
-            return context.error(`?script entry ${entry} must be inside root ${context.environment.config.root}`);
-        }
         const fileName = posix.join('scripts', rel.replace(SOURCE_EXT, '.js'));
-        return compileIife(context, { entry, plugins }).pipe(
-            Effect.map(({ code }) => {
-                scripts.set(id, { fileName, entry, code });
-                return { code: `export const path = ${encodeJsonString(fileName)};`, moduleType: 'js' as const };
-            }),
-            Effect.runPromise,
-        );
+        return rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)
+            ? context.error(`?script entry ${entry} must be inside root ${context.environment.config.root}`)
+            : compileIife(context, { entry, plugins }).pipe(
+                  Effect.map(({ code }) => {
+                      scripts.set(id, { fileName, entry, code });
+                      return { code: `export const path = ${encodeJsonString(fileName)};`, moduleType: 'js' as const };
+                  }),
+                  Effect.runPromise,
+              );
     },
 } as const;
 
@@ -171,17 +170,15 @@ const chromeExtension = Object.assign(
                         },
                     },
                     generateBundle() {
-                        const emitted = new Map<string, { readonly entry: string; readonly code: string }>();
-                        scripts.forEach(({ fileName, entry, code }, id) => {
-                            if (this.getModuleInfo(id) === null) {
-                                return;
-                            }
-                            const prior = emitted.getOrInsert(fileName, { entry, code });
-                            if (prior.entry !== entry) {
-                                this.error(`?script output collision on ${fileName}: ${prior.entry} and ${entry}`);
-                            }
-                        });
-                        emitted.forEach(({ code }, fileName) => {
+                        Record.toEntries(
+                            Array.groupBy(
+                                Array.fromIterable(scripts)
+                                    .filter(([id]) => this.getModuleInfo(id) !== null)
+                                    .map(([, script]) => script),
+                                Struct.get('fileName'),
+                            ),
+                        ).forEach(([fileName, [{ entry, code }, ...rest]]) => {
+                            rest.filter((other) => other.entry !== entry).forEach((other) => this.error(`?script output collision on ${fileName}: ${entry} and ${other.entry}`));
                             this.emitFile({ type: 'asset', fileName, source: code });
                         });
                     },
