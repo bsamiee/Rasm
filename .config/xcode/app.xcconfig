@@ -26,7 +26,7 @@ SWIFT_UPCOMING_FEATURE_EXISTENTIAL_ANY = YES
 SWIFT_UPCOMING_FEATURE_INTERNAL_IMPORTS_BY_DEFAULT = YES
 SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES
 SWIFT_VERSION = 6.0
-OTHER_SWIFT_FLAGS = -Xcc -std=c2x -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature CoroutineAccessors -enable-experimental-feature Lifetimes -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
+OTHER_SWIFT_FLAGS = -Xcc -std=c2x -enable-upcoming-feature ImmutableWeakCaptures -enable-experimental-feature Lifetimes -warn-soft-deprecated -Xfrontend -warn-long-expression-type-checking-scopes -Xfrontend 1000
 
 // --- [LINKING]
 

@@ -61,7 +61,7 @@ let package = Package(
     defaultSwiftSettings: [
         .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"),
         .enableUpcomingFeature("InternalImportsByDefault"), .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
-        .enableExperimentalFeature("CoroutineAccessors"), .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
+        .enableExperimentalFeature("Lifetimes"), .strictMemorySafety(),
         .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
         .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
     ],
@@ -83,12 +83,14 @@ let package = Package(
 
 ## [03]-[SETTINGS]
 
+Experimental accessor features (`CoroutineAccessors`) change protocol witness layout against dependencies built without them, so swift-syntax macros crash with SIGBUS and `{ read … }` bodies parse as accessors
+
 `xcrun swiftc -print-supported-features` prints every upcoming and experimental feature a release compiler accepts, upcoming ones with the language mode that turns them on:
 
 | [INDEX] | [NEED]                       | [SETTING]                                                                      |
 | :-----: | :--------------------------- | :----------------------------------------------------------------------------- |
 |  [01]   | Swift 7 semantics            | `.enableUpcomingFeature` for each feature `enabled_in` 7                       |
-|  [02]   | Lifetime and yield syntax    | `.enableExperimentalFeature("Lifetimes")`, `("CoroutineAccessors")`            |
+|  [02]   | Lifetime syntax              | `.enableExperimentalFeature("Lifetimes")`                                      |
 |  [03]   | C arrays as `InlineArray`    | `.enableExperimentalFeature("ModernImportedCArrays")`                          |
 |  [04]   | Field moves in `deinit`      | `.enableExperimentalFeature("MutateAndConsumeInDeinit")`                       |
 |  [05]   | Arithmetic in raw values     | `.enableExperimentalFeature("LiteralExpressions")`                             |
