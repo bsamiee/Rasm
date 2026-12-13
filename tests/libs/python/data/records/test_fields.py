@@ -5,6 +5,7 @@ import math
 import sys
 
 from expression import identity, NOTHING, Option, Some
+from expression.extra.result import catch
 from hypothesis import given, strategies
 import msgspec
 import numpy
@@ -76,11 +77,11 @@ class _Scene(msgspec.Struct, frozen=True, kw_only=True):
 )
 def test_domain_meta_bounds_accept_inclusive_limits_and_reject_outside_values(domain: object, accepted: tuple[object, ...], rejected: tuple[object, ...]) -> None:
     """Every domain alias accepts values up to and including its documented limits and refuses out-of-range, subnormal, non-finite, or wrong-arity values."""
-    for value in accepted:
-        assert msgspec.convert(value, domain) == value
-    for value in rejected:
-        with pytest.raises(msgspec.ValidationError, match=r".+"):
-            msgspec.convert(value, domain)
+    assert tuple(msgspec.convert(value, domain) for value in accepted) == accepted
+    convert = catch(msgspec.convert, exception=msgspec.ValidationError)
+    failures = [error for value in rejected for error in convert(value, domain).swap().to_option().to_list()]
+    assert len(failures) == len(rejected)
+    assert all(str(error).strip() for error in failures)
 
 
 def test_dated_requires_timezone_aware_moment() -> None:

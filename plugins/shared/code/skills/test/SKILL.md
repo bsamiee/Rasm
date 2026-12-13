@@ -138,7 +138,7 @@ Remove repetition by raising the form of a test, in table order. State mechanics
 |  [05]   | Assertion lines on one concept | Domain assertion or matcher                | Message names concept or law broken |
 
 - Split cases that differ in kind into separate tables or tests, a mode column turns into branches inside the loop
-- Read installed runner's documentation and use its features before writing an assertion of your own: parametrization, subtests, fixtures, matchers with diffs, traces
+- Read the installed runner's docs and use its parametrization, subtests, fixtures, diff matchers, and traces before writing assertions
 - Start builder defaults empty and let each test opt in to what decides its result
 
 Keep a domain assertion that performs action and assertion together when every condition holds:

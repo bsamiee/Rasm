@@ -21,8 +21,6 @@ _EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("removed", _EDITS)
 @pytest.mark.parametrize("layers", _LAYERS)

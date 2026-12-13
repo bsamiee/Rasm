@@ -529,14 +529,14 @@ describe('keyboard session fsm and layout service', () => {
     );
 
     it.effect(
-        'caches the keyboard layout and refreshes it on layoutchange',
+        'caches the keyboard layout and falls back when layoutchange reports no keys',
         Effect.fnUntraced(function* () {
             const target = new EventTarget();
             const refreshed = yield* Deferred.make<void>();
             const layouts = [
                 () => Promise.resolve(new Map([['KeyQ', 'a']])),
                 () =>
-                    Promise.resolve(new Map([['KeyQ', 'q']])).finally(() => {
+                    Promise.resolve(new Map<string, string>()).finally(() => {
                         Deferred.doneUnsafe(refreshed, Exit.void);
                     }),
             ];
@@ -548,7 +548,7 @@ describe('keyboard session fsm and layout service', () => {
                     return layouts[Math.min(index, layouts.length - 1)]?.() ?? Promise.resolve(new Map<string, string>());
                 },
             });
-            const { character } = yield* KeyboardSession.layout(fakeKeyboard);
+            const { character, map } = yield* KeyboardSession.layout(fakeKeyboard);
             const first = yield* character('KeyQ');
             const second = yield* character('KeyQ');
             const countBeforeChange = calls.size;
@@ -557,6 +557,7 @@ describe('keyboard session fsm and layout service', () => {
             yield* Effect.yieldNow;
             const after = yield* character('KeyQ');
             assert.deepStrictEqual({ first, second, countBeforeChange, after }, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
+            assert.strictEqual((yield* map).get('KeyQ'), 'q');
             assert.strictEqual(calls.size, 2);
         }, Effect.scoped),
     );

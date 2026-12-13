@@ -1,4 +1,4 @@
-"""Faces the typography benchmarks shape, draw, rebuild, and verify: a Text Naskh original of the declared font set with the set's shaping corpus, and a probe font of every letter the probe draws with its contextual forms and lam-alef ligature, the Persian corpus spelled in those letters, and the face constructed from it."""
+"""Text Naskh and Persian probe faces, contextual forms, lam-alef ligature, and shaping corpora for the typography benchmarks."""
 
 import msgspec
 import pytest
@@ -61,7 +61,10 @@ def probe(face: Face) -> tuple[bytes, Joinings, Corpus]:
         punctuation=(),
         joins=_WORDS,
         seam=("نیکی", "بیمه"),
-        zwnj=tuple(f"{head}\N{ZERO WIDTH NON-JOINER}{tail}" for head, tail in (("کتاب", "ها"), ("نامه", "ای"), ("می", "رویم"))),
+        zwnj=tuple(
+            f"{head}\N{ZERO WIDTH NON-JOINER}{tail}"
+            for head, tail in (("کتاب", "\N{ARABIC LETTER HEH}\N{ARABIC LETTER ALEF}"), ("نامه", "ای"), ("م\N{ARABIC LETTER FARSI YEH}", "رو\N{ARABIC LETTER FARSI YEH}م"))
+        ),
         ligatures=("سلام",),
         letters=codes,
         vowel_stacks=("\N{ARABIC FATHA}", "\N{ARABIC DAMMA}", "\N{ARABIC KASRA}"),

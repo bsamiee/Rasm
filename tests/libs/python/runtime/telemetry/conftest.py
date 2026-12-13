@@ -1,6 +1,7 @@
 """Text log stream and the library handler and logger writing to it."""
 
 from collections.abc import Iterator
+from contextlib import ExitStack
 import io
 import logging
 
@@ -31,8 +32,7 @@ def log(handler: logging.Handler) -> Iterator[BoundLogger]:
     level = bound.level
     bound.addHandler(handler)
     bound.setLevel(logging.INFO)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(bound.setLevel, level)
+        cleanup.callback(bound.removeHandler, handler)
         yield bound
-    finally:
-        bound.removeHandler(handler)
-        bound.setLevel(level)

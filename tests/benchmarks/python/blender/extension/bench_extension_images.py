@@ -21,8 +21,6 @@ pytestmark = (
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_pixels_read(benchmark: BenchmarkFixture, height: int, width: int) -> None:
     """Measures the `foreach_get` read of a float RGBA image into a fresh bottom-first plane."""

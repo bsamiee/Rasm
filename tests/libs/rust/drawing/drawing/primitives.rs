@@ -176,7 +176,11 @@ fn check_transform_rebase(matrix: Affine, scale: f64, target: Target) -> Result<
                 assert_eq!(areas.map(|area| area.winding(matrix * Point::new(2.0, 1.5)).abs()), [1; 3]);
                 let placements = [*hatch_place, moved_text.placement, run.placement, *placed];
                 assert_abs_diff_eq!(placements.map(|placement| (*placement * Point::ORIGIN).distance(matrix * Point::new(1.0, 2.0))), [0.0; 4], epsilon = 1.0e-9);
-                assert_relative_eq!(placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)), [mark_scale, mark_scale, mark_scale, scale], epsilon = 1.0e-9);
+                assert_relative_eq!(
+                    placements.map(|placement| (*placement * Point::new(1.0, 0.0)).distance(*placement * Point::ORIGIN)),
+                    [mark_scale, mark_scale, mark_scale, scale],
+                    epsilon = 1.0e-9
+                );
                 assert_eq!(inner.as_slice(), &drawn[..1]);
                 Ok(())
             }

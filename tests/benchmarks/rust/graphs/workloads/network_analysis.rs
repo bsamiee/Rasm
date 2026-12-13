@@ -324,7 +324,8 @@ impl Cliques {
     fn new(count: usize) -> Self {
         let cliques = count / CLIQUE;
         let members = |clique: usize| clique * CLIQUE..(clique + 1) * CLIQUE;
-        let edges = (0..cliques).flat_map(|clique| members(clique).array_combinations::<2>().map(<(usize, usize)>::from).chain([(clique * CLIQUE, ((clique + 1) % cliques) * CLIQUE + 1)])).collect::<Vec<_>>();
+        let edges =
+            (0..cliques).flat_map(|clique| members(clique).array_combinations::<2>().map(<(usize, usize)>::from).chain([(clique * CLIQUE, ((clique + 1) % cliques) * CLIQUE + 1)])).collect::<Vec<_>>();
         Self { graph: network(&edges, |_, _| 1), planted: (0..cliques).map(|clique| members(clique).collect()).collect() }
     }
 

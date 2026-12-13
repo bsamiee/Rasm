@@ -1,9 +1,11 @@
 """One process instrumented by `telemetry.process.instrumented`: its log file and levels, the state it restores, the trace context and exceptions it reads, the records it exports, the files it prunes, and its bounded release."""
 
+from collections import deque
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 from datetime import timedelta
 import functools
+from itertools import starmap
 import logging
 import os
 from pathlib import Path
@@ -148,8 +150,8 @@ def test_entries_are_exported_and_sdk_diagnostics_are_not(scope: Scope, tmp_path
     with scope(scopes=("suite",), log_record_processors=(SimpleLogRecordProcessor(exported),)), trace.get_tracer("suite").start_as_current_span("render") as span:
         structlog.get_logger("suite.part").warning("frame late", frame=12, password=secrets.token_urlsafe(), **{"otel.event.name": "frame.delayed"})
         logging.getLogger("suite.part").log(logging.WARNING + 2, "schedule adjusted")
-        for _ in range(3):
-            logging.getLogger("opentelemetry.sdk.trace").warning("exporter down")
+        diagnostic = logging.getLogger("opentelemetry.sdk.trace")
+        deque((diagnostic.warning("exporter down") for _ in range(3)), maxlen=0)
     structured, standard = exported.get_finished_logs()
     assert structured.instrumentation_scope is not None
     assert structured.instrumentation_scope.name == "suite.part"
@@ -173,8 +175,7 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scop
 
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
-    for name, value in QUIET_OTEL_ENV.items():
-        monkeypatch.setenv(name, value)
+    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     blocker = tmp_path / "occupied"
     blocker.write_text("file", encoding="utf-8")
     with pytest.raises(OSError, match="occupied"), instrumented(blocker / "logs", service="suite", version="1.2.3", settings=LogSettings(), scopes=()):
@@ -184,13 +185,12 @@ def test_unwritable_log_folder_raises_oserror(tmp_path: Path, monkeypatch: pytes
 def test_exit_bounds_wait_for_a_stuck_flush_to_release(scope: Scope) -> None:
     """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
     stuck = _Stuck()
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(stuck.released.set)
         with scope(span_processors=(stuck,), release=timedelta(milliseconds=40)):
             pass
         assert stuck.started.is_set()
         assert not stuck.finished.is_set()
-    finally:
-        stuck.released.set()
     assert stuck.finished.wait(timeout=2.0)
 
 
@@ -225,10 +225,13 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
     middle = tmp_path / "suite.100003.crash.log"
     newest = tmp_path / "suite.100004.crash.log"
     abandoned_empty.write_text("", encoding="utf-8")
-    for offset, path in enumerate((oldest, middle, newest), start=1):
+
+    def dated_dump(offset: int, path: Path) -> None:
         path.write_text(f"dump {offset}\n", encoding="utf-8")
         timestamp = 1_700_000_000 + offset * 60
         os.utime(path, (timestamp, timestamp))
+
+    deque(starmap(dated_dump, enumerate((oldest, middle, newest), start=1)), maxlen=0)
     with scope(settings=LogSettings(files=2)):
         pass
     assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]
@@ -240,6 +243,5 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
 @pytest.fixture
 def scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scope:
     """Bind the test folder and quiet exporter defaults to process instrumentation."""
-    for name, value in QUIET_OTEL_ENV.items():
-        monkeypatch.setenv(name, value)
+    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=LogSettings(), scopes=())

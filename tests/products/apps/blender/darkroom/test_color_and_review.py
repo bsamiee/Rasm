@@ -28,15 +28,12 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
 
     config = PyOpenColorIO.Config.CreateRaw()
     ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
-    evaluated: dict[str, NDArray[numpy.float32]] = {}
-    for name, view in views.items():
-        transform = settled(view.transform())
-        out = settled(darkroom.imaging.converted(config, transform, ramp))
-        assert numpy.all(numpy.isfinite(out))
-        assert float(out.min()) >= -1e-4
-        assert float(out.max()) <= 1.0 + 1e-4
-        assert numpy.all(numpy.diff(out.mean(axis=-1)) >= -1e-4)
-        evaluated[name] = out
+    evaluated: dict[str, NDArray[numpy.float32]] = {name: settled(darkroom.imaging.converted(config, settled(view.transform()), ramp)) for name, view in views.items()}
+    samples = numpy.stack(tuple(evaluated.values()))
+    assert numpy.isfinite(samples).all()
+    assert samples.min() >= -1e-4
+    assert samples.max() <= 1.0 + 1e-4
+    assert (numpy.diff(samples.mean(axis=-1), axis=-1) >= -1e-4).all()
 
     mid_default = evaluated["Film"][2]
     mid_nostalgia = evaluated["Film Nostalgia"][2]

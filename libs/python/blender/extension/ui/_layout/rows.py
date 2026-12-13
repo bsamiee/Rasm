@@ -8,6 +8,7 @@ from typing import Final, override, Protocol, runtime_checkable
 from _bl_ui_utils.layout import operator_context  # ruff: ignore[import-private-name]
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
@@ -90,10 +91,13 @@ class Layout(ConditionalRow, frozen=True, kw_only=True):
 
     def opened(self, draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Opens the container with its context members and draws the rows into it while `visible` holds."""
-        if satisfied(self.visible, context, Some(holder)):
-            inner = self.container.map(lambda container: container(layout)).default_value(layout)
-            _published(self.published, inner, holder, context)
-            draw(inner, holder, context)
+        match satisfied(self.visible, context, Some(holder)):
+            case True:
+                inner = self.container.map(lambda container: container(layout)).default_value(layout)
+                _published(self.published, inner, holder, context)
+                draw(inner, holder, context)
+            case False:
+                return
 
 
 class Iconed(ConditionalRow, frozen=True, kw_only=True):
@@ -139,8 +143,7 @@ class Property(Iconed, frozen=True, kw_only=True):
         iconed = icon.map(lambda value: _iconed(value, layout, context, self.widget(function, member.prop, getattr(*at)))).default_value({})
         options = self.target.labelled(member, context).map(lambda label: {**{key: value for key, value in label.items() if key in names}, **self.keywords, **index, **iconed})
         arguments = tuple(part for _, located in held for part in located) if "property" in names else (getattr(*at),)
-        for chosen in identity.reports.settled(options).to_list():
-            getattr(layout, function.identifier)(*arguments, **chosen)
+        identity.reports.settled(options).map(lambda chosen: getattr(layout, function.identifier)(*arguments, **chosen))
 
     def widget(self, function: bpy.types.Function, prop: bpy.types.Property, value: object) -> tuple[Option[Widget], bool]:
         """Returns the widget Blender draws the button as and whether it draws selected, Nothing for a button drawing as a label."""
@@ -244,8 +247,8 @@ class Label(Iconed, frozen=True, kw_only=True):
         function = FUNCTIONS["label"] if self.function == FUNCTIONS["label_multiline"] and layout.direction == "HORIZONTAL" else self.function
         chosen = keywords if function == self.function else {name: value for name, value in keywords.items() if name not in self.function.parameters or name in function.parameters}
         parts = ((self.text, {}),) if isinstance(self.text, str) else ((part, {"translate": False}) for part in self.text(context))
-        for part, untranslated in parts:
-            getattr(layout, function.identifier)(**{**chosen, **untranslated, **({"text": part} if isinstance(part, str) else part)})
+        place = getattr(layout, function.identifier)
+        seq.iter(lambda row: place(**{**chosen, **row[1], **({"text": row[0]} if isinstance(row[0], str) else row[0])}))(parts)
 
 
 class Separator(ConditionalRow, frozen=True, kw_only=True):
@@ -281,8 +284,7 @@ def split(layout: bpy.types.UILayout) -> tuple[bpy.types.UILayout, bpy.types.UIL
     names, values = halves.column(align=True), halves.row(align=True)
     values.use_property_split = False
     values.use_property_decorate = False
-    if layout.use_property_decorate:
-        line.label(text="", icon="BLANK1")
+    option.of_optional(line if layout.use_property_decorate else None).map(lambda row: row.label(text="", icon="BLANK1"))
     return names, values
 
 
@@ -333,13 +335,16 @@ def _button(layout: bpy.types.UILayout, function: bpy.types.Function, operator: 
 
 def _published(members: Mapping[str, ContextMember], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Publishes each context member the holder and context reach, a string through `context_string_set` and a struct through `context_pointer_set`."""
-    for name, member in members.items():
-        for value in member(holder, context).to_list():
-            match value:
-                case str():
-                    layout.context_string_set(name, value)
-                case _:
-                    layout.context_pointer_set(name, value)
+
+    def publish(entry: tuple[str, Struct | str]) -> None:
+        name, value = entry
+        match value:
+            case str():
+                layout.context_string_set(name, value)
+            case _:
+                layout.context_pointer_set(name, value)
+
+    seq.iter(publish)((name, value) for name, member in members.items() for value in member(holder, context).to_list())
 
 
 # --- [REALIZATION]
@@ -363,16 +368,14 @@ def layout_method(draw: RowDraw) -> Callable[[LayoutOwner, bpy.types.Context], N
     """Returns a host draw method drawing over the context as holder in the owner's layout, a function as the host's class check requires."""
 
     def method(owner: LayoutOwner, context: bpy.types.Context) -> None:
-        for layout in option.of_optional(owner.layout).to_list():
-            draw(layout, context, context)
+        option.of_optional(owner.layout).map(lambda layout: draw(layout, context, context))
 
     return method
 
 
 def _joined(draws: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws in row order over one holder."""
-    for draw in draws:
-        draw(layout, holder, context)
+    seq.iter(lambda draw: draw(layout, holder, context))(draws)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

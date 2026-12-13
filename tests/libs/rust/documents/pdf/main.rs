@@ -14,8 +14,8 @@ use moxcms::{ColorProfile, DataColorSpace, LutDataType, LutStore, LutType, LutWa
 use rasm_drawing::pages::{Layer, Page};
 use rasm_drawing::{Color, DashesError, Element, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError};
 use rasm_pdf::{Options, OutputIntent, PdfError};
-use typed_floats::{InvalidNumber, as_const};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
+use typed_floats::{InvalidNumber, as_const};
 use uom::si::f64::Length;
 use uom::si::length::point_computer;
 

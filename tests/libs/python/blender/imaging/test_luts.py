@@ -75,9 +75,9 @@ def test_lut_output_written_exact_and_baked(tmp_path: pathlib.Path) -> None:
     assert settled(LutOutput(format=cube_fmt, lattice=Some(Lattice(size=17, spacing=Uniform()))).written({cube_path: source})) == (cube_path,)
 
     config = PyOpenColorIO.Config.CreateRaw()
-    for path in (clf_path, cube_path):
-        loaded = settled(converted(config, PyOpenColorIO.FileTransform(src=str(path)), probes))
-        numpy.testing.assert_allclose(loaded, expected, atol=2e-3)
+    paths = (clf_path, cube_path)
+    actual = numpy.stack([settled(converted(config, PyOpenColorIO.FileTransform(src=str(path)), probes)) for path in paths])
+    numpy.testing.assert_allclose(actual, numpy.repeat(expected[None], len(paths), axis=0), atol=2e-3)
 
     bad_path = tmp_path / "nope.lut"
     assert len(refused(LutOutput(format=LutFormat(name="nonexistent_format", extension="lut")).written({bad_path: source}), Reason.FAILED)) == 1

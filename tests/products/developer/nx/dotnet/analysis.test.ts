@@ -123,7 +123,7 @@ describe('analyzer process', () => {
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
         await expect(graph).rejects.toSatisfy(refused(/ran past 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds$/u));
-        await expect(graph).rejects.toHaveProperty(['errors', 0, 'errors', 0, 0], null);
+        await expect(graph).rejects.toHaveProperty(['cause', 'errors', 0, 'errors', 0, 0], null);
     });
 
     test('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {

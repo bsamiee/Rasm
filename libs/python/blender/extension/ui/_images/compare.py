@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
@@ -31,7 +32,7 @@ from .._layout.members import Member
 from .._layout.rows import Layout, Property, Separator
 from .._resources.icons import Icon
 from .._resources.previews import Texture
-from .._resources.theme import display_color, Metrics
+from .._resources.theme import Color, display_color, Metrics
 from .views import framed, HANDLE, image_type, overlaid
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -137,24 +138,29 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
         def ruled(rule: Rect) -> None:
             """Draws the rule once per stroke color at its offset, the shadow under the line."""
             lines = canvas.lines(1.0)
-            for shade, (dx, dy) in strokes:
+
+            def stroked(entry: tuple[Color, tuple[float, float]]) -> None:
+                shade, (dx, dy) = entry
                 with Canvas.mapped(msgspec.structs.replace(rule, x=rule.x + dx, y=rule.y + dy)):
                     draw_batch(_diagonal(), configured(lines, partial(lines[0].uniform_float, "color", shade)))
 
+            seq.iter(stroked)(strokes)
+
         match canvas.space:
-            case bpy.types.SpaceImageEditor(display_channels=channels) as space:
-                across, up = numpy.asarray(space.zoom)
-                for compare in self.compare(bpy.context).to_list():
-                    laid = _CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
-                    texture.filter_mode(min(across, up) < 1.0)
-                    with canvas.clipped(laid.clip):
-                        pictured(laid.plate, channels)
-                    for rule in laid.rule.to_list():
-                        ruled(rule)
-                    for caption, x, y, align in laid.captions:
-                        canvas.label(caption, (x, y), tint, FontStyle(size=style, align=align))
+            case bpy.types.SpaceImageEditor(display_channels=channels, zoom=zoom):
+                across, up = numpy.asarray(zoom)
+                match self.compare(bpy.context):
+                    case Some(compare):
+                        laid = _CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
+                        texture.filter_mode(min(across, up) < 1.0)
+                        with canvas.clipped(laid.clip):
+                            pictured(laid.plate, channels)
+                        laid.rule.map(ruled)
+                        seq.iter(lambda row: canvas.label(row[0], (row[1], row[2]), tint, FontStyle(size=style, align=row[3])))(laid.captions)
+                    case _:
+                        return
             case _:
-                pass
+                return
 
 
 # --- [SERVICES] -------------------------------------------------------------------------

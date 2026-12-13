@@ -16,5 +16,5 @@ const fn stepped(value: u32) -> u32 { value.wrapping_add(1) }
 const fn stepped(value: u32) -> Option<u32> { value.checked_add(1) }
 ```
 
-- Callers return `None` from a `checked_*` call as an error, or call `saturating_*` to clamp at the type's bounds, and `Wrapping` values hold their integer type
+- Treat `None` from `checked_*` as an error, or use `saturating_*` to clamp at type bounds. `Wrapping` keeps the integer type
 - Diagnostics state the rewrite in their help, with no automatic fix

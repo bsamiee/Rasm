@@ -1,5 +1,4 @@
 import { Array, Iterable, Number, Order, Struct, UndefinedOr } from 'effect';
-import { tagFromString, tagToString } from 'harfbuzzjs/constants';
 import { type ColorLayer, Font, Glyph, type PaletteColor, Path } from 'opentype.js';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -31,12 +30,13 @@ const checksum = (view: DataView) =>
 
 const withTables = (sfnt: Uint8Array, additions: ReadonlyMap<string, Uint8Array>): Uint8Array => {
     const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
+    const encoder = new TextEncoder();
     const existing = Array.makeBy(view.getUint16(4), (index) => {
         const at = 12 + index * 16;
         const offset = view.getUint32(at + 8);
-        return [tagToString(view.getUint32(at)), sfnt.subarray(offset, offset + view.getUint32(at + 12))] as const;
+        return [String.fromCharCode(...sfnt.subarray(at, at + 4)), sfnt.subarray(offset, offset + view.getUint32(at + 12))] as const;
     });
-    const merged = Array.sortWith([...new Map([...existing, ...additions])], ([tag]) => tagFromString(tag) >>> 0, Order.Number);
+    const merged = Array.sortWith([...new Map([...existing, ...additions])], ([tag]) => tag, Order.String);
     const numTables = merged.length;
     const entrySelector = Math.floor(Math.log2(numTables));
     const searchRange = 2 ** entrySelector * 16;
@@ -56,7 +56,7 @@ const withTables = (sfnt: Uint8Array, additions: ReadonlyMap<string, Uint8Array>
         const table = new DataView(bytes.buffer, offset, paddedSize);
         const at = 12 + index * 16;
         UndefinedOr.map(tag === 'head' ? table : undefined, (header) => header.setUint32(8, 0));
-        out.setUint32(at, tagFromString(tag));
+        encoder.encodeInto(tag, bytes.subarray(at, at + 4));
         out.setUint32(at + 4, checksum(table));
         out.setUint32(at + 8, offset);
         out.setUint32(at + 12, data.byteLength);

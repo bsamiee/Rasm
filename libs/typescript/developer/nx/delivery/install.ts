@@ -1,6 +1,6 @@
 import { constants, cp, link, lstat, open } from 'node:fs/promises';
+import { platform } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { platform } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
 import { Array, Boolean, Effect, Exit, FileSystem, Option, PathFilter, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
@@ -32,7 +32,7 @@ const overlaps = (one: string, other: string): boolean => {
 };
 
 const native = Effect.fnUntraced(function* () {
-    const darwin = platform === 'darwin';
+    const darwin = platform() === 'darwin';
     const { DynamicLibrary, getInt32 } = yield* io('import', 'node:ffi', () => import('node:ffi'));
     const library = yield* Effect.acquireDisposable(Effect.try({ try: () => new DynamicLibrary(null), catch: (cause) => systemError({ module: 'FileSystem', method: 'dlopen', cause }) }));
     const errno = library.getFunction(darwin ? '__error' : '__errno_location', { arguments: [], return: 'pointer' });
@@ -96,7 +96,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         ({ to }) => Effect.fail(invalid(`Install path overlaps a source or another destination: ${to}`)),
         { discard: true },
     );
-    const operations = platform === 'darwin' || platform === 'linux' ? yield* native() : undefined;
+    const operations = platform() === 'darwin' || platform() === 'linux' ? yield* native() : undefined;
     const commits = yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {

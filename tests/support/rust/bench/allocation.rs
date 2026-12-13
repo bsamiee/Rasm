@@ -124,7 +124,7 @@ impl<A> CountingAlloc<A> {
     fn shrank(&self, bytes: usize) { self.live.fetch_sub(bytes, Relaxed); }
 }
 
-#[expect(unsafe_code, reason = "GlobalAlloc forwards the caller's valid layouts and pointers to the inner allocator, and moving realloc allocates the new block, copies the size both layouts share, and releases the original, as the trait's default realloc does")]
+#[expect(unsafe_code, reason = "GlobalAlloc forwards valid pointers and layouts. Moving realloc copies the shared prefix and frees the old block only after allocation succeeds.")]
 unsafe impl<A> GlobalAlloc for CountingAlloc<A>
 where A: GlobalAlloc
 {

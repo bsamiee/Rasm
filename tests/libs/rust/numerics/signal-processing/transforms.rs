@@ -39,11 +39,7 @@ fn transforms_match_direct_dft_and_dct(#[case] length: usize) -> Result<(), Spec
     complex_close(half.iter().copied(), expected.into_iter().take(length / 2 + 1), 1.0e-11);
     close(signal(&half, Axis(0), length, [])?, input.iter().copied(), 1.0e-11);
     let dct = cosine(&input, [Axis(0)], Forward)?;
-    close(
-        dct.iter().copied(),
-        (0..length).map(|bin| 2.0 * input.iter().enumerate().map(|(sample, value)| value * (PI * (sample as f64 + 0.5) * bin as f64 / size).cos()).sum::<f64>()),
-        1.0e-11,
-    );
+    close(dct.iter().copied(), (0..length).map(|bin| 2.0 * input.iter().enumerate().map(|(sample, value)| value * (PI * (sample as f64 + 0.5) * bin as f64 / size).cos()).sum::<f64>()), 1.0e-11);
     close(cosine(&dct, [Axis(0)], Inverse)?, input, 1.0e-11);
     Ok(())
 }
@@ -65,9 +61,7 @@ fn two_dimensional_fft_matches_separable_direct_transform() -> Result<(), Spectr
     let real = arr2(&[[1.0, 2.0, -3.0], [0.5, 7.0, 0.0]]);
     let actual = spectrum(&real, Axis(1), [Axis(0)])?;
     let expected = Array2::from_shape_fn((2, 2), |(row, column)| {
-        real.indexed_iter()
-            .map(|((sample_row, sample_column), &value)| value * Complex::cis(-TAU * ((row * sample_row) as f64 / 2.0 + (column * sample_column) as f64 / 3.0)))
-            .sum()
+        real.indexed_iter().map(|((sample_row, sample_column), &value)| value * Complex::cis(-TAU * ((row * sample_row) as f64 / 2.0 + (column * sample_column) as f64 / 3.0))).sum()
     });
     assert_eq!(actual.dim(), (2, 2), "half spectrum shape on axis 1");
     complex_close(actual.iter().copied(), expected, 1.0e-11);

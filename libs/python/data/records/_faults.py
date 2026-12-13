@@ -93,18 +93,12 @@ shown.register(date, str)
 
 def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:
     """Combines results, keeping every fault in input order."""
-    values, faults = list[T](), list[Fault]()
-    for result in results:
-        match result:
-            case Ok(value):
-                values.append(value)
-            case Error(errors):
-                faults.extend(errors)
-    match faults:
-        case [head, *rest]:
+    held = tuple(results)
+    match tuple(fault for result in held if isinstance(result, Error) for fault in result.error):
+        case (head, *rest):
             return Error((head, *rest))
         case _:
-            return Ok(tuple(values))
+            return Ok(tuple(result.ok for result in held if isinstance(result, Ok)))
 
 
 @overload

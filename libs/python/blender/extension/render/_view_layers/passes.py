@@ -1,9 +1,11 @@
 """View layer passes: pass kinds, flags of the running build, requests, used layers, presets spread over them, and AOV and light group sync."""
 
-from collections import defaultdict
+from collections import deque
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 import enum
 import functools
+from itertools import groupby
 from typing import Final, Self
 
 import bpy
@@ -15,6 +17,7 @@ import msgspec
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
 from ...commands.operators import Answer, called, tallied, Unchanged
+from ...data._ids.ownership import retained
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.reports import Refusal
 from ...data._rna.conditions import Condition, Setting
@@ -146,12 +149,14 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @functools.cached_property
     def families(self) -> Mapping[Family, tuple[frozenset[Descriptor], frozenset[Descriptor], frozenset[Descriptor]]]:
         """Direct, indirect, and color flags of each family, the flags named `use_pass_<family>_<slot>` on any owner."""
-        named: defaultdict[str, set[Descriptor]] = defaultdict(set)
-        for _, flag in self.every:
-            named[flag.prop.identifier].add(flag)
+
+        def identifier(flag: Descriptor) -> str:
+            return flag.prop.identifier
+
+        named = {name: frozenset(flags) for name, flags in groupby(sorted((flag for _, flag in self.every), key=identifier), key=identifier)}
 
         def slot(family: Family, kind: LightSlot) -> frozenset[Descriptor]:
-            return frozenset(named.get(f"use_pass_{str(family.name).lower()}_{kind}", ()))
+            return named.get(f"use_pass_{str(family.name).lower()}_{kind}", frozenset())
 
         return {family: (slot(family, LightSlot.DIRECT), slot(family, LightSlot.INDIRECT), slot(family, LightSlot.COLOR)) for family in Family}
 
@@ -219,8 +224,7 @@ def layer_of(scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.ViewLayer]:
 def soloed(layer: bpy.types.ViewLayer) -> bool:
     """Turns `use` on for the given layer alone, answering whether any layer's `use` changed."""
     changed = tuple(held for scene in id_data(bpy.types.Scene, layer).to_list() for held in scene.view_layers if held.use != (held == layer))
-    for held in changed:
-        held.use = held == layer
+    deque((setattr(held, "use", held == layer) for held in changed), maxlen=0)
     return bool(changed)
 
 
@@ -235,9 +239,8 @@ def spread[T](
     """Applies value to each layer whose capture differs, `Unchanged` for `reason` when every layer holds it."""
 
     def wrote(current: tuple[T, ...]) -> Outcome[Answer]:
-        if not (differing := tuple(layer for layer, held in zip(layers, current) if not same(held, value))):
-            return Ok(Unchanged(reason=reason))
-        return tallied(tuple(applied(value, layer) for layer in differing))
+        differing = tuple(layer for layer, held in zip(layers, current) if not same(held, value))
+        return tallied(tuple(applied(value, layer) for layer in differing)) if differing else Ok(Unchanged(reason=reason))
 
     return accumulated(map(captured, layers)).bind(wrote)
 
@@ -312,14 +315,20 @@ def synced(scene: bpy.types.Scene, identity: Identity) -> Outcome[None]:
         )
 
     def synced_aov(layer: bpy.types.ViewLayer, held: Mapping[str, bpy.types.AOV], name: str, kind: str) -> Outcome[None]:
-        aov = held.get(name) or layer.aovs.add()
-        if (
-            answer := paired(written(aov, ("name",), name), written(aov, ("type",), kind))
-            .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(Refusal.TAKEN, name, member=aov.name))
-            .map(lambda _: None)
-        ).is_error() and name not in held:
-            layer.aovs.remove(aov)
-        return answer
+        with ExitStack() as rollback:
+
+            def added() -> bpy.types.AOV:
+                aov = layer.aovs.add()
+                rollback.callback(layer.aovs.remove, aov)
+                return aov
+
+            aov = option.of_optional(held.get(name)).default_with(added)
+            return retained(
+                paired(written(aov, ("name",), name), written(aov, ("type",), kind))
+                .filter_with(lambda _: aov.name == name and aov.is_valid, lambda _: Fault.of(Refusal.TAKEN, name, member=aov.name))
+                .map(lambda _: None),
+                rollback,
+            )
 
     return accumulated(
         wanted(layer.material_override, layer.world_override or scene.world).bind(

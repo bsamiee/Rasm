@@ -4,7 +4,7 @@ from typing import Annotated
 lazy from bisect import bisect_left
 lazy from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 lazy import copy
-lazy from functools import partial
+lazy from functools import partial, reduce
 lazy from graphlib import TopologicalSorter
 lazy from itertools import accumulate, compress, groupby, islice, pairwise
 lazy import math
@@ -12,7 +12,7 @@ lazy from operator import not_
 
 import msgspec
 lazy from expression import Error, Ok
-lazy from expression.collections import Block
+lazy from expression.collections import Block, Map
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
@@ -266,9 +266,10 @@ def _anchored(above: float, below: float, stack: float, widths: Mapping[str, flo
 
 def _propagated(anchored: Callable[[Glyph], Glyph], anchorable: Collection[str], source: Source, /) -> Source:
     """Moves the mark of each base and mark composite onto the base anchor its foot names and propagates anchors through components in dependency order, a composite inheriting none anchored over its own outline."""
-    named, counts = dict(source.named), dict[str, int]()
-    for name in TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order():
-        match named[name]:
+
+    def placed(held_glyphs: tuple[Map[str, Glyph], Map[str, int]], name: str, /) -> tuple[Map[str, Glyph], Map[str, int]]:
+        named, counts = held_glyphs
+        match source.named[name]:
             case Glyph(components=(base, mark)) as held if isinstance(named[mark.name].role, Mark):
                 heads, feet = (
                     {rename_anchor_for_scale(anchor.name, *scale): matrix.transformPoint((anchor.x, anchor.y)) for anchor in named[part.name].anchors}
@@ -286,6 +287,7 @@ def _propagated(anchored: Callable[[Glyph], Glyph], anchorable: Collection[str],
                 )
             case held:
                 glyph = held
+        native_counts = {part.name: counts[part.name] for part in glyph.components if part.name in counts}
         propagate = partial(
             anchors_traversing_components,
             glyph_name=name,
@@ -293,11 +295,16 @@ def _propagated(anchored: Callable[[Glyph], Glyph], anchorable: Collection[str],
             is_mark=isinstance(glyph.role, Mark),
             is_ligature=isinstance(glyph.role, Ligature),
             done_anchors={part.name: named[part.name].anchors for part in glyph.components},
-            base_glyph_counts=counts,
+            base_glyph_counts=native_counts,
         )
         anchors = propagate(existing_anchors=glyph.anchors) or (propagate(existing_anchors=anchored(glyph.decomposed(named)).anchors) if name in anchorable else [])
-        named[name] = copy.replace(glyph, anchors=msgspec.convert(anchors, tuple[Anchor, ...], from_attributes=True))
-    return copy.replace(source, glyphs=tuple(named.values()))
+        return named.add(name, copy.replace(glyph, anchors=msgspec.convert(anchors, tuple[Anchor, ...], from_attributes=True))), (
+            counts.add(name, native_counts[name]) if name in native_counts else counts
+        )
+
+    graph = TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in source.named.items()})
+    named, _ = reduce(placed, graph.static_order(), (Map[str, Glyph].empty(), Map[str, int].empty()))
+    return copy.replace(source, glyphs=tuple(named[name] for name in source.named))
 
 
 # --- [NEIGHBOURS]

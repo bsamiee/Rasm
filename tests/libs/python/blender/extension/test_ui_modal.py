@@ -52,9 +52,12 @@ def _modal_witness(gesture: Gesture, target_name: str) -> _ModalWitness:
         return Ok(bpy.data.objects[target_name].location.z)
 
     def preview(_context: bpy.types.Context, initial: float, travel: Travel) -> Outcome[Option[str]]:
-        if travel.dragged:
-            bpy.data.objects[target_name].location.z = initial + travel.dx
-            previewed.append((travel.dx, travel.dy))
+        match travel.dragged:
+            case True:
+                bpy.data.objects[target_name].location.z = initial + travel.dx
+                previewed.append((travel.dx, travel.dy))
+            case False:
+                pass
         return Ok(NOTHING)
 
     def restore(_context: bpy.types.Context, initial: float) -> Outcome[None]:

@@ -178,7 +178,13 @@ impl<'space, K> Morris<'space, K> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn grouped<'space, K, X, E, P, M>(points: &DMatrix<f64>, outputs: DMatrixView<'_, f64>, width: usize, partners: &P, estimate: M) -> Result<Vec<Result<Sensitivity<'space, K, E>, StatsError>>, StatsError>
+fn grouped<'space, K, X, E, P, M>(
+    points: &DMatrix<f64>,
+    outputs: DMatrixView<'_, f64>,
+    width: usize,
+    partners: &P,
+    estimate: M,
+) -> Result<Vec<Result<Sensitivity<'space, K, E>, StatsError>>, StatsError>
 where
     K: Sync,
     X: Send,

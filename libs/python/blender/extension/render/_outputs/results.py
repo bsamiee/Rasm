@@ -1,6 +1,6 @@
 """Render products: completed frame files and their captured production facts, the compositor Viewer, intermediate renders, and finishing operations over written files."""
 
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
 from copy import deepcopy
@@ -69,12 +69,14 @@ class RenderSource(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def optics(self) -> Outcome[Option[Optics]]:
         """Physical optics from captured native lens millimeters and f-number."""
-        if (camera := self.camera) is None:
-            return Ok(NOTHING)
-        try:
-            return Ok(Some(msgspec.convert({"focal_length": camera[0] / 1000.0, "f_number": camera[1]}, Optics)))
-        except msgspec.ValidationError as error:
-            return Error(Fault.of(Reason.OUTSIDE, f"{type(self).__name__}.camera", error, member=Optics))
+
+        def physical(camera: tuple[float, float]) -> Outcome[Option[Optics]]:
+            try:
+                return Ok(Some(msgspec.convert({"focal_length": camera[0] / 1000.0, "f_number": camera[1]}, Optics)))
+            except msgspec.ValidationError as error:
+                return Error(Fault.of(Reason.OUTSIDE, f"{type(self).__name__}.camera", error, member=Optics))
+
+        return option.of_optional(self.camera).map(physical).default_value(Ok(NOTHING))
 
 
 class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -220,17 +222,23 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                 case found:
                     return Error(Fault.of(Reason.UNMET, scene, tuple(file.path for file in found), member="one native multilayer render receipt"))
 
-        if self.target.is_none():
-            return self.written.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="pre-operator target or native written receipt")).bind(lambda produced: produced[0].bind(copied))
-        with OutputFormat(
-            media_type="MULTI_LAYER_IMAGE", file_format="OPEN_EXR_MULTILAYER", color_depth="32", exr_codec="ZIP", use_exr_interleave=False, views_format="MULTIVIEW", color_management="FOLLOW_SCENE"
-        ).held(scene.render.image_settings) as formatted:
-            return formatted.bind(lambda _: self.exported(scene, path))
+        match self.target:
+            case Some():
+                with OutputFormat(
+                    media_type="MULTI_LAYER_IMAGE",
+                    file_format="OPEN_EXR_MULTILAYER",
+                    color_depth="32",
+                    exr_codec="ZIP",
+                    use_exr_interleave=False,
+                    views_format="MULTIVIEW",
+                    color_management="FOLLOW_SCENE",
+                ).held(scene.render.image_settings) as formatted:
+                    return formatted.bind(lambda _: self.exported(scene, path))
+            case _:
+                return self.written.to_result_with(partial(Fault.of, Reason.UNMET, scene, member="pre-operator target or native written receipt")).bind(lambda produced: produced[0].bind(copied))
 
     def codes(self, scene: bpy.types.Scene, frame: _Frame, folder: Path, identity: Identity) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
         """Reads finished native file codes, exporting a no-write preview under captured native formation."""
-        if (coding := frame.coding) is None:
-            return Ok(NOTHING)
 
         def written(files: tuple[Written, ...]) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
             match tuple(file for file in files if file.output is Output.PREVIEW):
@@ -246,7 +254,14 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
             path = folder / f"preview{suffix}"
 
             def exported(before: Snapshot) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
-                try:
+                restored: Outcome[None] = Ok(None)
+
+                def restore() -> None:
+                    nonlocal restored
+                    restored = before.apply(scene).outcome
+
+                with ExitStack() as rollback:
+                    rollback.callback(restore)
                     answer = (
                         settings
                         .apply(scene)
@@ -254,14 +269,16 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                         .bind(lambda _: RENDER_ORIGINS[identity].finished(scene, Written.scene(scene, ((path, NOTHING),)), identity))
                         .bind(lambda _: read_codes(path))
                     )
-                finally:
-                    restored = before.apply(scene).outcome
                 return paired(answer, restored).map(lambda held: held[0])
 
             return Snapshot.capture(scene, Some(settings.selection(scene)), inactive=True).bind(exported)
 
-        return self.written.map(lambda produced: produced[1].bind(lambda _: produced[0].bind(written))).default_with(
-            lambda: coding.bind(lambda capture: capture.map(preview).default_value(Ok(NOTHING)))
+        return (
+            Ok(NOTHING)
+            if (coding := frame.coding) is None
+            else self.written.map(lambda produced: produced[1].bind(lambda _: produced[0].bind(written))).default_with(
+                lambda: coding.bind(lambda capture: capture.map(preview).default_value(Ok(NOTHING)))
+            )
         )
 
 
@@ -362,8 +379,7 @@ class _RenderOrigins:
         """Releases the loaded file's native facts and saved frames, retaining registered consumers."""
         self.requests.clear()
         self.pending.clear()
-        for scope in tuple(self.files):
-            scope.close()
+        deque(map(ExitStack.close, tuple(self.files)), maxlen=0)
         return self
 
     @contextmanager
@@ -372,13 +388,13 @@ class _RenderOrigins:
         key, prior = scene.session_uid, self.requests.get(scene.session_uid)
         target = built("RENDER_RESULT").to_option().bind(lambda image: option.of_optional(image.render_slots.active).map(lambda slot: (image, slot))) if review else NOTHING
         self.requests[key] = _Job(target=target, layer=layer, files=files, animation=animation, review=review)
-        try:
+        with ExitStack() as scope:
+            match prior:
+                case None:
+                    scope.callback(self.requests.__delitem__, key)
+                case job:
+                    scope.callback(self.requests.__setitem__, key, job)
             yield
-        finally:
-            if prior is None:
-                del self.requests[key]
-            else:
-                self.requests[key] = prior
 
     def finished(self, scene: bpy.types.Scene, files: tuple[Written, ...], identity: Identity) -> Outcome[None]:
         """Runs registered finishing pipelines in their declaration order."""
@@ -398,16 +414,22 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
     service, intermediates = _RenderOrigins(), INTERMEDIATES[identity]
 
     def opened(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid not in intermediates and (job := service.requests.get(scene.session_uid)) is not None:
-            service.pending[scene.session_uid] = job
+        match service.requests.get(scene.session_uid):
+            case _Job() as job if scene.session_uid not in intermediates:
+                service.pending[scene.session_uid] = job
         return Ok(None)
 
     def captured(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid in intermediates or (job := service.pending.get(scene.session_uid)) is None or not job.review or not (captures := tuple(service.consumers)):
-            return Ok(None)
-        if not (current_thread() is main_thread() or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some()):
-            service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture")))
-            return Ok(None)
+        match service.pending.get(scene.session_uid), tuple(service.consumers):
+            case _Job(review=True) as job, captures if scene.session_uid not in intermediates and captures:
+                pass
+            case _:
+                return Ok(None)
+        on_main = current_thread() is main_thread()
+        match on_main or root_in(bpy.types.WindowManager, bpy.context).filter(lambda manager: manager.is_interface_locked).is_some():
+            case False:
+                service.pending[scene.session_uid] = msgspec.structs.replace(job, frame=Error(Fault.of(Reason.UNMET, scene, member="native interface lock for automatic render capture")))
+                return Ok(None)
         config = deepcopy(PyOpenColorIO.GetCurrentConfig())
         linear = config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
         enabled = (entry for entry in scene.compositor_effects if entry.enable_for_render) if scene.render.use_compositing else ()
@@ -465,16 +487,22 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
         return Ok(None)
 
     def written(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid in intermediates or (job := service.pending.get(scene.session_uid)) is None or not (service.consumers or service.finishers):
-            return Ok(None)
+        match service.pending.get(scene.session_uid):
+            case _Job() as job if scene.session_uid not in intermediates and (service.consumers or service.finishers):
+                pass
+            case _:
+                return Ok(None)
         files = job.files.to_result_with(lambda: Fault.of(Refusal.REQUIRED, f"owned native write receipt for {scene!r}")).bind(lambda provider: provider(scene))
         finished = files.bind(lambda receipts: service.finished(scene, receipts, identity))
         service.pending[scene.session_uid] = msgspec.structs.replace(job, written=Some((files, finished)))
         return finished
 
     def completed(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid in intermediates or (job := service.pending.pop(scene.session_uid, None)) is None:
-            return Ok(None)
+        match None if scene.session_uid in intermediates else service.pending.pop(scene.session_uid, None):
+            case None:
+                return Ok(None)
+            case job:
+                pass
 
         def retained(frame: _Frame) -> Outcome[None]:
             scope = ExitStack()
@@ -498,8 +526,7 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
         return job.frame.bind(lambda frames: accumulated(map(retained, frames.to_list())).map(lambda _: None))
 
     def cancelled(scene: bpy.types.Scene) -> Outcome[None]:
-        if scene.session_uid not in intermediates:
-            service.pending.pop(scene.session_uid, None)
+        scene.session_uid not in intermediates and service.pending.pop(scene.session_uid, None)
         return Ok(None)
 
     def consumed(completed: CompletedRender, prepared: tuple[Outcome[Consume], ...], scope: ExitStack) -> Outcome[Option[str]]:
@@ -509,14 +536,14 @@ def _origins(identity: Identity) -> Generator[_RenderOrigins]:
     with ExitStack() as lifetime:
         lifetime.callback(service.renewed)
         deferred = lifetime.enter_context(identity.reports.deferred(consumed))
-        for handlers, body in (
+        hooks = (
             (bpy.app.handlers.render_init, opened),
             (bpy.app.handlers.render_post, captured),
             (bpy.app.handlers.render_write, written),
             (bpy.app.handlers.render_complete, completed),
             (bpy.app.handlers.render_cancel, cancelled),
-        ):
-            _ = lifetime.enter_context(Handler(handlers=handlers, body=body).held(identity))
+        )
+        deque((lifetime.enter_context(Handler(handlers=handlers, body=body).held(identity)) for handlers, body in hooks), maxlen=0)
         yield service
 
 
@@ -525,9 +552,10 @@ def intermediate(identity: Identity, scene: bpy.types.Scene) -> Generator[None]:
     """Hides scene renders from the extension's completed-image consumers during scope."""
     held = INTERMEDIATES[identity]
     with ExitStack() as stack:
-        if scene.session_uid not in held:
-            held.add(scene.session_uid)
-            stack.callback(held.remove, scene.session_uid)
+        match scene.session_uid:
+            case key if key not in held:
+                held.add(key)
+                stack.callback(held.remove, key)
         yield
 
 
@@ -538,9 +566,8 @@ def built(kind: ResultKind) -> Outcome[bpy.types.Image]:
 
 def animation_files(scene: bpy.types.Scene) -> Outcome[tuple[Written, ...]]:
     """Reads native animation paths, preserving each configured individual camera view."""
-    if (render := scene.render).is_movie_format:
-        return Ok(())
-    views = tuple(Some(view.name) for view in render_views(render)) if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL" else (NOTHING,)
+    render = scene.render
+    views = () if render.is_movie_format else tuple(Some(view.name) for view in render_views(render)) if render.use_multiview and render.image_settings.views_format == "INDIVIDUAL" else (NOTHING,)
     return accumulated(
         catch(render.frame_path, exception=RuntimeError)(frame=scene.frame_current, view=view.default_value(""))
         .map(lambda path: (Path(path), view))
@@ -571,11 +598,8 @@ def source_image(file: Multilayer, config: PyOpenColorIO.Config, raw: RenderSour
 
 def _owners(file: Multilayer) -> dict[str, list[Layer]]:
     """Indexes every native Combined layer under its output owner."""
-    owners: dict[str, list[Layer]] = {}
-    for found in file.layers:
-        owner, _, kind = found.name.rpartition(".")
-        if kind in {COMBINED, ""}:
-            owners.setdefault(owner, []).append(found)
+    owners: defaultdict[str, list[Layer]] = defaultdict(list)
+    deque((owners[owner].append(found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""}), maxlen=0)
     return owners
 
 

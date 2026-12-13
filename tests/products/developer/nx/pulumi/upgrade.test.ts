@@ -9,6 +9,7 @@ import { Effect, Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RANDOM = {

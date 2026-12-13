@@ -5,7 +5,7 @@ import math
 import sys
 from typing import Annotated, ClassVar
 
-from expression import Error, option, Some
+from expression import Error
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -107,8 +107,9 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         black = density(log_backlight, self.positive)
         white = density(log_backlight - self.negative.density, self.positive)
         interval = black - white
-        if (floor := option.of_optional(self.black_point)).is_none() and not numpy.any(interval):
-            return Error(Fault.of(Reason.OUTSIDE, type(self), (black, white), member="black and white print densities that differ"))
+        match self.black_point:
+            case None if not numpy.any(interval):
+                return Error(Fault.of(Reason.OUTSIDE, type(self), (black, white), member="black and white print densities that differ"))
         light = numpy.maximum(values.astype(numpy.float64), 0.0)
         log_light = logged(light)
         log_pre = logged(pre)
@@ -117,15 +118,15 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         printed = density(log_backlight - self.negative.density * density(extended, self.negative), self.positive)
         log_printed = -self.positive.density * (printed - white)
         log_mono = numpy.logaddexp2.reduce(log_printed + log_weights, axis=-1, keepdims=True)
-        match floor:
-            case Some(level):
-                log_luminance = logged(numpy.clip((numpy.exp2(log_mono) - level) / (1.0 - level), 0.0, 1.0))
-            case _:
+        match self.black_point:
+            case None:
                 scale = -math.log(2.0) * self.positive.density
                 rise = black - printed
                 denominator = numpy.logaddexp2.reduce(logged(interval) + numpy.log2(exprel(scale * interval)) + log_weights)
                 numerator = numpy.logaddexp2.reduce(log_printed + logged(rise) + numpy.log2(exprel(scale * rise)) + log_weights, axis=-1, keepdims=True)
                 log_luminance = numpy.minimum(numerator - denominator, 0.0)
+            case level:
+                log_luminance = logged(numpy.clip((numpy.exp2(log_mono) - level) / (1.0 - level), 0.0, 1.0))
         log_right = log_printed - log_mono - log_gains + log_luminance
         log_scale = -numpy.maximum(log_right.max(axis=-1, keepdims=True), 0.0)
         right = numpy.exp2(log_right + log_scale)

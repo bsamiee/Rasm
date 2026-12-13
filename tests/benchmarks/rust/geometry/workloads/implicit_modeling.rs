@@ -134,10 +134,7 @@ fn enclosure(resolution: u32) -> Enclosure {
 
 fn probes(count: u32) -> Probes {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-    Probes {
-        shape: shape(gyroid_tree()),
-        points: iter::repeat_with(|| Point3::from(Vector3::from_fn(|_, _| rng.random_range(-EXTENT..EXTENT)))).take(count.strict_cast::<usize>()).collect(),
-    }
+    Probes { shape: shape(gyroid_tree()), points: iter::repeat_with(|| Point3::from(Vector3::from_fn(|_, _| rng.random_range(-EXTENT..EXTENT)))).take(count.strict_cast::<usize>()).collect() }
 }
 
 fn checked_samples(input: &Samples, output: &Result<Vec<(f64, Vector3<f64>)>, ImplicitError>) -> Result<u64, Refused> {

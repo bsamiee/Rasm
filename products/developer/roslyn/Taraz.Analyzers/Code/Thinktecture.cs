@@ -38,15 +38,16 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
                 IFieldSymbol item => generated.SmartEnum(owner) && generated.Cases(owner).Contains(item, SymbolEqualityComparer.Default),
                 _ => false,
             };
+        static ISymbol? CaseSymbol(IOperation test) => test switch {
+            IPatternOperation pattern => pattern.NarrowedType,
+            IFieldReferenceOperation field => field.Field,
+            _ => null,
+        };
         (INamedTypeSymbol Owner, Func<IOperation, bool> Names)? Union(IOperation subject)
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test switch {
-                    IPatternOperation pattern => pattern.NarrowedType,
-                    IFieldReferenceOperation field => field.Field,
-                    _ => null,
-                })),
+                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, CaseSymbol(test))),
                 _ => null,
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation)
@@ -170,7 +171,7 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
                             && !operations.Any(held => Refers(held, input) && Written(held))
                             && operations.Any(held => Bounded(held, input))
                             && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity =>
-                                block.OperationBlocks.SelectMany(body => Validation(body, accepted: true, error, input, infinity)).Any(static result => result.Accepted is true)))
+                                block.OperationBlocks.SelectMany(body => Validation(body, (true, false), error, input, infinity)).Any(static result => result.Accepted is true)))
                         .Select(static input => Diagnostic.Create(Descriptors.s_oneSidedBound, input.Locations.FirstOrDefault(), input.Name, input.Type.ToDisplayString(s_shown)))
                     : [])]
             : [];
@@ -195,41 +196,40 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
                 _ => null,
             };
 
-        IEnumerable<(bool? Accepted, bool Returned)> Validation(IOperation operation, bool? accepted, IParameterSymbol error, IParameterSymbol input, double infinity)
-            => operation switch {
-                IMethodBodyBaseOperation { BlockBody: { } body } => Validation(body, accepted, error, input, infinity),
-                IMethodBodyBaseOperation { ExpressionBody: { } body } => Validation(body, accepted, error, input, infinity),
-                IBlockOperation body => body.Operations.Aggregate(ImmutableArray.Create((Accepted: accepted, Returned: false)),
-                    (paths, step) => [.. paths.SelectMany(path => path.Returned ? [path] : Validation(step, path.Accepted, error, input, infinity)).Distinct()]),
-                IExpressionStatementOperation statement => Validation(statement.Operation, accepted, error, input, infinity),
-                IConditionalOperation { Type: null } branch =>
-                    Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
-                        .SelectMany(step => step is null ? [(accepted, false)] : Validation(step, accepted, error, input, infinity)),
-                ISimpleAssignmentOperation { Target: var target, Value: var value } when Refers(target, error) =>
+        IEnumerable<(bool? Accepted, bool Returned)> Validation(IOperation? operation, (bool? Accepted, bool Returned) path, IParameterSymbol error, IParameterSymbol input, double infinity)
+            => (operation, path.Returned) switch {
+                (null or IAnonymousFunctionOperation or ILocalFunctionOperation, _) or (_, true) => [path],
+                (IMethodBodyBaseOperation { BlockBody: { } body }, _) => Validation(body, path, error, input, infinity),
+                (IMethodBodyBaseOperation { ExpressionBody: { } body }, _) => Validation(body, path, error, input, infinity),
+                (IBlockOperation body, _) => body.Operations.Aggregate(ImmutableArray.Create(path),
+                    (paths, step) => [.. paths.SelectMany(held => Validation(step, held, error, input, infinity)).Distinct()]),
+                (IExpressionStatementOperation statement, _) => Validation(statement.Operation, path, error, input, infinity),
+                (IConditionalOperation { Type: null } branch, _) => Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
+                    .SelectMany(step => Validation(step, path, error, input, infinity)),
+                (ISimpleAssignmentOperation { Target: var target, Value: var value }, _) when Refers(target, error) =>
                     Assigned(value, input, infinity).Select(static result => (result, false)),
-                IReturnOperation => [(accepted, true)],
-                IThrowOperation => [],
-                IAnonymousFunctionOperation or ILocalFunctionOperation => [(accepted, false)],
-                _ when operation.DescendantsAndSelf().Any(held => held is IReturnOperation or IThrowOperation || (Refers(held, error) && Written(held))) => [(null, false)],
-                _ => [(accepted, false)],
+                (IReturnOperation, _) => [(path.Accepted, true)],
+                (IThrowOperation, _) => [],
+                ( { } held, _) when held.DescendantsAndSelf().Any(item => item is IReturnOperation or IThrowOperation || (Refers(item, error) && Written(item))) => [(null, false)],
+                _ => [path],
             };
 
         IEnumerable<bool?> Assigned(IOperation operation, IParameterSymbol input, double infinity)
             => Stripped(operation) switch {
                 IConditionalOperation branch => Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
                     .OfType<IOperation>().SelectMany(held => Assigned(held, input, infinity)),
-                ISwitchExpressionOperation dispatched => dispatched.Arms.Aggregate(
-                    (Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
-                        (held.Remaining, Both(Pattern(arm.Pattern, Number(dispatched.Value, input, infinity)),
-                            arm.Guard is null ? true : Condition(arm.Guard, input, infinity))) switch {
-                                (false, _) or (_, false) => held,
-                                (_, true) => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), false),
-                                _ => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), true),
-                            }).Matches, { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
+                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value, input, infinity), input, infinity),
+                { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
                 IObjectCreationOperation => [false],
                 IThrowOperation => [],
                 _ => [null],
             };
+
+        IEnumerable<bool?> Dispatched(ISwitchExpressionOperation switched, double? value, IParameterSymbol input, double infinity)
+            => switched.Arms.Aggregate((Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
+                held.Remaining && Both(Pattern(arm.Pattern, value), arm.Guard is null ? true : Condition(arm.Guard, input, infinity)) is var match && match is not false
+                    ? (held.Matches.Concat(Assigned(arm.Value, input, infinity)), match is null)
+                    : held).Matches;
 
         static IEnumerable<IOperation?> Choices(bool? condition, IOperation whenTrue, IOperation? otherwise)
             => condition switch { true => [whenTrue], false => [otherwise], null => [whenTrue, otherwise] };

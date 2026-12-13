@@ -8,6 +8,7 @@ from typing import Annotated, override
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -133,9 +134,11 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
             return self.listing.preset.loaded(identity, stem).bind(partial(self.listing.applied, bpy.context)).map(lambda answer: Some(title) if isinstance(answer, operators.Done) else NOTHING)
 
         def picked(owner: _Pick, value: int) -> None:
-            for stem in (stem for stem, *_, number in self.presets(identity, None) if number == value):
+            def applied_pick(stem: str) -> None:
                 owner.picked = stem
                 deferred(stem)
+
+            seq.iter(applied_pick)(stem for stem, *_, number in self.presets(identity, None) if number == value)
 
         with identity.reports.deferred(applied) as deferred:
             yield {"preset": Callbacks(items=lambda _owner, context: offered(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
@@ -179,17 +182,19 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True):
 
     def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the finished picture, rendering it first while the slot misses this interface scale."""
-        for area, region in ((area, region) for area in option.of_optional(context.area).to_list() for region in option.of_optional(context.region).to_list()):
-            canvas, previews = Canvas.of(area, region), PREVIEWS[identity]
-            key = (canvas.metrics.scale, canvas.metrics.pixel_size)
-            pictured = (
-                previews
-                .read(self.slot, key)
-                .map(lambda native: Ok(native.map(lambda preview: preview.icon_id)))
-                .default_with(lambda: self.rendered(canvas).bind(partial(previews.written, self.slot, key)))
-            )
-            for value in identity.reports.settled(pictured).bind(lambda icon: icon).to_list():
-                layout.template_icon(icon_value=value, scale=self.scale)
+        match context.area, context.region:
+            case bpy.types.Area() as area, bpy.types.Region() as region:
+                canvas, previews = Canvas.of(area, region), PREVIEWS[identity]
+                key = (canvas.metrics.scale, canvas.metrics.pixel_size)
+                pictured = (
+                    previews
+                    .read(self.slot, key)
+                    .map(lambda native: Ok(native.map(lambda preview: preview.icon_id)))
+                    .default_with(lambda: self.rendered(canvas).bind(partial(previews.written, self.slot, key)))
+                )
+                identity.reports.settled(pictured).bind(lambda icon: icon).map(lambda value: layout.template_icon(icon_value=value, scale=self.scale))
+            case _:
+                return
 
 
 class Shortcut(ConditionalRow, frozen=True, kw_only=True):
@@ -203,8 +208,7 @@ class Shortcut(ConditionalRow, frozen=True, kw_only=True):
 
     def shown(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws one key cap per user keymap item under the operator name the host translates."""
-        for _, item in self.keymap.counterparts(context):
-            layout.template_event_from_keymap_item(item, text=item.name, translate=False)
+        seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=item.name, translate=False))(item for _, item in self.keymap.counterparts(context))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

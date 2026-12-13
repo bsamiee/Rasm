@@ -258,7 +258,7 @@ public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
                 && Stripped(opened) == operation && Stripped(absent) is IThrowOperation))
             && !Containers(analysis.ContainingSymbol).Any(Excluding)
             && !flow.Guarded(operation, (condition, holds) => HostConditions.Implies(flow, condition, holds,
-                (test, held) => Among(test, held ? others : mac),
+                (test, held) => (held && Among(test, others)) || (!held && Among(test, mac)),
                 analysis.CancellationToken), analysis.CancellationToken)
                 ? [Diagnostic.Create(Descriptors.s_macGuard, operation.Syntax.GetLocation(), operation.Syntax, row.Fact, row.Remedy)]
                 : [])];
@@ -670,8 +670,9 @@ public sealed class UnsetSentinelAnalyzer() : RuleAnalyzer(Descriptors.s_unsetSe
                 _ => default,
             }) is ({ } use, var checksValidity) && Sentinel(reference, analysis.CancellationToken) is { } member
             && (!checksValidity || Among(member, validity)) && !Encoded(reference, analysis.ContainingSymbol)
-                ? [Diagnostic.Create(Descriptors.s_unsetSentinel, reference.Syntax.GetLocation(), consumer is IConstantPatternOperation
-                    ? Ancestor<IIsPatternOperation>(consumer, static _ => true)?.Syntax ?? consumer.Syntax : consumer?.Syntax ?? reference.Syntax, Label(member), use)]
+            && ((consumer is IConstantPatternOperation ? Ancestor<IIsPatternOperation>(consumer, static _ => true) : null)?.Syntax
+                ?? consumer?.Syntax ?? reference.Syntax) is var site
+                ? [Diagnostic.Create(Descriptors.s_unsetSentinel, reference.Syntax.GetLocation(), site, Label(member), use)]
                 : [])];
     }
 }

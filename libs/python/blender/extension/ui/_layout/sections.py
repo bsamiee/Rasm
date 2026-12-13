@@ -7,6 +7,7 @@ from typing import Final, Generic, Never, Protocol, runtime_checkable, TypeVar
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 import rna_prop_ui
 
@@ -197,33 +198,32 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
 
     def reached(self, draw: RowDraw, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws a panel header part over the holder the context reaches, dimmed while the condition fails."""
-        for holder in self.reach(context, context):
-            self.dimmed(layout, holder, context)
-            draw(layout, holder, context)
+        seq.iter(lambda holder: draw(self.dimmed(layout, holder, context), holder, context))(self.reach(context, context))
 
     def panel(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws the panel body over the holder the context reaches, dimmed while the condition fails, absent rows while none is reached."""
-        for holder in self.holders(layout, context, context):
-            self.dimmed(layout, holder, context)
-            self.body(layout, holder, context)
+        seq.iter(lambda holder: self.body(self.dimmed(layout, holder, context), holder, context))(self.holders(layout, context, context))
 
     # --- [LAYOUT_PANEL]
 
     def shown(self, layout: bpy.types.UILayout, outer: Struct, context: bpy.types.Context) -> None:
         """Draws one layout panel per reached holder, absent rows while none is reached, the header holding the boolean, title, and right-aligned header rows."""
-        for holder in self.holders(layout, outer, context):
+
+        def drawn_panel(holder: Struct) -> None:
             (drawn, body), title, translate = self.opened(layout, holder)
-            for header in option.of_optional(drawn).to_list():
+
+            def drawn_header(header: bpy.types.UILayout) -> None:
                 self.dimmed(header, holder, context)
-                for _, enable in self.enable.to_list():
-                    enable(header, holder, context)
+                self.enable.starmap(lambda _, enable: enable(header, holder, context))
                 header.label(text=title, text_ctxt=self.section.translation_context, translate=translate)
                 right = header.row(align=True)
                 right.alignment = "RIGHT"
                 self.header_preset(right, holder, context)
-            for opened in option.of_optional(body).to_list():
-                self.dimmed(opened, holder, context)
-                self.body(opened, holder, context)
+
+            option.of_optional(drawn).map(drawn_header)
+            option.of_optional(body).map(lambda opened: self.body(self.dimmed(opened, holder, context), holder, context))
+
+        seq.iter(drawn_panel)(self.holders(layout, outer, context))
 
     def opened(self, layout: bpy.types.UILayout, holder: Struct) -> tuple[tuple[bpy.types.UILayout | None, bpy.types.UILayout | None], str, bool]:
         """Opens a holder's layout panel, returning its header and body layouts, title, and whether the title translates."""
@@ -240,36 +240,45 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
 
     def holders(self, layout: bpy.types.UILayout, outer: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
         """Holders the outer holder reaches, drawing the absent rows while it reaches none."""
-        if not (found := self.reach(outer, context)):
-            self.absent(layout, outer, context)
-        return found
+        match self.reach(outer, context):
+            case ():
+                self.absent(layout, outer, context)
+                return ()
+            case found:
+                return found
 
     def header_preset(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws the header rows, then the unembossed store buttons under the host pointer, in one aligned row."""
-        if not self.section.header and self.store.is_none():
-            return
-        line = layout.row(align=True)
-        self.header(line, holder, context)
-        for attached, hosting, buttons, _ in self.store.to_list():
-            for host in hosting(holder, context).to_list():
-                line.emboss = "NONE"
-                line.context_pointer_set(attached.name, host)
-                buttons(line, holder, context)
+
+        def drawn_header(line: bpy.types.UILayout) -> None:
+            self.header(line, holder, context)
+            match self.store:
+                case Some((attached, hosting, buttons, _)):
+                    match hosting(holder, context):
+                        case Some(host):
+                            line.emboss = "NONE"
+                            line.context_pointer_set(attached.name, host)
+                            buttons(line, holder, context)
+                        case _:
+                            return
+                case _:
+                    return
+
+        option.of_optional(layout.row(align=True) if self.section.header or self.store.is_some() else None).map(drawn_header)
 
     def body(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws the body dimmed while the header boolean is off: the store host as context pointer, the rows, then the store fields over the hosted group."""
         layout.use_property_split = layout.use_property_decorate = self.section.split
         layout.active = layout.active and all(bound.descriptor.read(owner) for bound, _ in self.enable.to_list() for owner, _ in bound.at(holder, context).to_list())
-        hosts = tuple((attached, host, fielded) for attached, hosting, _, fielded in self.store.to_list() for host in hosting(holder, context).to_list())
-        for attached, host, _ in hosts:
-            layout.context_pointer_set(attached.name, host)
+        hosted = self.store.starmap(lambda attached, hosting, _, fielded: hosting(holder, context).map(lambda host: (attached, host, fielded))).bind(lambda found: found)
+        hosted.starmap(lambda attached, host, _: layout.context_pointer_set(attached.name, host))
         self.rows(layout, holder, context)
-        for attached, host, fielded in hosts:
-            fielded(layout, attached.struct(host), context)
+        hosted.starmap(lambda attached, host, fielded: fielded(layout, attached.struct(host), context))
 
-    def dimmed(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
-        """Dims a layout while the section condition fails over the holder."""
+    def dimmed(self, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> bpy.types.UILayout:
+        """Dims a layout while the section condition fails over the holder and returns it for drawing."""
         layout.active = layout.active and satisfied(self.section.condition, context, Some(holder))
+        return layout
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -322,8 +331,7 @@ def field_rows(struct: type[Struct], key: Key, replacements: Mapping[str, Replac
 
 def _customized(struct: type[Struct], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the holder's custom properties through the host's property block, over the context path that reaches it."""
-    for member in context_path(holder).to_list():
-        rna_prop_ui.draw(layout, context, member, struct)
+    context_path(holder).map(lambda member: rna_prop_ui.draw(layout, context, member, struct))
 
 
 # --- [HOLDERS]

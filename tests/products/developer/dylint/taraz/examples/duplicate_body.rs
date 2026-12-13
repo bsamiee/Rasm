@@ -255,7 +255,8 @@ fn kept(log: &mut Vec<u32>, value: u32) {
 
 //~v duplicate_body
 fn recorded(log: &mut Vec<u32>, value: u32) {
-    // the same statements under a note
+    // --- [NOTES]
+
     log.push(value);
     log.push(value);
 }

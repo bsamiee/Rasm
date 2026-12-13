@@ -10,6 +10,7 @@ from bl_ui.space_toolsystem_common import ToolDef
 from bl_ui.space_topbar import TOPBAR_PT_tool_settings_extra
 import bpy
 from expression import NOTHING, Ok, Option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -180,20 +181,18 @@ def _settings(
     """Draws the header settings and the extra options popover button, or the extra settings inside that popover."""
 
     def every(layout: bpy.types.UILayout, properties: Struct, _context: bpy.types.Context) -> None:
-        for prop in (held for held in properties.bl_rna.properties if not held.is_hidden):
-            layout.prop(properties, prop.identifier)
+        visible = (prop.identifier for prop in properties.bl_rna.properties if not prop.is_hidden)
+        seq.iter(lambda identifier: layout.prop(properties, identifier))(visible)
 
     settings, widgeted, extras = draws
     properties = tool.operator_properties(operator)
-    if extra:
-        for draw in extras.to_list():
-            draw(layout, properties, context)
-        return
-    settings.default_value(every)(layout, properties, context)
-    for draw in widgeted.to_list() if tool.widget else ():
-        draw(layout, tool.gizmo_group_properties(tool.widget), context)
-    if extras.is_some():
-        layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="...")
+    match extra:
+        case True:
+            extras.map(lambda draw: draw(layout, properties, context))
+        case False:
+            settings.default_value(every)(layout, properties, context)
+            widgeted.filter(lambda _: bool(tool.widget)).map(lambda draw: draw(layout, tool.gizmo_group_properties(tool.widget), context))
+            extras.map(lambda _: layout.popover(TOPBAR_PT_tool_settings_extra.bl_idname, text="..."))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

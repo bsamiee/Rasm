@@ -33,8 +33,8 @@ const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, s
     const request = Scopes.origin(sourceCode, input);
     const constructor = request?.type === 'NewExpression' ? Scopes.origin(sourceCode, request.callee) : undefined;
     const reference = request?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, request))?.name : undefined;
-    const namedUrl = reference !== undefined && 'typeAnnotation' in reference && reference.typeAnnotation?.typeAnnotation.type === 'TSStringKeyword';
-    const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || namedUrl || (constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'URL'));
+    const type = reference !== undefined && 'typeAnnotation' in reference ? reference.typeAnnotation?.typeAnnotation : undefined;
+    const isUrl = request?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, request)?.value === 'string' || type?.type === 'TSStringKeyword' || (type?.type === 'TSTypeReference' && Scopes.isUrl(sourceCode, type.typeName)) || Scopes.urlInput(sourceCode, request) !== undefined;
     const options = request?.type === 'NewExpression' && constructor !== undefined && Scopes.isGlobal(sourceCode, constructor, 'Request') ? signalField(sourceCode, request.arguments[1]) : undefined;
     const inherited = options === null && request?.type === 'NewExpression' && !seen.has(request) ? requestSignal(sourceCode, request.arguments[0], new Set([...seen, request])) : options;
     return isUrl ? null : inherited;
@@ -42,7 +42,10 @@ const requestSignal = (sourceCode: SourceCode, input: ESTree.Node | undefined, s
 
 const effectiveSignal = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): ESTree.Node | undefined => {
     const origin = Scopes.origin(sourceCode, node);
-    return origin?.type === 'SequenceExpression' ? effectiveSignal(sourceCode, origin.expressions.at(-1)) : origin;
+    const elements = origin?.type === 'MemberExpression' && origin.computed && origin.object.type === 'ArrayExpression' ? origin.object.elements : undefined;
+    const index = origin?.type === 'MemberExpression' ? Scopes.value(sourceCode, origin.property)?.value : undefined;
+    const element = elements !== undefined && typeof index === 'number' && !elements.some((value) => value?.type === 'SpreadElement') ? elements[index] : undefined;
+    return origin?.type === 'SequenceExpression' ? effectiveSignal(sourceCode, origin.expressions.at(-1)) : (element ?? origin);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -75,16 +78,10 @@ const requireAbortSignal = Rule.make(import.meta.url, {
                           .flatMap((node) => {
                               const callee = Scopes.origin(sourceCode, node.callee);
                               const isFetch = callee !== undefined && Scopes.isGlobal(sourceCode, callee, 'fetch');
-                              const operation = isFetch || callee === undefined ? undefined : Scopes.imported(sourceCode, callee);
-                              const receiver = callee?.type === 'MemberExpression' ? Scopes.origin(sourceCode, callee.object) : undefined;
-                              const namespace = operation === undefined && receiver !== undefined ? Scopes.imported(sourceCode, receiver) : undefined;
-                              const module = (operation ?? namespace)?.source.replace(/^node:/u, '');
-                              const promises = namespace?.name === 'promises' && module === 'fs';
-                              const scheduler = namespace?.name === 'scheduler' && module === 'timers/promises';
-                              const importedName = operation?.name ?? (promises || scheduler ? Nodes.key(callee) : undefined);
-                              const nodeOptions = module === undefined || importedName === undefined ? undefined : OPTIONS.get(promises ? 'fs/promises' : module)?.get(importedName);
-                              const index = isFetch ? 1 : nodeOptions;
-                              const name = isFetch ? 'fetch' : importedName;
+                              const operation = isFetch ? undefined : Scopes.builtin(sourceCode, callee);
+                              const parameterIndex = operation === undefined ? undefined : OPTIONS.get(operation.source)?.get(operation.name);
+                              const index = isFetch ? 1 : parameterIndex;
+                              const name = isFetch ? 'fetch' : operation?.name;
                               const options = index === undefined ? undefined : signalField(sourceCode, node.arguments[index]);
                               const signal = options === null && isFetch ? requestSignal(sourceCode, node.arguments[0]) : options;
                               const supplied = effectiveSignal(sourceCode, signal);

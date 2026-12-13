@@ -99,13 +99,10 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
-        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.AsSpan().IndexOf(':') switch {
-            < 0 => held,
-            var separator => line.AsSpan(0, separator) switch {
-                "VmRSS" => (Kibibytes(line.AsSpan(separator + 1)), held.Peak),
-                "VmHWM" => (held.Current, Kibibytes(line.AsSpan(separator + 1))),
-                _ => held,
-            },
+        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':') switch {
+            >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
+            >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
+            _ => held,
         }) switch {
             (long current, long peak) => new Footprint(current, peak),
             _ => throw new InvalidDataException($"Missing VmRSS or VmHWM in {Status}."),

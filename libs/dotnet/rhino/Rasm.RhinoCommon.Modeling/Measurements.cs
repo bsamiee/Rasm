@@ -67,13 +67,17 @@ public static class Measurements {
                     var geometry => IO.pure(geometry),
                 },
                 limit: static limit => use(Products.Of<GeometryBase>(() => limit.Subdivision.ToBrep(limit.Options))))
-               .Bind(source => subject.Placements.IsEmpty
-                   ? Compute(source, index).Map(static part => Seq(part))
-                   : Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
-                       Some: move => use(Compute(source, index)).Bind(IO<Seq<T>> (computed) => Products.Each(subject.Placements.Map(xform => Similar(xform)
-                           ? Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail()
-                           : Recomputed(source, xform, index)))),
-                       None: () => Products.Each(subject.Placements.Map(xform => Recomputed(source, xform, index)))))
+               .Bind(source => {
+                   if (subject.Placements.IsEmpty) return Compute(source, index).Map(static part => Seq(part));
+
+                   return Moved.Filter(_ => subject.Placements.Exists(Similar)).Match(
+                           Some: move => from computed in use(Compute(source, index))
+                                         select fun((Transform xform) => Similar(xform)
+                                             ? Products.Acquired(Products.Of(() => Weighted([computed], [1d]))).Bind(copy => IO.lift(move(copy, xform))).BracketFail()
+                                             : Recomputed(source, xform, index)),
+                           None: () => IO.pure(fun((Transform xform) => Recomputed(source, xform, index))))
+                       .Bind(place => Products.Each(subject.Placements.Map(place)));
+               })
                .Bracket();
 
         private IO<T> Recomputed(GeometryBase source, Transform xform, int index)

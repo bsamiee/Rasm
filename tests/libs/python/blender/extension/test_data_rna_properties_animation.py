@@ -1,6 +1,6 @@
 """`choices` CRC32 float32 bounds, `Attachment` callback hosting & string interning, slotted `Animation` F-curves/drivers/sampling, and `Condition`/`Scope` algebra."""
 
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from typing import Annotated
 
 import bpy
@@ -33,11 +33,7 @@ def test_choices_crc32_fits_float32_and_refuses_conflicts() -> None:
     """`choices` produces exact float32-representable 24-bit values, preserves static host values, and raises `ValueError` on conflicting values."""
     items = choices((("alpha", "Alpha", "desc"), ("beta", "Beta", None)))
     assert len(items) == 2
-    for _ident, _name, desc, icon, value in items:
-        assert isinstance(desc, str)
-        assert icon == "NONE"
-        assert 0 <= value < (1 << 24)
-        assert int(numpy.float32(value)) == value
+    assert all(isinstance(desc, str) and icon == "NONE" and 0 <= value < (1 << 24) and int(numpy.float32(value)) == value for _, _, desc, icon, value in items)
 
     host_prop = Descriptor.of(bpy.types.Light, ("type",), bpy.types.EnumProperty).prop
     host_items = choices(host_prop.enum_items)
@@ -65,9 +61,13 @@ def test_hosted_callbacks_enforce_arity_and_intern_dynamic_enum_strings(register
 
     settings.amount = 3.5
     assert observed == [pytest.approx(3.5)]
-    for selected in ("opt_2", "opt_0", "opt_1"):
-        settings.dynamic = selected
-        assert settings.dynamic == selected
+    selections = ("opt_2", "opt_0", "opt_1")
+
+    def select(value: str) -> str:
+        settings.dynamic = value
+        return settings.dynamic
+
+    assert tuple(map(select, selections)) == selections
 
 
 def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(registered: Registered, scene: bpy.types.Scene) -> None:
@@ -107,9 +107,14 @@ def test_animation_slotted_actions_drivers_modifiers_and_sampled_projection(regi
     unkeyed = settled(sampled(scene, (prop_name, "amount"), (1.0, 2.0), proposed=Some(9.5)))
     assert unkeyed == (9.5, 9.5)
 
-    for member, points, frames, expected in (("counter", ((1.0, 3.2), (2.0, 3.8), (3.0, 99.0)), (1.0, 2.0, 3.0), (3.0, 4.0, 20.0)), ("flag", ((1.0, 0.4), (2.0, 1.0)), (1.0, 2.0), (0.0, 1.0))):
-        settled(Animation(path=(prop_name, member), source=Keys(points=points)).apply(scene))
-        assert settled(sampled(scene, (prop_name, member), frames)) == expected
+    cases = (("counter", ((1.0, 3.2), (2.0, 3.8), (3.0, 99.0)), (1.0, 2.0, 3.0), (3.0, 4.0, 20.0)), ("flag", ((1.0, 0.4), (2.0, 1.0)), (1.0, 2.0), (0.0, 1.0)))
+
+    def animated(member: str, points: tuple[tuple[float, float], ...], frames: tuple[float, ...]) -> tuple[float, ...]:
+        path = (prop_name, member)
+        settled(Animation(path=path, source=Keys(points=points)).apply(scene))
+        return settled(sampled(scene, path, frames))
+
+    assert [animated(member, points, frames) for member, points, frames, _ in cases] == [expected for _, _, _, expected in cases]
 
     cube = bpy.data.objects.new("AnimCube", None)
     scene.collection.objects.link(cube)
@@ -137,9 +142,11 @@ def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scen
     assert (~start_is_1).holds(bpy.context) is False
     assert (~no_render).holds(bpy.context) is False
 
-    runtime_scene = bpy.data.scenes.new("HiddenRuntime")
-    extra_scene = bpy.data.scenes.new("VisibleExtra")
-    try:
+    with ExitStack() as cleanup:
+        extra_scene = bpy.data.scenes.new("VisibleExtra")
+        cleanup.callback(bpy.data.scenes.remove, extra_scene)
+        runtime_scene = bpy.data.scenes.new("HiddenRuntime")
+        cleanup.callback(bpy.data.scenes.remove, runtime_scene)
         runtime_scene.is_runtime_data = True
         found = settled(conditions.Scenes().owners(bpy.context))
         assert scene in found
@@ -150,6 +157,3 @@ def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scen
         assert scene.view_layers[0] in layers
         assert runtime_scene.view_layers[0] not in layers
         refused(conditions.Scenes(names=("NoSuchScene",)).owners(bpy.context), Reason.ABSENT)
-    finally:
-        bpy.data.scenes.remove(runtime_scene)
-        bpy.data.scenes.remove(extra_scene)

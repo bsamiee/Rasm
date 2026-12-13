@@ -36,11 +36,22 @@ public final class Frontend {
                     "restrict",
                     "__CF_ENUM_FIXED_IS_AVAILABLE 0");
 
+    private static final Pattern ARRAY_PARAMETER =
+            Pattern.compile(
+                    "(\\*(?:\\s*(?:(?:__)?(?:const|volatile|restrict)|_Atomic)(?!\\w))*)\\s*\\[[^\\]]*\\](?=\\s*[,)])");
+
+    private static final Pattern FLOAT_SUFFIX =
+            Pattern.compile(
+                    "(?<![\\w.])((?:\\d+\\.\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?|\\d+[eE][-+]?\\d+)(?:[lL]|[fF]16)(?!\\w)");
+
+    private final DataTypeManager types;
+    private final PreProcessor preprocessor;
+    private final CParser parser;
+
     private static final class MacroTable extends DefineTable {
         private static final Pattern LITERAL =
                 Pattern.compile("\"(?:\\\\.|[^\"\\\\])*+\"|'(?:\\\\.|[^'\\\\])*+'");
 
-        // DefineTable.getParams reads a StringBuffer, which no StringBuilder replaces
         @Override
         @SuppressWarnings("JdkObsolete")
         public String getParams(StringBuffer buf, int start, char endChar) {
@@ -57,10 +68,6 @@ public final class Frontend {
                     : rest.substring(0, super.getParams(masked, 0, endChar).length());
         }
     }
-
-    private final DataTypeManager types;
-    private final PreProcessor preprocessor;
-    private final CParser parser;
 
     public Frontend(
             DataTypeManager types, List<Path> searchPath, List<String> defines, List<String> macros)
@@ -124,14 +131,6 @@ public final class Frontend {
     }
 
     // --- [DECLARATIONS]
-
-    private static final Pattern ARRAY_PARAMETER =
-            Pattern.compile(
-                    "(\\*(?:\\s*(?:(?:__)?(?:const|volatile|restrict)|_Atomic)(?!\\w))*)\\s*\\[[^\\]]*\\](?=\\s*[,)])");
-
-    private static final Pattern FLOAT_SUFFIX =
-            Pattern.compile(
-                    "(?<![\\w.])((?:\\d+\\.\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?|\\d+[eE][-+]?\\d+)(?:[lL]|[fF]16)(?!\\w)");
 
     private Result<String> declare(Path header, String text) {
         String pointers = ARRAY_PARAMETER.matcher(text).replaceAll("$1 *");

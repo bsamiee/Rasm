@@ -83,11 +83,8 @@ impl ReferenceStateMachine for ModelRef {
         match transition {
             Step::Connect { edges, inputs } => GraphModel { next_id: state.next_id + edges.len(), ..state.connected(edges, *inputs).unwrap_or(state) },
             Step::Disconnect(index) => GraphModel { edges: state.edges.into_iter().enumerate().filter(|&(position, _)| position != *index).map(|(_, entry)| entry).collect(), ..state },
-            Step::Remove(node) => GraphModel {
-                nodes: &state.nodes - &BTreeSet::from([*node]),
-                edges: state.edges.into_iter().filter(|&(_, (source, target))| source != *node && target != *node).collect(),
-                ..state
-            },
+            Step::Remove(node) =>
+                GraphModel { nodes: &state.nodes - &BTreeSet::from([*node]), edges: state.edges.into_iter().filter(|&(_, (source, target))| source != *node && target != *node).collect(), ..state },
         }
     }
 }

@@ -1,6 +1,8 @@
 """JSON lines the library handler writes for stdlib records and structlog entries, the bound loggers writing them, child output relayed as records, and the level names of the log settings."""
 
+from collections import deque
 from collections.abc import Callable
+from contextlib import closing, ExitStack
 from functools import partial, reduce
 import inspect
 import io
@@ -8,6 +10,8 @@ import logging
 import os
 from pathlib import Path
 
+from expression import Error, Ok
+from expression.extra.result import catch
 from hypothesis import given, strategies
 import msgspec
 from opentelemetry.sdk.trace import TracerProvider
@@ -116,10 +120,11 @@ def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: loggin
     """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
 
     def counted(text: bytes, /) -> int:
-        try:
-            return msgspec.json.decode(text, type=int)
-        except msgspec.DecodeError as cause:
-            raise LookupError("no frame count") from cause
+        match catch(msgspec.json.Decoder(int).decode, exception=msgspec.DecodeError)(text):
+            case Ok(value):
+                return value
+            case Error(cause):
+                raise LookupError("no frame count") from cause
 
     with pytest.raises(LookupError) as raised:
         counted(b"frames")
@@ -151,11 +156,8 @@ def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path
     """A log path in a missing folder is created, and past `size` bytes the file rotates, keeping `files` rotated files compressed under `gzip`."""
     log = tmp_path / "logs" / "nested" / "suite.log"
     handler = rasm.telemetry.LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
-    try:
-        for frame in range(12):
-            handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"}))
-    finally:
-        handler.close()
+    with closing(handler):
+        deque((handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"})) for frame in range(12)), maxlen=0)
     rotated = sorted(path.name for path in log.parent.iterdir() if path.name.startswith("suite.log."))
     assert len(rotated) == 2
     assert all(name.endswith(".gz") for name in rotated)
@@ -184,10 +186,9 @@ def test_the_logger_ignores_structlog_process_configuration(handler: logging.Han
     log = rasm.telemetry.logger("suite.configured")
     log.addHandler(handler)
     log.setLevel(logging.INFO)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(log.removeHandler, handler)
         log.info("kept")
-    finally:
-        log.removeHandler(handler)
     assert [line["body"] for line in map(_JSON.decode, written.getvalue().splitlines())] == ["kept"]
 
 

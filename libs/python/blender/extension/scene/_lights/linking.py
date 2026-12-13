@@ -108,12 +108,12 @@ def linked(
 
 def _unlinked(layer: bpy.types.ViewLayer, emitter: bpy.types.Object, link: Descriptor) -> Outcome[Answer]:
     """Unlinks selected objects other than the emitter from its set, `Unchanged` when the set stays."""
-    if not (selected := tuple(item for item in layer.objects.selected if item != emitter)):
-        return Ok(Unchanged(reason="No object besides emitter is selected"))
     return (
         struct_at(emitter.light_linking, link.path, bpy.types.Collection)
         .map(lambda collection: relinked(collection, selected, linked=False).map(lambda changes: Done() if changes else Unchanged(reason=f"No selected object is in {collection.name}")))
         .default_value(Ok(Unchanged(reason=f"{emitter.name} holds no {link.prop.name}")))
+        if (selected := tuple(item for item in layer.objects.selected if item != emitter))
+        else Ok(Unchanged(reason="No object besides emitter is selected"))
     )
 
 

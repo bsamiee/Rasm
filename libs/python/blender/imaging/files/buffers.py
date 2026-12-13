@@ -3,6 +3,7 @@
 `unassociated` and `associated` round trip keeping color at zero alpha, and `premultiplied` associates straight color.
 """
 
+from collections import deque
 from collections.abc import Callable
 from enum import auto, Enum, IntEnum
 from fractions import Fraction
@@ -45,8 +46,9 @@ class Coding(Enum):
         numpy.clip(rounded, 0.0, 1.0, out=rounded)
         rounded *= levels
         numpy.rint(rounded, out=rounded)
-        if self is Coding.ROUNDED:
-            return Ok(values.astype(integer))
+        match self:
+            case Coding.ROUNDED:
+                return Ok(values.astype(integer))
 
         height, width, _ = plane.shape
         color = values[..., :3]
@@ -54,7 +56,8 @@ class Coding(Enum):
         numpy.clip(color, -headroom, 1.0 + headroom, out=color)
         color *= levels
         ring = numpy.zeros((height + 1, 4, color.shape[2]), numpy.float32)
-        for step in range(width + 2 * height - 2):
+
+        def wavefront(step: int) -> None:
             low, high = max(0, (step - width + 2) // 2), min(height - 1, step // 2)
             rows, ahead = numpy.arange(low, high + 1), min(high, (step - 1) // 2) + 1
             columns = step - 2 * rows
@@ -66,6 +69,8 @@ class Coding(Enum):
             ring[low + 1 : high + 2, (step + 2) % 4] += error * (5 / 16)
             ring[low + 1 : high + 2, (step + 3) % 4] += error * (1 / 16)
             ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
+
+        deque(map(wavefront, range(width + 2 * height - 2)), maxlen=0)
         return Ok(values.astype(integer))
 
 

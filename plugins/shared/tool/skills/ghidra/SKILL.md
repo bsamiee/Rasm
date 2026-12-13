@@ -127,7 +127,7 @@ Seeds and settings of `Decompile.java` and `CallSites.java`:
 - Seed: `str:<needle>` names functions referencing a defined string holding the needle case-insensitively, through a `__cfstring` struct included
 - Seed: `tag:<tag>` names functions with the tag
 - Setting: Both replace the program's stored decompiler `timeout=<seconds>` and `payload=<megabytes>` (30 and 50 by default)
-- Setting: `Decompile.java` alone takes `callers=<depth>` and `callees=<depth>`, `CallSites.java` refuses them by name, and a repeated setting is refused
+- `Decompile.java` accepts `callers=<depth>` and `callees=<depth>`. `CallSites.java` rejects both. Repeated settings are errors
 - Neighbors: Thunks and stubs among callers stand for their own callers, among callees for the function each reaches
 - Neighbors: Callees expand before callers, so a function reached both ways keeps its callee role
 - Targets: `CallSites.java` reads a thunk seed as the function it reaches
@@ -150,7 +150,7 @@ echo stop | nc -U "$GHIDRA_PROJECT_DIR/<name>.sock"
 - Requests: A failed or cancelled request rolls back its edits, the next request saves none of them
 - Requests: A refused request replies every fault and the script's usage joined by `; `, the usage keeping its line breaks
 - Requests: A script throwing `LinkageError` or `StackOverflowError` fails its request, and `Serve.java` serves on
-- Requests: A malformed or late line, or one with no newline before the connection closes, replies `failed 0.000000000s <cause>`, `stop` replies nothing
+- Malformed, late, or unterminated requests reply `failed 0.000000000s <cause>`. `stop` sends no reply
 - Requests: An empty cell between tabs passes an empty argument
 - Socket: Intake and reply each allow five seconds, so an idle connection delays the next request at most that long
 - Socket: A request line holds at most 65536 characters before its newline
@@ -240,7 +240,7 @@ Types removed by path:
 - Steps: Plan `steps` caps each run at 100000 instructions and stub calls by default, a run's `steps` replaces it
 - Steps: Every step pays Ghidra's p-code interpreter, so a run raises its `steps` only after an `exhausted` stop
 - Values: Addresses in `entry`, `memory`, and `reads` are `0x<hex>` or a seed matching one function
-- Values: Reading stops at the first malformed value, naming its JSON path (`$.runs[1].steps`), and a map key's path ends at its map (`$.runs[1].registers.`)
+- Reading stops at the first malformed value and reports its JSON path (`$.runs[1].steps`). Bad map keys report their map (`$.runs[1].registers.`)
 - Values: Checks of ids, steps, null runs and values, stub names, and stub Sleigh report every fault, a Sleigh fault naming its stub
 - Registers: Runs start from the program's register context at the entry, `registers` values replace it
 - Steps: The budget suspends between p-code ops, so instructions with no p-code ops run past it
@@ -301,7 +301,7 @@ Every file opens with `// --- [INDEX]` over `// <program> <language> <counts>`, 
 Each new postscript writing a file is one `headless.ReportScript` at the bundle root, its `sections` composing a named package that holds the logic, its `form` stating the operands:
 - Layout: `-postScript <Script>.java` resolves at a `-scriptPath` root alone, so entry scripts stay unpackaged and logic goes in a package
 - Layout: Package classes compile on the plain classpath of Ghidra's jars too, where JMH and JFR method timing reach them
-- Layout: Packages take names no Ghidra jar holds (`decompiler`, `generic`, `util`, `db`, `help`), as a bundle package another bundle file reads is imported and the framework's copy wins
+- Name packages to avoid Ghidra jars (`decompiler`, `generic`, `util`, `db`, `help`). Bundle imports resolve overlapping names to the framework copy
 - Build: Ghidra recompiles only files newer than their classes, a changed signature in a shared file takes `touch` on each caller
 - Build: Bundles compile without `--enable-preview`, so a preview language feature or API fails the file and every file referencing it
 - Profiles: JFR method timing aborts on a bundle class, as the OSGi loader resolves no `jdk.jfr.tracing`, and JFR sampling reaches it

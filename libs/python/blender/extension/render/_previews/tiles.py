@@ -148,10 +148,12 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
 
         match record:
             case str(name):
-                if (position := scene.compositor_effects.find(name)) < 0:
-                    return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
-                through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
-                return offered((), tuple(item for item in routed if item.entry in through))
+                match scene.compositor_effects.find(name):
+                    case -1:
+                        return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
+                    case position:
+                        through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
+                        return offered((), tuple(item for item in routed if item.entry in through))
             case Valued():
                 match record.structure:
                     case Entry() as entry:
@@ -225,13 +227,19 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         """Returns a job per requested slot holding no current icon, stack parts read once per step for a slot holding no demand."""
         sources, previews = self.states[identity], PREVIEWS[identity]
         live = retained(sources, bpy.data.scenes)
-        erased: list[Outcome[None]] = []
-        for slot in tuple(previews.held):
+
+        def orphaned(slot: Hashable) -> bool:
             match slot:
                 case (owner, (Handle(kind=bpy.types.Scene) as source, str())) if owner is self.states and source not in live:
-                    erased.append(previews.dropped(slot))
-        if not (requested := tuple(((source, slot), record, side) for source, state in sources.items() for slot, (record, side) in state.requests.items())):
-            return accumulated(erased).map(lambda _: ())
+                    return True
+                case _:
+                    return False
+
+        erased = accumulated(previews.dropped(slot) for slot in tuple(previews.held) if orphaned(slot))
+        requested = tuple(((source, slot), record, side) for source, state in sources.items() for slot, (record, side) in state.requests.items())
+        match requested:
+            case ():
+                return erased.map(lambda _: ())
         config = PyOpenColorIO.GetCurrentConfig().getCacheID()
         lighting = PreviewLighting()
 
@@ -302,7 +310,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             context(slot[0]).bind(lambda captured: self._planned(identity, captured[0], record, routes(slot[0])).map(lambda plan: (slot, side, plan, captured[1], sources[slot[0]].proxy)))
             for slot, record, side in requested
         )
-        return paired(accumulated(erased), plans, lighting.prepared()).bind(lambda parts: scheduled(parts[1], parts[2]))
+        return paired(erased, plans, lighting.prepared()).bind(lambda parts: scheduled(parts[1], parts[2]))
 
     # --- [REGISTRATION]
 
@@ -341,9 +349,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
             return completed.source().map(Some).or_else_with(unrendered).bind(lambda found: found.map(downscaled).default_value(Ok(NOTHING)))
 
         def invalidated(scene: bpy.types.Scene, *_: object) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                for state in option.of_optional(self.states[identity].get(Handle.of(scene))).to_list():
-                    state.forgotten()
+            scene.session_uid not in INTERMEDIATES[identity] and option.of_optional(self.states[identity].get(Handle.of(scene))).map(lambda state: state.forgotten())
             return Ok(None)
 
         return (
@@ -376,8 +382,7 @@ class EntryTile(ConditionalRow, frozen=True, kw_only=True):
                 case bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name), bpy.types.Region(width=width):
                     metrics = Metrics.read()
                     side = min(width - 2.0 * metrics.margin, metrics.preview)
-                    for icon in self.tiles.icon(identity, scene, f"entry {name}", name, Some(round(side))).to_list():
-                        layout.template_icon(icon_value=icon, scale=side / metrics.unit)
+                    self.tiles.icon(identity, scene, f"entry {name}", name, Some(round(side))).map(lambda icon: layout.template_icon(icon_value=icon, scale=side / metrics.unit))
                 case _:
                     pass
 

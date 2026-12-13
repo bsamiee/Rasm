@@ -20,4 +20,4 @@ impl<F: FnMut()> Drop for OnExit<F> {
 let guard = DropGuard::new(cleanup, |mut cleanup| cleanup());
 ```
 
-- `DropGuard::dismiss` returns the stored callback. With an optional callback, run the present value in the drop closure.
+- `DropGuard::dismiss` returns the stored callback. With an optional callback, run the present value in the drop closure

@@ -330,9 +330,11 @@ def polled(condition: Option[Condition]) -> Mapping[str, _Poll]:
 
     def poll(cls: type, context: bpy.types.Context) -> bool:
         faults = condition.bind(lambda required: required.check(context).swap().to_option())
-        for failures in faults.to_list():
-            if issubclass(cls, bpy.types.Operator):
+        match faults:
+            case Some(failures) if issubclass(cls, bpy.types.Operator):
                 cls.poll_message_set(lambda: " ".join(fault.message for fault in failures))
+            case _:
+                pass
         return faults.is_none()
 
     return condition.map(lambda _: {"poll": classmethod(poll)}).default_with(dict[str, _Poll])

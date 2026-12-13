@@ -1,5 +1,6 @@
 """Record field domains, record bases, dated histories, record lenses, and the words of a name."""
 
+from collections import deque
 from collections.abc import Callable
 import datetime
 from functools import reduce
@@ -38,10 +39,15 @@ class Frozen(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def __post_init__(self) -> None:
         """Marks every array field read-only."""
-        for name in self.__struct_fields__:
-            value = getattr(self, name)
-            if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray):
+        deque(
+            (
                 array.setflags(write=False)
+                for name in self.__struct_fields__
+                for value in (getattr(self, name),)
+                if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray)
+            ),
+            maxlen=0,
+        )
 
 
 class Case(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=True):

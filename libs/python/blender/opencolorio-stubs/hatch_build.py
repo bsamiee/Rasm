@@ -1,5 +1,6 @@
 """Wheel build hook generating the PyOpenColorIO stubs with pybind11-stubgen from the OpenColorIO the build environment holds."""
 
+from contextlib import ExitStack
 from dataclasses import replace
 import inspect
 from itertools import accumulate, takewhile
@@ -62,15 +63,14 @@ _OBJECT_DEFAULT = re.compile(r"=\s*<")
 
 def _opaque(enum: re.Pattern[str], args: str, /) -> str:
     """Replaces each default pybind11 printed as an object repr with `...`, keeping the enum member reprs pybind11-stubgen resolves."""
-    opened = _OBJECT_DEFAULT.search(args)
-    if opened is None:
-        return args
-    start = opened.end() - 1
-    depths = tuple(accumulate(1 if char == "<" else -1 if char == ">" else 0 for char in args[start:]))
-    if 0 not in depths:
-        return args
-    end = start + depths.index(0) + 1
-    return f"{args[:start]}{args[start:end] if enum.fullmatch(args[start:end]) else '...'}{_opaque(enum, args[end:])}"
+    match _OBJECT_DEFAULT.search(args):
+        case None:
+            return args
+        case opened:
+            start = opened.end() - 1
+    depths = accumulate(1 if char == "<" else -1 if char == ">" else 0 for char in args[start:])
+    end = next((index for index, depth in enumerate(depths, start + 1) if depth == 0), None)
+    return args if end is None else f"{args[:start]}{args[start:end] if enum.fullmatch(args[start:end]) else '...'}{_opaque(enum, args[end:])}"
 
 
 # --- [PARSERS] --------------------------------------------------------------------------
@@ -94,11 +94,14 @@ class _FixModuleNames(ExtractSignaturesFromPybind11Docstrings, ParserDispatchMix
     @override
     def handle_module(self, path: QualifiedName, module: types.ModuleType) -> Module | None:
         outer = self._scopes
-        self._scopes = (*outer, module)
-        try:
-            return super().handle_module(path, module)
-        finally:
+
+        def restore() -> None:
             self._scopes = outer
+
+        self._scopes = (*outer, module)
+        with ExitStack() as scope:
+            scope.callback(restore)
+            return super().handle_module(path, module)
 
     # --- [NAMES]
 

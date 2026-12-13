@@ -100,7 +100,10 @@ where P: TypedValueParser
         Ok(if value.is_empty() {
             Ok(None)
         } else {
-            self.0.parse_ref(cmd, arg, value).map(Some).map_err(|error| Refusal { setting: arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long())).map(Box::from), error: Arc::new(error) })
+            self.0
+                .parse_ref(cmd, arg, value)
+                .map(Some)
+                .map_err(|error| Refusal { setting: arg.and_then(|arg| arg.get_env().and_then(OsStr::to_str).or_else(|| arg.get_long())).map(Box::from), error: Arc::new(error) })
         })
     }
 
@@ -274,7 +277,10 @@ impl Options {
         });
         let worked = work(filter, parent).await.inspect_err(reported);
         panic::set_hook(Box::new(move |info| previous(info)));
-        OptionFuture::from(exporting.map(DropGuard::dismiss).map(|held| task::spawn_blocking(move || stopped(held)))).await.unwrap_or(Ok(())).unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()));
+        OptionFuture::from(exporting.map(DropGuard::dismiss).map(|held| task::spawn_blocking(move || stopped(held))))
+            .await
+            .unwrap_or(Ok(()))
+            .unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()));
         drop(appended);
         worked.map_err(Either::Right)
     }

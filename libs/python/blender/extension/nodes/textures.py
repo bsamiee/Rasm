@@ -168,10 +168,7 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
             ends = numpy.asarray((native.min(), native.max()), dtype=numpy.float32)
             return numpy.where(numpy.abs(ends) <= limits.tiny, numpy.asarray((-limits.tiny, limits.tiny), dtype=numpy.float32), ends)
 
-        try:
-            targets = numpy.asarray((self.to_min, self.to_max), dtype=numpy.float32)
-            if not numpy.isfinite(targets).all():
-                return Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite binary32 targets"))
+        def bounded(targets: NDArray[numpy.float32]) -> Outcome[tuple[float, float]]:
             a, b = (rounded(value) for value in targets)
             match self.interpolation_type:
                 case "LINEAR" | "STEPPED" if self.clamp:
@@ -185,6 +182,11 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
                     return Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds"))
             low, high = span
             return Ok((float(low), float(high)))
+
+        try:
+            targets = numpy.asarray((self.to_min, self.to_max), dtype=numpy.float32)
+            return bounded(targets) if numpy.isfinite(targets).all() else Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite binary32 targets"))
+
         except FloatingPointError as error:
             return Error(Fault.of(Reason.FAILED, self, error))
 

@@ -12,13 +12,14 @@ import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Chunk, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
+import { Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlServer } from 'effect/ui/html';
 import { Ssr } from 'effect/ui/html/testing';
 import { Toaster } from 'effect/ui/kit';
 import { TestHost } from 'effect/ui/testing';
+import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -420,14 +421,14 @@ describe('focus strip', () => {
 
 describe('keyboard session', () => {
     it.live(
-        'resolves live navigator.keyboard entries',
+        'resolves printable keys from the browser layout or the ASCII fallback',
         Effect.fnUntraced(function* () {
             const { map, character } = yield* KeyboardSession.layout();
             const resolved = yield* Effect.all({ map, keyA: character('KeyA'), digit1: character('Digit1'), unknown: character('NotAKey') });
 
             assert.isAbove(resolved.map.size, 0);
-            assert.isTrue(Option.exists(resolved.keyA, (ch) => ch.length > 0));
-            assert.deepStrictEqual(resolved.digit1, Option.some('1'));
+            assert.deepStrictEqual(resolved.keyA, Option.some(resolved.map.get('KeyA') ?? 'a'));
+            assert.deepStrictEqual(resolved.digit1, Option.some(resolved.map.get('Digit1') ?? '1'));
             assert.deepStrictEqual(resolved.unknown, Option.none());
         }, Effect.scoped),
     );
@@ -501,7 +502,7 @@ describe('viewport', () => {
     );
 
     it.live(
-        'resets preview transform on real DOM when a pinch gesture ends at unit scale without emitting',
+        'resets a pinch preview at unit scale without emitting a transform',
         Effect.fnUntraced(function* () {
             const container = yield* createMainContainer;
             const node = yield* Effect.sync(() => {
@@ -511,34 +512,27 @@ describe('viewport', () => {
                 container.append(target);
                 return target;
             });
-            const rect = node.getBoundingClientRect();
-            const previews = yield* Ref.make(Chunk.empty<Option.Option<typeof Viewport.Action.Type>>());
-            const emitted = yield* Ref.make(Chunk.empty<typeof Viewport.Action.Type>());
-            const previewReset = yield* Deferred.make<void>();
+            const { left, top } = node.getBoundingClientRect();
+            const gesture = (type: string, scale: number) => Effect.sync(() => node.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { scale, rotation: 0, clientX: left + 50, clientY: top + 30 })));
+            const preview = yield* Ref.make(Option.none<typeof Viewport.Action.Type>());
+            const emitted = yield* Effect.acquireRelease(Queue.make<typeof Viewport.Action.Type>(), Queue.shutdown);
+            using listeners = vi.spyOn(node, 'addEventListener');
             const fiber = yield* Viewport.gestures(node, {
                 wheel: 0.02,
-                onPreview: (action) => Ref.update(previews, Chunk.append(action)).pipe(Effect.andThen(Option.isNone(action) ? Deferred.succeed(previewReset, undefined) : Effect.void)),
+                onPreview: (action) => Ref.set(preview, action),
             }).pipe(
-                Stream.runForEach((action) => Ref.update(emitted, Chunk.append(action))),
+                Stream.runForEach((action) => Queue.offer(emitted, action)),
                 Effect.forkScoped,
             );
-            yield* nextFrame;
-            yield* Effect.sync(() => {
-                node.dispatchEvent(Object.assign(new Event('gesturestart', { cancelable: true }), { scale: 1, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
-                node.dispatchEvent(Object.assign(new Event('gesturechange', { cancelable: true }), { scale: 1.5, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
-            });
-            yield* nextFrame;
-            yield* Effect.sync(() => {
-                node.dispatchEvent(Object.assign(new Event('gestureend', { cancelable: true }), { scale: 1, rotation: 0, clientX: rect.left + 50, clientY: rect.top + 30 }));
-            });
-            yield* Deferred.await(previewReset);
+
+            yield* Effect.promise(() => expect.poll(() => listeners.mock.calls.some(([type]) => type === 'gestureend')).toBe(true));
+            assert.isFalse(yield* gesture('gesturestart', 1));
+            yield* gesture('gesturechange', 1.5);
+            yield* Effect.promise(() => expect.poll(() => Effect.runSync(Ref.get(preview))).toMatchObject(Option.some({ _tag: 'Scale', factor: 1.5 })));
+            yield* gesture('gestureend', 1);
+            yield* Effect.promise(() => expect.poll(() => Effect.runSync(Ref.get(preview))).toStrictEqual(Option.none()));
             yield* Fiber.interrupt(fiber);
-            const previewActions = Chunk.toReadonlyArray(yield* Ref.get(previews));
-            const [firstPreview] = previewActions;
-            assert.isAbove(previewActions.length, 1);
-            assert.isTrue(Option.isSome(firstPreview ?? Option.none()));
-            assert.isTrue(Option.isNone(previewActions.at(-1) ?? Option.some(Viewport.Action.Reset())));
-            assert.deepStrictEqual(Chunk.toReadonlyArray(yield* Ref.get(emitted)), []);
+            assert.deepStrictEqual(yield* Queue.clear(emitted), []);
         }, Effect.scoped),
     );
 });

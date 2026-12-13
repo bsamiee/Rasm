@@ -38,8 +38,6 @@ def _window(height: int, width: int, /) -> tuple[tuple[NDArray[numpy.float32], N
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("frames", _FRAMES)
 @pytest.mark.parametrize("height,width", _SIZES)

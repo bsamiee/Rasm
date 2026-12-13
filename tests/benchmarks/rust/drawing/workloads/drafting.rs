@@ -440,7 +440,10 @@ impl Composition {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn typesetter() -> Typesetter {
-    must(Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from(FAMILY))], []).map_err(|errors| Refused::joined("typesetter refused the fixture fonts", errors)))
+    must(
+        Typesetter::new(typst_assets::fonts().map(|font| Blob::new(Arc::new(font))), [(GenericFamily::SansSerif, Arc::from(FAMILY))], [])
+            .map_err(|errors| Refused::joined("typesetter refused the fixture fonts", errors)),
+    )
 }
 
 fn style() -> Style {

@@ -245,7 +245,8 @@ impl<'de> Visitor<'de> for &Descriptions<'_> {
                         | DataType::Blob => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let lengths = arrays.iter().filter_map(|restrictions| restrictions.min).max().unwrap_or_default()..=arrays.iter().filter_map(|restrictions| restrictions.max).min().unwrap_or(usize::MAX);
+                let lengths =
+                    arrays.iter().filter_map(|restrictions| restrictions.min).max().unwrap_or_default()..=arrays.iter().filter_map(|restrictions| restrictions.max).min().unwrap_or(usize::MAX);
                 Some((Box::new(Descriptions::new(arrays.iter().map(|restrictions| &restrictions.value), &self.scope)), lengths))
             })
             .as_ref()

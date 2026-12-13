@@ -21,7 +21,7 @@ With LanguageExt, `Try.lift` and `Run().IfFail(...)` express a returned value an
 
 Early exits and branches that perform resolved host effects keep their control statements. A referenced `void` contract keeps its implementation shape. `IDE0045`, `IDE0046`, and `IDE0066` own the respective expression conversions.
 
-A catch-all fallback for an array index or built-in arithmetic operation can use `Try.lift(...).Run().IfFail(...)` when the returned expressions can be moved into delegates. Keep the original catch when the fallback observes the exception or the body can call user code. LanguageExt can normalize exception messages and read a custom exception's virtual message during conversion.
+Use `Try.lift(...).Run().IfFail(...)` for a catch-all array index or built-in arithmetic fallback when both expressions fit delegates. Keep the original catch when the fallback observes the exception or the body can call user code. LanguageExt can normalize exception messages and read a custom exception's virtual message during conversion.
 
 ## [03]-[MESSAGE]
 

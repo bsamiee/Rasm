@@ -1,5 +1,6 @@
 """Asset metadata and previews, catalogs over the host catalog files, extension asset libraries, imports by import method, and publication."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -12,7 +13,7 @@ from _bpy_internal.assets.remote_library.blender_asset_library_openapi import As
 from _bpy_internal.assets.remote_library.listing_asset_catalogs import _parse_catalog, write  # ty: ignore[missing-module-member]  # ruff: ignore[import-private-name]
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Result, Some, try_downcast
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -90,11 +91,9 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def applied(data: bpy.types.AssetMetaData) -> Outcome[T]:
-            for tag in tuple(data.tags):
-                if tag.name not in self.tags:
-                    data.tags.remove(tag)
-            for name in sorted(self.tags - frozenset(tag.name for tag in data.tags)):
-                data.tags.new(name)
+            existing = tuple((tag.name, tag) for tag in data.tags)
+            seq.iter(data.tags.remove)(tag for name, tag in existing if name not in self.tags)
+            deque(map(data.tags.new, sorted(self.tags.difference(name for name, _ in existing))), maxlen=0)
             data[identity.manifest.id] = self.key
             return assigned(
                 data,
@@ -110,8 +109,11 @@ class AssetMark(msgspec.Struct, frozen=True, kw_only=True):
             ).map(lambda _: block)
 
         block.asset_mark()
-        if block.preview is None:
-            block.asset_generate_preview()
+        match block.preview:
+            case None:
+                block.asset_generate_preview()
+            case _:
+                pass
         return option.of_optional(block.asset_data).map(applied).default_with(lambda: Error(Fault.of(Reason.ABSENT, block, member="asset_data")))
 
 
@@ -174,8 +176,11 @@ class _Publishing(msgspec.Struct, frozen=True, kw_only=True):
 
         def written() -> Outcome[Option[Self]]:
             with ExitStack() as clearing:
-                for block in self.fresh:
+
+                def schedule(block: bpy.types.ID) -> None:
                     clearing.callback(block.asset_clear)
+
+                seq.iter(schedule)(self.fresh)
                 return (
                     folder_made(self.target.parent)
                     .bind(
@@ -204,13 +209,12 @@ def _text_called[T](step: Callable[[], T], /) -> Result[T, OSError | UnicodeErro
 
 def _catalog_rows(catalogs: Path) -> tuple[tuple[_Catalog, ...], frozenset[tuple[str, ...]]]:
     """Returns the rows the host parser keeps from one catalog file and the UUID and path fields of each line beyond comments, a version or unparsable line whole, an absent file holding neither."""
-    try:
-        text = catalogs.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return (), frozenset[tuple[str, ...]]()
-    rows: tuple[_Catalog, ...] = tuple(_parse_catalog(catalogs).values())
-    lines = map(str.strip, text.splitlines())
-    return rows, frozenset(tuple(line.split(":", 2)[:2]) for line in lines if line and not line.startswith("#"))
+    match catch(catalogs.read_text, exception=FileNotFoundError)(encoding="utf-8"):
+        case Ok(text):
+            lines = map(str.strip, text.splitlines())
+            return tuple(_parse_catalog(catalogs).values()), frozenset(tuple(line.split(":", 2)[:2]) for line in lines if line and not line.startswith("#"))
+        case Error():
+            return (), frozenset()
 
 
 def published(identity: Identity, folder: Path, stem: str, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], *, kept: bool = False) -> Outcome[Path]:
@@ -287,14 +291,16 @@ def imported[T: bpy.types.ID](asset: bpy.types.AssetRepresentation, kind: type[T
     preferred = option.of_optional(asset.metadata).filter(lambda data: data.use_preferred_import_method).map(lambda data: data.preferred_import_method)
 
     def keywords(library: bpy.types.AssetLibrary) -> Outcome[Mapping[str, bool]]:
-        if library.type in _ESSENTIALS:
-            return preferred.map(Ok).default_with(_essential).map(lambda method: _loading(method, relative=True))
-        return (
-            option
-            .of_optional(library.user_library)
-            .map(lambda row: _loading(preferred.default_value(row.import_method), relative=row.use_relative_path))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
-        )
+        match library.type:
+            case kind if kind in _ESSENTIALS:
+                return preferred.map(Ok).default_with(_essential).map(lambda method: _loading(method, relative=True))
+            case _:
+                return (
+                    option
+                    .of_optional(library.user_library)
+                    .map(lambda row: _loading(preferred.default_value(row.import_method), relative=row.use_relative_path))
+                    .to_result_with(lambda: Fault.of(Reason.ABSENT, asset.full_path, member="user_library"))
+                )
 
     match option.of_optional(asset.local_id):
         case Some(block):

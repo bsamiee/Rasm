@@ -1,6 +1,7 @@
 """Native UI callback lifetimes (`Subscription`, `Timer`, `Overlay` + `Signal`) across `.blend` reload, `ed.undo()`, and silence after `unregister()`, plus live clipboard `Snapshot.copied`/`pasted`."""
 
 from collections.abc import Generator
+from contextlib import ExitStack
 from pathlib import Path
 from types import ModuleType
 
@@ -126,13 +127,12 @@ def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, t
         with Registration(addon.__name__, (witness,)).opened() as active:
             settled(active)
             watch = bpy.types.SpaceView3D.draw_handler_add(lambda: witness_draws.append(_frame()), (), "WINDOW", "POST_PIXEL")
-            try:
+            with ExitStack() as cleanup:
+                cleanup.callback(bpy.types.SpaceView3D.draw_handler_remove, watch, "WINDOW")
                 _set_frame(target_frame)
                 area.tag_redraw()
                 yield from ui_pump.until(lambda: target_frame in witness_notes and target_frame in witness_draws, describe=lambda: (witness_notes, witness_draws))
                 assert (len(notified), len(drawn), len(ticks)) == before
-            finally:
-                bpy.types.SpaceView3D.draw_handler_remove(watch, "WINDOW")
 
     yield from verify_silent(37)
     assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}

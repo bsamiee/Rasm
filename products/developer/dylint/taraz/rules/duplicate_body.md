@@ -6,7 +6,7 @@ Reports functions and methods that repeat the body and signature of another func
 
 Repeated bodies drift apart once one copy changes, and each copy adds code to read and test.
 
-The rule follows resolved declarations, local bindings, and const parameter positions across different names. It compares operands in order when swapping them could change effects or overload dispatch.
+Duplicate-body detection follows resolved declarations, local bindings, and const parameter positions across different names. It compares operands in order when swapping them could change effects or overload dispatch.
 
 ## [02]-[REWRITE]
 

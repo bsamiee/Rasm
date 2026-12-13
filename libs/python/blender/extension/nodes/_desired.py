@@ -1,6 +1,7 @@
 """Desired node tree state: node content, menu items, link ends, links, nodes, frames, and graphs."""
 
 from abc import abstractmethod
+from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator, Mapping
 from enum import Enum
 from functools import partial
@@ -11,6 +12,7 @@ from typing import ClassVar, Final, get_args, override, Self, TypeAliasType
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.extra.result import catch
 import msgspec
 import msgspec.structs
 
@@ -146,35 +148,54 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         retained_ids = frozenset(matched)
         names = {identifier: item.name for identifier, item in inventory.items()}
         selected = next((index for index, item in enumerate(self.items) if item == self.selected), None)
-        selection = None if self.selected is None else self.selected.name
-        kept: dict[str, dict[str, str]] = {}
-        desired: list[str] = []
         answers: list[Outcome[object]] = []
         refused = partial(Fault.of, Refusal.REFUSED, switch)
-        try:
-            for index in reversed(tuple(index for index, identifier in enumerate(inventory) if identifier not in retained_ids)):
-                switch.enum_items.remove(switch.enum_items[index])
-            for index, (wanted, retained) in enumerate(zip(self.items, matched)):
-                item = switch.enum_items[names[retained]] if retained is not None else switch.enum_items.new(wanted.name)
-                if retained is not None and item.name != bindings[retained]["name"]:
+
+        def retain(wanted: MenuItem, retained: str | None, /) -> tuple[str, dict[str, str]]:
+            item = switch.enum_items[names[retained]] if retained is not None else switch.enum_items.new(wanted.name)
+            match retained:
+                case str(held) if item.name != bindings[held]["name"]:
                     item.name = wanted.name
-                identifier = retained if retained is not None else outputs[len(switch.enum_items)].identifier
-                kept[identifier] = {"request": wanted.name, "name": item.name}
-                selection = item.name if index == selected else selection
-                desired.append(identifier)
-                answers.append(written(item, ("description",), wanted.description))
-            current = (*(identifier for identifier in inventory if identifier in kept), *(identifier for identifier, retained in zip(desired, matched) if retained is None))
-            ordered_items(current, desired, switch.enum_items.move)
-            if selection is None and all(differing(inputs["Menu"], {("default_value",): item.name}) for item in switch.enum_items):
-                selection = next((item.name for item in switch.enum_items), None)
-            if selection is not None:
-                answers.append(written(inputs["Menu"], ("default_value",), selection))
-        except (RuntimeError, TypeError, ValueError) as error:
-            return accumulated((*answers, Error(refused(error)))).map(lambda _: None)
-        try:
+                case _:
+                    pass
+            identifier = retained if retained is not None else outputs[len(switch.enum_items)].identifier
+            row = {"request": wanted.name, "name": item.name}
+            answers.append(written(item, ("description",), wanted.description))
+            return identifier, row
+
+        @catch(exception=Exception)
+        def reordered() -> dict[str, dict[str, str]]:
+            removed = (switch.enum_items[index] for index in reversed(tuple(index for index, identifier in enumerate(inventory) if identifier not in retained_ids)))
+            deque(map(switch.enum_items.remove, removed), maxlen=0)
+            rows = tuple(map(retain, self.items, matched))
+            kept = dict(rows)
+            current = (*(identifier for identifier in inventory if identifier in kept), *(identifier for (identifier, _), retained in zip(rows, matched) if retained is None))
+            ordered_items(current, kept, switch.enum_items.move)
+            selection = rows[selected][1]["name"] if selected is not None else self.selected.name if self.selected is not None else None
+            selection = (
+                next((item.name for item in switch.enum_items), None)
+                if selection is None and all(differing(inputs["Menu"], {("default_value",): item.name}) for item in switch.enum_items)
+                else selection
+            )
+            option.of_optional(selection).map(lambda name: answers.append(written(inputs["Menu"], ("default_value",), name)))
+            return kept
+
+        @catch(exception=Exception)
+        def stored(kept: dict[str, dict[str, str]], /) -> None:
             switch[identity.identifier(self._key)] = kept
-        except (KeyError, TypeError, ValueError) as error:
-            answers.append(Error(refused(error)))
+
+        def rejected(error: Exception, expected: tuple[type[Exception], ...], /) -> None:
+            match isinstance(error, expected):
+                case True:
+                    answers.append(Error(refused(error)))
+                case False:
+                    raise error
+
+        match reordered():
+            case Ok(kept):
+                stored(kept).map_error(lambda error: rejected(error, (KeyError, TypeError, ValueError)))
+            case Error(error):
+                rejected(error, (RuntimeError, TypeError, ValueError))
         return accumulated(answers).map(lambda _: None)
 
     @override
@@ -185,13 +206,15 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
             case _:
                 return dict[str, str]()
         fixed = {socket.identifier for socket in chain(inputs, outputs)}
-        aliases: dict[str, str] = {}
-        for name, identifier in chain(
-            ((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), ((item.name, identifier) for identifier, item in inventory.items())
-        ):
-            if name not in fixed:
-                aliases.setdefault(name, identifier)
-        return aliases
+        rows = tuple(
+            (name, identifier)
+            for name, identifier in chain(
+                ((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), ((item.name, identifier) for identifier, item in inventory.items())
+            )
+            if name not in fixed
+        )
+        first = dict(reversed(rows))
+        return {name: first[name] for name, _ in rows}
 
     @override
     def positions(self, live: bpy.types.Node, identity: Identity, /) -> Mapping[bool, Mapping[int, str]]:
@@ -272,19 +295,16 @@ class Graph(Membered, frozen=True, kw_only=True):
     @property
     def placed(self) -> dict[Key, tuple[Node, Option[Key]]]:
         """Node and parent frame key per key in preorder, frames as `NodeFrame` nodes."""
-        placed: dict[Key, tuple[Node, Option[Key]]] = {}
-        pending: list[tuple[Iterator[tuple[Key, Node | FrameNode]], Option[Key]]] = [(iter(self.nodes.items()), NOTHING)]
-        while pending:
-            items, parent = pending[-1]
-            match next(items, None):
-                case (key, FrameNode(members=members, nodes=inner)):
-                    placed[key] = (Node(kind=bpy.types.NodeFrame, members=members), parent)
-                    pending.append((iter(inner.items()), Some(key)))
-                case (key, Node() as node):
-                    placed[key] = (node, parent)
-                case None:
-                    pending.pop()
-        return placed
+
+        def rows(key: Key, node: Node | FrameNode, parent: Option[Key], /) -> Iterator[tuple[Key, tuple[Node, Option[Key]]]]:
+            match node:
+                case FrameNode(members=members, nodes=inner):
+                    yield key, (Node(kind=bpy.types.NodeFrame, members=members), parent)
+                    yield from (row for name, child in inner.items() for row in rows(name, child, Some(key)))
+                case Node():
+                    yield key, (node, parent)
+
+        return dict(row for key, node in self.nodes.items() for row in rows(key, node, NOTHING))
 
     @property
     def contents(self) -> dict[Key, Content]:
@@ -303,11 +323,8 @@ class Graph(Membered, frozen=True, kw_only=True):
             `Ok` of joined graph. `Error` of `refused` per key holding different nodes.
         """
         held = tuple(parts)
-        claims: dict[Key, list[Node | FrameNode]] = {}
-        for key, item in ((key, item) for part in held for key, item in part.nodes.items()):
-            distinct = claims.setdefault(key, [])
-            if item not in distinct:
-                distinct.append(item)
+        claims: defaultdict[Key, list[Node | FrameNode]] = defaultdict(list)
+        deque((distinct.append(item) for part in held for key, item in part.nodes.items() for distinct in (claims[key],) if item not in distinct), maxlen=0)
         return accumulated(
             Ok((key, first)) if not rest else Error(Fault.of(Refusal.REFUSED, f"Graph.nodes[{key!r}]", ValueError(f"{len(rest) + 1} different nodes share key {key!r}")))
             for key, (first, *rest) in claims.items()

@@ -29,9 +29,6 @@ enum Stage {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// `//~ lint` expects a finding here. `^`, `v`, and `|` move the expectation, and `//[target]~` selects a Cargo target.
-// `fix [old, new]` and `suggest [old, new]` expect one exact machine-applicable or reviewable edit, respectively.
-
 #[derive(Debug, derive_more::Display)]
 #[display("{lint} (target {target:?}, expectation {claim:?})")]
 struct Annotation {

@@ -16,7 +16,7 @@ import org.apache.commons.io.IOUtils;
 
 public final class Server {
     private static final int BACKLOG = 32;
-    private static final int REQUEST_CHARACTERS = 64 * 1024;
+    private static final int REQUEST_LIMIT = 64 * 1024;
     private static final Pattern LINE = Pattern.compile("([^\n]*)\n");
     private static final int TRANSFER_SECONDS = 5;
 
@@ -62,17 +62,16 @@ public final class Server {
             case Result.Success(var saved) ->
                     saved.map(program -> "ok %s saved %s\n".formatted(seconds, program))
                             .orElseGet(() -> "ok %s\n".formatted(seconds));
-            case Result.Failure(var faults)
-                    when faults.stream()
-                            .anyMatch(
-                                    fault -> fault instanceof Fault.Thrown(CancelledException _)) ->
-                    "cancelled %s\n".formatted(seconds);
             case Result.Failure(var faults) ->
                     faults.stream()
-                            .map(Fault::text)
-                            .collect(
-                                    Collectors.joining(
-                                            "; ", "failed %s ".formatted(seconds), "\n"));
+                                    .anyMatch(fault ->
+                                            fault instanceof Fault.Thrown(CancelledException _))
+                            ? "cancelled %s\n".formatted(seconds)
+                            : faults.stream()
+                                    .map(Fault::text)
+                                    .collect(
+                                            Collectors.joining(
+                                                    "; ", "failed %s ".formatted(seconds), "\n"));
         };
     }
 
@@ -81,24 +80,27 @@ public final class Server {
     public void listen() throws IOException, CancelledException {
         TaskMonitor monitor = Script.MONITOR.get();
         Files.deleteIfExists(socket);
-        var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-        CancelledListener cancelled = () -> IOUtils.closeQuietly(server);
-        monitor.addCancelledListener(cancelled);
-        try (server;
+        try (var server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
                 ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor()) {
-            monitor.checkCancelled();
-            server.bind(UnixDomainSocketAddress.of(socket), BACKLOG);
-            log.accept(
-                    "Listening on %s, process %s".formatted(socket, ProcessHandle.current().pid()));
-            while (server.isOpen()) {
-                serve(server, timer);
+            CancelledListener cancelled = () -> IOUtils.closeQuietly(server);
+            monitor.addCancelledListener(cancelled);
+            try {
+                monitor.checkCancelled();
+                server.bind(UnixDomainSocketAddress.of(socket), BACKLOG);
+                log.accept(
+                        "Listening on %s, process %s"
+                                .formatted(socket, ProcessHandle.current().pid()));
+                while (server.isOpen()) {
+                    serve(server, timer);
+                }
+                monitor.checkCancelled();
+            } finally {
+                monitor.removeCancelledListener(cancelled);
             }
-            monitor.checkCancelled();
         } catch (ClosedChannelException closed) {
             monitor.checkCancelled();
             throw closed;
         } finally {
-            monitor.removeCancelledListener(cancelled);
             Files.deleteIfExists(socket);
         }
     }
@@ -140,14 +142,14 @@ public final class Server {
                         new InputStreamReader(
                                 Channels.newInputStream(channel),
                                 StandardCharsets.UTF_8.newDecoder()));
-        String line = input.findWithinHorizon(LINE, REQUEST_CHARACTERS);
+        String line = input.findWithinHorizon(LINE, REQUEST_LIMIT);
         return switch (input.ioException()) {
             case null ->
                     line == null
                             ? new Result.Failure<>(
                                     new Fault.Refused(
                                             "Request ends before a newline within %s characters"
-                                                    .formatted(REQUEST_CHARACTERS)))
+                                                    .formatted(REQUEST_LIMIT)))
                             : parse(input.match().group(1));
             case IOException failed -> throw failed;
         };

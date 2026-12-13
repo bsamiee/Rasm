@@ -18,14 +18,12 @@ use crate::Failure;
 fn reachability(graph: &StableDiGraph<(), ()>) -> BTreeSet<(NodeIndex, NodeIndex)> {
     graph
         .node_indices()
-        .flat_map(|start| {
-            gen move {
-                let mut seen = graph.neighbors_directed(start, Direction::Outgoing).collect::<BTreeSet<_>>();
-                let mut stack = seen.iter().copied().collect::<Vec<_>>();
-                while let Some(next) = stack.pop() {
-                    yield (start, next);
-                    stack.extend(graph.neighbors_directed(next, Direction::Outgoing).filter(|&after| seen.insert(after)));
-                }
+        .flat_map(|start| gen move {
+            let mut seen = graph.neighbors_directed(start, Direction::Outgoing).collect::<BTreeSet<_>>();
+            let mut stack = seen.iter().copied().collect::<Vec<_>>();
+            while let Some(next) = stack.pop() {
+                yield (start, next);
+                stack.extend(graph.neighbors_directed(next, Direction::Outgoing).filter(|&after| seen.insert(after)));
             }
         })
         .collect()
@@ -71,9 +69,7 @@ fn topological_orders_every_edge_and_breaks_ties_by_key(
 ) {
     let pairs = (0..keys.len()).flat_map(|source| (source + 1..keys.len()).map(move |target| (source, target)));
     let graph = StableDiGraph::<u32, ()>::from_elements(
-        keys.iter()
-            .map(|&weight| Element::Node { weight })
-            .chain(iter::zip(pairs, edge_flags).filter(|&(_, linked)| linked).map(|((source, target), _)| Element::Edge { source, target, weight: () })),
+        keys.iter().map(|&weight| Element::Node { weight }).chain(iter::zip(pairs, edge_flags).filter(|&(_, linked)| linked).map(|((source, target), _)| Element::Edge { source, target, weight: () })),
     );
     let network = evaluation(graph)?;
     [Direction::Outgoing, Direction::Incoming].into_iter().try_for_each(|direction| {
@@ -103,9 +99,8 @@ fn redundant_edges_preserve_reachability_and_reduce_idempotently(
     let count = drop_flags.len();
     let pairs = (0..count).flat_map(|source| (source + 1..count).map(move |target| (source, target)));
     let graph = StableDiGraph::<(), ()>::from_elements(
-        iter::repeat_n(Element::Node { weight: () }, count).chain(
-            iter::zip(pairs, multiplicities).flat_map(|((source, target), copies)| iter::repeat_n(Element::Edge { source, target, weight: () }, usize::from(copies))),
-        ),
+        iter::repeat_n(Element::Node { weight: () }, count)
+            .chain(iter::zip(pairs, multiplicities).flat_map(|((source, target), copies)| iter::repeat_n(Element::Edge { source, target, weight: () }, usize::from(copies)))),
     )
     .filter_map(|node, &()| (!drop_flags[node.index()]).then_some(()), |_, &()| Some(()));
     let before = reachability(&graph);

@@ -4,14 +4,14 @@ Smart enum key copied to a string.
 
 ## [01]-[RULE]
 
-| [INDEX] | [FIELD]  | [VALUE]                          |
-| :-----: | :------- | :------------------------------- |
-|  [01]   | Name     | `SpanKeyLookup`                  |
-|  [02]   | Category | `Code.Thinktecture`              |
-|  [03]   | Severity | Error                            |
-|  [04]   | Analyzer | `SpanKeyLookupAnalyzer`          |
-|  [05]   | Code fix | None                             |
-|  [06]   | Reported | Per operation                    |
+| [INDEX] | [FIELD]  | [VALUE]                 |
+| :-----: | :------- | :---------------------- |
+|  [01]   | Name     | `SpanKeyLookup`         |
+|  [02]   | Category | `Code.Thinktecture`     |
+|  [03]   | Severity | Error                   |
+|  [04]   | Analyzer | `SpanKeyLookupAnalyzer` |
+|  [05]   | Code fix | None                    |
+|  [06]   | Reported | Per operation           |
 
 ## [02]-[REFUSES]
 

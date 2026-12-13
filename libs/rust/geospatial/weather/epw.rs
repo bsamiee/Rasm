@@ -502,7 +502,8 @@ where R: io::Read {
                 Some((year, cycle.len()))
             })
             .collect_vec();
-        let normalized = iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
+        let normalized =
+            iter::zip(records, cycles.into_iter().flat_map(|(year, count)| iter::repeat_n(year, count))).map(|(record, year)| redated(record, &zone, year)).collect::<Result<Vec<_>, _>>()?;
         (Some(years), normalized)
     };
     Ok(Epw { station, design, periods, ground, daylight_saving, holidays, comments, weekday, years, hours: Hours::try_new(Place { position, elevation, zone }, records)? })

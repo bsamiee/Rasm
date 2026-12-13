@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from functools import reduce
-from itertools import groupby
+from itertools import groupby, starmap
 import math
 
 import msgspec
@@ -47,9 +47,7 @@ def glyphs(naskh: tuple[bytes, Corpus]) -> tuple[tuple[tuple[Point, ...], ...], 
 
 @pytest.mark.parametrize("split", _SPANS)
 def test_outline_union(
-    benchmark: BenchmarkFixture,
-    naskh: tuple[bytes, Corpus],
-    split: Callable[[tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]],
+    benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], split: Callable[[tuple[tuple[tuple[Point, ...], ...], ...]], tuple[tuple[tuple[tuple[Point, ...], ...], ...], ...]]
 ) -> None:
     """Unites the placed glyphs of each word or whole line of shaped corpus runs, joins and marks overlapping, each union spanning its glyphs' joint extent."""
     data, corpus = naskh
@@ -57,7 +55,7 @@ def test_outline_union(
     spans = tuple(span for line in corpus.lines for span in split(binary.drawn(binary.shaped(line, language="fa"))))
 
     def run() -> tuple[tuple[tuple[Point, ...], ...], ...]:
-        return tuple(union(*span) for span in spans)
+        return tuple(starmap(union, spans))
 
     edges = _flat(tuple(map(bounds, benchmark(run))))
     assert edges == pytest.approx(_flat(tuple(reduce(Box.__or__, filter(None, map(bounds, span))) for span in spans)), abs=0.5)

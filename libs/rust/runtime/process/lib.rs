@@ -374,7 +374,7 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
         unix => {{
             let user = Uid::effective();
             let account = try bikeshed io::Result<User> { User::from_uid(user)?.ok_or(io::ErrorKind::NotFound)? }.map_err(|source| ProcessError { program: format!("user {user}").into(), source })?;
-            let session = cfg_select! {
+            let session: Vec<(String, String)> = cfg_select! {
                 target_vendor = "apple" => {{
                     let printed = async |program: &str, arguments: &[&str]| {
                         let refused = |source| ProcessError { program: program.into(), source };
@@ -393,7 +393,7 @@ pub async fn login(directory: &Path, limit: Duration, grace: Duration) -> Result
                         .filter_map(|line| line.split_once(" => "))
                         .chain([("TMPDIR", temporary?.trim_end())])
                         .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                        .collect::<Vec<_>>()
+                        .collect()
                 }}
                 _ => {{ Vec::new() }}
             };

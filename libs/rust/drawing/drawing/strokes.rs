@@ -53,11 +53,16 @@ pub fn outline(path: &BezPath, pen: &Pen, linetype: Option<&Linetype>, tolerance
     let dotted = |pattern: &kurbo::Dashes| {
         let (pairs, _) = pattern.as_chunks::<2>();
         let dot = pairs.iter().filter_map(|&[on, off]| (on <= 0.0_f64 && off > 0.0_f64).then_some(off)).reduce(f64::min).map_or_default(|gap| gap.min(tolerance.get()));
-        (dot / 2.0_f64, pairs.iter().flat_map(|&pair| match pair {
-            [on, off] if on <= 0.0_f64 && off > 0.0_f64 => [dot, off - dot],
-            pair => pair,
-        })
-        .collect::<kurbo::Dashes>())
+        (
+            dot / 2.0_f64,
+            pairs
+                .iter()
+                .flat_map(|&pair| match pair {
+                    [on, off] if on <= 0.0_f64 && off > 0.0_f64 => [dot, off - dot],
+                    pair => pair,
+                })
+                .collect::<kurbo::Dashes>(),
+        )
     };
     let centerline = linetype.map_or(Cow::Borrowed(path), |linetype| {
         let pieces = phases(path, linetype, tolerance)
@@ -91,7 +96,8 @@ fn joined(pieces: &[(Cow<'_, [PathEl]>, f64, kurbo::Dashes)], tolerance: Strictl
             })
             .collect::<Vec<_>>();
         match runs.as_slice() {
-            [([start, end], only)] if touching(*end, *start) && start.is_some_and(|start| only.clone().filter_map(|element| element.end_point()).any(|point| point.distance(start) > tolerance.get())) =>
+            [([start, end], only)]
+                if touching(*end, *start) && start.is_some_and(|start| only.clone().filter_map(|element| element.end_point()).any(|point| point.distance(start) > tolerance.get())) =>
                 only.clone().chain([PathEl::ClosePath]).collect::<Vec<_>>(),
             [([start, _], head), middle @ .., ([_, end], tail)] if touching(*end, *start) => middle.iter().flat_map(|(_, run)| run.clone()).chain(tail.clone()).chain(head.clone().skip(1)).collect(),
             runs => runs.iter().flat_map(|(_, run)| run.clone()).collect(),

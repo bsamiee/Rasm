@@ -38,20 +38,15 @@ typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : ui
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] darwin_vision_status darwin_vision_document_recognize(
-    CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
+[[gnu::nothrow]] darwin_vision_status darwin_vision_document_recognize(CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
 
-[[gnu::nothrow]] darwin_vision_status darwin_vision_text_recognize(
-    CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
+[[gnu::nothrow]] darwin_vision_status darwin_vision_text_recognize(CGImageRef image, const uint8_t* options_json, size_t options_count, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
 
-[[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_document_start(
-    CGImageRef image, const uint8_t* options_json, size_t options_count, const char* notification);
+[[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_document_start(CGImageRef image, const uint8_t* options_json, size_t options_count, const char* notification);
 
-[[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_text_start(
-    CGImageRef image, const uint8_t* options_json, size_t options_count, const char* notification);
+[[gnu::nothrow]] struct darwin_vision_request* _Nullable darwin_vision_text_start(CGImageRef image, const uint8_t* options_json, size_t options_count, const char* notification);
 
-[[gnu::nothrow]] darwin_vision_status darwin_vision_request_copy_result(
-    struct darwin_vision_request* request, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
+[[gnu::nothrow]] darwin_vision_status darwin_vision_request_copy_result(struct darwin_vision_request* request, CFStringRef _Nullable CF_RETURNS_RETAINED* _Nonnull result);
 
 [[gnu::nothrow]] void darwin_vision_request_close(struct darwin_vision_request* request);
 
@@ -69,8 +64,7 @@ typedef enum [[clang::enum_extensibility(open)]] darwin_unified_log_privacy : ui
 
 [[gnu::nothrow]] bool darwin_unified_log_is_enabled(struct darwin_unified_log* log, os_log_type_t severity);
 
-[[gnu::nothrow]] bool darwin_unified_log_write(
-    struct darwin_unified_log* log, os_log_type_t severity, const char* message, darwin_unified_log_privacy privacy);
+[[gnu::nothrow]] bool darwin_unified_log_write(struct darwin_unified_log* log, os_log_type_t severity, const char* message, darwin_unified_log_privacy privacy);
 
 [[gnu::nothrow]] void darwin_unified_log_close(struct darwin_unified_log* _Nullable log);
 

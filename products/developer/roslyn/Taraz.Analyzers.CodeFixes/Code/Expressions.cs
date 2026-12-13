@@ -16,10 +16,12 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
         SourceText text = await document.GetTextAsync(cancellation).ConfigureAwait(false);
         SyntaxNode root = (await document.GetSyntaxRootAsync(cancellation).ConfigureAwait(false))!;
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
-        return document.WithText(text.WithChanges(diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan switch {
-            var escape when text[escape.Start] is '\\' => new TextChange(escape, @"\e"),
-            var value => new TextChange(value, model.GetTypeInfo(Site(root, diagnostic.Location), cancellation).Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'"),
-        })));
+        return document.WithText(text.WithChanges(
+            from diagnostic in diagnostics
+            let span = diagnostic.Location.SourceSpan
+            select new TextChange(span, text[span.Start] is '\\'
+                ? @"\e"
+                : model.GetTypeInfo(Site(root, diagnostic.Location), cancellation).Type?.SpecialType is SpecialType.System_String ? "\"\\e\"" : @"'\e'")));
     }),
     new Fix(Descriptors.s_trailingComma, static (_, _) => "Place the trailing comma the list's lines call for", static async (document, diagnostics, cancellation) =>
         document.WithText((await document.GetTextAsync(cancellation).ConfigureAwait(false))

@@ -24,7 +24,7 @@ lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
 lazy from rasm.records import Fault, Faults, Outcome, Reason
 
-from .faces.glyphs import Joinings, Ligature, Mark, Source, VerticalMetrics
+from .faces.glyphs import Glyph, Joinings, Ligature, Mark, Source, VerticalMetrics
 lazy from .faces.declaration import Face, Faces
 lazy from .faces.importing import imported
 lazy from .rules.emission import FeatureWriter
@@ -82,7 +82,16 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
     weight = face.weight if isinstance(face, Face) else regular
     slope = "Italic" if italic else "Roman"
     upright = face.style.removesuffix(slope).strip() or "Regular"
+
+    def drawn(glyph: Glyph, /) -> ufoLib2.objects.Glyph:
+        native = ufoLib2.objects.Glyph(
+            glyph.name.text, width=glyph.advance, unicodes=sorted(glyph.codes), anchors=[ufoLib2.objects.Anchor(anchor.x, anchor.y, anchor.name) for anchor in glyph.anchors]
+        )
+        glyph.draw(native.getPen())
+        return native
+
     ufo = ufoLib2.Font(
+        layers=ufoLib2.objects.LayerSet.from_iterable((ufoLib2.objects.Layer(glyphs=[drawn(glyph) for glyph in source.glyphs]),)),
         features=ufoLib2.objects.Features(writer.substitutions),
         info=ufoLib2.objects.Info(
             familyName=face.typographic,
@@ -119,12 +128,7 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
         TRUETYPE_INSTRUCTIONS_KEY: {"formatVersion": "1", "controlValueProgram": "PUSHW[ ] 511 SCANCTRL[ ] PUSHB[ ] 4 SCANTYPE[ ]"},
         **({OPENTYPE_META_KEY: {"slng": languages, **({"dlng": sorted(face.genre.script.scripts)} if isinstance(face, Face) else {})}} if languages else {}),
     })
-    for glyph in source.glyphs:
-        drawn = ufoLib2.objects.Glyph(glyph.name.text, width=glyph.advance, unicodes=sorted(glyph.codes))
-        drawn.anchors = [ufoLib2.objects.Anchor(anchor.x, anchor.y, anchor.name) for anchor in glyph.anchors]
-        glyph.draw(drawn.getPen())
-        ufo.addGlyph(drawn)
-    ufo.glyphOrder = [glyph.name.text for glyph in source.glyphs]
+    ufo.glyphOrder = list(ufo.keys())
     font = compileTTF(ufo, featureWriters=[writer], removeOverlaps=True, overlapsBackend="pathops", reverseDirection=True, useProductionNames=False, ftConfig={COMPRESSION_LEVEL: 9})
     vertical = rule.measured(source, corpus=corpus, binary=Binary(data=font))
     metered(font, ufo.info, vertical)

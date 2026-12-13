@@ -17,7 +17,7 @@ import org.apache.commons.lang3.Strings;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Programs implements AutoCloseable {
-    private static final DefaultDomainFileFilter PROGRAMS =
+    private static final DefaultDomainFileFilter PROGRAM_FILES =
             new DefaultDomainFileFilter(Program.class, true);
 
     private final Project project;
@@ -42,7 +42,7 @@ public final class Programs implements AutoCloseable {
 
     private Result<Program> load(String path) {
         return Result.ofNullable(
-                        project.getProjectData().getFile(path, PROGRAMS),
+                        project.getProjectData().getFile(path, PROGRAM_FILES),
                         new Fault.Refused("is absent from the project"))
                 .flatMap(file ->
                         Result.attempt(

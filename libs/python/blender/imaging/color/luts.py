@@ -1,5 +1,6 @@
 """LUT formats, node spacings and encoded lattices, and text and image LUT files."""
 
+from collections import deque
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
 from itertools import starmap
@@ -39,10 +40,11 @@ class _LutLayout(IntEnum):
         """
         size = table.getGridSize()
         cube = table.getData().reshape(size, size, size, 3).transpose(2, 1, 0, 3)
+        level = math.isqrt(size)
         match self:
+            case _LutLayout.HALD if level**2 != size:
+                return Error(Fault.of(Reason.OUTSIDE, path, size, member="Hald grid sizes that are perfect squares"))
             case _LutLayout.HALD:
-                if (level := math.isqrt(size)) * level != size:
-                    return Error(Fault.of(Reason.OUTSIDE, path, size, member="Hald grid sizes that are perfect squares"))
                 side = level**3
                 pixels = cube.reshape(side, side, 3)
             case _LutLayout.KEYSHOT:
@@ -59,10 +61,13 @@ class _LutLayout(IntEnum):
         """
 
         def decoded(image: ImageFile) -> Outcome[PyOpenColorIO.GroupTransform]:
-            refused = Fault.of(Reason.OUTSIDE, path, image.pixels.shape, member="Hald and KeyShot cube images")
-            if (pixels := image.pixels).ndim != 3:
-                return Error(refused)
-            height, width, channels = pixels.shape
+            pixels = image.pixels
+            refused = Fault.of(Reason.OUTSIDE, path, pixels.shape, member="Hald and KeyShot cube images")
+            match pixels.shape:
+                case height, width, channels:
+                    pass
+                case _:
+                    return Error(refused)
             rgb = pixels[..., :3] if channels >= 3 else numpy.broadcast_to(pixels[..., :1], (height, width, 3))
             level = round(numpy.cbrt(width))
             match height, width:
@@ -212,8 +217,7 @@ class LutOutput(msgspec.Struct, frozen=True, kw_only=True):
             entry = PyOpenColorIO.ColorSpace(name="source")
             target = PyOpenColorIO.ColorSpace(name="target", fromReference=source)
             shapers = [PyOpenColorIO.ColorSpace(name="shaper", fromReference=shaper) for shaper in lattice.spacing.shaper.to_list()]
-            for space in (entry, target, *shapers):
-                config.addColorSpace(space)
+            deque(map(config.addColorSpace, (entry, target, *shapers)), maxlen=0)
             return PyOpenColorIO.Baker(
                 config=config,
                 format=self.format.name,

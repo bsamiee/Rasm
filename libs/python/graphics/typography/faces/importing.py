@@ -1,16 +1,18 @@
 """Binary original import into a face source: glyph names, roles, outlines, anchors, records, and substitution lookups."""
 
+from dataclasses import dataclass
 from typing import Literal
 lazy from collections import ChainMap, Counter, deque
 lazy from collections.abc import Callable, Iterable, Iterator
 lazy import copy
 lazy from datetime import datetime, UTC
 lazy from io import BytesIO
-lazy from itertools import groupby
+lazy from itertools import accumulate, groupby
 lazy import unicodedata
 
 import msgspec
-lazy from expression import Error, Ok, option, Some
+lazy from expression import Error, NOTHING, Ok, Option, option, Some
+lazy from expression.collections import Map, Seq
 lazy from fontTools.misc.timeTools import epoch_diff
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_USE_MARK_FILTERING_SET
 lazy from fontTools.pens.filterPen import DecomposingFilterPen
@@ -27,6 +29,29 @@ lazy from .declaration import Face, Faces, OrnamentFace
 lazy from .glyphs import Anchor, Glyph, Info, Joinings, Ornament, role, Side, Source, traced, VerticalMetrics
 lazy from .layout import Chain, Contextual, Ligatures, Single
 lazy from .names import Form, GlyphName
+
+# --- [MODELS] ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _Claims:
+    """A breadth-first round of naming suggestions and the names assigned so far."""
+
+    named: Map[str, GlyphName]
+    taken: Map[str, None]
+    pending: tuple[tuple[str, GlyphName], ...]
+
+    def advance(self, claim: tuple[str, GlyphName], /, *, font: TTFont, alternatives: Callable[[str, GlyphName, Map[str, GlyphName]], Iterable[tuple[str, GlyphName]]]) -> _Claims:
+        """Assigns the first usable name and offers substitutions that the assignment opens."""
+        glyph, suggestion = claim
+        name = copy.replace(suggestion, suffixes=(*suggestion.suffixes, f"gid{font.getGlyphID(glyph)}")) if suggestion.text in self.taken else suggestion
+        match glyph not in self.named and len(name.text) <= GlyphName.LIMIT:
+            case True:
+                named = self.named.add(glyph, name)
+                return _Claims(named, self.taken.add(name.text, None), tuple(alternatives(glyph, name, named)))
+            case False:
+                return copy.replace(self, pending=())
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -56,10 +81,15 @@ def _lookups(font: TTFont, tag: Literal["GSUB", "GPOS"], /) -> tuple[tuple[int, 
 
 def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
     """Unwraps native extension subtables without changing their priority."""
-    for entry in lookup.iterSubTables():
-        match entry.value:
-            case BaseTable(ExtSubTable=BaseTable() as held) | held:
-                yield held
+
+    def unwrapped(table: BaseTable, /) -> BaseTable:
+        match table:
+            case BaseTable(ExtSubTable=BaseTable() as held):
+                return held
+            case _:
+                return table
+
+    yield from (unwrapped(entry.value) for entry in lookup.iterSubTables())
 
 
 # --- [SOURCES]
@@ -156,38 +186,41 @@ def _source(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sour
                 part: tuple(rule for *_, rule in rows)
                 for part, rows in groupby(sorted((part, rank, rule) for rank, rule in enumerate(*entries for entries in ligatures.values()) for part in {*rule[0]}), key=lambda row: row[0])
             }
-            claimed: dict[str, GlyphName] = {}
-            taken: set[str] = set()
-            claims = deque((
+            simple = sorted(((glyph, index, target) for index, mapping in singles.items() for glyph, target in mapping.items()), key=lambda row: row[0])
+            alternates_by_name = {glyph: tuple((index, target) for _, index, target in rows) for glyph, rows in groupby(simple, key=lambda row: row[0])}
+            claims = (
                 (".notdef", GlyphName(stem=".notdef")),
                 *((glyph, GlyphName(stem=(code,))) for *_, code, glyph, parts in coded if not parts.startswith("<")),
                 *((glyph, GlyphName(stem=tuple(int(part, 16) for part in parts.split()[1:]), form=Form(parts[1:5]))) for *_, glyph, parts in coded if parts[1:5] in Form),
                 *((glyph, GlyphName(stem=(code,))) for *_, code, glyph, _ in coded),
-            ))
-            while claims:
-                glyph, claim = claims.popleft()
-                name = copy.replace(claim, suffixes=(*claim.suffixes, f"gid{font.getGlyphID(glyph)}")) if claim.text in taken else claim
-                if glyph not in claimed and len(name.text) <= GlyphName.LIMIT:
-                    claimed[glyph] = name
-                    taken.add(name.text)
-                    claims.extend(
-                        (
-                            mapping[glyph],
-                            Some(feature)
-                            .filter(lambda feature: feature in Form and feature != Form.ISOL and len(name.codes) == 1)
-                            .map(lambda feature: copy.replace(name, form=Form(feature)))
-                            .default_with(lambda: copy.replace(name, suffixes=(*name.suffixes, f"alt{index}"))),
-                        )
-                        for index, mapping in singles.items()
-                        if glyph in mapping
-                        for feature in offered[index]
+            )
+
+            def alternatives(glyph: str, name: GlyphName, claimed: Map[str, GlyphName], /) -> Iterable[tuple[str, GlyphName]]:
+                yield from (
+                    (
+                        target,
+                        copy.replace(name, form=Form(feature)) if feature in Form and feature != Form.ISOL and len(name.codes) == 1 else copy.replace(name, suffixes=(*name.suffixes, f"alt{index}")),
                     )
-                    claims.extend(
-                        (target, GlyphName(stem=tuple(*part.codes for part in names), form=Form.joined(right=names[0].form.right, left=names[-1].form.left)))
-                        for parts, target in joined.get(glyph, ())
-                        if all(part in claimed and claimed[part].codes for part in parts)
-                        for names in (tuple(claimed[part] for part in parts),)
-                    )
+                    for index, target in alternates_by_name.get(glyph, ())
+                    for feature in offered[index]
+                )
+                yield from (
+                    (target, GlyphName(stem=tuple(*part.codes for part in names), form=Form.joined(right=names[0].form.right, left=names[-1].form.left)))
+                    for parts, target in joined.get(glyph, ())
+                    if all(part in claimed and claimed[part].codes for part in parts)
+                    for names in (tuple(claimed[part] for part in parts),)
+                )
+
+            def expanded(held: _Claims, /) -> Option[tuple[Map[str, GlyphName], _Claims]]:
+                match held.pending:
+                    case ():
+                        return NOTHING
+                    case pending:
+                        rounds = tuple(accumulate(pending, lambda previous, claim: previous.advance(claim, font=font, alternatives=alternatives), initial=copy.replace(held, pending=())))
+                        last = rounds[-1]
+                        return Some((last.named, copy.replace(last, pending=tuple(*step.pending for step in rounds))))
+
+            (claimed,) = deque(Seq.unfold(expanded, _Claims(Map[str, GlyphName].empty(), Map[str, None].empty(), claims)), maxlen=1)
             named = {glyph: claimed[glyph] for glyph in order if glyph in claimed}
         case _, OrnamentFace():
             kept, stems = cmap, {glyph: (code,) for code, glyph in sorted(cmap.items(), reverse=True) if unicodedata.category(chr(code)) == "Zs"}

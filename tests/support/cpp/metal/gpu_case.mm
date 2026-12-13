@@ -166,7 +166,9 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
 auto record_gpu_context(id<MTLDevice> _Nonnull device) -> void {
     const io_service_t accelerator = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"));
     const auto cores = accelerator == IO_OBJECT_NULL ? std::nullopt : registry_number(accelerator, CFSTR("gpu-core-count"));
-    accelerator == IO_OBJECT_NULL ? void() : static_cast<void>(IOObjectRelease(accelerator));
+    if (accelerator != IO_OBJECT_NULL) {
+        IOObjectRelease(accelerator);
+    }
     const char* const name = device.name.UTF8String;
     const auto label = name == nullptr ? std::string_view{"Metal"} : std::string_view{name};
     benchmark::AddCustomContext("gpu", cores.transform([label](long long count) { return std::format("{} {}-core", label, count); }).value_or(std::string{label}));

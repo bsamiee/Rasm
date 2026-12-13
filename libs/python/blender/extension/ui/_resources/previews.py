@@ -1,6 +1,6 @@
 """Preview pixels of one extension: its preview collection and GPU preview textures."""
 
-from collections import OrderedDict
+from collections import deque, OrderedDict
 from collections.abc import Generator, Hashable
 from contextlib import closing, contextmanager
 from functools import partial
@@ -120,10 +120,12 @@ class _Previews:
 
     def dropped(self, slot: Hashable) -> Outcome[None]:
         """Clears slot and its finished request, redrawing when a preview was removed."""
-        for serial in option.of_optional(self.held.pop(slot, None)).bind(lambda held: held.serial).to_list():
-            del self.collection[str(serial)]
-            return redrawn().map(lambda _: None)
-        return Ok(None)
+        match option.of_optional(self.held.pop(slot, None)).bind(lambda held: held.serial):
+            case Some(serial):
+                del self.collection[str(serial)]
+                return redrawn().map(lambda _: None)
+            case _:
+                return Ok(None)
 
 
 class Textures[M]:
@@ -148,9 +150,9 @@ class Textures[M]:
 
     def shown(self, key: Hashable) -> Option[Texture[M]]:
         """Reads texture and metadata by key, marking them most recent."""
-        if (entry := self.held.get(key)) is not None:
-            self.held.move_to_end(key)
-        return option.of_optional(entry)
+        entry = option.of_optional(self.held.get(key))
+        entry.map(lambda _: self.held.move_to_end(key))
+        return entry
 
     def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[Texture[M]]:
         """Uploads associated display colors drawn under `ALPHA_PREMULT` blending, evicting oldest unpinned textures past limit.
@@ -170,8 +172,8 @@ class Textures[M]:
             """Caches upload, evicting entries past limit."""
             entry = self.held[key] = texture, metadata
             self.held.move_to_end(key)
-            for victim in tuple(islice((held for held in self.held if held not in kept), max(0, len(self.held) - limit))):
-                del self.held[victim]
+            victims = tuple(islice((held for held in self.held if held not in kept), max(0, len(self.held) - limit)))
+            deque(map(self.held.__delitem__, victims), maxlen=0)
             return entry
 
         return uploaded(plane).map(published)

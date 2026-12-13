@@ -52,8 +52,6 @@ def _checked(read: ImageFile, plate: NDArray[numpy.float32], depth: Depth, compr
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("depth,compression", _CODECS)
 def test_image_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: NDArray[numpy.float32], tmp_path: Path, depth: Depth, compression: Compression) -> None:

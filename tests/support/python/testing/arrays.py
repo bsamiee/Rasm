@@ -16,8 +16,11 @@ type _Array = NDArray[numpy.generic[object]]
 
 def digest_array(array: _Array, /) -> str:
     """Computes a deterministic 64-bit BLAKE2b digest over array shape, dtype, and logical bytes."""
-    if array.dtype.hasobject:
-        raise ValueError("Object arrays contain nondeterministic pointer bytes")
+    match array.dtype.hasobject:
+        case True:
+            raise ValueError("Object arrays contain nondeterministic pointer bytes")
+        case False:
+            pass
     hasher = hashlib.blake2b(digest_size=8)
     hasher.update(f"{array.shape}:{array.dtype}".encode())
     hasher.update(numpy.ascontiguousarray(array).view(numpy.uint8).data)
@@ -39,9 +42,12 @@ def synthetic_hdr_grid(
     )
     alpha = (numpy.where((x - 0.5) ** 2 + (y - 0.5) ** 2 < 0.45, 1.0, edge_alpha),) if channels == 4 else ()
     plate = numpy.stack((*tuple(numpy.clip(component, 0.0, 1.0) * numpy.float32(gain) for component in rgb), *alpha), axis=-1, dtype=numpy.float32)
-    if denormal:
-        plate[: source_h // 8, : source_w // 8, :3] = numpy.float32(1e-40)
-        plate[source_h // 4 : source_h // 2, source_w // 4 : source_w // 2, :3] *= numpy.float32(6.5)
+    match denormal:
+        case True:
+            plate[: source_h // 8, : source_w // 8, :3] = numpy.float32(1e-40)
+            plate[source_h // 4 : source_h // 2, source_w // 4 : source_w // 2, :3] *= numpy.float32(6.5)
+        case False:
+            pass
     return plate[::2, ::2] if strided else plate
 
 

@@ -1,9 +1,11 @@
 """Private EXR receipts from one queue producer, shared across delivery processes."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from hashlib import file_digest
+from itertools import product, starmap
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -46,8 +48,6 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         views = {view.name for view in render_views(scene.render)} or {""}
         passes = {Engine.combined.name, *((Engine.vector.name,) if scene.name == self.job.scene else ())}
         header = file.parts.get(0)
-        if header is None or header.get_string_attribute("Scene") != scene.name or catch(int, exception=ValueError)(header.get_string_attribute("Frame")) != Ok(frame):
-            return Error(Fault.of(Reason.INVALID, file.path, member="native scene and frame metadata"))
 
         def validated(tiles: Mapping[str, tuple[Tile, ...]]) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
             valid = tiles.keys() == {layer.name for layer in used(scene)} and all(
@@ -57,18 +57,28 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             )
             return Ok(tiles) if valid else Error(Fault.of(Reason.INVALID, file.path, member="raw frame extent, layers, views and native passes"))
 
-        if not all(spec.get_string_attribute("compression") in {"zip", "zips"} and all(kind == OpenImageIO.TypeFloat for kind in spec.get_channelformats()) for spec in file.parts.values()):
-            return Error(Fault.of(Reason.INVALID, file.path, member="lossless full-float EXR"))
-        return Tile.replayed(file, scene).bind(validated)
+        match header:
+            case header if header is not None and header.get_string_attribute("Scene") == scene.name and catch(int, exception=ValueError)(header.get_string_attribute("Frame")) == Ok(frame):
+                return (
+                    Tile.replayed(file, scene).bind(validated)
+                    if all(spec.get_string_attribute("compression") in {"zip", "zips"} and all(kind == OpenImageIO.TypeFloat for kind in spec.get_channelformats()) for spec in file.parts.values())
+                    else Error(Fault.of(Reason.INVALID, file.path, member="lossless full-float EXR"))
+                )
+            case _:
+                return Error(Fault.of(Reason.INVALID, file.path, member="native scene and frame metadata"))
 
     def read(self, scene: bpy.types.Scene, frame: int) -> Option[Mapping[str, tuple[Tile, ...]]]:
         """Looks up valid tiles; absent, incomplete or damaged receipts require a render."""
-        for path in self.folder(scene).glob(f"{frame}-*.exr"):
-            if catch(_digest, exception=OSError)(path) != Ok(path.stem.rpartition("-")[2]):
-                continue
-            if (tiles := Multilayer.read(path).bind(lambda file: self._tiles(file, scene, frame)).to_option()).is_some():
-                return tiles
-        return NOTHING
+        digested = catch(_digest, exception=OSError)
+        return next(
+            (
+                tiles
+                for path in self.folder(scene).glob(f"{frame}-*.exr")
+                if digested(path) == Ok(path.stem.rpartition("-")[2])
+                if (tiles := Multilayer.read(path).bind(lambda file: self._tiles(file, scene, frame)).to_option()).is_some()
+            ),
+            NOTHING,
+        )
 
     def retain(self, scene: bpy.types.Scene, frame: int, path: Path) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
         """Publishes a decoded complete private file atomically beside the source job."""
@@ -77,9 +87,7 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
         def published() -> None:
             target = folder / f"{frame}-{_digest(path)}.exr"
             path.replace(target)
-            for stale in folder.glob(f"{frame}-*.exr"):
-                if stale != target:
-                    stale.unlink(missing_ok=True)
+            deque((stale.unlink(missing_ok=True) for stale in folder.glob(f"{frame}-*.exr") if stale != target), maxlen=0)
 
         return (
             Multilayer
@@ -125,14 +133,15 @@ class RawStore(msgspec.Struct, frozen=True, kw_only=True):
             return accumulated(accumulated(updated(layer, tile) for tile in tiles).map(lambda found: (layer, found)) for layer, tiles in current.items()).map(dict[str, tuple[Tile, ...]])
 
         def read(scene: bpy.types.Scene, frame: int) -> Outcome[Mapping[str, tuple[Tile, ...]]]:
-            if scene.name != self.job.scene:
-                return self.available(scene, frame)
-            previous, following = neighbors(self.job.frames, self.job.camera, frame)
-
             def ensured(number: int | None) -> Outcome[Mapping[str, tuple[Tile, ...]] | None]:
                 return self.available(scene, number).map(lambda tiles: tiles) if number is not None else Ok(None)
 
-            return accumulated((self.available(scene, frame), ensured(previous), ensured(following))).bind(lambda tiles: reconstructed(scene, tiles[0], tiles[1], tiles[2]))
+            match scene.name:
+                case name if name == self.job.scene:
+                    previous, following = neighbors(self.job.frames, self.job.camera, frame)
+                    return accumulated((self.available(scene, frame), ensured(previous), ensured(following))).bind(lambda tiles: reconstructed(scene, tiles[0], tiles[1], tiles[2]))
+                case _:
+                    return self.available(scene, frame)
 
         return read
 
@@ -151,10 +160,12 @@ def raw_flags(scene: bpy.types.Scene, *, vectors: bool) -> Generator[None]:
     """Enables raw passes for the selected layers while preserving delivery routing settings."""
     with ExitStack() as scope:
         flags = ("use_pass_combined", "use_pass_vector") if vectors else ("use_pass_combined",)
-        for layer in used(scene):
-            for flag in flags:
-                scope.callback(setattr, layer, flag, getattr(layer, flag))
-                setattr(layer, flag, True)
+
+        def enabled(layer: bpy.types.ViewLayer, flag: str) -> None:
+            scope.callback(setattr, layer, flag, getattr(layer, flag))
+            setattr(layer, flag, True)
+
+        deque(starmap(enabled, product(used(scene), flags)), maxlen=0)
         yield
 
 

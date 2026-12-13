@@ -1,5 +1,6 @@
 """Image format settings records, File Output node items with the names the host stores, and written file storage."""
 
+from collections import deque
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
@@ -8,6 +9,7 @@ from typing import ClassVar, Final, override, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, Ok, Option, option, try_downcast
+from expression.extra.result import catch
 import msgspec
 
 from rasm.imaging.files.buffers import Depth
@@ -217,29 +219,30 @@ class FileItems(ItemContent, frozen=True, kw_only=True):
             matched = self._matched(bindings, inventory)
             names = {identifier: inventory[identifier].name for identifier in matched if identifier is not None}
             items = output.file_output_items
-            kept: dict[Key, dict[str, str]] = {}
             answers: list[Outcome[None]] = []
-            try:
+
+            def reconciled(key: Key, wanted: FileItem, retained: str | None) -> tuple[Key, dict[str, str]]:
+                match retained:
+                    case None:
+                        item = items.new(wanted.socket_type, wanted.name)
+                        identifier = inputs[len(items) - 1].identifier
+                    case identifier:
+                        item = items[names[identifier]]
+                        bindings[identifier] != (key, wanted.name, item.name) and setattr(item, "name", wanted.name)
+                bound = {"request": wanted.name, "identifier": identifier, "name": item.name}
+                answers.append(assigned(item, self._members(wanted)))
+                return key, bound
+
+            def committed() -> None:
                 removed = tuple(index for index, identifier in enumerate(inventory) if identifier not in names)
-                for index in reversed(removed):
-                    items.remove(items[index])
-                for (key, wanted), retained in zip(self.items.items(), matched):
-                    match retained:
-                        case None:
-                            item = items.new(wanted.socket_type, wanted.name)
-                            identifier = inputs[len(items) - 1].identifier
-                        case identifier:
-                            item = items[names[identifier]]
-                            if bindings[identifier] != (key, wanted.name, item.name):
-                                item.name = wanted.name
-                    kept[key] = {"request": wanted.name, "identifier": identifier, "name": item.name}
-                    answers.append(assigned(item, self._members(wanted)))
+                deque((items.remove(items[index]) for index in reversed(removed)), maxlen=0)
+                kept = dict(reconciled(key, wanted, retained) for (key, wanted), retained in zip(self.items.items(), matched))
                 desired = tuple(row["identifier"] for row in kept.values())
                 ordered_items(dict.fromkeys((*(identifier for identifier in inventory if identifier in names), *desired)), desired, items.move)
                 output[identity.identifier(self._key)] = kept
-            except (KeyError, RuntimeError, TypeError, ValueError) as error:
-                answers.append(Error(Fault.of(Refusal.REFUSED, output, error)))
-            return accumulated(answers).map(lambda _: None)
+
+            committed_items = catch(catch(catch(catch(committed, exception=KeyError), exception=RuntimeError), exception=TypeError), exception=ValueError)()
+            return accumulated((*answers, committed_items.map_error(partial(Fault.of, Refusal.REFUSED, output)))).map(lambda _: None)
 
         return _output(live).bind(written)
 

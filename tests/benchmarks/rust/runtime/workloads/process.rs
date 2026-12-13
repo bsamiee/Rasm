@@ -131,9 +131,17 @@ fn echoed(payloads: &[Vec<u8>], outcomes: &io::Result<Vec<(ExitStatus, Option<io
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let splits = iproduct!(Lines::VARIANTS, TEXT_BYTES).map(|(&lines, bytes)| {
-        Case::awaited(current, Id::new("line-split", lines.into(), Size::Bytes(bytes)), Throughput::Bytes(bytes), move |_| lines.text(bytes), split, |text, tally| {
-            Refused::unless(*tally == expected(text), "lines split at each newline, carriage returns stripped, each cut at the limit").map(|()| digest([tally.lines, tally.bytes].map(usize::to_le_bytes)))
-        })
+        Case::awaited(
+            current,
+            Id::new("line-split", lines.into(), Size::Bytes(bytes)),
+            Throughput::Bytes(bytes),
+            move |_| lines.text(bytes),
+            split,
+            |text, tally| {
+                Refused::unless(*tally == expected(text), "lines split at each newline, carriage returns stripped, each cut at the limit")
+                    .map(|()| digest([tally.lines, tally.bytes].map(usize::to_le_bytes)))
+            },
+        )
         .concurrent()
     });
     let spawns = iproduct!(CHILDREN, PAYLOAD_BYTES).map(|(children, bytes)| {

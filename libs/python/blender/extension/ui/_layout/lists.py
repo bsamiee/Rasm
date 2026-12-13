@@ -4,14 +4,15 @@ import builtins
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import product
 from types import MappingProxyType
 from typing import Generic, TypeVar
 
 import _bpy_types
 from bl_ui.generic_ui_list import draw_ui_list
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
@@ -87,12 +88,11 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
         """Reads the item the list highlights at the drawing holder, none past either end."""
 
         def pick(collection: ResolvedMember[bpy.types.CollectionProperty], selection: ResolvedMember[bpy.types.IntProperty], holder: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
-            for source, chosen in product(collection.at(holder, context).to_list(), selection.at(holder, context).to_list()):
-                match getattr(*chosen):
-                    case int(index) if index >= 0:
-                        found: Option[Struct] = struct_at(source[0], (source[1], index), bpy.types.bpy_struct)
-                        return tuple(found.to_list())
-            return ()
+            match collection.at(holder, context), selection.at(holder, context):
+                case Some((source, member)), Some(chosen) if isinstance(index := getattr(*chosen), int) and index >= 0:
+                    return tuple(struct_at(source, (member, index), bpy.types.bpy_struct).to_list())
+                case _:
+                    return ()
 
         return self._resolved(identity).bind(lambda parts: parts[2].resolved(bpy.types.IntProperty).map(lambda selection: partial(pick, parts[0], selection)))
 
@@ -124,17 +124,20 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
         context: bpy.types.Context,
     ) -> None:
         """Draws the list with its side rows and, for a `bpy.props` collection without a stated move, the host's entry buttons, or the absent rows."""
-        if (found := collection.at(holder, context)).is_none():
-            absent(layout, holder, context)
-        for listing, picking in product(found.to_list(), selection.at(holder, context).to_list()):
-            match tuple(path for owner, key in (listing, picking) for path in context_path(owner, key).to_list()):
-                case (items, index) if collection.descriptor.prop.is_runtime and self.move.is_none():
-                    column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
-                case _:
-                    row = layout.row()
-                    getattr(row, FUNCTIONS["template_list"].identifier)(name, owner_key(listing[0]), *listing, *picking, **keywords)
-                    column = row.column(align=True)
-            side(column, holder, context)
+        found = collection.at(holder, context)
+        found.map(lambda _: None).default_with(lambda: absent(layout, holder, context))
+        match found, selection.at(holder, context):
+            case Some(listing), Some(picking):
+                match tuple(path for owner, key in (listing, picking) for path in context_path(owner, key).to_list()):
+                    case (items, index) if collection.descriptor.prop.is_runtime and self.move.is_none():
+                        column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
+                    case _:
+                        row = layout.row()
+                        getattr(row, FUNCTIONS["template_list"].identifier)(name, owner_key(listing[0]), *listing, *picking, **keywords)
+                        column = row.column(align=True)
+                side(column, holder, context)
+            case _:
+                return
 
     # --- [RESOLUTION]
 
@@ -227,29 +230,35 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                 _flt_flag: int = 0,
             ) -> None:
                 editable = self.enabled.map(lambda predicate: _held(predicate, context, ui, item)).default_value(Ok(True))
-                for enabled in identity.reports.settled(editable).to_list():
+
+                def drawn_item(*, enabled: bool) -> None:
                     row = layout.row(align=True)
                     row.enabled = enabled
                     value = icons.bind(lambda bound: bound.at(item, context).starmap(getattr)).default_value(icon)
-                    for named in label.to_list():
-                        row.prop(item, named, text="", emboss=False, icon_value=value)
-                    if label.is_none():
-                        row.label(text="", icon_value=value)
-                    for cell in shown if ui.layout_type == "DEFAULT" else ():
-                        cell(row, item, context)
-                    for grip in drag.filter(
-                        lambda _: pointer.map(lambda held: held.at(active_data, context).map(lambda at: getattr(*at) == item).default_value(value=False)).default_with(
-                            lambda: getattr(active_data, active_property) == index
-                        )
-                    ).to_list():
+                    label.map(lambda named: row.prop(item, named, text="", emboss=False, icon_value=value)).default_with(lambda: row.label(text="", icon_value=value))
+                    seq.iter(lambda cell: cell(row, item, context))(shown if ui.layout_type == "DEFAULT" else ())
+
+                    def handle(grip: str) -> None:
                         row.context_pointer_set(name, data)
                         row.context_pointer_set(_active(name), active_data)
                         row.operator(grip, text="", icon="GRIP", emboss=False)
 
+                    selected = drag.filter(
+                        lambda _: pointer.map(lambda held: held.at(active_data, context).map(lambda at: getattr(*at) == item).default_value(value=False)).default_with(
+                            lambda: getattr(active_data, active_property) == index
+                        )
+                    )
+                    selected.map(handle)
+
+                identity.reports.settled(editable).map(lambda enabled: drawn_item(enabled=enabled))
+
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
                 items: bpy.types.bpy_prop_collection[_O_contra] = getattr(data, propname)
-                if not isinstance(items, bpy.types.bpy_prop_collection):
-                    raise TypeError(items)
+                match items:
+                    case bpy.types.bpy_prop_collection():
+                        pass
+                    case _:
+                        raise TypeError(items)
                 flag, held, where = ui.bitflag_filter_item, identity.reports.reported(_held), self.where.to_optional()
                 named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value(list[int]()) or [
                     flag
@@ -271,13 +280,13 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                 names = line.row(align=True)
                 names.prop(ui, "filter_name", text="", icon="VIEWZOOM", placeholder="Search")
                 names.prop(ui, "use_filter_invert", toggle=True, icon_only=True, icon="ARROW_LEFTRIGHT")
-                if not ui.use_filter_sort_lock:
-                    sorts = line.row(align=True)
+
+                def sorted_by(sorts: bpy.types.UILayout) -> None:
                     sorts.prop(ui, "use_filter_sort_alpha", toggle=True, icon_only=True)
                     sorts.prop(ui, "use_filter_sort_reverse", toggle=True, icon_only=True, icon="SORT_DESC" if ui.use_filter_sort_reverse else "SORT_ASC")
-                for form in self.filters.to_list():
-                    for member in annotated(form):
-                        layout.prop(ui, member)
+
+                option.of_optional(None if ui.use_filter_sort_lock else line.row(align=True)).map(sorted_by)
+                self.filters.map(lambda form: seq.iter(lambda member: layout.prop(ui, member))(annotated(form)))
 
             filtering = {"filter_items": filter_items} if self.where.is_some() or order.is_some() else {}
             declared = self.filters.map(lambda form: {"__annotations__": annotated(form), "draw_filter": draw_filter}).default_value({})
@@ -337,10 +346,7 @@ def _selected(collection: ResolvedMember[bpy.types.CollectionProperty], active: 
 
 def _written(collection: ResolvedMember[bpy.types.CollectionProperty], active: ResolvedMember, owner: Struct, index: int) -> None:
     """Points the active pointer at the item at index, clearing it for a negative index."""
-    for source in collection.at(owner, bpy.context).to_list():
-        members = getattr(*source)
-        for holder, key in active.at(owner, bpy.context).to_list():
-            setattr(holder, key, members[index] if index >= 0 else None)
+    collection.at(owner, bpy.context).starmap(getattr).map(lambda members: active.at(owner, bpy.context).starmap(lambda holder, key: setattr(holder, key, members[index] if index >= 0 else None)))
 
 
 # --- [CLASS]
@@ -365,8 +371,7 @@ def _ranked(bound: ResolvedMember, item: Struct) -> tuple[bool, object]:
 
 def _menued(name: str, draw: RowDraw, menu: bpy.types.Menu, context: bpy.types.Context) -> None:
     """Draws the menu rows while the clicked list is the named list."""
-    if (layout := menu.layout) is not None and option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some():
-        draw(layout, context, context)
+    option.of_optional(menu.layout).filter(lambda _: option.of_optional(context.ui_list).filter(lambda ui: ui.bl_idname == name).is_some()).map(lambda layout: draw(layout, context, context))
 
 
 def _grouped[T: bpy.types.PropertyGroup](attached: Attached[T], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
@@ -420,28 +425,33 @@ def _restored(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]
 
 def _placed(move: Option[Callable[[bpy.types.Context, int, int], Outcome[None]]], context: bpy.types.Context, state: _Drag, target: int) -> Outcome[None]:
     """Moves the selected item to the clamped target row, the stated move or the host collection's own, and points the selection at it."""
-    try:
+
+    @catch(exception=ReferenceError)
+    def targeted() -> tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]:
         members, current = getattr(*state.items), getattr(*state.selection)
-        row = min(max(target, 0), len(members) - 1)
-    except ReferenceError as error:
-        return Error(Fault.of(Refusal.REFUSED, state.items[1], error))
-    if row == current:
-        return Ok(None)
+        return members, current, min(max(target, 0), len(members) - 1)
 
-    def native() -> Outcome[None]:
-        try:
+    def reordered(placement: tuple[bpy.types.bpy_prop_collection_idprop[Struct], int, int]) -> Outcome[None]:
+        members, current, row = placement
+
+        @catch(exception=TypeError)
+        @catch(exception=IndexError)
+        def native() -> None:
             members.move(current, row)
-        except (IndexError, TypeError) as error:
-            return Error(Fault.of(Refusal.REFUSED, "bpy_prop_collection.move", error))
-        return Ok(None)
 
-    return (
-        move
-        .map(lambda reorder: reorder(context, current, row))
-        .default_with(native)
-        .bind(lambda _: assign(*state.selection, row).map_error(partial(Fault.of, Refusal.REFUSED, state.selection[1])))
-        .map(lambda _: None)
-    )
+        return (
+            Ok(None)
+            if row == current
+            else (
+                move
+                .map(lambda reorder: reorder(context, current, row))
+                .default_with(lambda: native().map_error(partial(Fault.of, Refusal.REFUSED, "bpy_prop_collection.move")))
+                .bind(lambda _: assign(*state.selection, row).map_error(partial(Fault.of, Refusal.REFUSED, state.selection[1])))
+                .map(lambda _: None)
+            )
+        )
+
+    return targeted().map_error(partial(Fault.of, Refusal.REFUSED, state.items[1])).bind(reordered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -161,10 +161,14 @@ public static class Arrangements {
                 HashMap<Key, float> values = toHashMap(keys.Map(key => (key, float.Max(Total(Outgoing, key), Total(Incoming, key)))));
                 Seq<Seq<Key>> columns = toSeq(keys.GroupBy(key => depths[key]).OrderBy(static column => column.Key).Select(static column => toSeq(column)));
                 float node = (float)width * box.Width / columns.Count;
+                float span = box.Width - node;
+                float[] lefts = columns.Count is 1
+                    ? [box.Left + (span / 2f)]
+                    : [.. Range(0, columns.Count).Select(depth => box.Left + (depth * span / (columns.Count - 1)))];
                 float spacing = (float)gap * box.Height / float.Max(1f, columns.Max(static column => column.Count) - 1);
                 float scale = columns.Map(column => (Total: column.Sum(key => values[key]), Space: box.Height - ((column.Count - 1) * spacing)))
                     .Filter(static column => column.Total > 0f).Map(static column => column.Space / column.Total).Min<Seq, float>().IfNone(0f);
-                float Left(Key key) => box.Left + (columns.Count > 1 ? depths[key] * (box.Width - node) / (columns.Count - 1) : (box.Width - node) / 2f);
+                float Left(Key key) => lefts[depths[key]];
                 float Middle(HashMap<Key, float> held, Key key) => held[key] + (values[key] * scale / 2f);
                 HashMap<Key, float> Collided(HashMap<Key, float> held, Seq<Key> column) {
                     Seq<Key> ordered = toSeq(column.OrderBy(key => held[key]));

@@ -1,6 +1,6 @@
 """Form group attachments with bound callbacks, locks, histories, startup seeds, recovery, removal, and groups saved in text blocks."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass
@@ -11,8 +11,8 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Generic, Never, TYPE_CHECKING, TypeVar
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Result, Some, try_downcast
-from expression.collections import Block
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import Block, seq
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
@@ -69,9 +69,7 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
 
         def decoded(kind: type, value: object) -> object:
             """Keeps values of declared kind and passes other custom types to the decode hook."""
-            if isinstance(value, kind):
-                return value
-            return option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: _refused(kind))
+            return value if isinstance(value, kind) else option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: _refused(kind))
 
         def extended(references: IDPropertyGroup, code: int, data: memoryview) -> object:
             """Resolves ID references and delegates other codes to the decoder's hook."""
@@ -98,10 +96,12 @@ class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
 
         def encoded(value: object) -> object:
             """Stores IDs by index and passes other custom values to the encode hook."""
-            if isinstance(value, bpy.types.ID):
-                references[key := str(len(references))] = value
-                return msgspec.msgpack.Ext(self.reference_code, key.encode())
-            return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: _refused(type(value)))
+            match value:
+                case bpy.types.ID():
+                    references[key := str(len(references))] = value
+                    return msgspec.msgpack.Ext(self.reference_code, key.encode())
+                case _:
+                    return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: _refused(type(value)))
 
         return (
             catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic")
@@ -140,8 +140,7 @@ class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
             Outcome per write, faults of every refused write and of the after store accumulated.
         """
         selections: defaultdict[Native, list[Descriptor]] = defaultdict(list)
-        for owner, snapshot in writes:
-            selections[owner].extend(snapshot.selection(owner))
+        seq.iter(lambda row: selections[row[0]].extend(row[1].selection(row[0])))(writes)
 
         def prior() -> Outcome[Option[tuple[NativeTree, NativeTree]]]:
             """Returns decoded before and after trees of the held record, absent fault for one never completed."""
@@ -347,8 +346,7 @@ class Attached(msgspec.Struct, Generic[_G_co], frozen=True, kw_only=True):  # ru
     def purged(self) -> int:
         """Unsets stored attachment on every host, returning host count."""
         hosts = tuple(host for host in self.hosts() if self.stored(host))
-        for host in hosts:
-            host.property_unset(self.name)
+        seq.iter(lambda host: host.property_unset(self.name))(hosts)
         return len(hosts)
 
 
@@ -405,9 +403,7 @@ class Attachment(Generic[_G_co]):  # ruff: ignore[non-pep695-generic-class]
 
     def fields(self, layout: bpy.types.UILayout, context: bpy.types.Context, _properties: object, identity: Identity) -> None:
         """Draws every form field of the group the context's owner holds, nothing where the context reaches no group."""
-        for group in rooted(self.owner, context).bind(lambda host: self.read(identity, host)).to_option().to_list():
-            for name in annotated(self.form):
-                layout.prop(group, name)
+        rooted(self.owner, context).bind(lambda host: self.read(identity, host)).map(lambda group: seq.iter(lambda name: layout.prop(group, name))(annotated(self.form)))
 
     # --- [REGISTRATION]
 
@@ -491,35 +487,34 @@ def _refused(kind: type) -> object:
     raise TypeError(kind)
 
 
-def _property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> Result[object, TypeError | ReferenceError]:
+@catch(exception=TypeError)
+@catch(exception=ReferenceError)
+def _property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> object:
     """Sets or pops one ID property, returning its value or the native exception for an unstorable value or a removed host."""
-    try:
-        match value:
-            case Some(held):
-                host[name] = held
-                return Ok(held)
-            case _:
-                return Ok(host.pop(name, None))
-    except (TypeError, ReferenceError) as error:
-        return Error(error)
+    match value:
+        case Some(held):
+            host[name] = held
+            return held
+        case _:
+            return host.pop(name, None)
 
 
 def _skipped(struct: Struct) -> frozenset[RnaPath]:
     """Paths of members the host skips in presets, through nested property groups."""
-    pending: deque[tuple[Struct, RnaPath]] = deque(((struct, ()),))
-    skipped: set[RnaPath] = set()
-    while pending:
-        owner, path = pending.popleft()
-        members = Descriptor.saved(owner)
-        skipped.update((*path, descriptor.prop.identifier) for descriptor in members if descriptor.prop.is_skip_preset)
-        pending.extend(
-            (group, (*path, descriptor.prop.identifier))
-            for descriptor in members
-            if isinstance(descriptor.prop, bpy.types.PointerProperty)
-            for group in (getattr(owner, descriptor.prop.identifier),)
+
+    def paths(owner: Struct, path: RnaPath) -> Generator[RnaPath]:
+        members = tuple((descriptor.prop, (*path, descriptor.prop.identifier)) for descriptor in Descriptor.saved(owner))
+        yield from (slot for prop, slot in members if prop.is_skip_preset)
+        yield from (
+            nested
+            for prop, slot in members
+            if isinstance(prop, bpy.types.PointerProperty)
+            for group in (getattr(owner, prop.identifier),)
             if isinstance(group, bpy.types.PropertyGroup)
+            for nested in paths(group, slot)
         )
-    return frozenset(skipped)
+
+    return frozenset(paths(struct, ()))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

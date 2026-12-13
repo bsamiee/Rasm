@@ -215,8 +215,9 @@ class _Patches(msgspec.Struct, frozen=True, kw_only=True):
     def drawn(state: tuple[Layer, Layer], canvas: Canvas, /) -> None:
         """Draws the shown chart's fills then edges through the frame."""
         with Canvas.mapped(framed(canvas.region)):
-            for layer in state:
-                layer.drawn(canvas)
+            fill, edge = state
+            fill.drawn(canvas)
+            edge.drawn(canvas)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

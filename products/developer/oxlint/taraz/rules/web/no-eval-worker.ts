@@ -5,11 +5,6 @@ import { Rule } from '#/rule';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const urlApi = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
-    const imported = Scopes.imported(sourceCode, node);
-    return Scopes.isGlobal(sourceCode, node, 'URL') || (imported?.name === 'URL' && (imported.source === 'node:url' || imported.source === 'url'));
-};
-
 const addressPrefix = (sourceCode: SourceCode, input: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): string | undefined => {
     const node = Scopes.origin(sourceCode, input);
     const value = node?.type === 'TemplateLiteral' ? node.quasis[0]?.value.cooked : Scopes.value(sourceCode, node)?.value;
@@ -30,14 +25,13 @@ const noEvalWorker = Rule.make(import.meta.url, {
         NewExpression: (node, { sourceCode }) => {
             const [source, options] = node.arguments;
             const constructor = Scopes.origin(sourceCode, node.callee) ?? node.callee;
-            const imported = Scopes.imported(sourceCode, constructor);
-            const thread = imported?.name === 'Worker' && (imported.source === 'node:worker_threads' || imported.source === 'worker_threads');
+            const imported = Scopes.builtin(sourceCode, constructor);
+            const thread = imported?.name === 'Worker' && imported.source === 'worker_threads';
             const worker = thread || Scopes.isGlobal(sourceCode, constructor, 'Worker') || Scopes.isGlobal(sourceCode, constructor, 'SharedWorker');
             const address = worker ? Scopes.origin(sourceCode, source) : undefined;
-            const wrapped = (address?.type === 'NewExpression' && urlApi(sourceCode, address.callee)) || (address?.type === 'CallExpression' && address.callee.type === 'MemberExpression' && Nodes.key(address.callee) === 'parse' && urlApi(sourceCode, address.callee.object));
-            const input = wrapped ? Scopes.origin(sourceCode, address.arguments[0]) : address;
+            const input = Scopes.origin(sourceCode, Scopes.urlInput(sourceCode, address)?.[0] ?? address);
             const url = addressPrefix(sourceCode, input);
-            const blob = input?.type === 'CallExpression' && input.callee.type === 'MemberExpression' && Nodes.key(input.callee) === 'createObjectURL' && urlApi(sourceCode, input.callee.object) ? Scopes.origin(sourceCode, input.arguments[0]) : undefined;
+            const blob = input?.type === 'CallExpression' && input.callee.type === 'MemberExpression' && Nodes.key(input.callee) === 'createObjectURL' && Scopes.isUrl(sourceCode, input.callee.object) ? Scopes.origin(sourceCode, input.arguments[0]) : undefined;
             const parts = blob?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, blob.callee, 'Blob') ? Scopes.origin(sourceCode, blob.arguments[0]) : undefined;
             const inline = parts?.type === 'ArrayExpression' && parts.elements.some((part) => Scopes.origin(sourceCode, part)?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, part)?.value === 'string');
             const evaluates = thread && Boolean(Scopes.value(sourceCode, Scopes.property(sourceCode, options, 'eval'))?.value);

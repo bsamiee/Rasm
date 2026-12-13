@@ -5,6 +5,7 @@ from contextlib import contextmanager, ExitStack
 from enum import auto, Enum
 from functools import partial
 import inspect
+from itertools import chain
 from pathlib import Path
 import runpy
 import sys
@@ -13,6 +14,7 @@ from typing import Literal, Protocol, Required, runtime_checkable, TYPE_CHECKING
 from bl_keymap_utils import keymap_hierarchy, platform_helpers
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import rna_keymap_ui
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
@@ -146,7 +148,8 @@ class Keymap:
 
     def counterparts(self, context: bpy.types.Context, /) -> tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]:
         """Updates native keyconfigs and returns the user keymap and item matching each owned item."""
-        for manager in root_in(bpy.types.WindowManager, context).to_list():
+
+        def updated(manager: bpy.types.WindowManager) -> tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]:
             manager.keyconfigs.update(keep_properties=True)
             return tuple(
                 (keymap, item)
@@ -155,17 +158,25 @@ class Keymap:
                 for keymap in option.of_optional(user.keymaps.find_match(added)).to_list()
                 for item in option.of_optional(keymap.keymap_items.find_match(added, mine)).to_list()
             )
-        return ()
+
+        return root_in(bpy.types.WindowManager, context).map(updated).default_value(())
 
     # --- [DRAWING]
 
     def drawn(self, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws user shortcut editors, each under its user keymap as the `keymap` its restore and remove buttons read."""
-        for user in root_in(bpy.types.WindowManager, context).bind(lambda manager: option.of_optional(manager.keyconfigs.user)).to_list():
-            for keymap, item in self.counterparts(context):
-                column = layout.column()
-                column.context_pointer_set("keymap", keymap)
-                rna_keymap_ui.draw_kmi([], user, keymap, item, column, 0)
+
+        def editor(row: tuple[bpy.types.KeyConfig, bpy.types.KeyMap, bpy.types.KeyMapItem]) -> None:
+            user, keymap, item = row
+            column = layout.column()
+            column.context_pointer_set("keymap", keymap)
+            rna_keymap_ui.draw_kmi([], user, keymap, item, column, 0)
+
+        seq.iter(editor)(
+            (user, keymap, item)
+            for user in root_in(bpy.types.WindowManager, context).bind(lambda manager: option.of_optional(manager.keyconfigs.user)).to_list()
+            for keymap, item in self.counterparts(context)
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -175,10 +186,7 @@ def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
     """Returns distinct spaces and regions of keymap name."""
 
     def walked(nodes: list[_Node]) -> Iterator[Location]:
-        for label, space, region, children in nodes:
-            if label == name:
-                yield label, space, region
-            yield from walked(children)
+        return chain.from_iterable(chain(((label, space, region),) if label == name else (), walked(children)) for label, space, region, children in nodes)
 
     found = tuple(dict.fromkeys(walked(keymap_hierarchy.generate())))  # type: ignore[func-returns-value]  # ty: ignore[invalid-argument-type]
     return Ok(found).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "bl_keymap_utils.keymap_hierarchy", member=name))

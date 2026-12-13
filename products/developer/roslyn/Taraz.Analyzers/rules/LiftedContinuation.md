@@ -15,7 +15,7 @@
 
 ## [02]-[REFUSES]
 
-An `IO` continuation that only projects a value uses `Map` or a query `let`. Returning the input unchanged leaves the `Bind` receiver. A continuation lifting an unchanged `Fin` or `Either` binding can lift the value directly.
+Use `Map` or query `let` in an `IO` continuation that only projects a value. Returning the input unchanged leaves the `Bind` receiver. Lift unchanged `Fin` and `Either` bindings directly.
 
 Keep a thunk that reads a mutable binding, calls a fallible operation, or holds a standalone failure until the effect runs.
 

@@ -1,5 +1,6 @@
 """Darkroom tone response: the render-enabled tone and formation entries sampled through the compositor at middle gray across the compositing log window, charted over the Viewer image under a header switch."""
 
+from collections import deque
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from functools import partial
@@ -82,10 +83,12 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         latest, columns = _LATEST[identity], metrics.unit * 10
 
         def shown(screen: bpy.types.Screen, held: ResponseChart) -> Option[Chart]:
-            if held.shown:
-                _COLUMNS[identity][Handle.of(screen)] = columns
-                return root_in(bpy.types.Scene, bpy.context).bind(lambda scene: latest.shown((scene.session_uid, columns))).map(lambda pair: pair[1])
-            return NOTHING
+            match held.shown:
+                case True:
+                    _COLUMNS[identity][Handle.of(screen)] = columns
+                    return root_in(bpy.types.Scene, bpy.context).bind(lambda scene: latest.shown((scene.session_uid, columns))).map(lambda pair: pair[1])
+                case _:
+                    return NOTHING
 
         return root_in(bpy.types.Screen, bpy.context).map(lambda screen: _CHARTED.read(identity, screen).map(partial(shown, screen))).default_value(Ok(NOTHING))
 
@@ -118,13 +121,14 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         def prepared(windows: tuple[bpy.types.Window, ...]) -> Outcome[tuple[Job, ...]]:
             screens = frozenset(Handle.of(window.screen) for window in windows)
-            for screen in columns.keys() - screens:
-                del columns[screen]
-            sources: dict[bpy.types.Scene, dict[int, None]] = {}
-            for window in windows:
-                for size in option.of_optional(columns.get(Handle.of(window.screen))).to_list():
-                    sources.setdefault(window.scene, {})[size] = None
-            active = tuple((scene, entries, tuple(sizes)) for scene, sizes in sources.items() for entries, left in (selected(identity, scene, Some(self.kinds)),) if entries and not left)
+            deque(map(columns.pop, columns.keys() - screens), maxlen=0)
+            sources = dict.fromkeys((window.scene, size) for window in windows if (size := columns.get(Handle.of(window.screen))) is not None)
+            active = tuple(
+                (scene, entries, tuple(size for owner, size in sources if owner == scene))
+                for scene in dict.fromkeys(owner for owner, _ in sources)
+                for entries, left in (selected(identity, scene, Some(self.kinds)),)
+                if entries and not left
+            )
             wanted = frozenset((Handle.of(scene), size) for scene, _, sizes in active for size in sizes)
             return (signal.fired() if latest.cleared(lambda request: (request.scene, request.columns) not in wanted) else Ok(None)).bind(
                 lambda _: (

@@ -179,9 +179,12 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
     @override
     def write(self, live: bpy.types.Node, identity: Identity, /) -> Outcome[None]:
         def refreshed(_: object) -> Outcome[None]:
-            for curves in struct_at(live, ("mapping",), bpy.types.CurveMapping).to_list():
-                curves.reset_view()
-                curves.update()
+            match struct_at(live, ("mapping",), bpy.types.CurveMapping):
+                case Some(curves):
+                    curves.reset_view()
+                    curves.update()
+                case _:
+                    pass
             return self.stamped(live, identity)
 
         return Snapshot(struct=rna_definition(live).identifier, tree=self.tree).apply(live).outcome.bind(refreshed)

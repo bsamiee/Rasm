@@ -53,8 +53,7 @@ public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tenso
             && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
             && Same(span, readSpan) && Same(input, element);
 
-        return tensor is null || !string.Equals(tensor.ContainingAssembly.Identity.Name, "System.Numerics.Tensors", StringComparison.Ordinal) || predicates.IsEmpty
-            ? [] : [new SyntaxRule([SyntaxKind.InvocationExpression], (node, analysis) =>
+        IEnumerable<Diagnostic> Replacements(SyntaxNode node, SyntaxNodeAnalysisContext analysis) =>
             node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "All" or "Any" or "ForAll" or "Exists" } or SimpleNameSyntax { Identifier.ValueText: "All" or "Any" } }
             && analysis.SemanticModel.GetOperation(node, analysis.CancellationToken) is IInvocationOperation call
             && (Among(call.TargetMethod, all), Among(call.TargetMethod, any)) is (var every, var some) && (every || some)
@@ -63,24 +62,24 @@ public sealed class TensorPredicateAnalyzer() : RuleAnalyzer(Descriptors.s_tenso
             && Predicate(test) is { } predicate && predicates.TryGetValue(predicate.Method, out (string? All, string? Any) choices)
             && (every ? choices.All : choices.Any) is { } native
             && Ancestor<IConversionOperation>(call, cast => Same(cast.Type, tree)) is null
-            ? Stripped(receiver) switch {
-                IInvocationOperation fresh when Among(fresh.TargetMethod, factories)
-                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
+            && (Stripped(receiver) switch {
+                IInvocationOperation fresh when Among(fresh.TargetMethod, factories) => "",
                 IInvocationOperation span when !predicate.Narrows && Among(span.TargetMethod, copy)
                     && (!every || span.Instance is ILocalReferenceOperation or IParameterReferenceOperation)
-                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, every ? " and accept an empty span" : "")],
+                    => every ? " and accept an empty span" : "",
                 IArrayCreationOperation { DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int length } }] }
-                    when !predicate.Narrows && (!every || length > 0)
-                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
+                    when !predicate.Narrows && (!every || length > 0) => "",
                 ICollectionExpressionOperation { Type: IArrayTypeSymbol, Elements: var elements }
-                    when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation)
-                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
+                    when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation) => "",
                 IConversionOperation { Type: IArrayTypeSymbol, OperatorMethod: null, Operand: ICollectionExpressionOperation { Elements: var elements } }
-                    when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation)
-                    => [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, "")],
-                _ => [],
-            }
-            : [])];
+                    when !predicate.Narrows && (!every || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation) => "",
+                _ => null,
+            }) is { } suffix
+                ? [Diagnostic.Create(Descriptors.s_tensorPredicate, Named(call), native, suffix)]
+                : [];
+
+        return tensor is null || !string.Equals(tensor.ContainingAssembly.Identity.Name, "System.Numerics.Tensors", StringComparison.Ordinal) || predicates.IsEmpty
+            ? [] : [new SyntaxRule([SyntaxKind.InvocationExpression], Replacements)];
     }
 
     private static (IMethodSymbol Method, bool Narrows)? Predicate(IOperation predicate)

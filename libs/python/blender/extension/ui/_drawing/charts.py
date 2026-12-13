@@ -2,9 +2,11 @@
 
 from collections.abc import Callable, Iterable
 from functools import partial
+from itertools import chain
 from typing import Final, Literal, Self
 
 from expression import NOTHING, Option
+from expression.collections import seq
 import gpu
 from gpu_extras.batch import batch_for_shader
 import msgspec
@@ -102,12 +104,15 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         with Canvas.mapped(Rect(x=x, y=y, width=1.0, height=1.0)):
             canvas.frame(Rect(x=0.0, y=0.0, width=self.width + 2.0, height=self.height + 2.0), (0.0, 0.0, 0.0, 1.0), CLEAR, _RADIUS)
             with canvas.clipped(Rect(x=x + 1.0, y=y + 1.0, width=self.width, height=self.height)), Canvas.mapped(Rect(x=1.0, y=1.0, width=self.width, height=self.height)):
-                for layer in self.layers:
-                    layer.drawn(canvas)
-            for label in self.labels:
-                canvas.label(label.text, (1.0 + label.x * self.width + size / 2 * (1 - 2 * label.align.value), 1.0 + label.y * self.height + size / 2), _TEXT, FontStyle(size=size, align=label.align))
-            for index, line in enumerate(self.caption, 1):
-                canvas.label(line, (1.0 + size / 2 + (self.width - size) * self.corner.value, 1.0 + self.height - size / 2 - index * pitch), _TEXT, FontStyle(size=size, align=self.corner))
+                seq.iter(lambda layer: layer.drawn(canvas))(self.layers)
+            labels = (
+                (label.text, (1.0 + label.x * self.width + size / 2 * (1 - 2 * label.align.value), 1.0 + label.y * self.height + size / 2), FontStyle(size=size, align=label.align))
+                for label in self.labels
+            )
+            caption_x = 1.0 + size / 2 + (self.width - size) * self.corner.value
+            caption_style = FontStyle(size=size, align=self.corner)
+            captions = ((line, (caption_x, 1.0 + self.height - size / 2 - index * pitch), caption_style) for index, line in enumerate(self.caption, 1))
+            seq.iter(lambda row: canvas.label(row[0], row[1], _TEXT, row[2]))(chain(labels, captions))
             canvas.frame(Rect(x=0.0, y=1.0, width=self.width + 2.0, height=self.height + 1.0), CLEAR, (0.0, 0.0, 0.0, 0.5), _RADIUS)
 
 

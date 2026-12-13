@@ -31,7 +31,7 @@ Runner setup follows the toolchain each job uses.
 Use [Infrastructure](Infrastructure.md) for cache services and CI download caches.
 
 - Every row restores the pnpm store, NuGet packages, uv cache, and vcpkg archives it uses by lock-file key, and one row per OS saves each on a miss
-- The `.NET` row of each OS saves the pnpm store and NuGet packages, the row configuring every preset of a family its vcpkg archives
+- Each OS's `.NET` job saves pnpm and NuGet caches. The job configuring all presets in a family saves the vcpkg archives
 - Each row keeps the plugin state of its Nx graph in the Actions cache, which plugins check against their own inputs
 - Rust rows keep Cargo build state in R2 bucket `ci-cache`, keyed by toolchain and `Cargo.lock`, as it outgrows the Actions cache
 

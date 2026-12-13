@@ -10,14 +10,14 @@ import-names      = ["rasm.blender_host"]
 import-namespaces = ["rasm"]
 
 dependencies = [
-    "expression",                # Outcome and option types across archive and registration helpers
-    "msgspec",                   # Frozen configuration, manifest, and session verdict records
-    "numpy",                     # Image arrays and .npz failure evidence dumps
-    "openimageio",               # Scene-linear EXR readback for pixel assertions
-    "psutil",                    # Process-tree termination when a Blender session times out
-    "pytest",                    # Fixtures, markers, hooks, and in-Blender test execution
-    "rasm-extension",            # Extension identity and scoped registration lifecycle
-    "rasm-records",              # Fault and Outcome types
+    "expression",                      # Outcome and option types across archive and registration helpers
+    "msgspec",                         # Frozen configuration, manifest, and session verdict records
+    "numpy",                           # Image arrays and .npz failure evidence dumps
+    "openimageio",                     # Scene-linear EXR readback for pixel assertions
+    "psutil",                          # Process-tree termination when a Blender session times out
+    "pytest",                          # Fixtures, markers, hooks, and in-Blender test execution
+    "rasm-extension",                  # Extension identity and scoped registration lifecycle
+    "rasm-records",                    # Fault and Outcome types
     "rasm-testing[arrays,bench,ocio]", # Common fixtures and oracles, and the counters the bootstrap reads in measured modes
 ]
 

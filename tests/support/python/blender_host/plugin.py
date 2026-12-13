@@ -1,11 +1,12 @@
 """Pytest plugin loaded inside Blender: extension fixtures, scene isolation, datablock leak detection, and UI event pumping."""
 
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Collection, Generator, Iterator, Mapping
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
 from importlib import import_module
 import inspect
+from itertools import repeat
 from pathlib import Path
 import re
 import sys
@@ -15,7 +16,7 @@ from types import MappingProxyType, ModuleType, TracebackType
 from typing import Literal, Protocol
 
 import bpy
-from expression import Option
+from expression import Option, option, Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -30,8 +31,11 @@ from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.records import Outcome
 from rasm.testing import settled
 
-if sys.platform != "win32":
-    import resource
+match sys.platform:
+    case "win32":
+        pass
+    case _:
+        import resource
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -78,29 +82,37 @@ class UiPump:
     @staticmethod
     def step(count: int = 1, /, *, interval: float = 0.0) -> Generator[float]:
         """Yields control back to Blender's main loop for `count` passes."""
-        for _ in range(count):
-            yield interval
+        yield from repeat(interval, count)
 
     @staticmethod
     def until(ready: Callable[[], bool], /, *, timeout: float = 5.0, interval: float = 0.0, describe: Callable[[], object] | None = None) -> Generator[float]:
         """Pumps Blender's main loop until `ready()` returns true or `timeout` seconds elapse."""
         deadline = monotonic() + timeout
-        while not ready():
-            if monotonic() >= deadline:
-                state = "" if describe is None else f": {describe()!r}"
-                pytest.fail(f"UI condition timed out after {timeout:.2f}s{state}", pytrace=False)
-            yield interval
+
+        def waiting() -> bool:
+            match ready():
+                case True:
+                    return False
+                case False if monotonic() >= deadline:
+                    state = "" if describe is None else f": {describe()!r}"
+                    pytest.fail(f"UI condition timed out after {timeout:.2f}s{state}", pytrace=False)
+                case False:
+                    return True
+
+        yield from (interval for _ in iter(waiting, False))
 
     def area(self, space_type: str = "VIEW_3D", /) -> tuple[bpy.types.Area, bpy.types.Region]:
         """Returns the first area matching `space_type` and its `WINDOW` region on the active window."""
         screen = self.window.screen
-        area = next((candidate for candidate in screen.areas if candidate.type == space_type), None)
-        if area is None:
-            pytest.fail(f"Active screen holds no {space_type} area", pytrace=False)
-        region = next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None)
-        if region is None:
-            pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
-        return area, region
+        match next((candidate for candidate in screen.areas if candidate.type == space_type), None):
+            case None:
+                pytest.fail(f"Active screen holds no {space_type} area", pytrace=False)
+            case area:
+                match next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None):
+                    case None:
+                        pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
+                    case region:
+                        return area, region
 
     def wait_shader_compilation(self, /, *, timeout: float = 30.0, interval: float = 0.01) -> Generator[float]:
         """Pumps Blender's main loop until deferred EEVEE/viewport shader compilation finishes."""
@@ -131,8 +143,11 @@ class PreviewSampler:
     # --- [SAMPLE]
 
     def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: object | None, /) -> NDArray[numpy.float32]:
-        if viewpoint is None:
-            return settled(self.preview.sampled(self.identity, self.scene, entries, plane))
+        match viewpoint:
+            case None:
+                return settled(self.preview.sampled(self.identity, self.scene, entries, plane))
+            case _:
+                pass
         render = self.render_module
         lighting = render.PreviewLighting()
         prepared = settled(lighting.prepared())
@@ -144,31 +159,31 @@ class PreviewSampler:
         """Samples production compositor entries with optional viewpoint and true alpha readback."""
         contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
         result = self._render_stack(entries, contiguous, viewpoint)
-        if not alpha or contiguous.shape[2] < 4:
-            return result
+        match alpha and contiguous.shape[2] >= 4:
+            case True:
+                pass
+            case False:
+                return result
         result = result.copy()
         probe_tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
         assert probe_tree is not None
-        for direction in ("INPUT", "OUTPUT"):
-            socket = probe_tree.interface.new_socket(name="Image", in_out=direction)
-            settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+        sockets = (probe_tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
+        deque((settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome) for socket in sockets), maxlen=0)
         src = probe_tree.nodes.new("NodeGroupInput")
         sep = probe_tree.nodes.new("CompositorNodeSeparateColor")
         comb = probe_tree.nodes.new("CompositorNodeCombineColor")
         dst = probe_tree.nodes.new("NodeGroupOutput")
         probe_tree.links.new(src.outputs["Image"], sep.inputs["Image"])
-        for channel in ("Red", "Green", "Blue"):
-            probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel])
+        deque((probe_tree.links.new(sep.outputs["Alpha"], comb.inputs[channel]) for channel in ("Red", "Green", "Blue")), maxlen=0)
         probe_tree.links.new(comb.outputs["Image"], dst.inputs["Image"])
         probe_entry = self.scene.compositor_effects.new(probe_tree.name)
         probe_entry.node_group = probe_tree
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(bpy.data.node_groups.remove, probe_tree)
+            cleanup.callback(self.scene.compositor_effects.remove, probe_entry)
             alpha_plane = self._render_stack((*entries, probe_entry), contiguous, viewpoint)
             result[..., 3] = alpha_plane[..., 0]
             return result
-        finally:
-            self.scene.compositor_effects.remove(probe_entry)
-            bpy.data.node_groups.remove(probe_tree)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -209,8 +224,11 @@ def _datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, 
 
 def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, label: str = "bpy.data", ignore: Collection[str] = ()) -> None:
     """Fails immediately if `after` holds more non-excluded datablocks of any RNA kind than `before`."""
-    if summary := _datablock_leaks(before, after, ignore=ignore):
-        pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
+    match _datablock_leaks(before, after, ignore=ignore):
+        case "":
+            pass
+        case summary:
+            pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
 
 
 class _NoDatablockLeaks:
@@ -227,8 +245,7 @@ class _NoDatablockLeaks:
         self._before = datablock_counts()
 
     def __exit__(self, exc_type: type[BaseException] | None, _exc: BaseException | None, _tb: TracebackType | None) -> None:
-        if exc_type is None:
-            assert_no_datablock_leaks(self._before, datablock_counts(), label=self._label, ignore=self._ignore)
+        Some(self._before).filter(lambda _: exc_type is None).map(lambda before: assert_no_datablock_leaks(before, datablock_counts(), label=self._label, ignore=self._ignore))
 
 
 def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> _NoDatablockLeaks:
@@ -241,13 +258,14 @@ def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_mod
     """Opens a sampler over `preview`, a production preview scene such as an extension's staged render, or a fresh one of `render_module`, releasing its runtime scenes on teardown."""
     render = import_module("rasm.blender.render") if render_module is None else render_module
     preview = render.PreviewScene() if preview is None else preview
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(_release_preview, preview, identity)
+        cleanup.callback(record_pre_teardown_peak)
         yield PreviewSampler(identity=identity, scene=scene, preview=preview, render_module=render)
-    finally:
-        record_pre_teardown_peak()
-        held = tuple(block for block, _ in preview.scene.held(identity))
-        if held:
-            bpy.data.batch_remove(ids=held)
+
+
+def _release_preview(preview: PreviewScene, identity: Identity, /) -> None:
+    Some(tuple(block for block, _ in preview.scene.held(identity))).filter(bool).map(lambda held: bpy.data.batch_remove(ids=held))
 
 
 def _measured_renders(item: pytest.Item, renders: tuple[CyclesMetrics, ...], /) -> tuple[CyclesMetrics, ...]:
@@ -260,8 +278,7 @@ def _measured_renders(item: pytest.Item, renders: tuple[CyclesMetrics, ...], /) 
 
 def _reset_scene() -> None:
     bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    if bpy.context.scene is not None:
-        bpy.context.scene.frame_set(1)
+    option.of_optional(bpy.context.scene).map(lambda scene: scene.frame_set(1))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -269,8 +286,7 @@ def _reset_scene() -> None:
 
 def pytest_addoption(parser: pytest.Parser, pluginmanager: pytest.PytestPluginManager) -> None:
     """Registers Blender host test options on the pytest CLI parser."""
-    if pluginmanager.is_blocked("timeout"):
-        parser.addini("timeout", "Test-only deadline, inactive in benchmark mode", type="string")
+    Some("timeout").filter(pluginmanager.is_blocked).map(lambda name: parser.addini(name, "Test-only deadline, inactive in benchmark mode", type="string"))
     group = parser.getgroup("blender", "In-Blender host testing options")
     group.addoption("--blender-archive", action="store", default=None, help="Path to the packed Blender extension .zip archive installed for this session.")
     group.addoption("--blender-extension", action="store", default=None, help="Fully-qualified enabled extension module name (bl_ext.user_default.<id>).")
@@ -284,25 +300,33 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "blender_ui: tests requiring a Blender UI window (--enable-event-simulate --no-window-focus)")
     config.addinivalue_line("markers", "blender_subprocess: tests launching an isolated Blender subprocess boundary")
     config.addinivalue_line("markers", "blender_gpu: benchmarks requiring an explicit hardware graphics backend")
-    if folder := config.getoption("--blender-artifacts"):
-        Path(folder).mkdir(parents=True, exist_ok=True)
-    if config.getoption("--blender-mode") in {"bench", "viewport"}:
-        active = tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name))
-        if active:
+    match config.getoption("--blender-artifacts"):
+        case str(folder) if folder:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+        case _:
+            pass
+    match config.getoption("--blender-mode"):
+        case "bench" | "viewport" if active := tuple(name for name in ("randomly", "timeout") if config.pluginmanager.has_plugin(name)):
             raise pytest.UsageError(f"Blender benchmarks must disable measurement-distorting plugins: {active!r}")
+        case _:
+            pass
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makeitem(collector: pytest.Module | pytest.Class, name: str, obj: object) -> list[pytest.Function] | None:
     """Collects marked generator tests for the timer-driven host rather than pytest's synchronous call protocol."""
-    if not (name.startswith("test_") and inspect.isgeneratorfunction(obj)):
-        return None
-    item = pytest.Function.from_parent(collector, name=name, callobj=obj)
-    if item.get_closest_marker("blender_ui") is None:
-        return None
-    if item.get_closest_marker("parametrize") is not None:
-        pytest.fail(f"Timer-driven test {item.nodeid} must declare each regime separately, not parametrize a generator", pytrace=False)
-    return [item]
+    match obj:
+        case _ if name.startswith("test_") and inspect.isgeneratorfunction(obj):
+            item = pytest.Function.from_parent(collector, name=name, callobj=obj)
+            match item.get_closest_marker("blender_ui"), item.get_closest_marker("parametrize"):
+                case None, _:
+                    return None
+                case _, None:
+                    return [item]
+                case _:
+                    pytest.fail(f"Timer-driven test {item.nodeid} must declare each regime separately, not parametrize a generator", pytrace=False)
+        case _:
+            return None
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -324,8 +348,11 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     """Keeps the Cycles renders a case's captured output reports, its measured rounds alone when pytest-benchmark ran it."""
     report = yield
-    if report.when == "call" and (renders := (*parse_cycles_log(report.capstderr), *parse_cycles_log(report.capstdout))):
-        item.config.stash[_RENDERS][item.nodeid] = _measured_renders(item, renders)
+    match report:
+        case pytest.TestReport(when="call") if renders := (*parse_cycles_log(report.capstderr), *parse_cycles_log(report.capstdout)):
+            item.config.stash[_RENDERS][item.nodeid] = _measured_renders(item, renders)
+        case _:
+            pass
     return report
 
 
@@ -334,6 +361,8 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     match session.config.getoption("--blender-artifacts"):
         case str(folder) if folder:
             Path(folder, "metrics.json").write_bytes(msgspec.json.format(msgspec.json.encode({"render": session.config.stash.get(_RENDERS, {})}), indent=2) + b"\n")
+        case _:
+            pass
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -345,20 +374,22 @@ def pytest_runtest_teardown() -> None:
 @pytest.fixture(scope="session")
 def blender_archive(request: pytest.FixtureRequest) -> Path:
     """Returns the resolved path of the session's packed extension `.zip` archive."""
-    raw = request.config.getoption("--blender-archive", default=None)
-    if not isinstance(raw, str) or not raw:
-        pytest.fail("No --blender-archive configured for this Blender pytest session", pytrace=False)
-    return Path(raw).resolve()
+    match request.config.getoption("--blender-archive", default=None):
+        case str(raw) if raw:
+            return Path(raw).resolve()
+        case _:
+            pytest.fail("No --blender-archive configured for this Blender pytest session", pytrace=False)
 
 
 @pytest.fixture
 def blender_artifacts(request: pytest.FixtureRequest, tmp_path: Path) -> Path:
     """Returns a per-test artifact directory under `--blender-artifacts` or `tmp_path`."""
-    raw = request.config.getoption("--blender-artifacts", default=None)
-    if not isinstance(raw, str) or not raw:
-        return tmp_path
-    label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
-    return Path(mkdtemp(prefix=f"{label}-", dir=Path(raw).resolve()))
+    match request.config.getoption("--blender-artifacts", default=None):
+        case str(raw) if raw:
+            label = _SAFE_NODE.sub("_", request.node.name).strip("_")[:64] or "test"
+            return Path(mkdtemp(prefix=f"{label}-", dir=Path(raw).resolve()))
+        case _:
+            return tmp_path
 
 
 @pytest.fixture(scope="session")
@@ -377,31 +408,34 @@ def addon(request: pytest.FixtureRequest) -> ModuleType:
             package = only
         case _:
             pytest.fail("No Blender extension specified; pass --blender-extension or --blender-archive", pytrace=False)
-    module = sys.modules.get(package)
-    if module is None:
-        pytest.fail(f"Extension {package} is not loaded in sys.modules", pytrace=False)
-    if vars(module).get("__addon_enabled__") is not True:
-        pytest.fail(f"Extension {package} did not finish registration", pytrace=False)
-    return module
+    match sys.modules.get(package):
+        case None:
+            pytest.fail(f"Extension {package} is not loaded in sys.modules", pytrace=False)
+        case module if vars(module).get("__addon_enabled__") is True:
+            return module
+        case _:
+            pytest.fail(f"Extension {package} did not finish registration", pytrace=False)
 
 
 @pytest.fixture(scope="session")
 def identity(addon: ModuleType) -> Iterator[Identity]:
     """Holds the installed extension's actual registration scope for the session."""
     addon.unregister()
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(addon.register)
         with addon.register.__self__.opened() as registered:
             yield settled(registered)
-    finally:
-        addon.register()
 
 
 @pytest.fixture(autouse=True)
 def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
     """Resets Blender to a clean empty startup file before and after each test and asserts zero leaked handlers, runtime scenes, or datablocks."""
-    if request.node.get_closest_marker("blender_subprocess") is not None:
-        yield
-        return
+    match request.node.get_closest_marker("blender_subprocess"):
+        case None:
+            pass
+        case _:
+            yield
+            return
     _reset_scene()
     baseline_handlers = {name: tuple(entries) for name, entries in _handler_lists().items()}
     baseline_runtime_scenes = frozenset(scene.session_uid for scene in bpy.data.scenes if scene.is_runtime_data)
@@ -409,17 +443,18 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
 
     def _drain_handler(name: str, entries: list[object]) -> str | None:
         prior = baseline_handlers.get(name, ())
-        if tuple(map(id, entries)) == tuple(map(id, prior)):
-            return None
+        match tuple(map(id, entries)) == tuple(map(id, prior)):
+            case True:
+                return None
+            case False:
+                pass
         before, after = (Counter(map(id, handlers)) for handlers in (prior, entries))
         leaked = sum((after - before).values())
         removed = sum((before - after).values())
         entries[:] = prior
         return f"handlers.{name}: +{leaked} leaked, -{removed} removed" if leaked or removed else f"handlers.{name}: reordered"
 
-    try:
-        yield
-    finally:
+    def restore() -> None:
         handler_leaks = tuple(message for name, entries in _handler_lists().items() if (message := _drain_handler(name, entries)) is not None)
         runtime_scenes = tuple(scene.name for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes)
         benchmark_leaks = _datablock_leaks(baseline_datablocks, datablock_counts()) if request.config.getoption("--blender-mode") in {"bench", "viewport"} else ""
@@ -431,8 +466,15 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
             *((f"bpy.data datablocks leaked before reset: {benchmark_leaks}",) if benchmark_leaks else ()),
             *((f"bpy.data datablocks leaked across reset: {reset_leaks}",) if reset_leaks else ()),
         )
-        if leaks:
-            pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
+        match leaks:
+            case ():
+                pass
+            case _:
+                pytest.fail("Blender host state leaked after test:\n" + "\n".join(f"  - {item}" for item in leaks), pytrace=False)
+
+    with ExitStack() as cleanup:
+        cleanup.callback(restore)
+        yield
 
 
 @pytest.fixture
@@ -448,10 +490,13 @@ def camera_scene() -> bpy.types.Scene:
     """Returns the active scene with a perspective camera and compositing enabled."""
     scene = bpy.context.scene
     assert scene is not None
-    if scene.camera is None:
-        camera = bpy.data.objects.new("TestCamera", bpy.data.cameras.new("TestCamera"))
-        scene.collection.objects.link(camera)
-        scene.camera = camera
+    match scene.camera:
+        case None:
+            camera = bpy.data.objects.new("TestCamera", bpy.data.cameras.new("TestCamera"))
+            scene.collection.objects.link(camera)
+            scene.camera = camera
+        case _:
+            pass
     scene.render.use_compositing = True
     return scene
 
@@ -461,13 +506,14 @@ def release_benchmark_data() -> Iterator[None]:
     """Releases deliberate benchmark allocations after per-round leak assertions."""
     before = frozenset(block.session_uid for block in bpy.data.all_ids)
     counts = datablock_counts()
-    try:
-        yield
-    finally:
-        owned = tuple(block for block in bpy.data.all_ids if block.session_uid not in before)
-        if owned:
-            bpy.data.batch_remove(ids=owned)
+
+    def restore() -> None:
+        Some(tuple(block for block in bpy.data.all_ids if block.session_uid not in before)).filter(bool).map(lambda owned: bpy.data.batch_remove(ids=owned))
         assert datablock_counts() == counts
+
+    with ExitStack() as cleanup:
+        cleanup.callback(restore)
+        yield
 
 
 @pytest.fixture
@@ -479,10 +525,9 @@ def render_output_dir(tmp_path: Path) -> Iterator[Path]:
     assert preferences is not None
     prior = preferences.filepaths.render_output_directory
     preferences.filepaths.render_output_directory = str(out_dir)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(setattr, preferences.filepaths, "render_output_directory", prior)
         yield out_dir
-    finally:
-        preferences.filepaths.render_output_directory = prior
 
 
 @pytest.fixture
@@ -505,13 +550,10 @@ def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> Callable[[Composit
         effect = CompositorEffect(record=type(record), mix=mix)
         with Registration(addon.__name__, (preview, effect)).opened() as entered:
             active = settled(entered)
-            try:
+            with ExitStack() as cleanup:
+                cleanup.callback(_release_preview, preview, active)
                 entry = settled(effect.appended(active, scene, Entry(record=record)))
                 return settled(preview.sampled(active, scene, (entry,), numpy.ascontiguousarray(pixels, dtype=numpy.float32)))
-            finally:
-                held = tuple(block for block, _ in preview.scene.held(active))
-                if held:
-                    bpy.data.batch_remove(ids=held)
 
     return run
 
@@ -530,12 +572,13 @@ def registered(addon: ModuleType) -> Iterator[Registered]:
 @pytest.fixture
 def ui_pump() -> UiPump:
     """Returns a `UiPump` bound to the active Blender window for `@pytest.mark.blender_ui` tests."""
-    if bpy.app.background:
-        pytest.fail("ui_pump requires Blender UI mode (--mode ui / @pytest.mark.blender_ui)", pytrace=False)
-    manager = bpy.context.window_manager
-    if manager is None or not manager.windows:
-        pytest.fail("Blender has no open UI window for ui_pump", pytrace=False)
-    return UiPump(window=manager.windows[0])
+    match bpy.app.background, bpy.context.window_manager:
+        case True, _:
+            pytest.fail("ui_pump requires Blender UI mode (--mode ui / @pytest.mark.blender_ui)", pytrace=False)
+        case False, manager if manager is not None and manager.windows:
+            return UiPump(window=manager.windows[0])
+        case _:
+            pytest.fail("Blender has no open UI window for ui_pump", pytrace=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

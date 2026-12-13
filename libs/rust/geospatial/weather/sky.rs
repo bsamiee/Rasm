@@ -207,19 +207,16 @@ where K: Ord + Hash {
     let readings = iter::zip(&members, &positions)
         .map(|(&(_, index, hour, _), (prepared, position))| {
             let zenith = position.zenith_angle().clamp(3.0, 90.0).to_radians();
-            let measured = hour
-                .diffuse_irradiance
-                .zip(hour.direct_irradiance)
-                .map(|(horizontal, normal)| {
-                    let (horizontal, normal, arriving) = (horizontal.get::<watt_per_square_meter>(), normal.get::<watt_per_square_meter>(), extraterrestrial(prepared).get::<watt_per_square_meter>());
-                    let cubed = 1.041 * zenith.powi(3);
-                    let [_, held, _, _, _, released, _, _] = &PEREZ;
-                    let clearness = ((((horizontal + normal) / horizontal).max(1.0) + cubed) / (1.0 + cubed)).clamp(1.0, 11.9);
-                    let measured = (horizontal / 0.15_f64.mul_add((93.885 - zenith.to_degrees()).powf(-1.253), zenith.cos()) / arriving).max(0.01);
-                    let brightness = if clearness > held.lower && clearness < released.lower { measured.max(0.2) } else { measured };
-                    let bin = PEREZ.partition_point(|row| clearness >= row.lower) - 1;
-                    (measured, brightness, bin, &PEREZ[bin])
-                });
+            let measured = hour.diffuse_irradiance.zip(hour.direct_irradiance).map(|(horizontal, normal)| {
+                let (horizontal, normal, arriving) = (horizontal.get::<watt_per_square_meter>(), normal.get::<watt_per_square_meter>(), extraterrestrial(prepared).get::<watt_per_square_meter>());
+                let cubed = 1.041 * zenith.powi(3);
+                let [_, held, _, _, _, released, _, _] = &PEREZ;
+                let clearness = ((((horizontal + normal) / horizontal).max(1.0) + cubed) / (1.0 + cubed)).clamp(1.0, 11.9);
+                let measured = (horizontal / 0.15_f64.mul_add((93.885 - zenith.to_degrees()).powf(-1.253), zenith.cos()) / arriving).max(0.01);
+                let brightness = if clearness > held.lower && clearness < released.lower { measured.max(0.2) } else { measured };
+                let bin = PEREZ.partition_point(|row| clearness >= row.lower) - 1;
+                (measured, brightness, bin, &PEREZ[bin])
+            });
             let water = hour.precipitable_water.map(|depth| depth.get::<centimeter>()).or_else(|| hour.dew_point.map(|dew| 0.07_f64.mul_add(dew.get::<degree_celsius>(), -0.075).exp()));
             let efficacies = measured.zip(water).map(|((brightness, _, _, row), water)| {
                 let [[direct, moisture, angular, bright], [scattered, wet, overhead, luminous]] = row.efficacy;
@@ -285,9 +282,7 @@ where K: Ord + Hash {
         Vec::<f64>::new,
         |luminance, (mut column, run)| {
             run.iter()
-                .filter_map(|(member, reading, (_, position))| {
-                    reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position))
-                })
+                .filter_map(|(member, reading, (_, position))| reading.as_ref().left().copied().filter(|&(diffuse, beam, _)| diffuse + beam > 0.0).map(|distribution| (member, distribution, position)))
                 .for_each(|((_, _, hour, share), (diffuse, beam, ([horizon, gradient, circumsolar, width, backscatter], baseline, zenith)), position)| {
                     let toward = direction(Angle::new::<degree>(position.azimuth()), Angle::new::<radian>(FRAC_PI_2 - zenith), UnitQuaternion::identity());
                     luminance.resize(dome.len() - 1, 0.0);
@@ -299,8 +294,11 @@ where K: Ord + Hash {
                         (*relative * patch.direction.z).mul_add(patch.solid_angle.get::<steradian>(), total)
                     });
                     let ground = beam.mul_add(cos_zenith(position), diffuse) * reflectance.or(hour.albedo).map_or(0.2, |albedo| albedo.get::<ratio>()) / PI;
-                    iter::zip(column.iter_mut(), iter::once(ground).chain(luminance.iter().map(|&relative| if horizontal > 0.0 { relative * diffuse / horizontal } else { diffuse / horizontal_uniform })))
-                        .for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
+                    iter::zip(
+                        column.iter_mut(),
+                        iter::once(ground).chain(luminance.iter().map(|&relative| if horizontal > 0.0 { relative * diffuse / horizontal } else { diffuse / horizontal_uniform })),
+                    )
+                    .for_each(|(cell, value)| *cell = value.mul_add(*share, *cell));
                 });
         },
     );

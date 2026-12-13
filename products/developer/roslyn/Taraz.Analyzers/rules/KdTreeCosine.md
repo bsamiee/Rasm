@@ -8,7 +8,7 @@ Supercluster.KDTree.Net estimates a subtree's closest point by clamping the quer
 KDTree.Create(points, nodes, DistanceMetrics.CosineDistance);
 ```
 
-The rule reports the cosine metric at the package's factory, constructor, or metric setter. Use the package's `EuclideanDistance` on nonzero unit vectors to preserve cosine ordering. The package returns squared Euclidean distances, which are twice the cosine distances for unit vectors. Convert thresholds when callers use them.
+Diagnostics point to the cosine metric in factories, constructors, and metric setters. Use `EuclideanDistance` on nonzero unit vectors to preserve cosine ordering. The package returns squared Euclidean distances, which are twice the cosine distances for unit vectors. Convert thresholds when callers use them.
 
 ## [02]-[ACCEPTS]
 

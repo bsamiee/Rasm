@@ -1,6 +1,6 @@
 # [TRZ3028]
 
-A temporary undirected graph stores every edge when only the connected partition is needed.
+Temporary undirected graphs store every edge even when callers need only the connected partition.
 
 ## [01]-[REFUSES]
 

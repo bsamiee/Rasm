@@ -4,6 +4,8 @@ about: Report project behavior differing from its documentation
 type: Bug
 ---
 
+# [BUG]
+
 Release: <!-- Release tag, or commit of a source build: Darkroom@0.1.0 -->
 
 Environment: <!-- Host application or runtime and operating system, with exact versions: Rhino 9.2.26335.9001 on macOS 27.2.1 -->

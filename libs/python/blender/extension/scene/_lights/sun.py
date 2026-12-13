@@ -12,6 +12,7 @@ import zoneinfo
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -118,8 +119,7 @@ class _SolarCaption(ConditionalRow, frozen=True, kw_only=True):
             )
 
         def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: Native, context: bpy.types.Context) -> None:
-            for text in root_in(bpy.types.Scene, context).bind(identity.reports.reported(lambda scene: lines(attached.struct(scene)))).default_value(()):
-                layout.label(text=text)
+            seq.iter(lambda text: layout.label(text=text))(root_in(bpy.types.Scene, context).bind(identity.reports.reported(lambda scene: lines(attached.struct(scene)))).default_value(()))
 
         return _SceneSun.attachment.bound(identity).map(lambda attached: self.conditioned(partial(shown, attached)))
 
@@ -164,9 +164,7 @@ class _SceneSun(msgspec.Struct, frozen=True, kw_only=True):
 
             def stored() -> Outcome[None]:
                 def deferred(attached: Attached[SunSetup]) -> None:
-                    for scene in bpy.data.scenes:
-                        if attached.stored(scene):
-                            resite(Handle.of(scene), identity)
+                    seq.iter(lambda scene: resite(Handle.of(scene), identity))(scene for scene in bpy.data.scenes if attached.stored(scene))
 
                 return _SceneSun.attachment.bound(identity).map(deferred)
 
@@ -329,13 +327,20 @@ def _paths_placed(site: Site, year: int, paths: Option[SunSetup], scene: bpy.typ
             spline.points.foreach_get("co", live)
             return spline.type == "POLY" and spline.use_cyclic_u == cyclic and numpy.array_equal(live.view(numpy.uint32), points.ravel().view(numpy.uint32))
 
-        if len(curve.splines) != len(loops) or not all(map(current, curve.splines, loops)):
-            curve.splines.clear()
-            for points, cyclic in loops:
-                spline = curve.splines.new("POLY")
-                spline.points.add(len(points) - 1)
-                spline.points.foreach_set("co", points.ravel())
-                spline.use_cyclic_u = cyclic
+        match len(curve.splines) == len(loops) and all(map(current, curve.splines, loops)):
+            case False:
+
+                def traced_loop(loop: tuple[NDArray[numpy.float32], bool]) -> None:
+                    points, cyclic = loop
+                    spline = curve.splines.new("POLY")
+                    spline.points.add(len(points) - 1)
+                    spline.points.foreach_set("co", points.ravel())
+                    spline.use_cyclic_u = cyclic
+
+                curve.splines.clear()
+                seq.iter(traced_loop)(loops)
+            case True:
+                pass
         return bevel.apply(curve).outcome
 
     def built[D: bpy.types.ID](rows: tuple[Ownership[bpy.types.Object], Ownership[D]], name: str, data: Callable[[], D], filled: Callable[[D], Outcome[None]]) -> Outcome[bpy.types.Object]:

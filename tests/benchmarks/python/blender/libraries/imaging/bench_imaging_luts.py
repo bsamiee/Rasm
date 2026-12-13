@@ -31,8 +31,6 @@ def probes() -> NDArray[numpy.float32]:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("edge", _EDGES)
 def test_lut_output_written(benchmark: BenchmarkFixture, tmp_path: Path, probes: NDArray[numpy.float32], edge: int) -> None:

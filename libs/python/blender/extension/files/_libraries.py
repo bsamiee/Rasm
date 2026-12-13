@@ -8,6 +8,7 @@ from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -113,8 +114,7 @@ def sourced[T](
 
     def requested(ends: tuple[object, object]) -> tuple[object, T, Mapping[str, Sequence[str]]]:
         value, chosen = take(ends[0])
-        for name, names in chosen.items():
-            setattr(ends[1], name, list(names))
+        seq.iter(lambda row: setattr(ends[1], row[0], list(row[1])))(chosen.items())
         return ends[1], value, chosen
 
     unreadable = partial(Fault.of, Reason.UNREADABLE, path)
@@ -139,9 +139,11 @@ def inspected(path: Path) -> Generator[Outcome[bpy.types.BlendData]]:
 def library_listing(source: object, kind: type[bpy.types.ID], path: Path) -> Outcome[tuple[str, tuple[str, ...]]]:
     store = collection_name(kind)
     absent = partial(Fault.of, Reason.ABSENT, path, member=store)
-    if issubclass(kind, bpy.types.Library):
-        return Error(absent())
-    return catch(getattr, exception=AttributeError)(source, store).map_error(absent).bind(lambda names: converted_value(names, tuple[str, ...], path)).map(lambda names: (store, names))
+    return (
+        Error(absent())
+        if issubclass(kind, bpy.types.Library)
+        else catch(getattr, exception=AttributeError)(source, store).map_error(absent).bind(lambda names: converted_value(names, tuple[str, ...], path)).map(lambda names: (store, names))
+    )
 
 
 def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, ...], **load: bool) -> Outcome[tuple[T, ...]]:

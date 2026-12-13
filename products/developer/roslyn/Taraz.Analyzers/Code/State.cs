@@ -81,19 +81,23 @@ public sealed class CapturedWriteAnalyzer() : RuleAnalyzer(Descriptors.s_capture
                     return (definitions.Where(static definition => definition.HasValue).Select(static definition => definition.Value),
                         definitions.Where(static definition => !definition.HasValue).SelectMany(_ => symbol?.DeclaringSyntaxReferences.Select(static declaration => (declaration.SyntaxTree, declaration.Span)) ?? [(value.Syntax.SyntaxTree, value.Syntax.Span)]));
                 }, depthFirst: true, token)]);
+            IEnumerable<(IOperation Value, IOperation Origin, IOperation Within, ImmutableArray<IInvocationOperation> Calls)> Bindings(
+                IGrouping<ISymbol?, (ISymbol? Symbol, IOperation Source, IOperation Value, ImmutableArray<IInvocationOperation> Calls)> uses)
+                => uses.Key is IRangeVariableSymbol range
+                && range.DeclaringSyntaxReferences[0].GetSyntax(token) is QueryClauseSyntax clause
+                && (clause switch { FromClauseSyntax drawn => drawn.Expression, LetClauseSyntax alias => alias.Expression, _ => null }) is { } expression
+                && model.GetOperation(expression, token) is { } source
+                && clause.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query && model.GetOperation(query, token) is { } within && uses.First() is var first
+                    ? [(source, first.Value, within, [.. first.Calls.TakeWhile(held => !query.Span.Contains(held.Syntax.Span))])]
+                    : from use in uses
+                      where use.Source is IVariableDeclaratorOperation or ISimpleAssignmentOperation { Target: ILocalReferenceOperation }
+                      let value = (use.Source as ISimpleAssignmentOperation)?.Value ?? use.Value
+                      select (value, value, value, use.Calls);
+
             return writes.IsEmpty ? [] : (
                 from named in uses.GroupBy(static use => use.Symbol, SymbolEqualityComparer.Default)
                 where (
-                    from bound in named.Key switch {
-                        IRangeVariableSymbol range when range.DeclaringSyntaxReferences[0].GetSyntax(token) is QueryClauseSyntax clause
-                            && (clause switch { FromClauseSyntax drawn => drawn.Expression, LetClauseSyntax alias => alias.Expression, _ => null }) is { } expression && model.GetOperation(expression, token) is { } source
-                            && clause.FirstAncestorOrSelf<QueryExpressionSyntax>() is { } query && model.GetOperation(query, token) is { } within && named.First() is var first =>
-                            [(source, first.Value, within, [.. first.Calls.TakeWhile(held => !query.Span.Contains(held.Syntax.Span))])],
-                        _ =>
-                            from use in named
-                            from value in use.Source switch { IVariableDeclaratorOperation => new[] { use.Value }, ISimpleAssignmentOperation { Target: ILocalReferenceOperation } assigned => [assigned.Value], _ => [] }
-                            select (Value: value, Origin: value, Within: value, use.Calls),
-                    }
+                    from bound in Bindings(named)
                     let captured = (
                         from write in writes
                         where bound.Calls.Length < write.Calls.Length && bound.Calls.SequenceEqual(write.Calls.Take(bound.Calls.Length)) && flow.Precedes(bound.Value, write.Calls[bound.Calls.Length], bound.Within, token)
@@ -101,7 +105,8 @@ public sealed class CapturedWriteAnalyzer() : RuleAnalyzer(Descriptors.s_capture
                         select write).ToImmutableArray()
                     where !captured.IsEmpty && uses.Any(read => read.Source == read.Value
                         && captured.Any(write => write.Value != read.Value
-                            && (write.Symbol is { } written ? Same(written, read.Symbol) : Origins(bound.Origin, bound.Calls).Overlaps(Origins(read.Value, read.Calls)))
+                            && ((write.Symbol is { } written && Same(written, read.Symbol))
+                                || (write.Symbol is null && Origins(bound.Origin, bound.Calls).Overlaps(Origins(read.Value, read.Calls))))
                             && flow.Precedes(write.Calls[bound.Calls.Length], read.Calls.ElementAtOrDefault(bound.Calls.Length) ?? read.Value, bound.Within, token)))
                     select bound).Any()
                 select named.Key).OfType<ISymbol>().Select(static symbol => Diagnostic.Create(Descriptors.s_capturedWrite, symbol.Locations[0], symbol.Name));

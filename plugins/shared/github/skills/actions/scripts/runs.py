@@ -13,8 +13,9 @@ import os
 import re
 import sys
 lazy import argparse
-lazy from collections import Counter
+lazy from collections import Counter, deque
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+lazy from contextlib import ExitStack
 lazy from functools import partial, reduce
 lazy from heapq import nsmallest
 lazy from http import HTTPStatus
@@ -25,12 +26,14 @@ lazy import shlex
 lazy import ssl
 lazy import subprocess
 lazy import tempfile
+lazy from types import TracebackType
 lazy from typing import Self, TypeForm
 lazy from urllib.parse import quote, urlparse
 lazy import zipfile
 
 import msgspec
 lazy import anyio
+lazy import anyio.itertools
 lazy import duckdb
 lazy import httpx2
 
@@ -284,30 +287,47 @@ class _ApiError(Exception):
         self.call, self.status, self.reason, self.returncode = call, status, reason, returncode
 
 
+class _Caught[E: Exception]:
+    def __init__(self, *kinds: type[E]) -> None:
+        self.kinds = kinds
+        self.error: E
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, _kind: type[BaseException] | None, error: BaseException | None, _traceback: TracebackType | None, /) -> bool:
+        match error:
+            case caught if isinstance(caught, self.kinds):
+                self.error = caught
+                return True
+            case _:
+                return False
+
+
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
 async def _run_cmd(*cmd: str) -> bytes:
-    try:
+    with _Caught(subprocess.CalledProcessError, OSError) as failed:
         return (await anyio.run_process(cmd)).stdout
-    except subprocess.CalledProcessError as error:
-        raise _ApiError(shlex.join(cmd), 0, error.stderr.decode("utf-8", "replace").strip() if isinstance(error.stderr, bytes) else f"{error}", returncode=error.returncode) from error
-    except OSError as error:
-        raise _ApiError(shlex.join(cmd), 0, f"{error}") from error
+    match failed.error:
+        case subprocess.CalledProcessError(returncode=code, stderr=stderr) as error:
+            reason = stderr.decode("utf-8", "replace").strip() if isinstance(stderr, bytes) else str(error)
+            raise _ApiError(shlex.join(cmd), 0, reason, returncode=code) from error
+        case error:
+            raise _ApiError(shlex.join(cmd), 0, str(error)) from error
 
 
 def _decoded[T](response: httpx2.Response, decoder: msgspec.json.Decoder[T], /, *, key: str | None = None) -> T:
-    try:
+    with _Caught(KeyError, msgspec.DecodeError) as failed:
         return decoder.decode(response.content if key is None else _RAW_MAP.decode(response.content)[key])
-    except (KeyError, msgspec.DecodeError) as error:
-        raise _ApiError(str(response.url), response.status_code, str(error)) from error
+    raise _ApiError(str(response.url), response.status_code, str(failed.error)) from failed.error
 
 
 def _refused(response: httpx2.Response, /) -> str:
-    try:
+    stated = ""
+    with _Caught(msgspec.DecodeError):
         stated = msgspec.json.decode(response.content, type=_Message).message.strip()
-    except msgspec.DecodeError:
-        stated = ""
     return stated or response.text.strip()[:200] or response.reason_phrase
 
 
@@ -331,8 +351,8 @@ class _GitHub:
         self._limiter = anyio.CapacityLimiter(8)
 
     async def __aenter__(self) -> Self:
-        if token := (await _run_cmd("gh", "auth", "token", "--hostname", self.host)).decode("utf-8", "replace").strip():
-            self._client.headers["Authorization"] = f"Bearer {token}"
+        token = (await _run_cmd("gh", "auth", "token", "--hostname", self.host)).decode("utf-8", "replace").strip()
+        self._client.headers.update({"Authorization": f"Bearer {token}"} if token else {})
         await self._client.__aenter__()
         return self
 
@@ -340,35 +360,51 @@ class _GitHub:
         await self._client.aclose()
 
     async def request(self, url: str, /, *, params: Mapping[str, str | int] | None = None, attempt: int = 0) -> httpx2.Response:
-        try:
+        response = None
+        with _Caught(httpx2.TransportError) as failed:
             async with self._limiter:
                 response = await self._client.get(url, params=params)
-        except httpx2.TransportError as error:
-            if attempt >= _RETRIES:
-                raise _ApiError(url, 0, f"{error}") from error
-            await anyio.sleep(float(attempt + 1))
-            return await self.request(url, params=params, attempt=attempt + 1)
-        match response.status_code:
-            case code if attempt < _RETRIES and (code >= HTTPStatus.INTERNAL_SERVER_ERROR or code == HTTPStatus.TOO_MANY_REQUESTS or (code == HTTPStatus.FORBIDDEN and "retry-after" in response.headers)):
-                await anyio.sleep(_delay(response.headers.get("retry-after", ""), attempt + 1))
+        match response:
+            case None | httpx2.Response() if attempt < _RETRIES and (
+                response is None
+                or response.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR
+                or response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+                or (response.status_code == HTTPStatus.FORBIDDEN and "retry-after" in response.headers)
+            ):
+                await anyio.sleep(_delay(response.headers.get("retry-after", "") if response is not None else "", attempt + 1))
                 return await self.request(url, params=params, attempt=attempt + 1)
-            case _ if not response.is_error:
+            case httpx2.Response(is_error=False):
                 return response
-            case code:
+            case httpx2.Response(status_code=code):
                 raise _ApiError(url, code, _refused(response))
+            case None:
+                raise _ApiError(url, 0, str(failed.error)) from failed.error
 
     async def json[T](self, path: str, kind: TypeForm[T], /, *, params: Mapping[str, str | int] | None = None) -> T:
         return _decoded(await self.request(path, params=params), msgspec.json.Decoder(kind))
 
-    async def pages(self, path: str, /, *, params: Mapping[str, str | int] | None = None) -> AsyncIterator[httpx2.Response]:
-        response = await self.request(path, params={"per_page": 100, **(params or {})})
-        yield response
-        while (link := response.links.get("next", {}).get("url")) is not None:
-            url, base = response.url.join(link), self._client.base_url
-            if (url.scheme, url.netloc) != (base.scheme, base.netloc):
-                raise _ApiError(path, response.status_code, "Pagination link leaves the API host")
-            response = await self.request(str(url))
-            yield response
+    def pages(self, path: str, /, *, params: Mapping[str, str | int] | None = None) -> AsyncIterator[httpx2.Response]:
+        async def page(previous: httpx2.Response | None, _: httpx2.Response | None) -> httpx2.Response | None:
+            match previous:
+                case None:
+                    return await self.request(path, params={"per_page": 100, **(params or {})})
+                case response if (link := response.links.get("next", {}).get("url")) is not None:
+                    url, base = response.url.join(link), self._client.base_url
+                    match url.scheme, url.netloc:
+                        case origin if origin == (base.scheme, base.netloc):
+                            return await self.request(str(url))
+                        case _:
+                            raise _ApiError(path, response.status_code, "Pagination link leaves the API host")
+                case _:
+                    return None
+
+        async def available(response: httpx2.Response | None) -> bool:
+            await anyio.lowlevel.checkpoint_if_cancelled()
+            return response is not None
+
+        seed = repeat[httpx2.Response | None](None)
+        pages = anyio.itertools.accumulate(seed, page)
+        return (response async for response in anyio.itertools.takewhile(available, anyio.itertools.islice(pages, 1, None)) if response is not None)
 
     async def paged[T](self, path: str, kind: TypeForm[tuple[T, ...]], /, *, key: str | None = None, params: Mapping[str, str | int] | None = None) -> tuple[T, ...]:
         decoder = msgspec.json.Decoder(kind)
@@ -404,7 +440,7 @@ def _lines(label: str, row: Mapping[str, object], indent: str = "", /) -> Iterat
         line
         for name, held in children.items()
         for child in held
-        for line in (_lines(name, child, f"{indent}  ") if isinstance(child, dict) else (f"{indent}  {name}: {child}",))
+        for line in (_lines(name, msgspec.convert(child, dict[str, object]), f"{indent}  ") if isinstance(child, dict) else (f"{indent}  {name}: {child}",))
     )
 
 
@@ -487,7 +523,9 @@ def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members:
             read = {number: (b"Cache " in raw, _log_lines(raw)) for number, member in members.items() for raw in (archive.read(member),) if number == first or number in failed or b"Cache " in raw}
             image = read.get(first, (False, []))[1]
             body = tuple((number, line, cached) for number, (cached, lines) in read.items() for line in lines)
-    facts = {name: value for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image)) for name, sep, value in (line.partition(": "),) if sep}
+    facts = {
+        name: value for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image)) for name, sep, value in (line.partition(": "),) if sep
+    }
     events = (
         _Event(number, outcome, _KEY_END.split(content[hit.end() :], maxsplit=1)[0])
         for number, content, cached in body
@@ -508,9 +546,7 @@ def _log_name(name: str, /) -> str:
 
 def _logs(raw: bytes, attempt: int, jobs: Iterable[_Job], /) -> _Logs:
     running = tuple(
-        (_log_name(job.name), job, ran)
-        for job in jobs
-        if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
+        (_log_name(job.name), job, ran) for job in jobs if (ran := tuple(step for step in job.steps if step.conclusion != "skipped" and step.started_at)) and job.created_at - job.started_at <= _SKEW
     )
     named = Counter(name for name, _, _ in running)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -537,24 +573,23 @@ def _logs(raw: bytes, attempt: int, jobs: Iterable[_Job], /) -> _Logs:
 def _write_atomic(target: Path, data: bytes, /) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
-    try:
+    stage = Path(name)
+    with ExitStack() as cleanup:
+        cleanup.callback(stage.unlink, missing_ok=True)
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-        Path(name).replace(target)
-    except BaseException:
-        Path(name).unlink(missing_ok=True)
-        raise
+        stage.replace(target)
+        cleanup.pop_all()
 
 
 def _kept(run: _Run, path: Path, /, *, wanted: bool) -> tuple[bool, bytes | None]:
-    try:
+    with _Caught(FileNotFoundError, KeyError, msgspec.DecodeError):
         raw = path.read_bytes()
         top = _RAW_MAP.decode(raw)
         same = msgspec.json.decode(_RAW_MAP.decode(top["run"]).get("run_attempt", b"1"), type=int) == run.run_attempt
         archives = msgspec.json.decode(top.get("archives", b"null"), type=tuple[dict[str, msgspec.Raw], ...] | None) if wanted and same else None
-    except FileNotFoundError, KeyError, msgspec.DecodeError:
-        return False, None
-    return same and (not wanted or (archives is not None and all(msgspec.json.decode(entry["logs"], type=str) in _ARCHIVED for entry in archives))), raw
+        return same and (not wanted or (archives is not None and all(msgspec.json.decode(entry["logs"], type=str) in _ARCHIVED for entry in archives))), raw
+    return False, None
 
 
 def _partition_cached(directory: Path, runs: Sequence[_Run], logs: int, /) -> tuple[list[str], list[tuple[_Run, Path, bool, bytes | None]]]:
@@ -563,10 +598,9 @@ def _partition_cached(directory: Path, runs: Sequence[_Run], logs: int, /) -> tu
 
 
 async def _tried[T](call: Awaitable[T], /) -> T | _ApiError:
-    try:
+    with _Caught(_ApiError) as failed:
         return await call
-    except _ApiError as error:
-        return error
+    return failed.error
 
 
 async def _archived(gh: _GitHub, run: _Run, jobs: Iterable[_Job], attempt: int, /) -> _Logs:
@@ -574,10 +608,9 @@ async def _archived(gh: _GitHub, run: _Run, jobs: Iterable[_Job], attempt: int, 
         case _ApiError(status=status):
             return _Logs(attempt, "expired" if status in {HTTPStatus.NOT_FOUND, HTTPStatus.GONE} else "refused")
         case response:
-            try:
+            with _Caught(zipfile.BadZipFile):
                 return _logs(response.content, attempt, jobs)
-            except zipfile.BadZipFile:
-                return _Logs(attempt, "refused")
+    return _Logs(attempt, "refused")
 
 
 async def _attempt_jobs(gh: _GitHub, path: str, attempt: int, /) -> tuple[_Job, ...]:
@@ -586,10 +619,9 @@ async def _attempt_jobs(gh: _GitHub, path: str, attempt: int, /) -> tuple[_Job, 
 
 
 async def _fetch_record(gh: _GitHub, run: _Run, path: Path, /, *, wanted: bool, raw: bytes | None = None) -> str:
-    try:
+    kept = None
+    with _Caught(msgspec.DecodeError):
         kept = msgspec.json.decode(raw, type=_Record) if raw is not None else None
-    except msgspec.DecodeError:
-        kept = None
     url = f"repos/{run.repository.full_name}/actions/runs/{run.id}"
     listed = kept.jobs if kept is not None and kept.run.run_attempt == run.run_attempt else await gh.paged(f"{url}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
     attempted = (
@@ -643,28 +675,33 @@ def _shapes(keys: Iterable[str], /) -> dict[str, str]:
     split = {key: _KEY_PART.findall(key) for key in keys}
 
     def widened(shapes: dict[str, str], position: int, /) -> dict[str, str]:
-        seen = {shape: {part for _, part in group} for shape, group in groupby(sorted((shapes[key], part) for key, parts in split.items() for part in parts[position : position + 1]), key=lambda pair: pair[0])}
+        seen = {
+            shape: {part for _, part in group}
+            for shape, group in groupby(sorted((shapes[key], part) for key, parts in split.items() for part in parts[position : position + 1]), key=lambda pair: pair[0])
+        }
         return {key: shape + "".join("*" if len(seen[shape]) > 1 and any(c.isdigit() for c in part) else part for part in split[key][position : position + 1]) for key, shape in shapes.items()}
 
     return reduce(widened, range(max(map(len, split.values()), default=0)), dict.fromkeys(split, ""))
 
 
 def _pruned(directory: Path, /) -> None:
-    for run_id in sorted(int(path.stem) for path in directory.glob("*.json") if path.stem.isdigit())[:-_LISTED]:
-        (directory / f"{run_id}.json").unlink(missing_ok=True)
+    older = sorted(int(path.stem) for path in directory.glob("*.json") if path.stem.isdigit())[:-_LISTED]
+    deque(((directory / f"{run_id}.json").unlink(missing_ok=True) for run_id in older), maxlen=0)
 
 
 async def _listed(gh: _GitHub, path: str, count: int, filters: Mapping[str, str], /) -> tuple[tuple[_Run, ...], int]:
-    runs: dict[int, _Run] = {}
-    total = 0
+    pages = gh.pages(path, params={"status": "completed", "exclude_pull_requests": "true", **filters})
     decoder = msgspec.json.Decoder(_RunPage)
-    async for response in gh.pages(path, params={"status": "completed", "exclude_pull_requests": "true", **filters}):
-        page = _decoded(response, decoder)
-        total = page.total_count
-        runs |= {run.id: run for run in page.workflow_runs}
-        if len(runs) >= count:
-            break
-    return tuple(runs.values())[:count], total
+
+    async def collected(runs: dict[int, _Run], total: int) -> tuple[tuple[_Run, ...], int]:
+        match await anext(pages, None) if len(runs) < count else None:
+            case None:
+                return tuple(runs.values())[:count], total
+            case response:
+                page = _decoded(response, decoder)
+                return await collected(runs | {run.id: run for run in page.workflow_runs}, page.total_count)
+
+    return await collected({}, 0)
 
 
 async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int, filters: Mapping[str, str], /) -> Iterator[str]:
@@ -676,29 +713,32 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
         _tried(gh.json(f"{base}/cache/usage", _Usage)),
         _tried(gh.json(f"{base}/cache/storage-limit", _Limit)),
     )
-    if isinstance(found, _ApiError):
-        raise found
-    runs, total = found
+    match found:
+        case _ApiError() as error:
+            raise error
+        case runs, total:
+            pass
     store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
     directory = (store if gh.host == "github.com" else store / gh.host) / info.full_name
     hits, misses = await anyio.to_thread.run_sync(_partition_cached, directory, runs, logs)
     fetched = await anyio.amap(lambda item: _tried(_fetch_record(gh, item[0], item[1], wanted=item[2], raw=item[3])), misses)
     await anyio.to_thread.run_sync(_pruned, directory)
-    refused = Counter(
-        (noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), fetched), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError)
-    )
+    refused = Counter((noun, outcome.status) for noun, outcome in chain(zip(repeat("runs"), fetched), (("caches", caches), ("usage", usage), ("limit", limit))) if isinstance(outcome, _ApiError))
     gap = [{"gap": noun, "n": n, "cause": "refused", "status": status} for (noun, status), n in refused.items()]
     head = {"repo": info.full_name, "workflow": workflow, **filters, "n": len(runs), "total": f"{total}{'+' * (total >= _LISTED)}" if total > len(runs) else "", "gap": gap}
     files = [*hits, *(outcome for outcome in fetched if isinstance(outcome, str))]
     entries = () if isinstance(caches, _ApiError) else caches
-    if not files:
-        return _lines("runs", head)
+    match files:
+        case []:
+            return _lines("runs", head)
     with duckdb.connect(config={"TimeZone": "UTC"}) as database:
-        for name, value in (("failed", sorted(_FAILED)), ("private", info.private), ("ref", f"refs/heads/{info.default_branch}")):
-            database.execute(f"SET VARIABLE {name} = $1", [value])
-        database.execute("CREATE TABLE records AS FROM read_json($files, columns = $columns)", {"files": files, "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}})
-        for name, query in _TABLES.items():
-            database.sql(query).create(name)
+        settings = (("failed", sorted(_FAILED)), ("private", info.private), ("ref", f"refs/heads/{info.default_branch}"))
+        deque((database.execute(f"SET VARIABLE {name} = $1", [value]) for name, value in settings), maxlen=0)
+        database.execute(
+            "CREATE TABLE records AS FROM read_json($files, columns = $columns)",
+            {"files": files, "columns": {field.name: _column(msgspec.inspect.type_info(field.type)) for field in msgspec.structs.fields(_Record)}},
+        )
+        deque((database.sql(query).create(name) for name, query in _TABLES.items()), maxlen=0)
         database.execute(f"CREATE TABLE caches AS SELECT unnest($1::{_column(msgspec.inspect.type_info(tuple[_Cache, ...]))}, max_depth := 2)", [msgspec.to_builtins(entries)])
         shapes = _shapes(key for (key,) in database.sql("FROM caches SELECT key UNION FROM events SELECT key").fetchall())
         database.execute("CREATE TABLE shapes AS SELECT unnest($1::VARCHAR[]) AS key, unnest($2::VARCHAR[]) AS shape", [list(shapes), list(shapes.values())])
@@ -775,7 +815,12 @@ async def _diagnosis(gh: _GitHub, repo: str, run_id: str, attempt: int | None, /
         "gap": gap,
     }
     step_names = {(job.id, step.number): step.name for job in jobs if job.id in traces for step in job.steps}
-    caches = [{"job": job.name, "step": event.step, "name": step_names.get((job.id, event.step), ""), "outcome": event.outcome, "key": event.key} for job in jobs if job.id in traces for event in traces[job.id].events]
+    caches = [
+        {"job": job.name, "step": event.step, "name": step_names.get((job.id, event.step), ""), "outcome": event.outcome, "key": event.key}
+        for job in jobs
+        if job.id in traces
+        for event in traces[job.id].events
+    ]
     return chain(_lines("run", head), _lines("jobs:", {"n": f"{len(jobs)}", **Counter(f"{job.conclusion}" for job in jobs)}), _section("failed", rows), _section("caches", caches))
 
 
@@ -784,11 +829,10 @@ async def _diagnosis(gh: _GitHub, repo: str, run_id: str, attempt: int | None, /
 
 async def _resolve_repo() -> tuple[str, str]:
     cmd = ("gh", "repo", "view", "--json", "nameWithOwner,url")
-    try:
+    with _Caught(KeyError, msgspec.DecodeError) as failed:
         view = msgspec.json.decode(await _run_cmd(*cmd), type=dict[str, str])
         return view["nameWithOwner"], urlparse(view.get("url", "")).hostname or ""
-    except (KeyError, msgspec.DecodeError) as error:
-        raise _ApiError(shlex.join(cmd), 0, f"{error}") from error
+    raise _ApiError(shlex.join(cmd), 0, str(failed.error)) from failed.error
 
 
 def _bounded(low: int, /) -> Callable[[str], int]:
@@ -830,13 +874,12 @@ def main(argv: Sequence[str] | None = None, /) -> int:
                 case None:
                     return await _history(gh, repo, args.workflow, args.runs, args.logs, {key: value for key, value in (("branch", args.branch), ("event", args.event)) if value})
 
-    try:
-        lines = anyio.run(run)
-    except _ApiError as error:
-        sys.stdout.writelines(f"{line}\n" for line in _lines("failed", {"call": error.call, "status": error.status, "reason": error.reason}))
-        return error.returncode
-    sys.stdout.writelines(f"{line}\n" for line in lines)
-    return 0
+    with _Caught(_ApiError) as failed:
+        sys.stdout.writelines(f"{line}\n" for line in anyio.run(run))
+        return 0
+    error = failed.error
+    sys.stdout.writelines(f"{line}\n" for line in _lines("failed", {"call": error.call, "status": error.status, "reason": error.reason}))
+    return error.returncode
 
 
 if __name__ == "__main__":

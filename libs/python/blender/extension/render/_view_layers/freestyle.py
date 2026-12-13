@@ -7,7 +7,7 @@ import operator
 from typing import ClassVar, Final
 
 import bpy
-from expression import Error, Ok, option, Some
+from expression import Ok, option, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -120,11 +120,11 @@ def _applied(identity: Identity, freestyle: _Freestyle, layer: bpy.types.ViewLay
             return catch(held.remove, exception=RuntimeError)(modifier).map(lambda _: None).map_error(partial(Fault.of, Refusal.REFUSED, style))
 
         def added(modifier: _StyleModifier) -> Outcome[None]:
-            try:
-                held.new(name=modifier.name, type=modifier.kind)
-            except (RuntimeError, TypeError) as error:
-                return Error(Fault.of(Reason.OUTSIDE if isinstance(error, TypeError) else Refusal.REFUSED, f"{style!r}.{identifier}", error))
-            return Ok(None)
+            return (
+                catch(catch(held.new, exception=RuntimeError), exception=TypeError)(name=modifier.name, type=modifier.kind)
+                .map(lambda _: None)
+                .map_error(lambda error: Fault.of(Reason.OUTSIDE if isinstance(error, TypeError) else Refusal.REFUSED, f"{style!r}.{identifier}", error))
+            )
 
         return accumulated(map(removed, tuple(held)[count:])).bind(lambda _: accumulated(map(added, desired[count:]))).map(lambda _: None)
 

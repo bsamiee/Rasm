@@ -164,14 +164,13 @@ fn parquet_round_trip_preserves_arbitrary_rows_and_chunkings(
     let rows = rows.into_iter().try_collect::<Vec<_>>()?;
     let chunks = rows.chunks(chunk_size).map(<[Sample]>::to_vec).collect::<Vec<_>>();
     let runtime = Builder::new_current_thread().build()?;
-    let loaded = runtime
-        .block_on(async {
-            let mut buffer = Vec::new();
-            write::<Sample, _, _, TablesError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), None).await?;
-            let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
-            let batches = read::<Sample, _>(builder)?.try_collect::<Vec<_>>().await?;
-            Ok::<_, Failure>(batches.into_iter().flatten().collect::<Vec<_>>())
-        })?;
+    let loaded = runtime.block_on(async {
+        let mut buffer = Vec::new();
+        write::<Sample, _, _, TablesError>(&mut buffer, stream::iter(chunks.into_iter().map(Ok)), None).await?;
+        let builder = ParquetRecordBatchStreamBuilder::new(Cursor::new(Bytes::from(buffer))).await?;
+        let batches = read::<Sample, _>(builder)?.try_collect::<Vec<_>>().await?;
+        Ok::<_, Failure>(batches.into_iter().flatten().collect::<Vec<_>>())
+    })?;
     prop_assert_eq!(loaded, rows);
     Ok(())
 }

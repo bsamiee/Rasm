@@ -263,10 +263,8 @@ fn accumulated_totals_differentiate_from_a_common_start() -> Result<(), Failure>
 #[test]
 fn cumulative_average_rate_recovers_the_incremental_average() -> Result<(), Failure> {
     let grid = geographic(Geographic::LatLon, None, false);
-    let messages = [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)]
-        .into_iter()
-        .map(|(end, rate)| message(&grid, [1, 52, 0], Forecast::Statistic { start: 0, end, process: 0 }, None, rate, &[]))
-        .try_collect::<Vec<_>>()?;
+    let messages =
+        [(1, 1.0 / 512.0), (2, 3.0 / 1024.0)].into_iter().map(|(end, rate)| message(&grid, [1, 52, 0], Forecast::Statistic { start: 0, end, process: 0 }, None, rate, &[])).try_collect::<Vec<_>>()?;
     let hours = sampled(0.0, 45.0, messages)?;
     let [first, later] = AsRef::<[Hour]>::as_ref(&hours).as_array::<2>().ok_or(Failure::Missing(Missing::TwoForecastHours))?;
     assert_abs_diff_eq!(first.precipitation.ok_or(Failure::Missing(Missing::Precipitation))?.get::<millimeter>(), 3600.0 / 512.0, epsilon = 1.0e-10);

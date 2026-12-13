@@ -1,7 +1,9 @@
 """Active compositor entry editor beside the stock effect list: its commands and reset, grading wheels, curve and ramp editors, record fields no socket holds, scene settings, effect rows, and Viewer buttons, with the field commands."""
 
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cached_property, partial
+from itertools import chain
 from types import MappingProxyType, MemberDescriptorType
 from typing import Annotated
 
@@ -9,6 +11,7 @@ from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
+from expression.extra.result import catch
 import msgspec
 import msgspec.inspect
 from typing_extensions import TypeForm
@@ -182,12 +185,14 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case Ok(pair):
                     field, value = pair
                     subject = ".".join((type(record).__name__, *field.names))
-                    try:
+
+                    @catch(exception=ValueError)
+                    @catch(exception=TypeError)
+                    def rebuilt() -> Option[CompositorRecord]:
                         decoded = msgspec.convert(value, field.annotation)
-                        rebuilt = amended(object, record, field.lens, lambda _: decoded)
-                    except (TypeError, ValueError) as error:
-                        return Error(Fault.of(Reason.INVALID, subject, error))
-                    return rebuilt.to_result_with(partial(Fault.of, Reason.ABSENT, subject))
+                        return amended(object, record, field.lens, lambda _: decoded)
+
+                    return rebuilt().map_error(partial(Fault.of, Reason.INVALID, subject)).bind(lambda changed: changed.to_result_with(partial(Fault.of, Reason.ABSENT, subject)))
                 case Error(faults):
                     return Error(faults)
 
@@ -302,15 +307,24 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         Flag draws as a checkbox under its name in the value cell, any other field under its name in the label cell, labelled by its current value: a choice's or case's label, a number, a file's name, or the text.
         """
         held = option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).filter(lambda _: bool(msgspec.structs.fields(row.record)))
-        records = tuple((entry, identity.reports.settled(row.read(identity, entry))) for entry in held.to_list())
-        edits = tuple((entry, edit) for entry, record in records for found in record.to_list() for edit in self.edited(row.interface, found.record))
-        for (entry, (key, names, command, keywords, seeded)), prior in zip(edits, ((), *(edit[1] for _, edit in edits)), strict=False):
-            if names[:-1] and names[:-1] != prior[:-1]:
-                layout.label(text=" ".join(map(bpy.path.display_name, names[:-1])))
-            values = gridded("" if command is self.toggling else bpy.path.display_name(names[-1]), layout)
-            values.alignment = "LEFT" if command is self.toggling else "EXPAND"
+        edits = tuple((entry, edit) for entry in held.to_list() for found in identity.reports.settled(row.read(identity, entry)).to_list() for edit in self.edited(row.interface, found.record))
+
+        def drawn(
+            entry: bpy.types.SceneCompositorEffect, key: Key, names: tuple[str, ...], command: Operator[FieldEdit], keywords: Keywords, seeded: Mapping[str, float | str], prior: tuple[str, ...]
+        ) -> None:
+            match names[:-1]:
+                case (_, *_) as heading if heading != prior:
+                    layout.label(text=" ".join(map(bpy.path.display_name, heading)))
+                case _:
+                    pass
+            toggled = command is self.toggling
+            values = gridded("" if toggled else bpy.path.display_name(names[-1]), layout)
+            values.alignment = "LEFT" if toggled else "EXPAND"
             placement = Placement(command, {"name": entry.name, "kind": row.kind, "field": key, **seeded})
             identity.reports.faulted(operator_button(values, identity, placement, {**keywords, "translate": False}))
+
+        previous = chain(((),), (edit[1][:-1] for _, edit in edits))
+        deque((drawn(entry, *edit, prior) for (entry, edit), prior in zip(edits, previous)), maxlen=0)
 
     @cached_property
     def headed(self) -> Mapping[Key, tuple[tuple[Command, Keywords], ...]]:
@@ -325,19 +339,25 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def commanded(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
         """Draws the owned entry's header commands."""
-        held = tuple((entry, row) for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list() for row in self.rows.row(identity, entry).to_list())
-        for entry, row in held:
-            identity.reports.faulted(accumulated(operator_button(layout, identity, Placement(command, {"name": entry.name}), keywords) for command, keywords in self.headed[row.kind]))
+        identity.reports.faulted(
+            accumulated(
+                operator_button(layout, identity, Placement(command, {"name": entry.name}), keywords)
+                for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list()
+                for row in self.rows.row(identity, entry).to_list()
+                for command, keywords in self.headed[row.kind]
+            )
+        )
 
     def shown(self, identity: Identity, parts: Mapping[Key, RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws the owned entry's body and its curve and ramp editors, logging the conditions an unowned pinned entry misses."""
         match holder:
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
-                row = self.rows.row(identity, entry)
-                for offered in row.to_list():
-                    parts[offered.kind](layout, entry, context)
-                    node_editors(layout, owned(group, identity).values())
-                identity.reports.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if row.is_none() and pinned.ownership.marked(identity, group).is_some()))
+                match self.rows.row(identity, entry):
+                    case Some(offered):
+                        parts[offered.kind](layout, entry, context)
+                        node_editors(layout, owned(group, identity).values())
+                    case _:
+                        identity.reports.faulted(accumulated(pinned.checked(context, entry) for pinned in self.rows.pinned if pinned.ownership.marked(identity, group).is_some()))
             case _:
                 pass
 
@@ -376,21 +396,22 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def _declared(record: msgspec.Struct, /) -> Mapping[Key, tuple[_Field, object]]:
     """Reads current fields and values in preorder, retaining declared union keys and excluding node content."""
-    pending: list[tuple[msgspec.Struct, tuple[MemberDescriptorType, ...], tuple[object, ...], Iterator[msgspec.structs.FieldInfo]]] = [(record, (), (), iter(msgspec.structs.fields(type(record))))]
-    found: dict[Key, tuple[_Field, object]] = {}
-    while pending:
-        held, lens, parts, fields = pending[-1]
-        if (field := next(fields, None)) is None:
-            pending.pop()
-            continue
-        name, annotation = field.name, field.type
-        focused, keyed, value = (*lens, getattr(type(held), name)), (*parts, name), getattr(held, name)
-        found[item_key(*keyed)] = _Field(lens=focused, annotation=annotation), value
-        if isinstance(value, msgspec.Struct) and not isinstance(value, Content):
-            inner = tuple(case for case in _cases(annotation) if not issubclass(case, Content))
-            kind = type(value)
-            pending.append((value, focused, (*keyed, kind) if len(inner) > 1 else keyed, iter(msgspec.structs.fields(kind))))
-    return MappingProxyType(found)
+
+    def fields(held: msgspec.Struct, lens: tuple[MemberDescriptorType, ...], parts: tuple[object, ...]) -> Iterator[tuple[Key, tuple[_Field, object]]]:
+        def declared(field: msgspec.structs.FieldInfo) -> Iterator[tuple[Key, tuple[_Field, object]]]:
+            name, annotation = field.name, field.type
+            focused, keyed, value = (*lens, getattr(type(held), name)), (*parts, name), getattr(held, name)
+            yield item_key(*keyed), (_Field(lens=focused, annotation=annotation), value)
+            match value:
+                case msgspec.Struct() as inner if not isinstance(inner, Content):
+                    choices = tuple(case for case in _cases(annotation) if not issubclass(case, Content))
+                    yield from fields(inner, focused, (*keyed, type(inner)) if len(choices) > 1 else keyed)
+                case _:
+                    pass
+
+        return chain.from_iterable(map(declared, msgspec.structs.fields(type(held))))
+
+    return MappingProxyType(dict(fields(record, (), ())))
 
 
 def _cases(annotation: object, /) -> tuple[type[msgspec.Struct], ...]:
@@ -451,12 +472,17 @@ def _numeric(annotation: object, /) -> Option[Callable[[float], Value]]:
 
 def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /) -> None:
     """Draws the curve and ramp editors of nodes holding a curve mapping or color ramp, each under its label through the node's own input template."""
-    for node in nodes:
-        if any(isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.CurveMapping | bpy.types.ColorRamp) for prop in node.bl_rna.properties):
-            column = layout.column()
-            column.use_property_split = False
-            column.label(text=node.label or node.bl_label)
-            column.template_node_inputs(node)
+
+    def drawn(node: bpy.types.Node) -> None:
+        column = layout.column()
+        column.use_property_split = False
+        column.label(text=node.label or node.bl_label)
+        column.template_node_inputs(node)
+
+    editable = (
+        node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.CurveMapping | bpy.types.ColorRamp) for prop in node.bl_rna.properties)
+    )
+    deque(map(drawn, editable), maxlen=0)
 
 
 def _reached(identity: Identity, key: Key, context: bpy.types.Context) -> Option[Struct]:
@@ -466,8 +492,11 @@ def _reached(identity: Identity, key: Key, context: bpy.types.Context) -> Option
 
 def _scened(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws over the attachment group the entry's scene holds."""
-    for scene in option.of_optional(try_downcast(bpy.types.Scene, holder.id_data)).to_list():
-        draw(layout, struct(scene), context)
+    match holder.id_data:
+        case bpy.types.Scene() as scene:
+            draw(layout, struct(scene), context)
+        case _:
+            pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

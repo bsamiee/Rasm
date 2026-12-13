@@ -141,8 +141,10 @@ class Matched(Case, frozen=True, kw_only=True):
         @catch(exception=FloatingPointError)
         @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def lit() -> Arranged:
-            if (hardness := reading.hardness) <= 0.0:
-                return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
+            hardness = reading.hardness
+            match hardness:
+                case closed if closed <= 0.0:
+                    return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
             azimuth, elevation = (component * math.pi / 2.0 for component in reading.direction)
             scale = max(hardness, abs(reading.contrast))
             size = math.pi - 2.0 * math.atan2(hardness / scale, self.softness * (reading.contrast / scale))

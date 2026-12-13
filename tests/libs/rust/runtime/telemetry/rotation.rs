@@ -3,10 +3,9 @@ use std::collections::{BTreeMap, BinaryHeap};
 use std::ffi::OsString;
 use std::fs::FileTimes;
 use std::io::{self, Write as _};
-use std::panic;
 use std::sync::Barrier;
-use std::thread;
 use std::time::SystemTime;
+use std::{panic, thread};
 
 use camino::Utf8Path;
 use fs_err::OpenOptions;

@@ -106,13 +106,12 @@ const KeyboardSession = {
     layout: (source: ReadonlyMap<string, string> | (Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { readonly getLayoutMap: () => Promise<ReadonlyMap<string, string>> }) = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) =>
         ('getLayoutMap' in source
             ? Effect.gen(function* () {
-                  const read = Effect.promise(() => Promise.try(() => source.getLayoutMap()).catch(() => ASCII_LAYOUT));
+                  const read = Effect.promise(() => Promise.try(() => source.getLayoutMap()).catch(() => ASCII_LAYOUT)).pipe(Effect.map((map) => (map.size === 0 ? ASCII_LAYOUT : map)));
                   const cached = yield* Ref.make(yield* read);
                   yield* Stream.fromEventListener(source, 'layoutchange').pipe(
                       Stream.runForEach(() => Effect.flatMap(read, (next) => Ref.set(cached, next))),
-                      Effect.forkScoped,
+                      Effect.forkScoped({ startImmediately: true }),
                   );
-                  yield* Effect.yieldNow;
                   return { map: Ref.get(cached) };
               })
             : Effect.succeed({ map: Effect.succeed(source) })

@@ -1,6 +1,6 @@
 # [TRZ3027]
 
-Use the integer type's parity predicate when the divisor is a literal two and the remainder only classifies a value as even or odd. A divisor such as `sizeof(char)` expresses alignment and stays intact.
+Use the integer type's parity predicate when the literal divisor `2` classifies a value as even or odd. Divisors such as `sizeof(char)` express alignment and stay intact.
 
 ```csharp
 bool alternating = row % 2 != 0;

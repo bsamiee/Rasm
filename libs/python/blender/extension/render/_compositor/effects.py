@@ -497,15 +497,15 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
         held = tree.or_else_with(lambda: Block.of_seq(own.held(identity)).filter(lambda pair: pair[1].of == owner).try_head().map(lambda pair: pair[0]) if own.single else NOTHING)
 
         def adopted(group: NodeGroup, live: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
-            if Mark.read(identity, live).filter(lambda mark: mark.key == own.key).filter(lambda mark: mark.of == owner).is_some():
-                return refreshed(group, live, InterfaceKeys.of(live, identity).sockets)
-            with ExitStack() as rollback:
-                return retained(
-                    typed(bpy.types.NodeTree, live, live.copy())
-                    .bind(lambda copied: own.owned(identity, copied, of=owner, scope=Some(rollback)))
-                    .bind(lambda copy: refreshed(group, copy, InterfaceKeys.of(copy, identity).sockets)),
-                    rollback,
-                )
+            def refresh(tree: bpy.types.NodeTree) -> Outcome[tuple[bpy.types.NodeTree, bool]]:
+                return refreshed(group, tree, InterfaceKeys.of(tree, identity).sockets)
+
+            match Mark.read(identity, live):
+                case Some(mark) if mark.key == own.key and mark.of == owner:
+                    return refresh(live)
+                case _:
+                    with ExitStack() as rollback:
+                        return retained(typed(bpy.types.NodeTree, live, live.copy()).bind(lambda copied: own.owned(identity, copied, of=owner, scope=Some(rollback))).bind(refresh), rollback)
 
         return self.built(identity, scene, record, config, preview, met, camera=rasters.map(lambda held: held[1])).bind(
             lambda group: held.map(partial(adopted, group)).default_with(lambda: made(group, identity, of=owner).map(lambda live: (live, True)))

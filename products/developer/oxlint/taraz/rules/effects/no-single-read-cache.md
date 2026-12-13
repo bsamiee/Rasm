@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-The first cache read runs the lookup. A single read adds cache allocation and bookkeeping to that lookup. Where several calls need the result, acquire the cache in their shared scope.
+Cache lookup runs on first read. With one read, cache allocation and bookkeeping add overhead to that lookup. Acquire a cache in the shared scope of calls that reuse its results.
 
 ## [02]-[REFUSED]
 

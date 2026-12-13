@@ -259,7 +259,10 @@ struct Ephemeris {
 impl Ephemeris {
     fn new(count: u32) -> Self {
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(count));
-        Self { sun: must(Sun::new(place(), None, Some(DELTA_T))), instants: iter::repeat_with(|| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).take(must(usize::try_from(count))).collect() }
+        Self {
+            sun: must(Sun::new(place(), None, Some(DELTA_T))),
+            instants: iter::repeat_with(|| YEAR + SignedDuration::from_secs(rng.random_range(-DECADE_SECONDS..DECADE_SECONDS))).take(must(usize::try_from(count))).collect(),
+        }
     }
 
     fn positions(&self) -> Result<Vec<(PreparedPositions, SolarPosition)>, SolarError> { Iterator::try_collect::<Vec<_>>(&mut self.instants.iter().map(|&at| position(&self.sun, at))) }

@@ -54,8 +54,15 @@ fn finite(value: f64, at: f64) -> Result<f64, AnalysisError> { value.is_finite()
 
 fn resolution(bracket: RangeInclusive<f64>) -> f64 { (f64::EPSILON * bracket.start.abs().max(bracket.last.abs())).max(f64::MIN_POSITIVE * f64::EPSILON).next_up() }
 
-pub fn minimum<F>(cost: F, interval: Bounds, tolerance: StrictlyPositiveFinite, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<(f64, f64), AnalysisError>
-where F: Fn(f64) -> Result<f64, AnalysisError> {
+pub fn minimum<F>(
+    cost: F,
+    interval: Bounds,
+    tolerance: StrictlyPositiveFinite,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<(f64, f64), AnalysisError>
+where
+    F: Fn(f64) -> Result<f64, AnalysisError>,
+{
     let bracket = *interval;
     let problem = Constrained::new(Equation(cost), ConstraintSet::new().with_bounds(BoxBounds::new(Some(interval.start), Some(interval.last))));
     let search = Brent::new().with_relative_position_tolerance(tolerance.get()).with_absolute_position_tolerance(resolution(bracket));
@@ -80,8 +87,16 @@ where F: Fn(f64) -> Result<f64, AnalysisError> {
         })
 }
 
-pub fn bracketed<F>(function: F, interval: Bounds, steps: NonZero<usize>, tolerance: Option<StrictlyPositiveFinite>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Vec<f64>, NEVec<AnalysisError>>
-where F: Fn(f64) -> f64 + Sync {
+pub fn bracketed<F>(
+    function: F,
+    interval: Bounds,
+    steps: NonZero<usize>,
+    tolerance: Option<StrictlyPositiveFinite>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&PointState<f64>, &Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Vec<f64>, NEVec<AnalysisError>>
+where
+    F: Fn(f64) -> f64 + Sync,
+{
     let count = steps.get() as f64;
     let nodes = (0..steps.get())
         .into_par_iter()

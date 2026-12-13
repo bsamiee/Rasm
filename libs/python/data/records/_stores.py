@@ -1,11 +1,12 @@
 """Record files, atomic writes, content hashes, and mirror paths."""
 
-from collections.abc import Callable, Iterable
+from collections import deque
+from collections.abc import Callable, Generator, Iterable
 from contextlib import ExitStack
 from datetime import datetime
 from functools import partial
 import hashlib
-from itertools import starmap
+from itertools import chain, starmap
 import os
 from pathlib import Path
 import shutil
@@ -126,14 +127,18 @@ removed: Final = partial(_written, partial(Path.unlink, missing_ok=True))
 def _flushed(*paths: Path) -> None:
     """Holds each file and POSIX folder through power loss, `F_FULLFSYNC` past the drive cache on macOS, Windows opening no folder descriptor and syncing only a writable one."""
     posix = os.name == "posix"
-    for path in (path for path in paths if path.is_file() or (posix and path.is_dir())):
+
+    def synced(path: Path, /) -> None:
         with ExitStack() as held:
             descriptor = os.open(path, os.O_RDONLY if posix else os.O_RDWR)
             held.callback(os.close, descriptor)
-            if sys.platform == "darwin":
-                fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)  # ty: ignore[possibly-missing-attribute]
-            else:
-                os.fsync(descriptor)
+            match sys.platform:
+                case "darwin":
+                    fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)  # ty: ignore[possibly-missing-attribute]
+                case _:
+                    os.fsync(descriptor)
+
+    deque((synced(path) for path in paths if path.is_file() or (posix and path.is_dir())), maxlen=0)
 
 
 def no_clobber_move(source: Path, target: Path, /) -> None:
@@ -151,9 +156,12 @@ def no_clobber_move(source: Path, target: Path, /) -> None:
 def _placed(place: Callable[[Path, Path], None], stage: Path, prior: Path, path: Path, /) -> None:
     _flushed(stage, *stage.rglob("*"))
     with ExitStack() as undo:
-        if stage.is_dir() and path.is_dir():
-            path.replace(prior)
-            undo.callback(prior.replace, path)
+        match stage.is_dir() and path.is_dir():
+            case True:
+                path.replace(prior)
+                undo.callback(prior.replace, path)
+            case False:
+                pass
         place(stage, path)
         undo.pop_all()
     _flushed(path.parent)
@@ -222,23 +230,24 @@ def content_hash(
         datetime: lambda encoder, value: encoder.encode(msgspec.to_builtins(value)) if value.tzinfo is None else encoder.encode_datetime(value),
     }
 
-    def framed(value: object) -> None:
+    def framed(value: object) -> tuple[bytes, bytes]:
         data = cbor2.dumps(value, canonical=True, encoders=encoders)
-        hasher.update(len(data).to_bytes(8))
-        hasher.update(data)
+        return len(data).to_bytes(8), data
 
-    framed((scope.__qualname__, len(records), len(arrays), len(providers)))
-    for record in records:
-        framed(msgspec.to_builtins(record, builtin_types=(bytes, bytearray, memoryview, datetime), order="deterministic"))
-    for array in arrays:
+    def buffered(array: NDArray[numpy.generic], /) -> Generator[bytes | memoryview]:
         dtype = numpy.promote_types(array.dtype, numpy.int64 if numpy.can_cast(array.dtype, numpy.int64) else numpy.uint64).newbyteorder("<")
-        framed((dtype.str, array.shape))
-        hasher.update((array.size * dtype.itemsize).to_bytes(8))
+        yield from framed((dtype.str, array.shape))
+        yield (array.size * dtype.itemsize).to_bytes(8)
         with numpy.nditer(array, flags=("external_loop", "buffered", "zerosize_ok"), op_flags=("readonly",), op_dtypes=dtype, order="C") as chunks:
-            for chunk in chunks:
-                hasher.update(numpy.ascontiguousarray(chunk))
-    for module in providers:
-        framed((module.__name__, module.__version__))
+            yield from (memoryview(numpy.ascontiguousarray(chunk)) for chunk in chunks)
+
+    data = chain(
+        framed((scope.__qualname__, len(records), len(arrays), len(providers))),
+        (part for record in records for part in framed(msgspec.to_builtins(record, builtin_types=(bytes, bytearray, memoryview, datetime), order="deterministic"))),
+        chain.from_iterable(map(buffered, arrays)),
+        (part for module in providers for part in framed((module.__name__, module.__version__))),
+    )
+    deque(map(hasher.update, data), maxlen=0)
     return hasher.digest()
 
 

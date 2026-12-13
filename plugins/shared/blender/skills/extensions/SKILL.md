@@ -10,7 +10,7 @@ Covers what an extension acquires and releases across its lifecycle, and what it
 [REFERENCES]:
 - [01]-[KEYMAPS](references/keymaps.md): How an extension's key bindings resolve against built-in items and user edits
 - [02]-[FILES](references/files.md): How an extension reaches data outside Blender, on disk or over a network
-- [03]-[PACKAGING](references/packaging.md): What an extension's package declares, how its archives build per platform, and how its code loads beside other extensions
+- [03]-[PACKAGING](references/packaging.md): Manifest fields, platform archives, and imports across extensions
 
 ## [01]-[REGISTRATION]
 

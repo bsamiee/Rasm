@@ -92,8 +92,7 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 (perimeter > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 let count = (perimeter / arc.get()).round().max(2.0).to_int_saturating::<u32>();
                 let step = perimeter / f64::from(count);
-                let stations = Iterator::try_collect::<Vec<_>>(&mut (0..count)
-                    .map(|index| station(&measured, f64::from(index) * step, accuracy).map(|(segment, parameter)| segment.eval(parameter))))
+                let stations = Iterator::try_collect::<Vec<_>>(&mut (0..count).map(|index| station(&measured, f64::from(index) * step, accuracy).map(|(segment, parameter)| segment.eval(parameter))))
                     .and_then(NEVec::try_from_vec)
                     .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
                 let sweep = PI.copysign(ring.area());
@@ -116,11 +115,12 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let reach = size * 0.5;
             let broken = match form {
                 Breakline::Zigzag { stations } => {
-                    let centers =
-                        indexed::<_, Vec<_>, _>(stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or_else(|| DraftingError::Geometry(Geometry::Station).into())))?
-                            .into_iter()
-                            .sorted_by(f64::total_cmp)
-                            .collect::<Vec<_>>();
+                    let centers = indexed::<_, Vec<_>, _>(
+                        stations.iter().map(|&station| (0.0..=1.0).contains(&station).then_some(station * length).ok_or_else(|| DraftingError::Geometry(Geometry::Station).into())),
+                    )?
+                    .into_iter()
+                    .sorted_by(f64::total_cmp)
+                    .collect::<Vec<_>>();
                     let fits_ends = centers.iter().all(|&center| center >= reach && center <= length - reach);
                     let fits_neighbors = centers.array_windows().all(|&[left, right]| right - left >= size);
                     (fits_ends && fits_neighbors).ok_or(DraftingError::Geometry(Geometry::Gap))?;
@@ -254,18 +254,21 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             let length = measured.last().map_or_default(|&(_, _, to)| to);
             let count = (length / half).floor().to_int_saturating::<u32>();
             (count > 0).ok_or(DraftingError::Geometry(Geometry::Extent))?;
-            let loops = Iterator::try_collect::<Vec<_>>(&mut (0..=count)
-                .map(|index| {
-                    station(&measured, (f64::from(index) * half).min(length), accuracy).and_then(|(segment, parameter)| {
-                        let along = tangent(segment, parameter)?;
-                        Some((segment.eval(parameter) + along.turn_90()
+            let loops = Iterator::try_collect::<Vec<_>>(&mut (0..=count).map(|index| {
+                station(&measured, (f64::from(index) * half).min(length), accuracy).and_then(|(segment, parameter)| {
+                    let along = tangent(segment, parameter)?;
+                    Some((
+                        segment.eval(parameter)
+                            + along.turn_90()
                                 * match half {
                                     half if index.is_multiple_of(2) => -half,
                                     half => half,
-                                }, along))
-                    })
-                }))
-                .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+                                },
+                        along,
+                    ))
+                })
+            }))
+            .ok_or(DraftingError::Geometry(Geometry::Coincident))?;
             let reach = half * 0.75;
             let batt = iter::chain(
                 loops.first().map(|&(point, _)| PathEl::MoveTo(point)),

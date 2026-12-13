@@ -100,15 +100,15 @@ def test_radial_to_rectilinear_and_to_lens_are_exact_inverses(distortion: float,
     numpy.testing.assert_allclose([back[0][0], back[1][0], back[2][0]], [s, t, 1.0], atol=1e-10)
 
 
-def test_radial_zero_coverage_outside_real_branch_and_fitted_pins_edges_and_corners() -> None:
+@pytest.mark.parametrize("crop, t", [(0.0, 0.5), (1.0, 1.0)])
+def test_radial_zero_coverage_outside_real_branch_and_fitted_pins_edges_and_corners(crop: float, t: float) -> None:
     """Folded barrel and pincushion domains return zero coverage; fitted pins frame midpoints and corners."""
     beyond = numpy.array([1.5]), numpy.array([0.5]), numpy.array([1.0])
     assert Radial(distortion=numpy.array([2.0]), scale=1.0, aspect=1.0).to_rectilinear(beyond, numpy)[2][0] == 0.0
     assert Radial(distortion=numpy.array([-2.0]), scale=1.0, aspect=1.0).to_lens(beyond, numpy)[2][0] == 0.0
-    for crop, t in ((0.0, 0.5), (1.0, 1.0)):
-        fitted = Radial.fitted(numpy.array([0.25]), crop, 2 / 3, numpy, aspect=1.5)
-        point = numpy.array([1.0]), numpy.array([t]), numpy.array([1.0])
-        numpy.testing.assert_allclose(fitted.to_lens(point, numpy), point, atol=1e-12)
+    fitted = Radial.fitted(numpy.array([0.25]), crop, 2 / 3, numpy, aspect=1.5)
+    point = numpy.array([1.0]), numpy.array([t]), numpy.array([1.0])
+    numpy.testing.assert_allclose(fitted.to_lens(point, numpy), point, atol=1e-12)
 
 
 # --- [THIN_LENS_AND_FRINGES]

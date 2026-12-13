@@ -33,6 +33,7 @@ strict-num      = { workspace = true, public = true }
 uom             = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
+
 typenum = { workspace = true, public = true }
 
 [lints]

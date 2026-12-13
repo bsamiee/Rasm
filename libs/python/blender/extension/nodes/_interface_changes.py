@@ -34,8 +34,7 @@ class Withdrawn(msgspec.Struct, frozen=True, kw_only=True):
 
         def withdrawn(held: bpy.types.NodeTreeInterfaceItem) -> None:
             interface = interface_of(live.tree)
-            for toggle in live.toggle(held).to_list():
-                interface.remove(toggle)
+            live.toggle(held).map(interface.remove)
             interface.remove(held)
             live.store({name: identifier for name, identifier in live.stored.items() if name != self.key})
 

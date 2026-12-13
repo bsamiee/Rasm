@@ -242,21 +242,20 @@ fn lookup_matches_brute_force_filter_across_multi_row_group_parquet(
     let expected = rows.iter().filter(|row| wanted.contains(&row.id)).cloned().collect::<Vec<_>>();
 
     let runtime = Builder::new_current_thread().build()?;
-    let got = runtime
-        .block_on(async {
-            let props = WriterProperties::builder()
-                .set_max_row_group_row_count(Some(7))
-                .set_data_page_row_count_limit(3)
-                .set_write_batch_size(3)
-                .set_statistics_enabled(EnabledStatistics::Page)
-                .set_column_bloom_filter_enabled(ColumnPath::from("id"), true)
-                .build();
-            let bytes = external_parquet(&rows, props).await?;
+    let got = runtime.block_on(async {
+        let props = WriterProperties::builder()
+            .set_max_row_group_row_count(Some(7))
+            .set_data_page_row_count_limit(3)
+            .set_write_batch_size(3)
+            .set_statistics_enabled(EnabledStatistics::Page)
+            .set_column_bloom_filter_enabled(ColumnPath::from("id"), true)
+            .build();
+        let bytes = external_parquet(&rows, props).await?;
 
-            let lookup_builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes), ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::from(true))).await?;
-            let found = lookup::<Sample, _, _, _>(lookup_builder, Scan::default(), "id", queries).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
-            Ok::<_, Failure>(found)
-        })?;
+        let lookup_builder = ParquetRecordBatchStreamBuilder::new_with_options(Cursor::new(bytes), ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::from(true))).await?;
+        let found = lookup::<Sample, _, _, _>(lookup_builder, Scan::default(), "id", queries).await?.try_collect::<Vec<_>>().await?.into_iter().flatten().collect::<Vec<_>>();
+        Ok::<_, Failure>(found)
+    })?;
 
     prop_assert_eq!(got, expected);
     Ok(())

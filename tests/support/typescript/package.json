@@ -49,7 +49,6 @@
         "@vitest/browser-playwright": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",
-        "harfbuzzjs": "catalog:",
         "html-validate": "catalog:",
         "nx": "catalog:",
         "opentype.js": "catalog:",

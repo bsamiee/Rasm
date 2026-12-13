@@ -83,8 +83,12 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         Raises:
             ValueError: If a group name or PostScript name repeats.
         """
-        if repeated := tuple(name for name, count in Counter((*(group.name for group in self.groups), *(face.postscript for face in self.faces))).items() if count > 1):
-            raise ValueError(f"declared twice: {', '.join(repeated)}")
+        counts = Counter((*(group.name for group in self.groups), *(face.postscript for face in self.faces)))
+        match tuple(name for name, count in counts.items() if count > 1):
+            case (_, *_) as repeated:
+                raise ValueError(f"declared twice: {', '.join(repeated)}")
+            case _:
+                pass
 
     @property
     def groups(self) -> tuple[_Family | _OrnamentSet, ...]:

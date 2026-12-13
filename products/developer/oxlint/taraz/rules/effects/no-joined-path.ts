@@ -1,12 +1,17 @@
+import fs from 'node:fs';
 import type { ESTree, SourceCode } from '@oxlint/plugins';
+import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LOCATIONS = new Set(['dirname', 'filename']);
-const FILE_SCHEME = /^file:\/*$/u;
+const FILE_SCHEME = /^file:\/*$/iu;
+const FS_ONLY = new Set([fs.createReadStream, fs.createWriteStream, fs.existsSync, fs.openAsBlob, fs.watchFile, fs.unwatchFile].map(({ name }) => name));
+const DESTINATIONS = new Set([fs.copyFile, fs.cp, fs.link, fs.rename, fs.symlink].map(({ name }) => name));
 const PATTERN = /[*{}]|:\/\//u;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -16,6 +21,77 @@ const text = (sourceCode: SourceCode, node: ESTree.Node | undefined): string => 
     return typeof value === 'string' ? value : '';
 };
 
+const paths = (sourceCode: SourceCode, input: ESTree.Node): readonly ESTree.Node[] =>
+    Scopes.uses(sourceCode, input).flatMap((use) => {
+        const { parent } = use;
+        const call = Nodes.call(use);
+        const method = call === undefined ? undefined : Scopes.builtin(sourceCode, use);
+        const host = method?.source === 'fs' ? fs : fs.promises;
+        const name = method?.name.replace(/Sync$/u, '');
+        const file = method !== undefined && name !== undefined && name !== 'glob' && (name in fs.promises || FS_ONLY.has(method.name)) && typeof Object.getOwnPropertyDescriptor(host, method.name)?.value === 'function';
+        const args = file ? call?.arguments.slice(0, DESTINATIONS.has(name) ? 2 : 1) : undefined;
+        return parent?.type === 'MemberExpression' && parent.object === use ? paths(sourceCode, parent) : (args ?? []);
+    });
+
+const converted = (sourceCode: SourceCode, option: ESTree.Node | undefined, seen: ReadonlySet<ESTree.Node> = new Set()): ESTree.Node | undefined => {
+    const source = Scopes.origin(sourceCode, option);
+    const call = source?.type === 'CallExpression' && !seen.has(source) ? source : undefined;
+    const [start, ...rest] = Pipes.steps(sourceCode, call);
+    const filtered = start !== undefined && rest.every((step) => step.type === 'CallExpression' && Members.isCore(sourceCode, step.callee, { Option: ['filter'] }));
+    const flat = call !== undefined && Members.isCore(sourceCode, call.callee, { Option: ['flatMap'] }) ? Pipes.applied(sourceCode, call.callee) : undefined;
+    const lifted = Scopes.origin(sourceCode, flat?.rest[0] ?? call?.callee);
+    const decoder = lifted?.type === 'CallExpression' && Members.isCore(sourceCode, lifted.callee, { Option: ['liftThrowable'] }) ? Scopes.builtin(sourceCode, lifted.arguments[0]) : undefined;
+    const subject = Scopes.origin(sourceCode, flat?.subject);
+    const wrapped = subject?.type === 'CallExpression' && Members.isCore(sourceCode, subject.callee, { Option: ['some', 'fromNullishOr', 'liftPredicate'] }) ? subject.arguments[0] : undefined;
+    const input = flat === undefined ? call?.arguments[0] : wrapped;
+    const file = decoder?.source === 'url' && decoder.name === 'fileURLToPath' ? input : undefined;
+    return filtered && call !== undefined ? converted(sourceCode, start, new Set([...seen, call])) : file;
+};
+
+const unchanged = (use: ESTree.Node): boolean => {
+    const { parent } = use;
+    return (
+        (parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && parent.parent.type === 'VariableDeclaration' && parent.parent.kind === 'const') ||
+        (parent?.type === 'MemberExpression' && parent.object === use && (parent.parent.type !== 'AssignmentExpression' || parent.parent.left !== parent)) ||
+        parent?.type === 'TSNonNullExpression' ||
+        parent?.type === 'TSSatisfiesExpression' ||
+        parent?.type === 'TSAsExpression'
+    );
+};
+
+const sameInput = (sourceCode: SourceCode, left: ESTree.Node | undefined, right: ESTree.Node | undefined): boolean => {
+    const bound = left?.type === 'Identifier' ? Scopes.resolve(sourceCode, left) : undefined;
+    const key = Nodes.key(left);
+    return left !== undefined && bound !== undefined && right?.type === 'Identifier' && Scopes.resolve(sourceCode, right) === bound
+        ? Scopes.reads(bound)
+              .flatMap((read) => Scopes.uses(sourceCode, read))
+              .every((use) => use.range[0] <= left.range[0] || use.range[0] >= right.range[0] || unchanged(use))
+        : key !== undefined && left?.type === 'MemberExpression' && right?.type === 'MemberExpression' && key === Nodes.key(right) && sameInput(sourceCode, left.object, right.object);
+};
+
+const fileUrl = (sourceCode: SourceCode, projection: ESTree.Node | undefined, local = false) => {
+    const member = Scopes.origin(sourceCode, projection);
+    const address = member?.type === 'MemberExpression' && Nodes.key(member) === 'pathname' ? Scopes.origin(sourceCode, member.object) : undefined;
+    const call = address?.type === 'CallExpression' ? Scopes.builtin(sourceCode, address.callee) : undefined;
+    const args = Scopes.urlInput(sourceCode, address);
+    const base = Scopes.origin(sourceCode, args?.[1]);
+    const input = Scopes.value(sourceCode, args?.[0])?.value;
+    const relative = local && base?.type === 'MemberExpression' && Nodes.key(base) === 'url' && base.object.type === 'MetaProperty' && base.object.meta.name === 'import';
+    const root = relative ? import.meta.url : Scopes.value(sourceCode, base)?.value;
+    const url = typeof input === 'string' ? URL.parse(input, typeof root === 'string' ? root : undefined) : undefined;
+    const callback = args?.[0] !== undefined && input === undefined ? Nodes.closest(args[0], Nodes.isCallable) : undefined;
+    const owner = callback?.parent;
+    const map = owner?.type === 'CallExpression' && owner.arguments.at(-1) === callback && Members.isCore(sourceCode, owner.callee, { Option: ['map', 'flatMap', 'tap'] }) ? Pipes.applied(sourceCode, owner.callee) : undefined;
+    const file = (call?.source === 'url' && call.name === 'pathToFileURL') || url?.protocol === 'file:' || (map !== undefined && sameInput(sourceCode, converted(sourceCode, map.subject), args?.[0]));
+    const stable = file && address !== undefined && member !== undefined && Scopes.uses(sourceCode, address).every((use) => use.range[0] >= member.range[0] || unchanged(use));
+    return stable ? address : undefined;
+};
+
+const losesScheme = (sourceCode: SourceCode, left: ESTree.Node | undefined, right: ESTree.Node | undefined) => {
+    const origin = left?.type === 'MemberExpression' && Nodes.key(left) === 'origin' ? Scopes.origin(sourceCode, left.object) : undefined;
+    return origin !== undefined && origin === fileUrl(sourceCode, right);
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noJoinedPath = Rule.make(import.meta.url, {
@@ -23,13 +99,22 @@ const noJoinedPath = Rule.make(import.meta.url, {
     description: 'Report file paths and URLs built from text',
     messages: {
         url: 'A file URL built from text leaves reserved characters unescaped, call `pathToFileURL` or `fileURLToPath`, or `toFileUrl` and `fromFileUrl` of `Path.Path`',
+        origin: 'A file URL has the origin "null". Read its href for a URL or call fileURLToPath for a filesystem path.',
+        pathname: 'The pathname keeps URL escapes and can lose the host. Pass the file URL directly or call fileURLToPath.',
         path: 'A path joined with `/` text ignores the host separator, call `join` of `node:path` or `Path.Path`',
     },
     check: {
-        MetaProperty: ({ parent }, { sourceCode }) => {
-            const declarator = parent.parent?.type === 'VariableDeclarator' && parent.parent.init === parent ? parent.parent : undefined;
-            const uses = declarator === undefined ? [parent] : Scopes.reads(Scopes.declared(sourceCode, declarator.id));
-            return (LOCATIONS.has(Nodes.key(parent) ?? '') ? uses : [])
+        ImportDeclaration: (node, { sourceCode }) =>
+            /^(?:node:)?fs(?:\/promises)?$/u.test(node.source.value)
+                ? sourceCode
+                      .getDeclaredVariables(node)
+                      .flatMap(Scopes.reads)
+                      .flatMap((use) => paths(sourceCode, use))
+                      .filter((argument) => fileUrl(sourceCode, argument, true) !== undefined)
+                      .map((argument) => ({ node: argument, messageId: 'pathname' }))
+                : [],
+        MetaProperty: ({ meta, parent }, { sourceCode }) =>
+            (meta.name === 'import' && LOCATIONS.has(Nodes.key(parent) ?? '') ? Scopes.uses(sourceCode, parent) : [])
                 .flatMap((use) => {
                     const { parent: holder } = use;
                     const call = holder?.parent?.parent;
@@ -38,10 +123,17 @@ const noJoinedPath = Rule.make(import.meta.url, {
                     const isJoined = holder?.type === 'ArrayExpression' && call?.type === 'CallExpression' && Nodes.key(holder.parent) === 'join' && text(sourceCode, call.arguments[0]) === '/';
                     return [...(holder !== null && (isTemplate || isConcatenated) ? [holder] : []), ...(isJoined ? [call] : [])];
                 })
-                .map((node) => ({ node, messageId: 'path' }));
+                .map((node) => ({ node, messageId: 'path' })),
+        TemplateLiteral: (node, { sourceCode }) => {
+            const joined = node.expressions.some((part, i) => i > 0 && node.quasis[i]?.value.cooked === '' && losesScheme(sourceCode, node.expressions[i - 1], part));
+            const prefix = node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.cooked ?? '');
+            return prefix || joined ? [{ node, messageId: prefix ? 'url' : 'origin' }] : [];
         },
-        TemplateLiteral: (node) => (node.expressions.length > 0 && FILE_SCHEME.test(node.quasis[0]?.value.raw ?? '') ? [{ node, messageId: 'url' }] : []),
-        BinaryExpression: (node, { sourceCode }) => (node.operator === '+' && FILE_SCHEME.test(text(sourceCode, node.left)) ? [{ node, messageId: 'url' }] : []),
+        BinaryExpression: (node, { sourceCode }) => {
+            const joined = node.operator === '+' && losesScheme(sourceCode, node.left, node.right);
+            const prefix = node.operator === '+' && FILE_SCHEME.test(text(sourceCode, node.left));
+            return prefix || joined ? [{ node, messageId: prefix ? 'url' : 'origin' }] : [];
+        },
     },
 });
 

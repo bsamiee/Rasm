@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from functools import cache, cached_property, partial
 from typing import Literal, override, Self
+lazy from collections import deque
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from graphlib import TopologicalSorter
 lazy from io import BytesIO
@@ -151,19 +152,21 @@ class Binary[T: bytes | TTFont = bytes]:
     @cached_property
     def face(self) -> Face:  # type: ignore[no-any-unimported]
         """Opens one native face from supplied bytes or compiled native tables."""
-        if isinstance(data := self.data, TTFont):
-            tables = {
-                tag: data.getTableData(tag)
-                for tag in TopologicalSorter({
-                    tag: tuple(dependency for dependency in getTableClass(tag).dependencies if dependency in data)
-                    for tag in data.keys()  # ruff: ignore[in-dict-keys]
-                    if tag != GlyphOrder.__name__
-                }).static_order()
-            }
-            face = Face.create_for_tables(lambda _face, tag, _data: tables.get(tag), None)
-            face.set_get_table_tags_func(lambda _face, _data: list(tables))
-            return face
-        return Face(data)
+        match self.data:
+            case TTFont() as data:
+                tables = {
+                    tag: data.getTableData(tag)
+                    for tag in TopologicalSorter({
+                        tag: tuple(dependency for dependency in getTableClass(tag).dependencies if dependency in data)
+                        for tag in data.keys()  # ruff: ignore[in-dict-keys]
+                        if tag != GlyphOrder.__name__
+                    }).static_order()
+                }
+                face = Face.create_for_tables(lambda _face, tag, _data: tables.get(tag), None)
+                face.set_get_table_tags_func(lambda _face, _data: list(tables))
+                return face
+            case data:
+                return Face(data)
 
     @cached_property
     def _font(self) -> Font:  # type: ignore[no-any-unimported]
@@ -234,15 +237,24 @@ class Binary[T: bytes | TTFont = bytes]:
         Notes:
             Unavailable requested shapers raise the native RuntimeError.
         """
-        if not text:
-            return Shaped(text=text, language=language, placed=(), serialized="")
+        match text:
+            case "":
+                return Shaped(text=text, language=language, placed=(), serialized="")
+            case _:
+                pass
         font, buffer = self._font, Buffer()
         buffer.add_utf8(text.encode())
-        if direction is not None:
-            buffer.direction = direction
+        match direction:
+            case str():
+                buffer.direction = direction
+            case None:
+                pass
         buffer.guess_segment_properties()
-        if language is not None:
-            buffer.language = language
+        match language:
+            case str():
+                buffer.language = language
+            case None:
+                pass
         shape(font, buffer, dict(features), shapers=list(shapers))
         positions = buffer.glyph_positions
         pens = zip(accumulate((position.x_advance for position in positions), initial=0), accumulate((position.y_advance for position in positions), initial=0), strict=False)
@@ -268,8 +280,7 @@ class Binary[T: bytes | TTFont = bytes]:
     def timed(self, texts: Iterable[str], /) -> float:
         """Measures seconds one pass of real shaping over the texts takes."""
         start = perf_counter()
-        for text in texts:
-            self.shaped(text)
+        deque(map(self.shaped, texts), maxlen=0)
         return perf_counter() - start
 
     # --- [GEOMETRY]

@@ -11,8 +11,6 @@ namespace Rasm.Imaging.Benchmarks.Files;
 
 internal static class FilesFixtures {
 
-    // --- [INPUTS]
-
     private static readonly Seq<(Option<string> Name, ExrChannels Channels)> s_aovs = [
         (None, ExrChannels.Rgba), ("albedo", ExrChannels.Rgb), ("normal", ExrChannels.Xyz), ("depth", ExrChannels.Z), ("position", ExrChannels.Xyz),
     ];

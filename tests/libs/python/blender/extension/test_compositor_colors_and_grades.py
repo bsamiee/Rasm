@@ -206,7 +206,6 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
     r_pts, g_pts, b_pts = settled(curved(ocio_config, cdl_tx, (0.0, 1.0), count=33))
     ramp_in = numpy.repeat(numpy.linspace(0.0, 1.0, 33, dtype=numpy.float32)[:, None], 3, axis=-1)
     expected_curves = settled(converted(ocio_config, cdl_tx, ramp_in))
-    for channel, pts in enumerate((r_pts, g_pts, b_pts)):
-        xs, ys = numpy.asarray(pts, dtype=numpy.float32).T
-        numpy.testing.assert_allclose(xs, ramp_in[:, 0], atol=1e-6)
-        numpy.testing.assert_allclose(ys, expected_curves[:, channel], atol=1e-4)
+    xs, ys = numpy.moveaxis(numpy.asarray((r_pts, g_pts, b_pts), dtype=numpy.float32), -1, 0)
+    numpy.testing.assert_allclose(xs.T, ramp_in, atol=1e-6)
+    numpy.testing.assert_allclose(ys.T, expected_curves, atol=1e-4)

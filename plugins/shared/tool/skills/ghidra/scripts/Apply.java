@@ -12,8 +12,8 @@ import ghidra.program.model.listing.Function;
 import ghidra.program.model.pcode.LocalSymbolMap;
 
 import headless.ReportScript;
-import headless.Result.Outcome;
 import headless.Result;
+import headless.Result.Outcome;
 
 import org.apache.commons.lang3.stream.Streams;
 

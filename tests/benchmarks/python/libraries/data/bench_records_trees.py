@@ -3,7 +3,7 @@
 from collections.abc import Hashable, Mapping
 from functools import partial
 
-from expression import Option
+from expression import Nothing, Some
 import msgspec
 import pytest
 
@@ -80,7 +80,7 @@ def canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> tuple[tupl
 def _builtin(value: object, /) -> object:
     """Encodes an edit's optional parent and read-only value mappings."""
     match value:
-        case Option():
+        case Some() | Nothing():
             return value.to_optional()
         case Mapping():
             return dict(value)

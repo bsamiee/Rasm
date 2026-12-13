@@ -51,10 +51,13 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
             {primary[0]: Transform().translate(*zero.middle).scale(self.zero * stem.height / zero.width).translate(-zero.middle[0], -zero.middle[1])} if zero and stem and self.zero is not None else {}
         )
         penned |= {name: paths.transformed(penned[name], matrix) for name, matrix in scaled.items()}
-        if not (boxes := {model: box for model, contours in penned.items() if (box := paths.bounds(contours))}):
-            return Ok(source)
+        boxes = {model: box for model, contours in penned.items() if (box := paths.bounds(contours))}
+        match min(boxes, key=lambda name: (-boxes[name].width, own[name].name.codes), default=None):
+            case None:
+                return Ok(source)
+            case broadest:
+                pass
         names = tuple(name for name in own if models[name] in boxes)
-        broadest = min(boxes, key=lambda name: (-boxes[name].width, own[name].name.codes))
         sides = tuple(side for name in names for box in (boxes[models[name]],) for side in (box.xmin, own[name].advance - box.xmax) if side >= 0)
         even = (own[broadest].advance - boxes[broadest].width) / 2
         bearing = measures.middle(sides)

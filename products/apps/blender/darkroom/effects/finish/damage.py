@@ -179,9 +179,11 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
         """
         center = numpy.asarray(extent) / 2.0
         remaining = center - self.inset
-        if (shorter := float(numpy.min(remaining))) <= 0.0:
-            return Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
-        radius = min(self.radius, shorter)
+        match float(numpy.min(remaining)):
+            case shorter if shorter <= 0.0:
+                return Ok(numpy.zeros((len(points), 1), dtype=numpy.float64))
+            case shorter:
+                radius = min(self.radius, shorter)
         excess = numpy.abs(points - center) - (remaining - radius)
         distance = numpy.linalg.norm(numpy.maximum(excess, 0.0), axis=1) + numpy.minimum(numpy.max(excess, axis=1), 0.0) - radius
 

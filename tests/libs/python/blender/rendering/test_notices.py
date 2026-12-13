@@ -1,6 +1,7 @@
 """Queue notice fields, endpoint validation, and delivery through an ntfy listener."""
 
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import ExitStack
 from datetime import datetime, timedelta, UTC
 from email.utils import format_datetime
 import re
@@ -103,17 +104,18 @@ def test_estimated_notice_formats_local_finish_clock_time() -> None:
     assert notice.message == f"0:01:30 left, done at {finish.astimezone():%H:%M}"
 
 
+@pytest.mark.parametrize("kind", [Completed, Estimated])
 @given(elapsed=strategies.timedeltas(min_value=timedelta(), max_value=timedelta(days=3)))
 @example(elapsed=timedelta(seconds=59, microseconds=999_999))
 @example(elapsed=timedelta(days=1, microseconds=1))
-def test_a_duration_is_stated_in_the_whole_seconds_already_passed(elapsed: timedelta) -> None:
+def test_a_duration_is_stated_in_the_whole_seconds_already_passed(kind: type[Completed] | type[Estimated], elapsed: timedelta) -> None:
     """Elapsed and remaining time read as a whole-second duration at most the one held and less than a second under it."""
-    for message in (Completed(frames=48, elapsed=elapsed).message, Estimated(forecast=Forecast(left=elapsed, finish=NOTHING)).message):
-        stated = re.search(r"(?:(\d+) days?, )?(\d+):(\d{2}):(\d{2})(\.\d+)?", message)
-        assert stated is not None, message
-        days, hours, minutes, seconds, fraction = stated.groups()
-        rendered = timedelta(days=int(days or 0), hours=int(hours), minutes=int(minutes), seconds=int(seconds))
-        assert (fraction, rendered <= elapsed < rendered + timedelta(seconds=1)) == (None, True), message
+    message = Completed(frames=48, elapsed=elapsed).message if kind is Completed else Estimated(forecast=Forecast(left=elapsed, finish=NOTHING)).message
+    stated = re.search(r"(?:(\d+) days?, )?(\d+):(\d{2}):(\d{2})(\.\d+)?", message)
+    assert stated is not None, message
+    days, hours, minutes, seconds, fraction = stated.groups()
+    rendered = timedelta(days=int(days or 0), hours=int(hours), minutes=int(minutes), seconds=int(seconds))
+    assert (fraction, rendered <= elapsed < rendered + timedelta(seconds=1)) == (None, True), message
 
 
 # --- [DELIVERY_AND_RETRIES]
@@ -187,13 +189,12 @@ def test_a_gated_stalled_server_produces_a_read_timeout_fault() -> None:
 
         peer = Thread(target=stall)
         peer.start()
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(peer.join, timeout=5)
+            cleanup.callback(release.set)
             outcome = published(Listener(server=Endpoint(url=f"http://127.0.0.1:{port}", timeout=timedelta(milliseconds=50)), topic="studio"), Test())
             assert len(refused(outcome, Reason.FAILED, cause=httpx2.ReadTimeout)) == 1
             assert accepted.is_set()
-        finally:
-            release.set()
-            peer.join(timeout=5)
 
 
 @pytest.mark.enable_socket

@@ -154,7 +154,8 @@ pub(super) fn lifted(
                     TextVerticalAlignment::Middle => tall / 2.0,
                     TextVerticalAlignment::Bottom => tall,
                 };
-                Region::new(plane * Rect::new(left - margin, top - tall - margin, left + wide + margin, top + margin).to_path(tolerance.get()), FillRule::NonZero, tolerance).map(|region| (region, color))
+                Region::new(plane * Rect::new(left - margin, top - tall - margin, left + wide + margin, top + margin).to_path(tolerance.get()), FillRule::NonZero, tolerance)
+                    .map(|region| (region, color))
             })
             .transpose()
             .map_err(misshapen);

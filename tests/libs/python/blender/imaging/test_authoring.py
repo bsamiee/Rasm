@@ -61,8 +61,10 @@ def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_co
     assert len(tuple(next_stage.glob("*.clf"))) == 3
     probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
     direction = PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE
-    for name, gamma in (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8)):
-        numpy.testing.assert_allclose(settled(converted(merged, merged.getViewTransform(name).getTransform(direction), probes)), numpy.power(probes, gamma), atol=1e-4)
+    cases = (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8))
+    actual = numpy.stack([settled(converted(merged, merged.getViewTransform(name).getTransform(direction), probes)) for name, _ in cases])
+    expected = numpy.stack([numpy.power(probes, gamma) for _, gamma in cases])
+    numpy.testing.assert_allclose(actual, expected, atol=1e-4)
 
 
 def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -94,7 +96,8 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
     from_disk = PyOpenColorIO.Config.CreateFromFile(str(installed_ocio))
 
     probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
-    expected = numpy.power(probes, 0.8)
-    for config in (from_archive, from_disk):
-        assert option.of_optional(config.getColorSpace("DoubleRec709")).is_some()
-        numpy.testing.assert_allclose(settled(converted(config, config.getViewTransform("PackView").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), probes)), expected, atol=1e-5)
+    configs = (from_archive, from_disk)
+    assert all(option.of_optional(config.getColorSpace("DoubleRec709")).is_some() for config in configs)
+    direction = PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE
+    actual = numpy.stack([settled(converted(config, config.getViewTransform("PackView").getTransform(direction), probes)) for config in configs])
+    numpy.testing.assert_allclose(actual, numpy.repeat(numpy.power(probes[None], 0.8), len(configs), axis=0), atol=1e-5)

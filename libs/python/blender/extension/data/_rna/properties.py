@@ -1,5 +1,6 @@
 """`bpy.props` definitions and `EnumProperty` items copied from host properties, enum types, and module rows, and form registration with callbacks."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 import enum
@@ -10,7 +11,7 @@ from typing import Final, get_args, get_type_hints, Never, overload, ReadOnly, T
 import zlib
 
 import bpy
-from expression import Ok, Option, option
+from expression import Ok, Option, option, Some
 from expression.extra.result import catch
 from makefun import create_function
 import numpy
@@ -95,8 +96,7 @@ def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | No
     Returns:
         Five-part items in row order.
 
-    Raises:
-        ValueError: External rows give one identifier different values or distinct identifiers one generated value.
+    External rows must assign each identifier one value and keep generated values unique.
     """
     mask = (1 << (numpy.finfo(numpy.float32).nmant + 1)) - 1
 
@@ -115,22 +115,31 @@ def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | No
             case _:
                 return row, False
 
-    items: list[EnumItem | IconedItem] = []
     seen: dict[int | str, tuple[int | str, bool]] = {}
     aliases: dict[int | str, int | str] = {}
-    for row in rows:
-        current, generated = item(row)
-        identifier, value = current[0], current[4]
-        for key, target in ((value, identifier), (identifier, value)):
-            prior, prior_generated = seen.setdefault(key, (target, generated))
-            prefix = () if isinstance(key, int) else (key,)
-            if (conflict := (*prefix, prior, target) if target != prior and (generated or prior_generated) else (*prefix, target, aliases[key]) if generated and key in aliases else None) is not None:
-                raise ValueError(conflict)
-            if target != prior:
+
+    def reserve(key: int | str, target: int | str, /, *, generated: bool) -> None:
+        prior, prior_generated = seen.get(key, (target, False))
+        prefix = () if isinstance(key, int) else (key,)
+        match target != prior, generated or prior_generated:
+            case True, True:
+                raise ValueError((*prefix, prior, target))
+            case _ if generated and key in aliases:
+                raise ValueError((*prefix, target, aliases[key]))
+            case True, False:
                 aliases[key] = target
-            seen[key] = (prior, prior_generated or generated)
-        items.append(current)
-    return tuple(items)
+            case _:
+                pass
+        seen[key] = (prior, prior_generated or generated)
+
+    def reserved(entry: tuple[EnumItem | IconedItem, bool], /) -> EnumItem | IconedItem:
+        current, generated = entry
+        identifier, value = current[0], current[4]
+        reserve(value, identifier, generated=generated)
+        reserve(identifier, value, generated=generated)
+        return current
+
+    return tuple(map(reserved, map(item, rows)))
 
 
 def offered[R: EnumItem | IconedItem](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
@@ -282,8 +291,7 @@ def _updated(definition: bpy.props._PropertyDeferred, change: Changed) -> bpy.pr
     prior = definition.keywords.get("update")
 
     def changed(owner: Struct, context: bpy.types.Context) -> None:
-        if prior is not None:
-            prior(owner, context)
+        option.of_optional(prior).map(lambda update: update(owner, context))
         change(owner, context)
 
     return replaced_keywords(definition, Callbacks(update=changed)) if valued else definition
@@ -306,11 +314,10 @@ def declaring(form: type[bpy.types.PropertyGroup], callbacks: Mapping[str, Callb
     """
     groups = (*nested(form), form)
     with ExitStack() as stack:
-        for group in groups:
-            if (prior := vars(group).get("__annotations__")) is None:
-                stack.callback(delattr, group, "__annotations__")
-            else:
-                stack.callback(setattr, group, "__annotations__", prior)
+
+        def declared(group: type[bpy.types.PropertyGroup], /) -> None:
+            prior = vars(group).get("__annotations__")
+            stack.callback(delattr, group, "__annotations__") if prior is None else stack.callback(setattr, group, "__annotations__", prior)
             group.__annotations__ = {
                 **(prior if prior is not None else {}),
                 **{
@@ -319,6 +326,8 @@ def declaring(form: type[bpy.types.PropertyGroup], callbacks: Mapping[str, Callb
                     for bound in (replaced_keywords(definition, callbacks[name]) if group is form and name in callbacks else definition,)
                 },
             }
+
+        deque(map(declared, groups), maxlen=0)
         yield groups
 
 
@@ -327,10 +336,7 @@ def hosting(form: type, /) -> Generator[None]:
     """Supplies native callback definitions while registration transfers callback ownership to the host."""
     prior = vars(form).get("__annotations__")
     with ExitStack() as stack:
-        if prior is None:
-            stack.callback(delattr, form, "__annotations__")
-        else:
-            stack.callback(setattr, form, "__annotations__", prior)
+        stack.callback(delattr, form, "__annotations__") if prior is None else stack.callback(setattr, form, "__annotations__", prior)
         form.__annotations__ = {**(prior if prior is not None else {}), **{name: _hosted(definition) for name, definition in annotated(form).items()}}
         yield
 
@@ -365,9 +371,11 @@ def reconciling[T: bpy.types.ID](kind: type[T], write: Callable[[Handle[T], Iden
     with identity.reports.deferred(write) as deferred:
 
         def changed(owner: Struct, _context: bpy.types.Context) -> None:
-            for found in option.of_optional(owner.id_data).bind(holder).to_list():
-                if isinstance(found, kind):
+            match option.of_optional(owner.id_data).bind(holder):
+                case Some(found) if isinstance(found, kind):
                     deferred(Handle.of(found), identity)
+                case _:
+                    pass
 
         yield changed
 

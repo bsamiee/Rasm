@@ -166,34 +166,33 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
         patterns = self.patterns()
 
         def spelled(part: _Part) -> Outcome[str]:
-            if isinstance(part, Text):
-                return Ok(part.text)
-            pattern = patterns[part]
             raw: str | int | None
             match part:
+                case Text(text=text):
+                    return Ok(text)
                 case TextField(key=key):
                     raw = fields.texts.get(key)
-                    value = option.of_optional(raw).filter(lambda held: pattern.fullmatch(held) is not None)
+                    value = option.of_optional(raw).filter(lambda held: patterns[part].fullmatch(held) is not None)
                 case NumberField(key=key, width=width):
                     raw = fields.numbers.get(key)
                     value = option.of_optional(raw).filter(lambda count: key is NumberKey.FRAME or count >= 0).map(lambda count: f"{count:0{width + (count < 0)}d}")
-            return written(part).or_else(value).to_result_with(lambda: Fault.of(Reason.OUTSIDE, f"{{{key}}}", raw, member=pattern.pattern))
+            return written(part).or_else(value).to_result_with(lambda: Fault.of(Reason.OUTSIDE, f"{{{key}}}", raw, member=patterns[part].pattern))
 
         return accumulated(map(spelled, self.parts)).map("".join)
 
     def parse(self, text: str) -> Outcome[Fields]:
         """Parses relative extensionless name, requiring repeated fields to agree."""
         patterns = self.patterns()
-        seen = set[Field]()
-        pieces = list[str]()
-        for part in self.parts:
+        first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, Text)}
+
+        def named(index: int, part: _Part) -> str:
             match part:
                 case Text(text=literal):
-                    pieces.append(re.escape(literal))
+                    return re.escape(literal)
                 case TextField() | NumberField():
-                    pieces.append(f"(?P={part.key})" if part in seen else f"(?P<{part.key}>{patterns[part].pattern})")
-                    seen.add(part)
-        grammar = re.compile("".join(pieces))
+                    return f"(?P<{part.key}>{patterns[part].pattern})" if first[part] == index else f"(?P={part.key})"
+
+        grammar = re.compile("".join(starmap(named, enumerate(self.parts))))
         return (
             option
             .of_optional(grammar.fullmatch(text))

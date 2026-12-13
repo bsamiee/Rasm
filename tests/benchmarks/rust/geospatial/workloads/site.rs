@@ -93,7 +93,9 @@ impl Projected {
         let ([east, north], crs) = (grid.spread(), grid.crs());
         let mut rng = ChaCha8Rng::seed_from_u64(count);
         Self {
-            points: MultiPoint::new(iter::repeat_with(|| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).take(must(usize::try_from(count))).collect()),
+            points: MultiPoint::new(
+                iter::repeat_with(|| Point::new(LONGITUDE + rng.random_range(-east..east), LATITUDE + rng.random_range(-north..north))).take(must(usize::try_from(count))).collect(),
+            ),
             forward: must(Transformation::new(Crs::WGS84, crs.clone(), Context::default())),
             inverse: must(Transformation::new(crs, Crs::WGS84, Context::default())),
         }

@@ -6,9 +6,9 @@ import callgraph.Selection;
 import callgraph.Selection.Setting;
 
 import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSetMultimap;
 import com.google.common.collect.ImmutableSortedSet;
 import com.google.common.collect.Maps;
+import com.google.common.collect.SetMultimap;
 
 import decompilation.Block;
 import decompilation.Decompilation;
@@ -35,7 +35,7 @@ public class Decompile extends ReportScript {
         Selection selection = value(Selection.parse(SETTINGS, currentProgram, operands));
         List<Neighbor> neighbors =
                 Neighbor.around(selection.seeds(), selection.callees(), selection.callers());
-        ImmutableMap<Function, String> subjects =
+        var subjects =
                 neighbors.stream()
                         .filter(neighbor -> Functions.isDecompilable(neighbor.function()))
                         .collect(
@@ -47,22 +47,21 @@ public class Decompile extends ReportScript {
                                                         + neighbor.role().text()));
         Result.Parts<Block> decompiled =
                 Decompilation.run(currentProgram, subjects, selection.limits(), Block::read);
-        ImmutableMap<Function, Block> blocks =
-                Maps.uniqueIndex(decompiled.values(), Block::function);
-        ImmutableSetMultimap<Function, Function> callers =
-                Functions.calls(blocks.keySet()).inverse();
+        var blocks = Maps.uniqueIndex(decompiled.values(), Block::function);
+        var callers = Functions.calls(blocks.keySet()).inverse();
         List<String> texts =
                 neighbors.stream().flatMap(neighbor -> text(neighbor, blocks, callers)).toList();
-        ImmutableSortedSet<DataType> types =
+        var types =
                 decompiled.values().stream()
                         .flatMap(block -> block.types().stream())
                         .collect(
                                 ImmutableSortedSet.toImmutableSortedSet(
-                                        Comparator.comparing(DataType::getPathName)));
+                                        Comparator.comparing(DataType::getPathName)))
+                        .asList();
         var declarations = new StringWriter();
         new DataTypeWriter(currentProgram.getDataTypeManager(), declarations)
-                .write(types.asList(), MONITOR.get());
-        ImmutableSortedSet<Block.Global> globals =
+                .write(types, MONITOR.get());
+        var globals =
                 decompiled.values().stream()
                         .flatMap(block -> block.globals().stream())
                         .collect(
@@ -80,7 +79,7 @@ public class Decompile extends ReportScript {
     private static Stream<String> text(
             Neighbor neighbor,
             Map<Function, Block> blocks,
-            ImmutableSetMultimap<Function, Function> callers) {
+            SetMultimap<Function, Function> callers) {
         Function function = neighbor.function();
         String header =
                 "%s\n// %s"

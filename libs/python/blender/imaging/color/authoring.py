@@ -1,8 +1,9 @@
 """OCIO configuration authoring: view transform, display, look, and file-rule rows merged into a base config, archived, or installed."""
 
+from collections import deque
 import copy
 from functools import partial, reduce
-from itertools import product
+from itertools import product, starmap
 import pathlib
 from typing import Self
 
@@ -98,38 +99,29 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
                 )
                 for held in option.of_optional(maybe).to_list()
             )
-            for write, table, _ in tables:
-                write(table)
+            deque((write(table) for write, table, _ in tables), maxlen=0)
             given = base.getFileRules()
             rules.setDefaultRuleColorSpace(given.getColorSpace(given.getIndexForRule(PyOpenColorIO.DEFAULT_RULE_NAME)))
             rows = PyOpenColorIO.Config()
             rows.setVersion(base.getMajorVersion(), base.getMinorVersion())
             rows.setDefaultViewTransformName(base.getDefaultViewTransformName())
             rows.setFileRules(rules)
-            for path in (".", *(folder.name for folder in self.luts)):
-                rows.addSearchPath(path)
-            for space in (scene, display, *displays):
-                rows.addColorSpace(space)
+            deque(map(rows.addSearchPath, (".", *(folder.name for folder in self.luts))), maxlen=0)
+            deque(map(rows.addColorSpace, (scene, display, *displays)), maxlen=0)
             rows.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, scene.getName())
             rows.setRole(PyOpenColorIO.ROLE_INTERCHANGE_DISPLAY, display.getName())
-            for view in views:
-                rows.addViewTransform(view)
-            for look in looks:
-                rows.addLook(look)
+            deque(map(rows.addViewTransform, views), maxlen=0)
+            deque(map(rows.addLook, looks), maxlen=0)
             return rows, tuple(text for _, _, texts in tables for text in texts)
 
         def merged(rows: PyOpenColorIO.Config, sources: tuple[PyOpenColorIO.Config, ...]) -> PyOpenColorIO.Config:
             config = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, reduce(partial(_absorbed, self.merge), ((source, pathlib.Path()) for source in sources), base), rows)
             built = tuple(space.getName() for space in self.displays)
             names = tuple(view.getName() for view in self.view_transforms)
-            for name in names:
-                config.addSharedView(name, name, PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME)
-            for display, name in product(filter(config.getColorSpace, dict.fromkeys((*config.getDisplaysAll(), *built))), names):
-                config.addDisplaySharedView(display, name)
-            for name in built if config.getActiveDisplays() else ():
-                config.addActiveDisplay(name)
-            for name in names if config.getActiveViews() else ():
-                config.addActiveView(name)
+            deque((config.addSharedView(name, name, PyOpenColorIO.OCIO_VIEW_USE_DISPLAY_NAME) for name in names), maxlen=0)
+            deque(starmap(config.addDisplaySharedView, product(filter(config.getColorSpace, dict.fromkeys((*config.getDisplaysAll(), *built))), names)), maxlen=0)
+            deque(map(config.addActiveDisplay, built if config.getActiveDisplays() else ()), maxlen=0)
+            deque(map(config.addActiveView, names if config.getActiveViews() else ()), maxlen=0)
             separator = config.getFamilySeparator()
             inactive = tuple(f"{family}{separator}" for family in self.inactive)
             config.setInactiveColorSpaces(
@@ -182,8 +174,7 @@ def _absorbed(merge: PyOpenColorIO.ConfigMergingParameters, base: PyOpenColorIO.
     source.addColorSpace(PyOpenColorIO.ColorSpace(name=interchange, toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform()))
     source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
     merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(merge, base, source)
-    for path in source.getSearchPaths():
-        merged.addSearchPath(str(folder / path))
+    deque((merged.addSearchPath(str(folder / path)) for path in source.getSearchPaths()), maxlen=0)
     return merged
 
 

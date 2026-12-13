@@ -165,8 +165,10 @@ class _Builds(msgspec.Struct, frozen=True, kw_only=True):
     def made(self, face: Faces, original: Binary, /) -> Outcome[Construction]:
         """Constructs a face from its original and writes its UFO source through ufoLib2, replacing the held source in one atomic step."""
         path = self.declaration.source(face)
-        return fetched(self.cache).bind(lambda joinings: constructed(original, face, self.texts, joinings=joinings)).bind(
-            lambda made: committed(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made)
+        return (
+            fetched(self.cache)
+            .bind(lambda joinings: constructed(original, face, self.texts, joinings=joinings))
+            .bind(lambda made: committed(path, lambda stage: catch(made.ufo.save, exception=OSError)(stage).map_error(partial(Fault.of, Reason.UNWRITABLE, path))).map(lambda _: made))
         )
 
     def built(self, face: Faces, original: Binary, inputs: str, /) -> Outcome[Built]:
@@ -471,11 +473,7 @@ async def performed(
         distribution, extras = held
         _, requirements = _installed(distribution)
         environment = prepare_environment({"extra": extras})
-        return (
-            (canonicalize_name(requirement.name), frozenset(requirement.extras))
-            for requirement in requirements
-            if requirement.marker is None or requirement.marker.evaluate_prepared(environment)
-        )
+        return ((canonicalize_name(requirement.name), frozenset(requirement.extras)) for requirement in requirements if requirement.marker is None or requirement.marker.evaluate_prepared(environment))
 
     @catch(exception=metadata.PackageNotFoundError)
     def versions() -> frozendict[str, str]:

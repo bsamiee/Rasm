@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-A record inside the message renders as text, so log backends cannot filter or aggregate its fields. `Effect.annotateLogs` attaches the fields as annotations, and the message holds text or a `Cause`.
+Log messages render embedded records as text, preventing field filters and aggregation. Attach fields with `Effect.annotateLogs` and keep the message as text or a `Cause`.
 
 ## [02]-[REFUSED]
 

@@ -84,12 +84,15 @@ pub fn triangulate(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'
     DelaunayTriangulation::bulk_load_stable(observations(sites, values)?).map_err(|source| AnalysisError::from(source).into())
 }
 
-pub fn constrain(sites: MatrixView2xX<'_, f64, U1, Dyn>, values: DVectorView<'_, f64>, breaklines: &[[usize; 2]]) -> Result<ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, NEVec<AnalysisError>> {
+pub fn constrain(
+    sites: MatrixView2xX<'_, f64, U1, Dyn>,
+    values: DVectorView<'_, f64>,
+    breaklines: &[[usize; 2]],
+) -> Result<ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, NEVec<AnalysisError>> {
     let points = sites.ncols();
     breaklines.iter().filter(|&&[from, to]| from == to || from >= points || to >= points).map(|&[from, to]| Err(AnalysisError::Breakline { from, to })).collect::<Validated<(), _>>().ok()?;
     let mut conflicts = Vec::new();
-    let constrained = ConstrainedDelaunayTriangulation::try_bulk_load_cdt(observations(sites, values)?, breaklines.to_vec(), |edge| conflicts.push(edge))
-        .map_err(AnalysisError::from)?;
+    let constrained = ConstrainedDelaunayTriangulation::try_bulk_load_cdt(observations(sites, values)?, breaklines.to_vec(), |edge| conflicts.push(edge)).map_err(AnalysisError::from)?;
     let named = |vertex: usize| constrained.vertex(FixedVertexHandle::from_index(vertex)).data().index;
     conflicts.into_iter().map(|[from, to]| Err(AnalysisError::Breakline { from: named(from), to: named(to) })).collect::<Validated<(), _>>().ok()?;
     Ok(constrained)
@@ -122,7 +125,11 @@ where
     Ok(answers)
 }
 
-pub fn interpolate(triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>, interpolant: Interpolant) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
+pub fn interpolate(
+    triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>,
+    sites: MatrixView2xX<'_, f64, U1, Dyn>,
+    interpolant: Interpolant,
+) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
     let value = |vertex: VertexHandle<'_, Observation>| vertex.data().value;
     let slopes = LazyLock::new(|| triangulation.natural_neighbor().estimate_gradients(value));
     query(
@@ -137,11 +144,17 @@ pub fn interpolate(triangulation: &DelaunayTriangulation<Observation, (), (), ()
     )
 }
 
-pub fn barycentric(triangulation: &ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
+pub fn barycentric(
+    triangulation: &ConstrainedDelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>,
+    sites: MatrixView2xX<'_, f64, U1, Dyn>,
+) -> Result<Vec<Option<f64>>, NEVec<AnalysisError>> {
     query(sites, || triangulation.barycentric(), |barycentric, position| barycentric.interpolate(|vertex| vertex.data().value, position), |value: &f64| value.is_finite())
 }
 
-pub fn gradients(triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>, sites: MatrixView2xX<'_, f64, U1, Dyn>) -> Result<Vec<Option<[f64; 2]>>, NEVec<AnalysisError>> {
+pub fn gradients(
+    triangulation: &DelaunayTriangulation<Observation, (), (), (), HierarchyHintGenerator<f64>>,
+    sites: MatrixView2xX<'_, f64, U1, Dyn>,
+) -> Result<Vec<Option<[f64; 2]>>, NEVec<AnalysisError>> {
     let slope = triangulation.natural_neighbor().estimate_gradients(|vertex: VertexHandle<'_, Observation>| vertex.data().value);
     query(
         sites,

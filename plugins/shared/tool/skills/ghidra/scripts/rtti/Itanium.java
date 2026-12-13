@@ -2,7 +2,6 @@ package rtti;
 
 import module java.base;
 
-import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
 
@@ -26,6 +25,9 @@ import util.CollectionUtils;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Itanium {
+    private static final Pattern TYPEINFO_SYMBOL = Pattern.compile("^_*ZTI");
+    private static final long NON_UNIQUE = Long.MIN_VALUE;
+
     private final Program program;
     private final BinaryReader image;
     private final int pointer;
@@ -67,9 +69,6 @@ public final class Itanium {
     }
 
     // --- [TYPEINFO]
-
-    private static final Pattern TYPEINFO_SYMBOL = Pattern.compile("^_*ZTI");
-    private static final long NON_UNIQUE = Long.MIN_VALUE;
 
     private record Candidate(Address address, TypeInfo.Kind kind) {}
 
@@ -135,7 +134,7 @@ public final class Itanium {
     }
 
     public Function<Address, String> names(List<TypeInfo> types) {
-        ImmutableMap<Address, TypeInfo> indexed = Maps.uniqueIndex(types, TypeInfo::address);
+        var indexed = Maps.uniqueIndex(types, TypeInfo::address);
         return address ->
                 Optional.ofNullable(indexed.get(address))
                         .map(TypeInfo::name)
@@ -235,8 +234,8 @@ public final class Itanium {
                 Gatherer.<Result<Optional<Slot>>, Result<Slot>>ofSequential((_, entry, down) ->
                         switch (entry) {
                             case Result.Success(var found) ->
-                                    found.isPresent()
-                                            && down.push(new Result.Success<>(found.get()));
+                                    found.map(slot -> down.push(new Result.Success<>(slot)))
+                                            .orElse(false);
                             case Result.Failure(var faults) -> {
                                 down.push(new Result.Failure<>(faults));
                                 yield false;

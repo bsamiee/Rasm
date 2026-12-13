@@ -1,5 +1,6 @@
 """Compositor coordinates (`FrameSpace.placed` SVD/singular, `pinned` homography, `folded`/`extended` borders), filters (`ranked` Batcher sort, `bilateral`, `block_mean`), and all 10 `shapes` SDF primitives & `Join` booleans."""
 
+from collections import deque
 from collections.abc import Callable
 from math import pi
 from typing import override
@@ -106,8 +107,7 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
         ("rectangular", render.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
     )
     *values, d_heart, d_lat, d_grid, d_u, d_i, d_d = settled(sampled(identity, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lat_d, grid.distance, *joined))
-    for (label, _, indices, expected, atol), result in zip(cases, values, strict=True):
-        numpy.testing.assert_allclose(result[list(indices)], expected, atol=atol, err_msg=label)
+    deque((numpy.testing.assert_allclose(result[list(indices)], expected, atol=atol, err_msg=label) for (label, _, indices, expected, atol), result in zip(cases, values, strict=True)), maxlen=0)
     d_box, d_ell, *_ = values
     assert d_heart[0] < -0.3
     assert d_heart[4] > 0.9

@@ -41,15 +41,15 @@ public class Headers extends ReportScript {
         OPTION("-"),
         HEADER("");
 
-        private final String prefix;
+        private final String token;
 
-        Form(String prefix) {
-            this.prefix = prefix;
+        Form(String token) {
+            this.token = token;
         }
 
         @Override
         public String prefix() {
-            return prefix;
+            return token;
         }
     }
 

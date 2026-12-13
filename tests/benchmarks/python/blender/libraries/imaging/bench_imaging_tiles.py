@@ -37,8 +37,6 @@ def _kernel(config: PyOpenColorIO.Config, shape: tuple[int, int], /) -> NDArray[
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("side", _SIDES)
 def test_gaussian_tile(benchmark: BenchmarkFixture, side: int) -> None:

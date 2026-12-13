@@ -1,5 +1,6 @@
 """RNA snapshots of `rasm.blender.data` over animated objects and a nested settings collection: capture, the projection of a wanted state over the present one under locked members, and its restore."""
 
+from collections import deque
 from dataclasses import dataclass
 from functools import partial
 from typing import Annotated
@@ -62,8 +63,7 @@ class _Owners:
         """Moves every object and empties the settings rows, the state each projection and restore starts from."""
         self.settings.gain = 9.0
         self.settings.rows.clear()
-        for index, obj in enumerate(self.objects):
-            settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)}))
+        deque((settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)})) for index, obj in enumerate(self.objects)), maxlen=0)
 
     def projected(self, wanted: tuple[Snapshot, ...], present: tuple[Snapshot, ...], /) -> tuple[Snapshot, ...]:
         """Projects each wanted snapshot over its owner's present one, rotations and scales locked."""
@@ -71,8 +71,7 @@ class _Owners:
 
     def restored(self, snapshots: tuple[Snapshot, ...], /) -> None:
         """Writes each snapshot to its owner."""
-        for owner, snapshot in zip((self.settings, *self.objects), snapshots, strict=True):
-            settled(snapshot.apply(owner).outcome)
+        deque((settled(snapshot.apply(owner).outcome) for owner, snapshot in zip((self.settings, *self.objects), snapshots, strict=True)), maxlen=0)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -94,20 +93,20 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
     active = registered((attachment,))
     settings = settled(attachment.read(active, scene))
     settled(assigned(settings, {("gain",): 2.5, ("active_layer",): "Combined"}))
-    for index in range(rows):
-        settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25}))
-    built = build_instanced_field(scene, object_count=objects, mesh_cuts=1)
-    for obj in built:
+    deque((settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25})) for index in range(rows)), maxlen=0)
+
+    def animated(obj: bpy.types.Object) -> bpy.types.Object:
         assert obj.keyframe_insert(data_path="location", frame=1)
         obj.location.z += 1.0
         assert obj.keyframe_insert(data_path="location", frame=24)
         obj.location.z -= 1.0
+        return obj
+
+    built = tuple(map(animated, build_instanced_field(scene, object_count=objects, mesh_cuts=1)))
     return _Owners(active=active, settings=settings, objects=built)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 def test_snapshot_capture(benchmark: BenchmarkFixture, owners: _Owners) -> None:

@@ -268,10 +268,7 @@ const plugin = Plugin({
                                 const groups = group === undefined ? [] : (allPackages ? workspaceGroups : [group]).filter(({ name }) => name === group.name).map(Struct.get('id'));
                                 const selected = shadowed ? members.map(Struct.get('id')).flatMap(extras) : entryIds;
                                 const editables = Array.dedupe(Iterator.from(reach([...selected, ...groups])).flatMap((id) => manifests[id]?.editables ?? [])).toSorted();
-                                const importInputs = [
-                                    ...editables.map((directory) => NxWorkspace.fileset(directory, '**', '*')),
-                                    ...(editables.length > 0 ? [{ runtime: ['node', context.relativize(import.meta.filename), ...editables].map(quoteShellArg).join(' ') }] : []),
-                                ];
+                                const importInputs = [...editables.map((directory) => NxWorkspace.fileset(directory, '**', '*')), ...(editables.length > 0 ? [{ runtime: ['node', context.relativize(import.meta.filename), ...editables].map(quoteShellArg).join(' ') }] : [])];
                                 const loads = Array.some<string>((kind) => !kind.endsWith('.plugins') || kind === `${tool}.plugins`);
                                 const plugins = groups.flatMap(dependencies).filter((id) => {
                                     const declaring = manifests[id]?.project;
@@ -567,7 +564,12 @@ if (import.meta.main) {
         using directory = root?.isDirectory() === true ? opendirSync(path, { recursive: true }) : undefined;
         return root?.isSymbolicLink() === true
             ? [path]
-            : Iterator.from(Iterable.takeWhile(Iterable.makeBy(() => directory?.readSync()), Predicate.isNotNullish))
+            : Iterator.from(
+                  Iterable.takeWhile(
+                      Iterable.makeBy(() => directory?.readSync()),
+                      Predicate.isNotNullish,
+                  ),
+              )
                   .filter((entry) => entry.isSymbolicLink())
                   .map((entry) => join(entry.parentPath, entry.name))
                   .toArray();

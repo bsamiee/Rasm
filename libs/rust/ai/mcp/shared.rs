@@ -23,10 +23,9 @@ use rmcp::model::{
     GetPromptResponse, GetPromptResult, GetSkillRequestMethod, GetSkillRequestParams, GetSkillResult, GetTaskMethod, GetTaskParams, GetTaskResult, InitializeRequestParams, InitializeResult,
     InitializeResultMethod, InputRequiredResult, ListPromptsRequestMethod, ListPromptsResult, ListResourceTemplatesRequestMethod, ListResourceTemplatesResult, ListResourcesRequestMethod,
     ListResourcesResult, ListSkillsRequestMethod, ListSkillsResult, ListToolsRequestMethod, ListToolsResult, MetaObject, PaginatedRequestParams, PingRequestMethod, ProgressNotificationParam,
-    PromptListChangedNotification, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability,
-    ServerNotification, SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams,
-    UpdateTaskMethod, UpdateTaskParams,
+    PromptListChangedNotification, ReadResourceDirectoryRequestMethod, ReadResourceDirectoryRequestParams, ReadResourceDirectoryResult, ReadResourceRequestMethod, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, ResourceListChangedNotification, ResourceUpdatedNotification, ResourceUpdatedNotificationParam, ResourcesCapability, ServerNotification,
+    SubscribeRequestMethod, SubscribeRequestParams, SubscriptionFilter, ToolListChangedNotification, UnsubscribeRequestMethod, UnsubscribeRequestParams, UpdateTaskMethod, UpdateTaskParams,
 };
 #[cfg(feature = "stdio")]
 use rmcp::service::ServerInitializeError;
@@ -201,9 +200,13 @@ where S: ServerHandler + HubService
             call(context).await
         };
         let mut result = admitted.instrument(measured.call.span.clone()).await;
-        drop(result.as_mut().ok().and_then(|answer| answered(answer, &mut measured)).and_then(|meta| {
-            meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info))
-        }));
+        drop(
+            result
+                .as_mut()
+                .ok()
+                .and_then(|answer| answered(answer, &mut measured))
+                .and_then(|meta| meta.get_or_insert_default().insert("io.modelcontextprotocol/serverInfo".to_owned(), json!(ServerHandler::get_info(&self.hub.service).server_info))),
+        );
         measured.finish(result.as_ref().err());
         result
     }

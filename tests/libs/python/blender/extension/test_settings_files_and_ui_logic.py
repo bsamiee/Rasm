@@ -1,5 +1,6 @@
 """Settings (`Stored` MsgPack Ext 0 live ID pointers across rename & reload, `Preset` layering & no-clobber), files (`UserLibrary`, `relinked` inverse map, `bundled`), and UI logic (`interface_theme` contrast solver, `Keymap` macOS mirroring)."""
 
+from contextlib import ExitStack
 import inspect
 from pathlib import Path
 import sys
@@ -71,18 +72,17 @@ def test_preset_user_layering_and_no_clobber(identity: Identity) -> None:
     assert settled(preset.loaded(identity, "warm")) == _SamplePreset(gain=1.2, name="warm")
 
     saved_path = settled(preset.saved(identity, "Warm", _SamplePreset(gain=2.5, name="user_warm")))
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(saved_path.unlink, missing_ok=True)
         assert preset.owned(identity, saved_path)
         assert settled(preset.loaded(identity, saved_path.stem)) == _SamplePreset(gain=2.5, name="user_warm")
         refused(preset.saved(identity, "Warm", _SamplePreset(gain=3.0, name="dup")), Reason.UNWRITABLE)
 
         renamed = settled(preset.renamed(saved_path, "Custom"))
+        cleanup.callback(renamed.unlink, missing_ok=True)
         assert renamed.exists()
         assert not saved_path.exists()
-        saved_path = renamed
         refused(preset.loaded(identity, "no_such_preset"), Reason.ABSENT)
-    finally:
-        saved_path.unlink(missing_ok=True)
 
 
 def test_files_user_library_relinked_inverse_and_bundled_absent(registered: Registered, tmp_path: Path) -> None:
@@ -132,15 +132,14 @@ def test_interface_contrast_solver_and_keymap_macos_mirroring(registered: Regist
         theme_type,
     )
     installed_path = settled(installed(bpy.context, spec, "rasm_probe_legible"))
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(bpy.ops.preferences.reset_default_theme)
+        cleanup.callback(installed_path.unlink, missing_ok=True)
         assert installed_path.is_file()
         assert bpy.context.preferences is not None
         color = bpy.context.preferences.themes[0].outliner.space.text
         solved_rgb = (color.r, color.g, color.b)
         assert ColorAll("srgb", solved_rgb).contrast(ColorAll(ground)) >= 4.5
-    finally:
-        installed_path.unlink(missing_ok=True)
-        bpy.ops.preferences.reset_default_theme()
 
     @Operator.of(Empty)
     def _km_op(_call: Call[Empty]) -> Outcome[Answer]:

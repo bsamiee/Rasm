@@ -55,12 +55,10 @@
               pkgs.hdf5_2
               llvm.openmp
             ];
-            # Source-built wheels compile with the workspace LLVM
             build = {
               variables.HDF5_DIR = "@native@";
             }
             // lib.optionalAttrs isDarwin { compiler = llvm.stdenv.cc; };
-            # Single executable applications embed the official release, which links no store libraries
             nodeSea =
               let
                 release = "node-v${node.package.version}-darwin-arm64";
@@ -121,7 +119,6 @@
                 };
               };
 
-              # Terminal and editor tools no CI lane runs
               interactive.packages = [
                 pkgs.yq-go
                 pkgs.sd
@@ -185,6 +182,7 @@
                   pkgs.sqlite
                 ];
                 variables.LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
+                variables.PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" [ pkgs.proj ];
               };
 
               cpp-llvm = {
@@ -234,7 +232,6 @@
                   pkgs.local.dotnet-trace
                   pkgs.local.ilspycmd
                 ];
-                # Installed Rhino brings the rhinocode CLI
                 path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
                 variables = {
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
@@ -242,7 +239,6 @@
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
                 };
-                # The preview SDK ships the .NET 11 Mono build targets through wasm-tools-net11.
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
@@ -304,6 +300,8 @@
                       pkgs.pdal
                     ]
                     ++ lib.optionals isLinux [
+                      pkgs.libjpeg
+                      pkgs.zlib
                       pkgs.openblas
                       pkgs.openssl
                     ];
@@ -361,7 +359,6 @@
                 packages = [
                   # @rasm/shell codegen reads completions from carapace
                   pkgs.carapace
-                  # After Effects reference tests query API pages with mq
                   pkgs.local.mq
                   pkgs.local.jscpd
                   pkgs.claude-code
@@ -435,7 +432,6 @@
                 "dotnet-crash"
               ]
               ++ lib.optional isDarwin "cpp";
-              # Nx test hosts name the shells their host-test suites run in
               rhino = config.devEnvs.shells.ci-dotnet;
               metal = [
                 "dotnet"
@@ -448,7 +444,6 @@
             # --- [OUTPUTS]
 
             packages = {
-              # Release hk.pkl imports, which the root upgrade reads
               inherit (pkgs.local) hk;
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
@@ -457,7 +452,6 @@
             };
 
             legacyPackages = {
-              # Releases Windows installs to match the default shell, in the platform guest and on CI runners
               windows-toolchain = {
                 inherit (versions)
                   cargo-nextest
@@ -470,10 +464,8 @@
                   uv
                   ;
                 clangsharp = versions.ClangSharpPInvokeGenerator;
-                # setup-dotnet resolves published releases, never the daily SDK
                 dotnet = lib.tail versions.dotnet;
               };
-              # Rows Windows CI needs beyond the guest's managers
               windows-ci = {
                 inherit (versions) dotnet-dump;
                 clangsharp-patch = lib.concatMapStrings builtins.readFile pkgs.local.clangsharp.patches;

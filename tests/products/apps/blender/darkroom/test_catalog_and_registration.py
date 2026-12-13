@@ -5,6 +5,7 @@ import subprocess
 from types import SimpleNamespace
 
 import bpy
+from expression.collections import seq
 import pytest
 
 from rasm.testing import settled
@@ -50,8 +51,7 @@ def test_catalog_chain_enforces_strict_four_phase_ordering_and_pinned_boundaries
     detail_mod = darkroom.module("effects.optics.detail")
 
     settled(darkroom.data.assigned(camera_scene, {("render", "engine"): "CYCLES"}))
-    for effect in (dither_mod.dither, display_mod.formation, exposure_mod.exposure, detail_mod.spatial_denoise):
-        darkroom.place(camera_scene, effect)
+    seq.iter(lambda effect: darkroom.place(camera_scene, effect))((dither_mod.dither, display_mod.formation, exposure_mod.exposure, detail_mod.spatial_denoise))
 
     placed_kinds = tuple(held.row.kind for held in chain.owned(darkroom.identity, camera_scene))
     assert placed_kinds == (detail_mod.spatial_denoise.kind, exposure_mod.exposure.kind, display_mod.formation.kind, dither_mod.dither.kind)

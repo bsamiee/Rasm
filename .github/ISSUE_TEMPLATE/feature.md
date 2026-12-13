@@ -4,6 +4,8 @@ about: Propose behavior a project lacks
 type: Feature
 ---
 
+# [FEATURE]
+
 Project: <!-- Project name as `nx show projects` prints it: Darkroom -->
 
 ## [01]-[PROBLEM]

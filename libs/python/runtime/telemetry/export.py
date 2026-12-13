@@ -65,8 +65,7 @@ def provider(service: str, version: str, /, *processors: SpanProcessor) -> Trace
     It shuts its processors down once: at its owner's `shutdown`, else at interpreter exit as every SDK provider does.
     """
     held = TracerProvider(resource=detected(service, version))
-    for processor in processors:
-        held.add_span_processor(processor)
+    deque(map(held.add_span_processor, processors), maxlen=0)
     return held
 
 

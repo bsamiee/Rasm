@@ -10,7 +10,7 @@ from enum import auto, StrEnum
 from functools import partial
 from graphlib import TopologicalSorter
 from heapq import heappop, heappush
-from itertools import groupby, starmap
+from itertools import groupby, repeat, takewhile
 import logging
 import os
 from pathlib import Path
@@ -23,6 +23,7 @@ import threading
 from typing import Annotated, Final
 
 from expression import Error, NOTHING, Ok, Option, Some
+from expression.collections import Seq, seq
 from expression.extra.result import catch
 import msgspec
 from opentelemetry import propagate, trace
@@ -102,11 +103,17 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
     def active(self, key: str) -> bool:
         """Checks whether a supervisor or worker holds the queue."""
+        return self._idle(key, lambda: Ok(False), busy=True).default_value(value=True)
+
+    def _idle[T](self, key: str, operation: Callable[[], Outcome[T]], *, busy: T) -> Outcome[T]:
+        lease = self.lease(key)
+
         try:
-            with locked(self.lease(key)) as supervisor, locked(self.lease(key, worker=True)) as worker:
-                return not (supervisor and worker)
-        except (OSError, portalocker.LockException):
-            return True
+            with locked(lease) as supervisor, locked(self.lease(key, worker=True)) as worker:
+                return operation() if supervisor and worker else Ok(busy)
+
+        except (portalocker.LockException, OSError) as error:
+            return Error(Fault.of(Reason.UNWRITABLE, lease, error))
 
     def recorded(self, key: str, queue: RenderQueue) -> Outcome[Path]:
         """Publishes a local queue's inventory before any worker uses its files."""
@@ -123,35 +130,37 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Ok, `UNREADABLE` fault for a folder refusing its listing, `UNWRITABLE` for each file refusing removal.
         """
-        try:
+
+        @catch(exception=OSError)
+        def listed() -> list[tuple[str, float, Path]]:
             with os.scandir(self.folder) as entries:
-                aged = sorted(((entry.stat().st_mtime, entry.name.removeprefix(".__").partition(".")[0], Path(entry.path)) for entry in entries if entry.is_file()), reverse=True)
-        except OSError as error:
-            return Error(Fault.of(Reason.UNREADABLE, self.folder, error))
-        runs: dict[str, list[Path]] = {}
-        for _, key, path in aged:
-            if key:
-                runs.setdefault(key, []).append(path)
-        held = kept(tuple(runs))
+                return sorted(
+                    ((key, stamp, Path(entry.path)) for entry in entries if entry.is_file() for stamp in (entry.stat().st_mtime,) if (key := entry.name.removeprefix(".__").partition(".")[0])),
+                    reverse=True,
+                )
 
-        def prune(key: str) -> Outcome[None]:
-            try:
-                with locked(self.lease(key)) as supervisor, locked(self.lease(key, worker=True)) as worker:
-                    if not (supervisor and worker):
-                        return Ok(None)
-                    record = RecordFile(path=self.path(key, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
-                    return self._retained(
-                        lambda: (
-                            record
-                            .found()
-                            .bind(lambda found: found.map(lambda queue: self._retired(key, queue)).default_value(Ok(None)))
-                            .bind(lambda _: accumulated(removed(path) for path in runs[key]).map(lambda _: None))
-                        )
+        def prune(key: str, paths: tuple[Path, ...]) -> Outcome[None]:
+            record = RecordFile(path=self.path(key, RunFile.QUEUE), decoder=RENDER_QUEUE_DECODER)
+            return self._idle(
+                key,
+                lambda: self._retained(
+                    lambda: (
+                        record
+                        .found()
+                        .bind(lambda found: found.map(lambda queue: self._retired(key, queue)).default_value(Ok(None)))
+                        .bind(lambda _: accumulated(map(removed, paths)).map(lambda _: None))
                     )
-            except (OSError, portalocker.LockException) as error:
-                return Error(Fault.of(Reason.UNWRITABLE, self.lease(key), error))
+                ),
+                busy=None,
+            )
 
-        return accumulated(prune(key) for key in runs if key not in held).map(lambda _: None)
+        def expired(entries: list[tuple[str, float, Path]]) -> Outcome[None]:
+            by_key = ((key, tuple(group)) for key, group in groupby(entries, lambda entry: entry[0]))
+            runs = {key: tuple(path for _, _, path in files) for key, files in sorted(by_key, key=lambda run: (run[1][0][1], run[0]), reverse=True)}
+            held = frozenset(kept(tuple(runs)))
+            return accumulated(prune(key, paths) for key, paths in runs.items() if key not in held).map(lambda _: None)
+
+        return listed().map_error(partial(Fault.of, Reason.UNREADABLE, self.folder)).bind(expired)
 
     def _retained[T](self, operation: Callable[[], Outcome[T]]) -> Outcome[T]:
         return leased(Path(self.folder, ".leases", ".retention"), operation, flags=portalocker.LockFlags.EXCLUSIVE)
@@ -166,43 +175,40 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
             for root in (Path(job.output_root),)
             if file.suffix == ".blend" and file.name.startswith(f"{part}_") and plan.parent == root / "snapshots" and _saved_key(plan.name).is_some()
         )
-        if not owned:
-            return Ok(None)
         folder = Path(self.folder)
 
         def unfinished(path: Path) -> bool:
             progress = RecordFile(path=self.path(path.stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
             return progress.found().to_option().bind(lambda found: found).filter(lambda held: held.queue.hex() == path.stem).filter(lambda held: held.ending is Ending.SUCCEEDED).is_none()
 
-        def retired(others: tuple[Option[RenderQueue], ...]) -> Outcome[None]:
-            try:
-                protected = {job.raw_path.resolve() for other in others for state in other.to_list() for job in state.jobs if job.raw_frames}
-            except OSError as error:
-                return Error(Fault.of(Reason.UNREADABLE, folder, error))
+        def protected(others: tuple[Option[RenderQueue], ...]) -> Outcome[frozenset[Path]]:
+            paths = (job.raw_path.resolve() for other in others for state in other.to_list() for job in state.jobs if job.raw_frames)
+            return catch(frozenset[Path], exception=OSError)(paths).map_error(partial(Fault.of, Reason.UNREADABLE, folder))
 
-            def remove(snapshot: Path, path: Path, root: Path) -> Outcome[None]:
-                try:
-                    resolved, base = path.resolve(), root.resolve()
-                    if (
+        def retired(held: frozenset[Path]) -> Outcome[None]:
+            def remove(snapshot: Path, path: Path, root: Path) -> None:
+                match path.resolve(), root.resolve():
+                    case resolved, base if (
                         snapshot.is_file()
                         and snapshot.resolve() == base / snapshot.relative_to(root)
                         and resolved == base / path.relative_to(root)
-                        and not any(other.is_relative_to(resolved) for other in protected)
+                        and not any(other.is_relative_to(resolved) for other in held)
                     ):
-                        rmtree(path)
-                except FileNotFoundError:
-                    return Ok(None)
-                except OSError as error:
-                    return Error(Fault.of(Reason.UNWRITABLE, path, error))
-                return Ok(None)
+                        catch(rmtree, exception=FileNotFoundError)(path)
 
-            return accumulated(starmap(remove, owned)).map(lambda _: None)
+            return accumulated(catch(remove, exception=OSError)(snapshot, path, root).map_error(partial(Fault.of, Reason.UNWRITABLE, path)) for snapshot, path, root in owned).map(lambda _: None)
 
-        return accumulated(
-            RecordFile(path=path, decoder=RENDER_QUEUE_DECODER).found()
-            for path in sorted(folder.glob(f"*{RunFile.QUEUE}"))
-            if path.stem != key and _saved_key(path.stem).is_some() and unfinished(path)
-        ).bind(retired)
+        return (
+            accumulated(
+                RecordFile(path=path, decoder=RENDER_QUEUE_DECODER).found()
+                for path in sorted(folder.glob(f"*{RunFile.QUEUE}"))
+                if path.stem != key and _saved_key(path.stem).is_some() and unfinished(path)
+            )
+            .bind(protected)
+            .bind(retired)
+            if owned
+            else Ok(None)
+        )
 
     def run(self, key: str, argv: tuple[str, ...], /, waited: Callable[[subprocess.Popen[bytes]], Outcome[int]] = lambda child: Ok(child.wait()), *, owned: bool = False) -> Outcome[None]:
         """Runs another program to its exit under a run key inside one span, its output relayed line by line into the run's log for the whole run.
@@ -216,15 +222,19 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
         def attended(log: logging.Handler, child: subprocess.Popen[bytes]) -> Outcome[None]:
             relay = threading.Thread(target=contextvars.copy_context().run, args=(tail.extend, relayed(child.stdout or (), log, Path(argv[0]).stem)))
-            with child:
-                try:
-                    relay.start()
-                    answer = waited(child)
-                finally:
-                    if child.poll() is None and not (owned and _terminate_group(child.pid)):
+
+            def released() -> None:
+                match child.poll():
+                    case None if not (owned and _terminate_group(child.pid)):
                         child.kill()
-                    if relay.ident is not None:
+                match relay.ident:
+                    case int():
                         relay.join()
+
+            with child, ExitStack() as scope:
+                scope.callback(released)
+                relay.start()
+                answer = waited(child)
             return answer.bind(
                 lambda code: catch(subprocess.CompletedProcess(argv, code, "\n".join(tail)).check_returncode, exception=subprocess.CalledProcessError)().map_error(
                     partial(Fault.of, Reason.FAILED, shlex.join(argv))
@@ -237,9 +247,10 @@ class HostCommands(msgspec.Struct, frozen=True, kw_only=True):
 
         with _TRACER.start_as_current_span(type(self).run.__qualname__) as span:
             answer = catch(self.logs, exception=OSError)(self.path(key, RunFile.LOG)).map_error(partial(Fault.of, Reason.UNWRITABLE, key)).bind(logged)
-            if isinstance(answer, Error):
-                span.set_status(Status(StatusCode.ERROR, answer.error[0].message))
-                span.set_attribute(ERROR_TYPE, answer.error[0].reason.name)
+            match answer:
+                case Error(error=(fault, *_)):
+                    span.set_status(Status(StatusCode.ERROR, fault.message))
+                    span.set_attribute(ERROR_TYPE, fault.reason.name)
             return answer
 
 
@@ -251,26 +262,28 @@ class LocalMachine(Case, frozen=True, kw_only=True):
 
     def schedule(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Orders frames by prerequisites, sampled frames, job, then frame."""
-        graph = TopologicalSorter[tuple[int, int]]()
-        priorities: dict[tuple[int, int], tuple[bool, int, int]] = {}
+        graph = TopologicalSorter({part: job.prerequisites for part, job in enumerate(queue.jobs)})
+        frames = tuple(job.frames.numbers for job in queue.jobs)
         lead = 2 if self.sampled else 0
-        for part, job in enumerate(queue.jobs):
-            frames = job.frames.numbers
-            for offset, frame in enumerate(frames):
-                step = part, frame
-                predecessors = ((part, frames[offset - 1]),) if offset else tuple((before, queue.jobs[before].frames.numbers[-1]) for before in job.prerequisites)
-                graph.add(step, *predecessors)
-                priorities[step] = offset >= lead, part, offset
+        ready: list[tuple[bool, int, int]] = []
+
+        def queued(part: int, offset: int = 0, /) -> None:
+            heappush(ready, (offset >= lead, part, offset))
+
+        def advance() -> tuple[int, int] | None:
+            seq.iter(queued)(graph.get_ready())
+            match ready:
+                case []:
+                    return None
+                case _:
+                    _, part, offset = heappop(ready)
+                    following = offset + 1
+                    pending = frames[part]
+                    queued(part, following) if following < len(pending) else graph.done(part)
+                    return part, pending[offset]
+
         graph.prepare()
-        ready: list[tuple[tuple[bool, int, int], tuple[int, int]]] = []
-        steps: list[tuple[int, int]] = []
-        while graph.is_active():
-            for step in graph.get_ready():
-                heappush(ready, (priorities[step], step))
-            _, step = heappop(ready)
-            steps.append(step)
-            graph.done(step)
-        return tuple(steps)
+        return tuple(iter(advance, None))
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file, then starts detached supervisor over the file, returning log path."""
@@ -335,14 +348,16 @@ def argued[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> O
 
 
 def _terminate_group(pid: int) -> bool:
-    if hasattr(os, "getsid") and hasattr(os, "killpg") and hasattr(signal, "SIGKILL"):
-        try:
-            if os.getsid(pid) == pid:
+    @catch(exception=ProcessLookupError)
+    def terminated() -> bool:
+        match os:
+            case _ if hasattr(os, "getsid") and hasattr(os, "killpg") and hasattr(signal, "SIGKILL") and os.getsid(pid) == pid:
                 os.killpg(pid, signal.SIGKILL)
                 return True
-        except ProcessLookupError:
-            return True
-    return False
+            case _:
+                return False
+
+    return terminated().default_value(value=True)
 
 
 def reaped[T](value: T, process: subprocess.Popen[bytes], /) -> T:
@@ -416,32 +431,39 @@ def supervise(
 
     def waited(child: subprocess.Popen[bytes]) -> Outcome[int]:
         control.worker(child.stdin)
-        while not control.stopped:
-            for answer in polled(child).to_list():
-                return answer
-        return Error(Fault.of(Reason.FAILED, child.pid, member="cancelled worker"))
+        polls = takewhile(lambda _: not control.stopped, repeat(None))
+        return Seq.of_iterable(polls).try_pick(lambda _: polled(child)).default_with(lambda: Error(Fault.of(Reason.FAILED, child.pid, member="cancelled worker")))
 
     def confirmed(held: Progress, pending: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
         missing = frozenset(pending).intersection(held.remaining(queue))
         return Error(Fault.of(Reason.UNMET, records.path, tuple(sorted(missing)), member="worker frame marks")) if missing else Ok(held)
 
     def rendered(progress: Progress) -> Outcome[Progress]:
-        while not control.stopped:
-            remaining = frozenset(progress.remaining(queue))
-            if not (pending := next((tuple(group) for _, group in groupby((step for step in schedule if step in remaining), lambda step: step[0])), ())):
-                return Ok(progress)
-            argv = host.argv(RunCommand.RENDER, msgspec.structs.replace(run, control=progress.control), Some(queue.jobs[pending[0][0]].file))
-            match (
+        def pending(held: Progress) -> tuple[tuple[int, int], ...]:
+            remaining = frozenset(held.remaining(queue))
+            groups = groupby((step for step in schedule if step in remaining), lambda step: step[0])
+            return next((tuple(group) for _, group in groups), ())
+
+        def batch(held: Progress, frames: tuple[tuple[int, int], ...]) -> Outcome[Progress]:
+            argv = host.argv(RunCommand.RENDER, msgspec.structs.replace(run, control=held.control), Some(queue.jobs[frames[0][0]].file))
+            return (
                 records
-                .written(msgspec.structs.replace(progress, pending=pending))
+                .written(msgspec.structs.replace(held, pending=frames))
                 .bind(lambda _: restarted(lambda: host.run(stem, argv, waited, owned=True)))
-                .bind(lambda _: records.read().bind(lambda held: confirmed(held, pending)))
-            ):
-                case Ok(held):
-                    progress = held
-                case Error(faults):
-                    return Error(faults)
-        return Ok(progress)
+                .bind(lambda _: records.read().bind(lambda updated: confirmed(updated, frames)))
+            )
+
+        def advance(prior: Outcome[Progress]) -> Option[tuple[Outcome[Progress], Outcome[Progress]]]:
+            match prior:
+                case Ok(ok=held) if not control.stopped and (frames := pending(held)):
+                    answer = batch(held, frames)
+                    return Some((answer, answer))
+                case _:
+                    return NOTHING
+
+        initial: Outcome[Progress] = Ok(progress)
+        last = deque(Seq.unfold(advance, initial), maxlen=1)
+        return last[0] if last else initial
 
     def ended(ending: Ending) -> Outcome[Progress]:
         return records.revised(lambda held: msgspec.structs.replace(held, ending=ending, pending=() if ending is Ending.SUCCEEDED else held.pending))
@@ -450,12 +472,11 @@ def supervise(
         return Error((*faults, *ended(Ending.FAILED).swap().default_value(())))
 
     def outcome(progress: Progress) -> Outcome[Progress]:
-        try:
+        with ExitStack() as scope:
+            scope.callback(lambda: ended(Ending.FAILED if control.finish(None) else Ending.CANCELLED))
             started(progress)
             answer = rendered(progress)
-        except BaseException:
-            ended(Ending.FAILED if control.finish(None) else Ending.CANCELLED)
-            raise
+            scope.pop_all()
         match (control.finish(Request.CANCEL_SHUTDOWN if power_off is not None and isinstance(answer, Ok) else None), answer):
             case (False, _):
                 result = ended(Ending.CANCELLED)
@@ -470,9 +491,7 @@ def supervise(
         return progress
 
     def powered(progress: Progress) -> Outcome[Progress]:
-        if progress.ending is Ending.SUCCEEDED and power_off is not None and control.power(power_off.delay):
-            return power_off.perform().map(lambda _: progress)
-        return Ok(progress)
+        return power_off.perform().map(lambda _: progress) if progress.ending is Ending.SUCCEEDED and power_off is not None and control.power(power_off.delay) else Ok(progress)
 
     def supervised() -> Outcome[Progress]:
         with listening(control) as address:
@@ -485,26 +504,25 @@ def worked[T](run: Run, key: ContentHash, host: HostCommands, operation: Callabl
     """Runs the worker only while the supervisor's pipe and attempt own its queue."""
     stem = key.hex()
     records = RecordFile(path=host.path(stem, RunFile.PROGRESS), decoder=PROGRESS_DECODER)
-    if run.control is None:
-        return Error(Fault.of(Reason.UNMET, records.path, member="current supervisor attempt"))
+    unelected = Fault.of(Reason.UNMET, records.path, member="current supervisor attempt")
 
-    def watched(progress: Progress) -> Outcome[T]:
-        if progress.control != run.control:
-            return Error(Fault.of(Reason.UNMET, records.path, member="current supervisor attempt"))
+    def parent_exited() -> None:
+        with ExitStack() as scope:
+            scope.callback(os._exit, 1)
+            scope.callback(lambda: _terminate_group(os.getpid()))
+            os.read(0, 1)
 
-        def parent_exited() -> None:
-            try:
-                os.read(0, 1)
-            finally:
-                try:
-                    _terminate_group(os.getpid())
-                finally:
-                    os._exit(1)
-
+    def watched() -> Outcome[T]:
         threading.Thread(target=parent_exited, daemon=True).start()
         return operation()
 
-    return run.control.send(Request.PROBE).bind(lambda _: leased(host.lease(stem, worker=True), lambda: records.read().bind(watched)))
+    match run.control:
+        case None:
+            return Error(unelected)
+        case control:
+            return control.send(Request.PROBE).bind(
+                lambda _: leased(host.lease(stem, worker=True), lambda: records.read().filter_with(lambda progress: progress.control == control, lambda _: unelected).bind(lambda _: watched()))
+            )
 
 
 def stop(progress: Progress) -> Outcome[None]:

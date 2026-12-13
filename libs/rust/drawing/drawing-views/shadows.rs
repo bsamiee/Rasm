@@ -58,7 +58,10 @@ pub fn shadows(view: &View, sun: UnitVector3<f64>, token: Option<&CancelToken>) 
                     .into_iter()
                     .map(|(source, members)| (source, seed(&members)))
                     .collect::<HashMap<_, _>>();
-                seeds.values().any(Option::is_none).then(|| izip!(0_u32.., sources).map(|(index, source)| source.map(|source| Source { face: seeds[&source].unwrap_or(index), ..source })).collect::<Vec<_>>())
+                seeds
+                    .values()
+                    .any(Option::is_none)
+                    .then(|| izip!(0_u32.., sources).map(|(index, source)| source.map(|source| Source { face: seeds[&source].unwrap_or(index), ..source })).collect::<Vec<_>>())
             };
             let keys = scene.bodies.par_iter().map(keyed).collect::<Vec<_>>();
             let seamed = keys.iter().any(Option::is_some);

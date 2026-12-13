@@ -1,5 +1,6 @@
 """Feature text from ordered source lookups through native feature statements and compiler compression."""
 
+from functools import reduce
 from itertools import starmap
 from typing import ClassVar
 lazy from collections import Counter
@@ -7,6 +8,7 @@ lazy from collections.abc import Collection, Iterable, Iterator, Mapping
 lazy import copy
 
 import msgspec
+lazy from expression.collections import Map
 lazy from fontTools.feaLib import ast
 lazy from fontTools.unicodedata import ot_tags_from_script, OTTags
 lazy from ufo2ft.featureCompiler import FeatureCompiler
@@ -103,12 +105,18 @@ def _chained[L: Single | Ligatures | Positions](
     /,
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
     """Returns the nested lookups the rules apply, each single change packed into the first nested lookup of its kind and flags agreeing on its glyphs, then the chaining statements in subtables of 64 rules a 16-bit offset reaches, each repeated class named once, a rule applying none an exception."""
-    slots: list[Single | Ligatures | Positions] = []
-    placed: dict[L, int] = {}
-    for applied in dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held):
-        slot, merged = next(((index, merged) for index, held in enumerate(slots) if (merged := _packed(held, applied)) is not None), (len(slots), applied))
-        slots[slot : slot + 1], placed[applied] = (merged,), slot
-    nested = tuple(*_blocks(f"{name}_{index}", lookup) for index, lookup in enumerate(slots))
+
+    def pack(state: tuple[Map[int, Single | Ligatures | Positions], Map[int, int]], entry: tuple[int, L], /) -> tuple[Map[int, Single | Ligatures | Positions], Map[int, int]]:
+        slots, placed = state
+        at, applied = entry
+        found = next(((index, merged) for index, held in slots.to_seq() if (merged := _packed(held, applied)) is not None), None)
+        slot, merged = (len(slots), applied) if found is None else found
+        return slots.add(slot, merged), placed.add(at, slot)
+
+    lookups = tuple(dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held))
+    slots, indexes = reduce(pack, enumerate(lookups), (Map[int, Single | Ligatures | Positions].empty(), Map[int, int].empty()))
+    placed = {lookup: indexes[index] for index, lookup in enumerate(lookups)}
+    nested = tuple(*_blocks(f"{name}_{index}", lookup) for index, lookup in slots.to_seq())
     counted = Counter(*(*rule.backtrack, *(glyphs for glyphs, _ in rule.input), *rule.lookahead) for rule in rules)
     shared = {
         glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, glyphs in enumerate(glyphs for glyphs, count in counted.items() if count > 1 and len(glyphs) > 1)
@@ -144,8 +152,8 @@ def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Colle
     """Native lookup definitions and exact feature/system references, including generated positioning dependencies."""
     entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
     blocks = [(lookup.features, _blocks(f"lookup{index}", lookup)) for index, lookup in entries]
-    yield from (*held for _, held in blocks)
-    for feature in dict.fromkeys(*features for features, _ in blocks):
+
+    def declared(feature: str, /) -> ast.FeatureBlock:
         block = ast.FeatureBlock(feature)
         members = [(features[feature], held[-1]) for features, held in blocks if feature in features]
         block.statements = [
@@ -158,7 +166,10 @@ def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Colle
             for script, language in systems
             if (active := [(registered, held) for registered, held in members if not registered or (script, language) in registered])
         ]
-        yield block
+        return block
+
+    yield from (*held for _, held in blocks)
+    yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -24,7 +24,7 @@ Register for a caller-supplied Darwin notification name before starting the obse
 
 ## [03]-[CORE_FOUNDATION_INTEGERS]
 
-Creation writes an owned `CFNumberRef` for the full unsigned 64-bit range. Reading borrows a `CFNumberRef` and reports the signed or unsigned representation. For a signed result, the output holds the two's complement bits. For an unsigned result, the output holds the magnitude. Floating point input reports `darwin_cf_integer_representation_invalid` and leaves the slot untouched.
+Creation writes an owned `CFNumberRef` for the full unsigned 64-bit range. Reading borrows a `CFNumberRef` and reports the signed or unsigned representation. Signed output holds the signed bit pattern, and unsigned output holds the magnitude. Floating point input reports `darwin_cf_integer_representation_invalid` and leaves the slot untouched.
 
 ## [04]-[UNIFIED_LOGGING]
 

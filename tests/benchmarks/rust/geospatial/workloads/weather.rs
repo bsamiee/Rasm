@@ -393,16 +393,14 @@ fn climate(days: u32) -> Hours<Sun> {
 fn weather_file(records: u32) -> String {
     let latitude = place().position.latitude();
     let rows = (FIRST_RECORDED..).flat_map(|year| {
-        iter::zip(MONTH_DAYS, 1_u8..)
-            .flat_map(|(days, month)| (1..=days).flat_map(move |day| (1..=24_u8).map(move |hour| (month, day, hour))))
-            .zip(0_u32..)
-            .map(move |((month, day, hour), index)| {
-                let [air, beam, diffuse, global, humidity] = reading(latitude, index);
-                format!(
-                    "{year},{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,{global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
-                    dew = air - 5.0
-                )
-            })
+        iter::zip(MONTH_DAYS, 1_u8..).flat_map(|(days, month)| (1..=days).flat_map(move |day| (1..=24_u8).map(move |hour| (month, day, hour)))).zip(0_u32..).map(move |((month, day, hour), index)| {
+            let [air, beam, diffuse, global, humidity] = reading(latitude, index);
+            format!(
+                "{year},{month},{day},{hour},60,\"A7,B8\",{air},{dew},{humidity},84900,101,902,311,\
+                     {global},{beam},{diffuse},32000,41000,23000,4567,270,3.7,8,5,12.5,1450,0,012345678,21,0.125,7,3,0.23,4.5,2",
+                dew = air - 5.0
+            )
+        })
     });
     iter::once(HEADER.to_owned()).chain(rows.take(must(usize::try_from(records)))).join("\n")
 }

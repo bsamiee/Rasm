@@ -148,8 +148,9 @@ pub fn compose_partial(layers: NEVec<Layer>) -> (Model, Vec<IfcError>) {
                                     .map(|(id, value)| (id.clone(), Arc::clone(value))),
                             );
                             node.children.retain(|name, _| kept_child(name));
-                            node.children
-                                .extend(sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents));
+                            node.children.extend(
+                                sources.iter().flat_map(|source| source.children.iter()).filter(|(name, _)| kept_child(name)).map(|(name, child)| (name.clone(), Arc::clone(child))).chain(parents),
+                            );
                             failures.extend(
                                 below
                                     .into_iter()

@@ -14,7 +14,7 @@ import { Editor } from '#/syntax/editor';
 import { Script } from '#/syntax/script';
 import { Tree } from '#/syntax/tree';
 
-// --- [MODELS] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 const decodeUsage = Schema.decodeUnknownEffect(Usage);
 

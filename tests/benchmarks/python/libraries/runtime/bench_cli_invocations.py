@@ -1,10 +1,12 @@
 """`rasm.cli` invocations: one command line parsed, supplied its folders, run, written, logged, and ended inside a held telemetry scope, and a tool's start to exit in a fresh process."""
 
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from functools import partial
 import importlib
 import io
+from itertools import starmap
 import logging
 import os
 from pathlib import Path
@@ -92,11 +94,9 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
 
 def _status(invocation: Invocation, /) -> int | str | None:
     """Runs a command line whose command never suspends to the status its exit carries."""
-    try:
+    with pytest.raises(SystemExit) as exited:
         invocation.run().send(None)
-    except SystemExit as exited:
-        return exited.code
-    pytest.fail(f"{invocation.tokens} suspended before its exit", pytrace=False)
+    return exited.value.code
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -115,12 +115,9 @@ def tool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
 
-
-@pytest.mark.usefixtures("isolated_telemetry")
 @pytest.mark.parametrize("tokens, lines, faults", _INVOKED)
-def test_invoked(benchmark: BenchmarkFixture, tool: Path, tokens: tuple[str, ...], lines: int, faults: tuple[Fault, ...]) -> None:
+def test_invoked(isolated_telemetry: Callable[[], list[logging.Handler]], benchmark: BenchmarkFixture, tool: Path, tokens: tuple[str, ...], lines: int, faults: tuple[Fault, ...]) -> None:
     """Parse, folder supply, dispatch, result lines, entries, and exit status of one command line inside a held telemetry scope, the cost an invocation pays past its process start."""
     commands, status = importlib.import_module("bench_commands"), EXITS[faults[0].reason] if faults else 0
     written, refused, logged = io.BytesIO(), io.StringIO(), io.StringIO()
@@ -128,14 +125,13 @@ def test_invoked(benchmark: BenchmarkFixture, tool: Path, tokens: tuple[str, ...
     with ExitStack() as stack:
         discarded = stack.enter_context(Path(os.devnull).open("w", encoding="utf-8"))
         process = stack.enter_context(pytest.MonkeyPatch.context())
-        for name, value in QUIET_OTEL_ENV.items():
-            process.setenv(name, value)
+        deque(starmap(process.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
         process.setattr(sys, "stdout", discarded)
         process.setattr(sys, "stderr", discarded)
         invocation = stack.enter_context(invoked(importlib.import_module("bench_tool").app, tokens, Settings(log_target="stderr", cache_dir=tool)))
-        scope = next(handler for handler in logging.root.handlers if isinstance(handler, logging.StreamHandler) and handler.stream is discarded)
+        scope = next(handler for handler in isolated_telemetry() if isinstance(handler, logging.StreamHandler) and handler.stream is discarded)
         held = stack.enter_context(pytest.MonkeyPatch.context())
-        held.setattr(logging.root, "handlers", [scope])
+        isolated_telemetry()[:] = [scope]
         assert benchmark(_status, invocation) == status
         costs = {**counted(partial(_status, invocation), calls=256), **traced(partial(_status, invocation))}
         held.setattr(sys, "stdout", captured)
@@ -167,5 +163,6 @@ def test_invoked_cold(benchmark: BenchmarkFixture, tool: Path, tmp_path: Path, t
             ended = msgspec.json.decode((tmp_path / "log" / "bench-tool.log").read_bytes().splitlines()[-1], type=_Line)
             assert tuple(msgspec.json.Decoder(payload).decode_lines(completed.stdout)) == tuple(payload(label="cold", count=index, folder=str(tmp_path)) for index in range(4))
             assert (ended.body, ended.attributes["status"]) == ("Command ended", 0)
+    assert isinstance(completed.stdout, bytes)
     assert not completed.stderr
     benchmark.extra_info |= {"digest": digest_bytes(completed.stdout), **waited(command, env=environment)}

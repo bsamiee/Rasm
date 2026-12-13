@@ -79,7 +79,8 @@ fn perspective_projection_scales_inversely_with_depth_and_rejects_behind_eye() -
 #[case::non_positive_perspective_near(Projection::Perspective { volume: Perspective3::new(1.0, FRAC_PI_2, -1.0, 10.0), shift: None }, -1.0, 10.0)]
 #[case::non_finite_receding(Projection::Parallel { volume: Orthographic3::new(-1.0, 1.0, -1.0, 1.0, 1.0, 5.0), receding: Some(Vector2::new(f64::NAN, 0.0)) }, 1.0, 5.0)]
 fn invalid_projection_volumes_report_the_refused_depths(#[case] projection: Projection, #[case] expected_near: f64, #[case] expected_far: f64) -> Result<(), Failure> {
-    let errors = View::new(Isometry3::identity(), projection, Vec::<Body>::new(), Deflection::try_new(Angle::new::<radian>(0.5))?, TOLERANCE, None).err().ok_or(Failure::Missing(Missing::VolumeError))?;
+    let errors =
+        View::new(Isometry3::identity(), projection, Vec::<Body>::new(), Deflection::try_new(Angle::new::<radian>(0.5))?, TOLERANCE, None).err().ok_or(Failure::Missing(Missing::VolumeError))?;
     assert_matches!(errors.first(), ViewsError::Volume { near, far } if (*near - expected_near).abs() < 1.0e-12 && (*far - expected_far).abs() < 1.0e-12);
     Ok(())
 }

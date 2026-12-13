@@ -105,10 +105,7 @@ impl Decay {
         integral.accumulate_axis_inplace(Axis(0), |later, sum| *sum += *later);
         integral.invert_axis(Axis(0));
         Ok(Self {
-            curve: Lagged {
-                lag: onset as f64 / *response.rate,
-                series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? },
-            },
+            curve: Lagged { lag: onset as f64 / *response.rate, series: Series { rate: response.rate, samples: Samples::try_new(integral.mapv_into(|sum| (sum + remainder) / total))? } },
             noise: fitted.map(|(noise, _)| Ratio::new::<ratio>(noise)),
             onset,
             energy,

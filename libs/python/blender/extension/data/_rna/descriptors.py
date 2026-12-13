@@ -1,6 +1,5 @@
 """RNA property definitions, their kinds, stored values, native writes, and write order."""
 
-from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 import inspect
@@ -100,16 +99,11 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
     @staticmethod
     def split(path: RnaPath, /) -> Option[tuple[RnaPath, str, tuple[int, ...]]]:
         """Splits a member path at its last identifier into owner path, identifier, and trailing coordinates."""
-        coordinates: deque[int] = deque()
-        for index in range(len(path) - 1, -1, -1):
-            match path[index]:
-                case int(coordinate):
-                    coordinates.appendleft(coordinate)
-                case str(identifier):
-                    return Some((path[:index], identifier, tuple(coordinates)))
-                case _:
-                    return NOTHING
-        return NOTHING
+        match next(((index, path[index]) for index in range(len(path) - 1, -1, -1) if not isinstance(path[index], int)), None):
+            case index, str(identifier):
+                return Some((path[:index], identifier, tuple(step for step in path[index + 1 :] if isinstance(step, int))))
+            case _:
+                return NOTHING
 
     @staticmethod
     def resolve[K: bpy.types.Property](root: type[Struct] | Native, path: RnaPath, kind: type[K]) -> Outcome["Descriptor[K]"]:
@@ -324,15 +318,19 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
 
     def equal(self, held: Value | Struct, desired: object) -> bool:
         """Compares floats by float32 bits, other values exactly."""
-        if isinstance(self.prop, bpy.types.StringProperty) and isinstance(desired, bytes):
-            desired = msgspec.to_builtins(desired) if self.prop.subtype == "BYTE_STRING" else os.fsdecode(desired)
-        if isinstance(self.prop, bpy.types.FloatProperty):
-            return (
-                converted_value(desired, float | tuple[float, ...], self.prop)
-                .map(lambda number: numpy.array_equal(numpy.asarray(held, numpy.float32).view(numpy.uint32), numpy.asarray(number, numpy.float32).view(numpy.uint32)))
-                .default_value(value=False)
-            )
-        return held == desired
+        match self.prop, desired:
+            case bpy.types.StringProperty(subtype="BYTE_STRING"), bytes():
+                return held == msgspec.to_builtins(desired)
+            case bpy.types.StringProperty(), bytes():
+                return held == os.fsdecode(desired)
+            case bpy.types.FloatProperty() as prop, _:
+                return (
+                    converted_value(desired, float | tuple[float, ...], prop)
+                    .map(lambda number: numpy.array_equal(numpy.asarray(held, numpy.float32).view(numpy.uint32), numpy.asarray(number, numpy.float32).view(numpy.uint32)))
+                    .default_value(value=False)
+                )
+            case _:
+                return held == desired
 
     def write(self, owner: Native, value: Value | bytes | Struct) -> Outcome[Option[Value | Struct]]:
         """Assigns value through the host, returning prior value or Nothing when equal.
@@ -349,8 +347,11 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         held = IdName.of(prior) if isinstance(prior, bpy.types.ID) and isinstance(value, IdName) else prior
 
         def published(_: object) -> Option[Value | Struct]:
-            if self.prop.is_runtime and isinstance(owner, bpy.types.bpy_struct):
-                bpy.msgbus.publish_rna(key=owner.path_resolve(name, False))  # ty: ignore[invalid-argument-type]  # ruff: ignore[boolean-positional-value-in-call]
+            match self.prop.is_runtime, owner:
+                case True, bpy.types.bpy_struct():
+                    bpy.msgbus.publish_rna(key=owner.path_resolve(name, False))  # ty: ignore[invalid-argument-type]  # ruff: ignore[boolean-positional-value-in-call]
+                case _:
+                    pass
             return Some(prior)
 
         def stored() -> Outcome[object]:
@@ -377,7 +378,8 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                     return Ok(stored)
 
         def placed(native: object) -> Outcome[None]:
-            try:
+            @catch(exception=Exception)
+            def write() -> None:
                 match self.prop:
                     case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if not is_collection(owner):
                         values = numpy.array(self.array(owner), DTYPES[type(prop)])
@@ -385,9 +387,14 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                         setattr(owner, name, values.tolist())
                     case _:
                         setattr(owner, name, native)
-                return Ok(None)
-            except (AttributeError, TypeError, ValueError, ReferenceError) as error:
-                return Error(Fault.of(Refusal.REFUSED, rna(self.path), error))
+
+            match write():
+                case Ok():
+                    return Ok(None)
+                case Error((AttributeError() | TypeError() | ValueError() | ReferenceError()) as error):
+                    return Error(Fault.of(Refusal.REFUSED, rna(self.path), error))
+                case Error(error):
+                    raise error
 
         return Ok(NOTHING) if self.equal(held, value) else stored().bind(hosted).bind(placed).map(published)
 
@@ -435,10 +442,13 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
 
 def custom_read(struct: Struct, name: str) -> Result[object, TypeError | ReferenceError]:
     """Returns an existing custom value or None, preserving native lookup failures."""
-    try:
-        return Ok(struct.get(name))
-    except (TypeError, ReferenceError) as error:
-        return Error(error)
+    match catch(struct.get, exception=Exception)(name):
+        case Ok(value):
+            return Ok(value)
+        case Error((TypeError() | ReferenceError()) as error):
+            return Error(error)
+        case Error(error):
+            raise error
 
 
 def stored(struct: Struct, name: str) -> bool:
@@ -453,22 +463,19 @@ def stored(struct: Struct, name: str) -> bool:
     Returns:
         Whether the pointer's storage holds a written value.
     """
-    pending = [iter((getattr(struct, name),) if struct.is_property_set(name, ghost=False) else ())]
-    while pending:
-        for current in pending[-1]:
-            match current:
-                case bpy.types.PropertyGroup() | IDPropertyGroup():
-                    pending.append(iter(current.values()))
-                    break
-                case None:
-                    pass
-                case list() if not current:
-                    pass
-                case _:
-                    return True
-        else:
-            pending.pop()
-    return False
+
+    def present(current: object, /) -> bool:
+        match current:
+            case bpy.types.PropertyGroup() | IDPropertyGroup():
+                return any(map(present, current.values()))
+            case None:
+                return False
+            case list() if not current:
+                return False
+            case _:
+                return True
+
+    return struct.is_property_set(name, ghost=False) and present(getattr(struct, name))
 
 
 def effective(struct: Native) -> bool:
@@ -521,11 +528,13 @@ def _scalar(value: object, /) -> Scalar:
 
 def assign(owner: object, name: str, value: object) -> Result[None, AttributeError | TypeError | ValueError | ReferenceError]:
     """Assigns a native member, preserving its lookup, value, and lifetime failures."""
-    try:
-        setattr(owner, name, value)
-        return Ok(None)
-    except (AttributeError, TypeError, ValueError, ReferenceError) as error:
-        return Error(error)
+    match catch(setattr, exception=Exception)(owner, name, value):
+        case Ok():
+            return Ok(None)
+        case Error((AttributeError() | TypeError() | ValueError() | ReferenceError()) as error):
+            return Error(error)
+        case Error(error):
+            raise error
 
 
 def written(struct: Native, path: RnaPath, value: Value | bytes | Struct) -> Outcome[Option[Value | Struct]]:
@@ -564,11 +573,12 @@ def sequenced[W](writes: Iterable[tuple[RnaPath, Native, Descriptor, W]]) -> tup
 
 def converted_value[T](value: object, kind: TypeForm[T], subject: object) -> Outcome[T]:
     """Returns value converted to kind, outside fault naming the refused constraint."""
-    try:
-        held: T = msgspec.convert(value, kind)
-    except msgspec.ValidationError as error:
-        return Error(Fault.of(Reason.OUTSIDE, subject, error, member=kind))
-    return Ok(held)
+
+    @catch(exception=msgspec.ValidationError)
+    def decoded() -> T:
+        return msgspec.convert(value, kind)
+
+    return decoded().map_error(lambda error: Fault.of(Reason.OUTSIDE, subject, error, member=kind))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

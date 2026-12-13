@@ -1,5 +1,6 @@
 """Layer stack composition over the effects an extension offers: presets, the operator of every stack command, menus, the editor section with its layer list, the preset popover, the scene look pick tiling the presets, and the layered document of formed color and raw mask coverage with its export."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from functools import cached_property, partial
@@ -20,7 +21,7 @@ import PyOpenColorIO
 from rasm.imaging.color.processors import called, DisplayView
 from rasm.imaging.files.buffers import Coded, Depth, unassociated
 from rasm.imaging.files.documents import Document, DocumentLayers, LayerGroup, PixelLayer
-from rasm.imaging.files.multilayer import Layer, Multilayer
+from rasm.imaging.files.multilayer import Multilayer
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
 
 from ...commands.invocations import Open, Popup
@@ -128,11 +129,10 @@ _LAYER_SOURCES: Final = (
 
 def _presets_drawn(stacking: LayerStackService, creating: Command, listings: tuple[tuple[_Listed, RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the preset listing of each held stack, layer, or effect, the New Stack button while no stack exists."""
-    if rooted(bpy.types.Scene, context).bind(stacking.head).is_error():
-        stacking.identity.reports.faulted(operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
-    for listing, draw in listings:
-        if listing.current(context).is_ok():
-            draw(layout, holder, context)
+    rooted(bpy.types.Scene, context).bind(stacking.head).map_error(
+        lambda _: stacking.identity.reports.faulted(operator_button(layout, stacking.identity, Placement(creating), {"text": creating.title}))
+    )
+    deque((draw(layout, holder, context) for listing, draw in listings if listing.current(context).is_ok()), maxlen=0)
 
 
 def _layered(stacking: LayerStackService, config: PyOpenColorIO.Config, view: DisplayView, scene: bpy.types.Scene, frame: Multilayer, depth: Depth) -> Outcome[Document]:
@@ -164,9 +164,7 @@ def _layered(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         )
 
         def planes(file: Multilayer) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
-            layers: dict[str, Layer] = {}
-            for layer in file.layers:
-                layers.setdefault(layer.name, layer)
+            layers = {layer.name: layer for layer in reversed(file.layers)}
 
             def raw(name: str) -> Outcome[NDArray[numpy.float32]]:
                 found = option.of_optional(layers.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=name))
@@ -181,25 +179,25 @@ def _layered(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
 
             def each(layer: StackLayer) -> Outcome[PixelLayer | LayerGroup]:
                 visible = layer.key in shown
-                if isinstance(layer.source, Adjustment):
-                    return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
-                mask = raw(layer.mask_part).bind(lambda pixels: depth.coded(pixels[..., 0])).map(Some) if layer.blend.masks or layer.matte else Ok(NOTHING)
-                nested = (
-                    nested_tree(identity, tree, layer)
-                    .filter(lambda _: layer.plain)
-                    .map(
-                        lambda inner: paired(stacking.read(inner), blend(layer)).bind(
-                            lambda parts: read_tree(inner, parts[0], at, partial(grouped_value, identity, inner, nodes[layer.node])).map(
-                                lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(parts[1][0])), opacity=parts[1][1], visible=visible)
-                            )
+
+                def grouped(inner: bpy.types.NodeTree) -> Outcome[LayerGroup]:
+                    return paired(stacking.read(inner), blend(layer)).bind(
+                        lambda parts: read_tree(inner, parts[0], at, partial(grouped_value, identity, inner, nodes[layer.node])).map(
+                            lambda held: LayerGroup(name=layer.name, layers=held[0], mode=photoshop(str(parts[1][0])), opacity=parts[1][1], visible=visible)
                         )
                     )
-                )
-                return nested.default_with(
-                    lambda: paired(color(layer.key), mask, blend(layer)).map(
+
+                def pictured() -> Outcome[PixelLayer]:
+                    mask = raw(layer.mask_part).bind(lambda pixels: depth.coded(pixels[..., 0])).map(Some) if layer.blend.masks or layer.matte else Ok(NOTHING)
+                    return paired(color(layer.key), mask, blend(layer)).map(
                         lambda parts: PixelLayer(name=layer.name, color=parts[0][0], alpha=parts[0][1], mask=parts[1], mode=photoshop(str(parts[2][0])), opacity=parts[2][1], visible=visible)
                     )
-                )
+
+                match layer.source:
+                    case Adjustment():
+                        return color(layer.composite_part).map(lambda codes: PixelLayer(name=layer.name, color=codes[0], alpha=codes[1], visible=visible))
+                    case _:
+                        return nested_tree(identity, tree, layer).filter(lambda _: layer.plain).map(grouped).default_with(pictured)
 
             return paired(accumulated(each(layer) for layer in record.layers), raw(COMPOSITE_PART).bind(lambda pixels: view.form(config, pixels)).map(unassociated))
 
@@ -562,8 +560,7 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def edits_row(layout: bpy.types.UILayout, target: StackTarget) -> None:
             line = layout.row(align=True)
-            for edit in Edit:
-                identity.reports.faulted(self._edited(line, identity, edit, target))
+            deque((identity.reports.faulted(self._edited(line, identity, edit, target)) for edit in Edit), maxlen=0)
 
         def mask(layout: bpy.types.UILayout, target: LayerAt | EffectAt) -> None:
             masking = operators[stack_commands.add_mask]
@@ -575,42 +572,54 @@ class LayerStackExtension(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def widgets(layout: bpy.types.UILayout, prefix: Key, inner: tuple[Key, ...]) -> None:
                 keys = frozenset(key for key in (*nodes, *sockets) if key.startswith(f"{prefix}_") and not any(key.startswith(f"{nested}_") for nested in inner))
                 node_editors(layout, (node for key, node in nodes.items() if key in keys))
-                for identifier in (identifier for key, identifier in sockets.items() if key in keys):
-                    identity.reports.faulted(interface_input(held.entry, identifier).map(lambda owner: layout.prop(owner, "value")))
+                deque(
+                    (identity.reports.faulted(interface_input(held.entry, identifier).map(lambda owner: layout.prop(owner, "value"))) for key, identifier in sockets.items() if key in keys), maxlen=0
+                )
 
             def effected(layout: bpy.types.UILayout, at: EffectAt, place: Key, entry: Entry) -> None:
                 header, body = layout.panel(f"{place}_{held.tree.session_uid}", default_closed=False)
                 header.label(text=titled(type(entry.record)))
                 edits_row(header, at)
-                for inner in option.of_optional(body).to_list():
-                    widgets(inner, place, ())
-                    mask(inner, at)
-                    for index in range(entry.blend.masks):
-                        edits_row(inner, EffectMaskAt(layer=at.layer, entry=at.entry, mask=index))
+                match body:
+                    case bpy.types.UILayout() as inner:
+                        widgets(inner, place, ())
+                        mask(inner, at)
+                        deque((edits_row(inner, EffectMaskAt(layer=at.layer, entry=at.entry, mask=index)) for index in range(entry.blend.masks)), maxlen=0)
+                    case None:
+                        pass
 
             at = LayerAt(layer=held.active)
-            for source in option.of_optional(nodes.get(layer.node)).to_list():
-                source.draw_buttons_ext(context, layout)
-                layout.template_node_inputs(source)
-                outputs = layout.row(align=True)
-                for output in (output for output in source.outputs if output.enabled):
-                    identity.reports.faulted(
-                        operator_button(outputs, identity, Placement(operators[stack_commands.select_output], {"layer": at.layer, "output": output.name}), {"text": output.name, "translate": False})
+            match nodes.get(layer.node):
+                case bpy.types.Node() as source:
+                    source.draw_buttons_ext(context, layout)
+                    layout.template_node_inputs(source)
+                    outputs = layout.row(align=True)
+                    select = operators[stack_commands.select_output]
+                    deque(
+                        (
+                            identity.reports.faulted(operator_button(outputs, identity, Placement(select, {"layer": at.layer, "output": output.name}), {"text": output.name, "translate": False}))
+                            for output in source.outputs
+                            if output.enabled
+                        ),
+                        maxlen=0,
                     )
+                case None:
+                    pass
             widgets(layout, layer.key, places)
             buttons = layout.row(align=True)
             mask(buttons, at)
             identity.reports.faulted(self._edited(buttons, identity, Edit.RESET, at))
-            for index in range(layer.blend.masks):
-                edits_row(layout, LayerMaskAt(layer=at.layer, mask=index))
-            for index, (place, entry) in enumerate(zip(places, layer.effects)):
-                effected(layout, EffectAt(layer=at.layer, entry=index), place, entry)
+            deque((edits_row(layout, LayerMaskAt(layer=at.layer, mask=index)) for index in range(layer.blend.masks)), maxlen=0)
+            deque((effected(layout, EffectAt(layer=at.layer, entry=index), place, entry) for index, (place, entry) in enumerate(zip(places, layer.effects))), maxlen=0)
 
         listing(layout, holder, context)
-        for held in stacking.selected(context).to_option().to_list():
-            for layer in held.layer.to_option().to_list():
+
+        match stacking.selected(context):
+            case Ok(Selection(layer=Ok(layer)) as held):
                 detail(held, layer)
                 adding(layout, holder, context)
+            case _:
+                pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

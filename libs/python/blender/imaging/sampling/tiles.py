@@ -48,8 +48,9 @@ class Pupil(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             RGB weights of shape (2 * height - 1, 2 * width - 1, 3) with unit channel sums, absent at zero core or a closed iris, or `FAILED` and `INVALID` faults.
         """
-        if self.core == 0.0 or self.iris.obstruction == 1.0:
-            return Ok(NOTHING)
+        match self.core, self.iris.obstruction:
+            case (0.0, _) | (_, 1.0):
+                return Ok(NOTHING)
         height, width = data.shape
         shape = (2 * height - 1, 2 * width - 1, 3)
         rows = observer()

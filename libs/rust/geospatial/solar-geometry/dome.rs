@@ -26,10 +26,7 @@ pub fn patches(subdivision: NonZero<u8>, north: UnitQuaternion<f64>) -> impl Ite
         let lower = band * index as f64;
         let width = TAU / count.get() as f64;
         let solid_angle = SolidAngle::new::<steradian>(width * ((lower + band).min(FRAC_PI_2).sin() - lower.sin()));
-        (0..count.get()).map(move |column| Patch {
-            direction: direction(Angle::new::<radian>(width * column as f64), Angle::new::<radian>(band.mul_add(0.5, lower)), north),
-            solid_angle,
-        })
+        (0..count.get()).map(move |column| Patch { direction: direction(Angle::new::<radian>(width * column as f64), Angle::new::<radian>(band.mul_add(0.5, lower)), north), solid_angle })
     }))
 }
 
@@ -52,15 +49,8 @@ pub fn sector(azimuth: Angle, count: NonZero<usize>) -> usize {
 }
 
 fn rows(subdivision: NonZero<u8>) -> (f64, usize, impl Fn(usize) -> (usize, NonZero<usize>) + Copy) {
-    const TREGENZA: [NonZero<usize>; 7] = [
-        NonZero::new(30).unwrap(),
-        NonZero::new(30).unwrap(),
-        NonZero::new(24).unwrap(),
-        NonZero::new(24).unwrap(),
-        NonZero::new(18).unwrap(),
-        NonZero::new(12).unwrap(),
-        NonZero::new(6).unwrap(),
-    ];
+    const TREGENZA: [NonZero<usize>; 7] =
+        [NonZero::new(30).unwrap(), NonZero::new(30).unwrap(), NonZero::new(24).unwrap(), NonZero::new(24).unwrap(), NonZero::new(18).unwrap(), NonZero::new(12).unwrap(), NonZero::new(6).unwrap()];
     let split = NonZero::<usize>::from(subdivision);
     let zenith_row = TREGENZA.len() * split.get();
     (FRAC_PI_2 / (zenith_row as f64 + 0.5), zenith_row, move |row: usize| {

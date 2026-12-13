@@ -1,6 +1,7 @@
 """PyOpenColorIO stub build hook (`hatch_build.py`): opaque default scrubbing, C++ name and builtin shadowing fixes, parameter ordering, and generated `.pyi` validity."""
 
 import ast
+from contextlib import ExitStack
 import importlib.util
 from pathlib import Path
 import re
@@ -109,7 +110,8 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
     hook = hook_module.StubsHook(".", {}, {}, None, "", "")
     build_data: dict[str, object] = {}
     hook.initialize("standard", build_data)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(hook.finalize, "standard", build_data, "")
         placed = build_data["force_include"]
         assert isinstance(placed, dict)
         ((generated, name),) = placed.items()
@@ -123,8 +125,6 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
         assert all("from __future__ import annotations" not in text for _, text in sources)
         names = {node.name for stub, text in sources for node in ast.parse(text, filename=str(stub)).body if isinstance(node, ast.ClassDef)}
         assert {"Config", "ColorSpace", "GradingToneTransform", "Lut3DTransform"} <= names
-    finally:
-        hook.finalize("standard", build_data, "")
     assert not root.exists()
 
 

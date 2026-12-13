@@ -75,17 +75,17 @@ public record Selection(
         TAG("tag:", "<tag>"),
         NAME("", "<name> | <namespace>::<name>");
 
-        private final String prefix;
+        private final String token;
         private final String placeholder;
 
-        Seed(String prefix, String placeholder) {
-            this.prefix = prefix;
+        Seed(String token, String placeholder) {
+            this.token = token;
             this.placeholder = placeholder;
         }
 
         @Override
         public String prefix() {
-            return prefix;
+            return token;
         }
 
         public static Result<Address> address(Program program, String text) {
@@ -154,7 +154,7 @@ public record Selection(
                         .collect(Collectors.joining(" "));
         String seeds =
                 Arrays.stream(Seed.values())
-                        .map(seed -> seed.prefix + seed.placeholder)
+                        .map(seed -> seed.prefix() + seed.placeholder)
                         .collect(Collectors.joining(" | "));
         return "<seed>... %s\nseed: %s".formatted(settings, seeds);
     }

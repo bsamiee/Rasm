@@ -1,5 +1,6 @@
 """Contour topology, dot and counter rebuilds, recording pens, and analytic nib, extrusion, and monoline geometry."""
 
+from collections import deque
 from collections.abc import Callable
 import functools
 import math
@@ -69,12 +70,12 @@ def test_all_off_curve_and_implicit_midpoint_quadratic_contours_match_fonttools_
     """All-off-curve closed contours and consecutive quadratic controls match independent `fontTools` `AreaPen` and `PerimeterPen` measurements."""
     all_off = ((Point(x=0.0, y=0.0, on=False), Point(x=200.0, y=0.0, on=False), Point(x=200.0, y=200.0, on=False), Point(x=0.0, y=200.0, on=False)),)
     area_pen, perim_pen = AreaPen(None), PerimeterPen()
-    for pen in (area_pen, perim_pen):
-        pt_pen = PointToSegmentPen(pen)
-        pt_pen.beginPath()
-        for pt in all_off[0]:
-            pt_pen.addPoint((pt.x, pt.y), None)
-        pt_pen.endPath()
+    contour = RecordingPointPen()
+    contour.beginPath()
+    deque((contour.addPoint((point.x, point.y), None) for point in all_off[0]), maxlen=0)
+    contour.endPath()
+    contour.replay(PointToSegmentPen(area_pen))
+    contour.replay(PointToSegmentPen(perim_pen))
     assert area(all_off) == pytest.approx(abs(area_pen.value), rel=1e-3, abs=1.0)
     assert perimeter(all_off) == pytest.approx(perim_pen.value, rel=1e-3, abs=1.0)
 

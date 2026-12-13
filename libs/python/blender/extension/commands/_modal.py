@@ -1,7 +1,7 @@
 """Modal invoke form with gesture, preview, timer, rollback, and status hints read from the user's modal keymaps."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from enum import Enum
 from functools import partial
 from types import MappingProxyType
@@ -9,7 +9,7 @@ from typing import ClassVar, Final, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -169,13 +169,13 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                 ),
                 *self.gesture.grab.bind(lambda _: active(context, _TRANSFORM).filter(lambda item: proposed(item) == "PRECISION").try_head()).to_list(),
             )
-            for layout in option.of_optional(header.layout).to_list():
-                for item in items:
-                    layout.template_event_from_keymap_item(item, text=bpy.types.UILayout.enum_item_name(item, "propvalue", item.propvalue))
-                for text in run.text.to_list():
-                    layout.label(text=text)
-                for draw in self.status.to_list():
-                    draw(layout, run.state)
+            match header.layout:
+                case None:
+                    pass
+                case layout:
+                    seq.iter(lambda item: layout.template_event_from_keymap_item(item, text=bpy.types.UILayout.enum_item_name(item, "propvalue", item.propvalue)))(items)
+                    run.text.map(lambda text: layout.label(text=text))
+                    self.status.map(lambda draw: draw(layout, run.state))
 
         def began(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             """Returns RUNNING_MODAL once the host holds the modal handler, restoring what `begin` wrote when the host refuses the handler."""
@@ -191,10 +191,10 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             match self.begin(context, press.travel(event, snapped=False, precise=precision(context, event, frozenset()))):
                 case Error() as refused:
                     return refused
+                case Ok(state) if not manager.modal_handler_add(operator):
+                    undone = accumulated((self.restore(context, state), *(release(state) for release in self.release.to_list())))
+                    return Error((*Fault.of(Reason.FAILED, "WindowManager.modal_handler_add"), *undone.swap().default_value(())))
                 case Ok(state):
-                    if not manager.modal_handler_add(operator):
-                        undone = accumulated((self.restore(context, state), *(release(state) for release in self.release.to_list())))
-                        return Error((*Fault.of(Reason.FAILED, "WindowManager.modal_handler_add"), *undone.swap().default_value(())))
                     run = runs[operator] = _Run(
                         initial=state,
                         state=state,
@@ -207,11 +207,13 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
                         ticking=self.tick.map(lambda tick: (tick, manager.event_timer_add(tick.interval, window=window))),
                         draw_status=lambda header, context: hinted(operator, header, context),
                     )
-                    for cursor in self.gesture.cursor.to_list():
-                        window.cursor_modal_set(cursor)
-                    for progress in self.tick.bind(lambda tick: tick.progress).to_list():
-                        manager.progress_begin(0.0, 1.0)
-                        manager.progress_update(progress(state))
+                    self.gesture.cursor.map(window.cursor_modal_set)
+                    match self.tick.bind(lambda tick: tick.progress):
+                        case Some(progress):
+                            manager.progress_begin(0.0, 1.0)
+                            manager.progress_update(progress(state))
+                        case Nothing():
+                            pass
                     workspace.status_text_set(run.draw_status)
                     return Ok({"RUNNING_MODAL"})
 
@@ -238,8 +240,11 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
         def handled(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome["rna_enums.OperatorReturnItems"]:
             """Returns event outcome, matching modal items against the keys held before the event and precision against the keys held after it."""
             prior = runs[operator]
-            if any(origin not in {None, current} for origin, current in ((prior.window, context.window), (prior.area, context.area), (prior.region, context.region))):
-                return Ok("CANCELLED")
+            match any(origin is not None and origin != current for origin, current in ((prior.window, context.window), (prior.area, context.area), (prior.region, context.region))):
+                case True:
+                    return Ok("CANCELLED")
+                case False:
+                    pass
             held = prior.pressed - {event.type} if event.value == "RELEASE" else prior.pressed
             run = runs[operator] = msgspec.structs.replace(prior, pressed=held | {event.type} if event.value == "PRESS" else held)
 
@@ -255,8 +260,7 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
             def ticked(tick: _Tick[S], elapsed: float) -> Outcome["rna_enums.OperatorReturnItems"]:
                 match tick.body(context, run.state, elapsed):
                     case Ok(Some(state)):
-                        for progress in tick.progress.to_list():
-                            run.manager.progress_update(progress(state))
+                        tick.progress.map(lambda progress: run.manager.progress_update(progress(state)))
                         return previewed(msgspec.structs.replace(run, state=state, elapsed=elapsed), "RUNNING_MODAL")
                     case Ok():
                         return Ok("FINISHED")
@@ -308,11 +312,12 @@ class Modal[S](msgspec.Struct, frozen=True, kw_only=True):
 
         @contextmanager
         def released() -> Generator[Outcome[None]]:
-            try:
+            def notified(operator: bpy.types.Operator) -> None:
+                body.noted(operator, rendered(ended(operator).swap().default_value(())), "CANCELLED")
+
+            with ExitStack() as cleanup:
+                cleanup.callback(lambda: seq.iter(notified)(tuple(runs)))
                 yield Ok(None)
-            finally:
-                for operator in tuple(runs):
-                    body.noted(operator, rendered(ended(operator).swap().default_value(())), "CANCELLED")
 
         members = {"bl_options": base.bl_options | self.gesture.options, "modal": stepped, "cancel": cancel, "invoke": body.invoking(began)}
         return body.derived(base, members), (Tier.OPERATORS, released())

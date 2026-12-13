@@ -281,13 +281,15 @@ fn checked_triangulation(input: &Islands, output: &Result<Triangulation, PlanarE
     Refused::equal(points.len().cast_signed() - edges.cast_signed() + triangles.len().cast_signed(), 0, "Euler characteristic of the annuli")?;
     Refused::equal(triangulation.sites.len(), PROBES.len() * islands, "classified sites")?;
     Refused::unless(
-        iter::zip(triangulation.sites.iter(), iproduct!(0..input.grid, 0..input.grid).flat_map(|(x, y)| PROBES.map(|offset| offset.map(|offset| Point2::new(f64::from(x).mul_add(PITCH, offset), f64::from(y) * PITCH))))).all(
-            |(site, wanted)| match (site.map(|index| points[index]), wanted) {
-                (Some(actual), Some(target)) => (actual - target).norm() <= 1.0e-9,
-                (None, None) => true,
-                (Some(_), None) | (None, Some(_)) => false,
-            },
-        ),
+        iter::zip(
+            triangulation.sites.iter(),
+            iproduct!(0..input.grid, 0..input.grid).flat_map(|(x, y)| PROBES.map(|offset| offset.map(|offset| Point2::new(f64::from(x).mul_add(PITCH, offset), f64::from(y) * PITCH)))),
+        )
+        .all(|(site, wanted)| match (site.map(|index| points[index]), wanted) {
+            (Some(actual), Some(target)) => (actual - target).norm() <= 1.0e-9,
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        }),
         "nested holes misclassify a site",
     )?;
     match input.meshing {

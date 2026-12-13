@@ -1,7 +1,9 @@
 """Depsgraph evaluation of `rasm.blender.data`: tagged objects evaluated, evaluated instances copied, the evaluated mesh scope, and raycasts onto a surface whose BVH a geometry edit dropped or kept."""
 
+from collections import deque
 from collections.abc import Callable
 from functools import partial
+from itertools import starmap
 
 import bpy
 from expression import Some
@@ -28,9 +30,12 @@ _ORIGINS = tuple(Vector((((index % 16) - 7.5) * 0.02, ((index // 16) - 7.5) * 0.
 
 def _tagged(objects: tuple[bpy.types.Object, ...], rest: tuple[Vector, ...], /) -> None:
     """Moves each object one step off its rest location, or back onto it, and tags it for evaluation."""
-    for obj, location in zip(objects, rest, strict=True):
+
+    def tagged(obj: bpy.types.Object, location: Vector) -> None:
         obj.location = location + _STEP if obj.location == location else location
         obj.update_tag()
+
+    deque(starmap(tagged, zip(objects, rest, strict=True)), maxlen=0)
 
 
 def _translations(depsgraph: bpy.types.Depsgraph, /) -> tuple[tuple[str, tuple[float, ...]], ...]:
@@ -68,8 +73,6 @@ def field(request: pytest.FixtureRequest, scene: bpy.types.Scene) -> tuple[bpy.t
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_view_layer_update(benchmark: BenchmarkFixture, scene: bpy.types.Scene, field: tuple[bpy.types.Object, ...]) -> None:
     """Measures depsgraph evaluation of every object with the extension's update handlers held, each object moved and tagged in setup."""
@@ -97,7 +100,8 @@ def test_instances(benchmark: BenchmarkFixture, scene: bpy.types.Scene, field: t
 def test_meshed(benchmark: BenchmarkFixture, scene: bpy.types.Scene, cuts: int) -> None:
     """Measures the evaluated mesh scope with its release over a mesh of 56 or 50,786 vertices."""
     (target,) = build_instanced_field(scene, object_count=1, mesh_cuts=cuts)
-    assert isinstance(mesh := target.data, bpy.types.Mesh)
+    mesh = target.data
+    assert isinstance(mesh, bpy.types.Mesh)
     before = datablock_counts()
     scoped = partial(_vertices, target, bpy.context.evaluated_depsgraph_get())
 
@@ -110,7 +114,8 @@ def test_meshed(benchmark: BenchmarkFixture, scene: bpy.types.Scene, cuts: int) 
 def test_hit(benchmark: BenchmarkFixture, scene: bpy.types.Scene, edit: Callable[[bpy.types.Mesh], None]) -> None:
     """Measures 256 raycasts onto a 50,786-vertex surface, its positions retagged by an identity transform in setup for the cold case, which drops the surface's BVH."""
     (target,) = build_instanced_field(scene, object_count=1, mesh_cuts=91)
-    assert isinstance(mesh := target.data, bpy.types.Mesh)
+    mesh = target.data
+    assert isinstance(mesh, bpy.types.Mesh)
     depsgraph = bpy.context.evaluated_depsgraph_get()
     before = datablock_counts()
 

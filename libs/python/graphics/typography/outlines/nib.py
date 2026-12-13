@@ -17,13 +17,14 @@ lazy from . import paths
 def _ribbons(outline: tuple[tuple[Point, ...], ...], start: tuple[float, float], end: tuple[float, float], /, *, closed: bool) -> tuple[tuple[tuple[Point, ...], ...], ...]:
     """Areas a straight nib from `start` to `end` sweeps along each segment, moved to `end` and back reversed at `start`, one outline per piece to fix its own winding, a quadratic split where its tangent runs parallel to the nib so no swept piece folds."""
     nib = (end[0] - start[0], end[1] - start[1])
-    pieces: list[tuple[tuple[float, float], ...]] = []
-    for segment in paths.segments(outline, closed=closed):
+
+    def split(segment: tuple[tuple[float, float], ...], /) -> tuple[tuple[tuple[float, float], ...], ...]:
         match segment:
             case ((x0, y0), (x1, y1), (x2, y2)) if (bend := (x2 - 2 * x1 + x0) * nib[1] - (y2 - 2 * y1 + y0) * nib[0]) and 0.0 < (at := ((y1 - y0) * nib[0] - (x1 - x0) * nib[1]) / bend) < 1.0:
-                pieces.extend(tuple((float(x), float(y)) for x, y in piece) for piece in splitQuadraticAtT(*segment, at))
+                return tuple(tuple((float(x), float(y)) for x, y in piece) for piece in splitQuadraticAtT(*segment, at))
             case _:
-                pieces.append(segment)
+                return (segment,)
+
     return tuple(
         (
             tuple(
@@ -32,7 +33,8 @@ def _ribbons(outline: tuple[tuple[Point, ...], ...], start: tuple[float, float],
                 for index, (x, y) in ordered
             ),
         )
-        for piece in pieces
+        for segment in paths.segments(outline, closed=closed)
+        for piece in split(segment)
     )
 
 

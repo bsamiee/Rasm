@@ -82,8 +82,9 @@ class Comparison(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], config: PyOpenColorIO.Config, colorspace: str, *, data_range: float) -> Outcome["Comparison"]:
         """Compares RGB codes of equal-shape planes with `data_range` for SSIM, and measures FLIP on the Rec.709 reference gamut."""
-        if reference.shape != test.shape:
-            return Error(Fault.of(Reason.OUTSIDE, cls, test.shape, member=f"test planes of the reference shape {reference.shape}"))
+        match test.shape:
+            case shape if shape != reference.shape:
+                return Error(Fault.of(Reason.OUTSIDE, cls, shape, member=f"test planes of the reference shape {reference.shape}"))
         first, second = OpenImageIO.ImageBuf(reference[..., :3]), OpenImageIO.ImageBuf(test[..., :3])
 
         @numpy.errstate(divide="ignore", invalid="ignore")
@@ -135,13 +136,15 @@ def _flipped(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], bu
     cpu = built.getDefaultCPUProcessor()
 
     def prepared(plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-        if cpu.isNoOp():
-            return plane[..., :3]
-        if plane.shape[-1] == 4:
-            return applied(cpu, plane)[..., :3]
-        linear = plane.copy(order="C")
-        cpu.applyRGB(linear)
-        return linear
+        match cpu.isNoOp(), plane.shape[-1]:
+            case True, _:
+                return plane[..., :3]
+            case False, 4:
+                return applied(cpu, plane)[..., :3]
+            case _:
+                linear = plane.copy(order="C")
+                cpu.applyRGB(linear)
+                return linear
 
     first, second = prepared(reference), prepared(test)
     luminance = numpy.asarray(RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ[1], dtype=numpy.float32)

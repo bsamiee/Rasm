@@ -68,7 +68,7 @@ jobs:
                     - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
-        # A newer main push cancels the lanes of the run before it, whose comparison base the newer run covers
+        # Each new main push cancels the lanes of the run before it, whose comparison base the newer run covers
         concurrency: &lane-concurrency
             group: ${{ github.workflow }}-${{ matrix.name }}-${{ case(github.event_name == 'push' && github.run_attempt == 1, github.ref, github.run_id) }}
             cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
@@ -223,7 +223,7 @@ jobs:
               run: sudo security authorizationdb write system.privilege.taskport allow
             # Metal provisioning overlaps workspace setup, and the hk Metal step and native tasks read it
             - wait: [cargo, metal]
-            # hk.pkl lanes take their steps from the `ci` profile and the lane's own profile
+            # Repository lanes take their steps from the `ci` profile and the lane's own profile
             - id: lint
               name: Run file checks
               if: ${{ matrix.hk != '' }}
@@ -240,8 +240,8 @@ jobs:
               if: ${{ matrix.cmake != '' }}
               env:
                   CMAKE_CONFIGURATION: ${{ matrix.cmake }}
-              run: nx graph --file=stdout | jq -r -L .github 'include "ci"; configures' | xargs -r -L 1 env
-            # The lane configuring every preset of its family holds every triplet's archives
+              run: nx graph --file=stdout | jq -br -L .github 'include "ci"; configures' | xargs -r -L 1 env
+            # Each lane configuring every preset of its family holds every triplet's archives
             - name: Save vcpkg binary archives
               if: ${{ matrix.presets == true && github.event_name != 'pull_request' && steps.vcpkg.outputs.cache-hit != 'true' && steps.vcpkg.outputs.cache-primary-key != '' }}
               background: true
@@ -253,10 +253,10 @@ jobs:
               id: tasks
               name: Run affected lane tasks
               if: ${{ env.NX_PLAN != 'null' }}
-              # nx affected writes the project graph it computed, which selects the lane's runs
+              # `nx affected` writes the project graph it computed, which selects the lane's runs
               run: |-
-                  jq -nr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
-                  jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
+                  jq -bnr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
+                  jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; $ENV.CMAKE_FAMILY // "")
                   ' .nx/workspace-data/project-graph.json | xargs -r -L 1 env
             - name: Check workspace graph contracts
@@ -382,7 +382,7 @@ jobs:
               name: Read engines of affected Unreal projects
               run: |-
                   nx show projects --affected --json > "${RUNNER_TEMP}/affected.json"
-                  nx graph --file=stdout | jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' >> "${GITHUB_OUTPUT}"
+                  nx graph --file=stdout | jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" 'include "ci"; engines($affected[0])' >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}

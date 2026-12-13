@@ -181,30 +181,30 @@ pub(crate) fn write(structure: &mut lopdf::Document, navigation: &Navigation) ->
             (false, false, false) => Err(PdfError::Named { name: Arc::from(item.title.as_str()), refusal: Refusal::Destination }),
         },
     };
-    let outline = map_outline(&navigation.outline, &mut |item, children| {
-        match Validated::from(item.dest.as_ref().map(|dest| target(item, dest)).transpose()).map2(children.into_iter().collect::<Validated<Vec<_>, _>>(), |dest, children| (dest, children)) {
-            Validated::Good((dest, children)) => Validated::from(
-                structure
-                    .try_new_object_id()
-                    .and_then(|id| {
-                        let (count, ends) = linked(structure, &children, id)?;
-                        structure.set_object(
-                            id,
-                            present([
-                                (TITLE, Some(text_string(&item.title))),
-                                (FIRST, ends.map(|[first, _]| first.into())),
-                                (LAST, ends.map(|[_, last]| last.into())),
-                                (COUNT, ends.map(|_ends| count.into())),
-                                (DEST, dest),
-                            ])
-                            .collect::<Dictionary>(),
-                        );
-                        Ok((id, count))
-                    })
-                    .map_err(PdfError::from),
-            ),
-            Validated::Fail(errors) => Validated::Fail(errors),
-        }
+    let outline = map_outline(&navigation.outline, &mut |item, children| match Validated::from(item.dest.as_ref().map(|dest| target(item, dest)).transpose())
+        .map2(children.into_iter().collect::<Validated<Vec<_>, _>>(), |dest, children| (dest, children))
+    {
+        Validated::Good((dest, children)) => Validated::from(
+            structure
+                .try_new_object_id()
+                .and_then(|id| {
+                    let (count, ends) = linked(structure, &children, id)?;
+                    structure.set_object(
+                        id,
+                        present([
+                            (TITLE, Some(text_string(&item.title))),
+                            (FIRST, ends.map(|[first, _]| first.into())),
+                            (LAST, ends.map(|[_, last]| last.into())),
+                            (COUNT, ends.map(|_ends| count.into())),
+                            (DEST, dest),
+                        ])
+                        .collect::<Dictionary>(),
+                    );
+                    Ok((id, count))
+                })
+                .map_err(PdfError::from),
+        ),
+        Validated::Fail(errors) => Validated::Fail(errors),
     })
     .into_iter()
     .collect::<Validated<Vec<_>, _>>()

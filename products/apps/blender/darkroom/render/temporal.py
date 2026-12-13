@@ -64,11 +64,8 @@ def _reconstructed(settings: TemporalDenoise, center: TemporalPlane, previous: T
         return weight[..., None] * (rgb - current)
 
     alpha = color[..., 3:]
-    result = color.copy()
-    for neighbor, toward, reverse, direction in ((previous, 0, 2, 1.0), (following, 2, 0, -1.0)):
-        if neighbor is not None:
-            result[..., :3] += alpha * contribution(neighbor, toward, reverse, direction)
-    return result
+    changes = (alpha * contribution(neighbor, toward, reverse, direction) for neighbor, toward, reverse, direction in ((previous, 0, 2, 1.0), (following, 2, 0, -1.0)) if neighbor is not None)
+    return numpy.concatenate((sum(changes, start=color[..., :3]), alpha), axis=-1)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

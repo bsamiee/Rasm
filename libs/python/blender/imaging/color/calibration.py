@@ -257,8 +257,9 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses rows whose condition number reaches the float64 inversion ceiling."""
-        if not (condition := self.condition) < _CEILING:
-            raise ValueError(condition, _CEILING)
+        match self.condition:
+            case condition if not condition < _CEILING:
+                raise ValueError(condition, _CEILING)
 
     @classmethod
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:

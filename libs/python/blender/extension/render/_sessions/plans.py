@@ -1,7 +1,7 @@
 """Render plans, target preferences, queue observations, and dispatch checks."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import datetime
 from enum import auto, Enum
 from functools import partial
@@ -12,6 +12,7 @@ from typing import Annotated, Final, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -245,21 +246,22 @@ class QueueState:
     def held(cls) -> Generator[Self]:
         """Yields fresh state, stopping its observation timer at scope exit."""
         state = cls()
-        try:
+        with ExitStack() as scope:
+            scope.callback(state.unwatched)
             yield state
-        finally:
-            state.unwatched()
 
     def watched(self, tick: Callable[[], float | None]) -> None:
         """Starts the observation timer unless one runs, the timer stopping itself once nothing is pending."""
-        if self.watching.filter(bpy.app.timers.is_registered).is_none():
-            self.watching = Some(tick)
-            bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
+        match self.watching.filter(bpy.app.timers.is_registered):
+            case Some():
+                return
+            case _:
+                self.watching = Some(tick)
+                bpy.app.timers.register(tick, first_interval=1.0, persistent=True)
 
     def unwatched(self) -> None:
         """Stops the observation timer while the host holds it."""
-        for tick in self.watching.filter(bpy.app.timers.is_registered).to_list():
-            bpy.app.timers.unregister(tick)
+        seq.iter(bpy.app.timers.unregister)(self.watching.filter(bpy.app.timers.is_registered).to_list())
 
 
 QUEUES: Final = Resource[QueueState](made=lambda _identity: QueueState.held())
@@ -391,8 +393,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                 )
             )
             state.observed = current
-            for messages in fresh.map(lambda now: now.refused).filter(bool).to_list():
-                self.identity.reports.logged(Fault.of(Refusal.REFUSED, RunCommand.PREPARE, " ".join(messages)))
+            seq.iter(self.identity.reports.logged)(Fault.of(Refusal.REFUSED, RunCommand.PREPARE, " ".join(messages)) for messages in fresh.map(lambda now: now.refused).filter(bool).to_list())
             ended = current.bind(lambda held: held.progress).bind(lambda pair: option.of_optional(pair[0].ending))
             pending = (
                 current

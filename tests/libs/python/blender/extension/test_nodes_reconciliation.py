@@ -1,5 +1,7 @@
 """Node-graph reconciliation: modifier input stability across reorder, bystander preservation, nested panels, multi-input sort order, >63-byte `InterfaceKeys`, `MenuItems`, hash-guarded `Edited` (`Ramp`/`CurvePoints`), and `Generated` image reuse."""
 
+from collections import deque
+
 import bpy
 from expression import Ok, Some
 import numpy
@@ -68,10 +70,10 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
     modifier = moving.modifiers.new("Translate", "NODES")
     assert isinstance(modifier, bpy.types.NodesModifier)
     modifier.node_group = tree
-    for key, translation in (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0))):
-        socket = modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}")
-        assert isinstance(socket, bpy.types.bpy_struct)
-        settled(written(socket, ("value",), translation))
+    translations = (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0)))
+    sockets = tuple(modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}") for key, _ in translations)
+    assert all(isinstance(socket, bpy.types.bpy_struct) for socket in sockets)
+    deque((settled(written(socket, ("value",), translation)) for socket, (_, translation) in zip(sockets, translations, strict=True)), maxlen=0)
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 

@@ -374,9 +374,8 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 undone(item, hidden)
                 undone(mesh, mesh.materials.clear)
                 mesh.materials.clear()
-                item.hide_render = staging.surface != Some(shape)
-                for material in staging.material.filter(lambda _: staging.surface == Some(shape)).to_list():
-                    mesh.materials.append(material)
+                item.hide_render = is_hidden = staging.surface != Some(shape)
+                staging.material.filter(lambda _: not is_hidden).map(mesh.materials.append)
 
             def linked(subject: bpy.types.Object) -> None:
                 scene.collection.objects.link(subject)
@@ -515,11 +514,12 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             paths = {key: Path(bpy.app.tempdir, f"{scene.session_uid}_{self.capture.key}_{key}.exr") for key in _Capture}
             value = Some(identity.identifier(self.value)) if staging.value else NOTHING
             release.callback(_released, identity, partial(_unlinked, paths))
-            for name in value.to_list():
-                aovs = scene.view_layers[0].aovs
-                aov = aovs.add()
-                release.callback(aovs.remove, aov)
-                aov.name, aov.type = name, "VALUE"
+            match value:
+                case Some(name):
+                    aovs = scene.view_layers[0].aovs
+                    aov = aovs.add()
+                    release.callback(aovs.remove, aov)
+                    aov.name, aov.type = name, "VALUE"
             return (
                 stored()
                 .bind(lambda output: declared(scene, value, output, paths=paths))

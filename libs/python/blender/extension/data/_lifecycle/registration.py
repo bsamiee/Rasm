@@ -8,7 +8,7 @@ from enum import auto, Enum
 from functools import partial, reduce
 import graphlib
 import inspect
-from itertools import chain
+from itertools import chain, starmap
 import sys
 from threading import Event
 from types import MappingProxyType
@@ -145,25 +145,30 @@ class Handler(msgspec.Struct, frozen=True, kw_only=True, eq=False):  # type: ign
                     _ = body(*arguments[:count])
 
         lists, key = DISPATCHERS[identity], id(self.handlers)
-        if key not in lists:
+
+        def joined_calls() -> tuple[_Dispatcher, list[_Dispatcher]]:
             joined = list[_Dispatcher]()
 
             def dispatcher(*arguments: object) -> None:
                 """Runs each joined call in join order, a call leaving during the pass skipped."""
-                for each in (call for call in tuple(joined) if call in joined):
-                    each(*arguments)
+                deque((each(*arguments) for each in tuple(joined) if each in joined), maxlen=0)
 
             bpy.app.handlers.persistent(dispatcher)
-            lists[key] = (dispatcher, joined)
             self.handlers.append(dispatcher)
-        dispatched, calls = lists[key]
+            return dispatcher, joined
+
+        dispatched, calls = option.of_optional(lists.get(key)).default_with(joined_calls)
+        lists[key] = (dispatched, calls)
 
         def left() -> None:
             """Drops the call, and the dispatcher with the list's last call."""
             calls.remove(called)
-            if not calls:
-                self.handlers.remove(dispatched)
-                del lists[key]
+            match calls:
+                case []:
+                    self.handlers.remove(dispatched)
+                    del lists[key]
+                case _:
+                    pass
 
         with ExitStack() as stack:
             calls.append(called)
@@ -217,8 +222,7 @@ class Timer(msgspec.Struct, frozen=True, kw_only=True):
 
         def stopped() -> None:
             """Unregisters the timer while the host holds it, one that returned `None` being gone."""
-            if bpy.app.timers.is_registered(ticked):
-                bpy.app.timers.unregister(ticked)
+            Some(ticked).filter(bpy.app.timers.is_registered).map(bpy.app.timers.unregister)
 
         with ExitStack() as stack:
             bpy.app.timers.register(ticked, first_interval=self.first_interval, persistent=True)
@@ -360,8 +364,7 @@ class Registration:
         """Yields the acquired identity or registration faults, releasing acquisitions at scope exit."""
 
         def merged() -> None:
-            for manager in root_in(bpy.types.WindowManager, bpy.context).to_list():
-                manager.keyconfigs.update(keep_properties=True)
+            root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.keyconfigs.update(keep_properties=True))
 
         def registered(stack: ExitStack, identity: Identity) -> Outcome[None]:
             """Enters keymap merge and band stacks with the manual map hook of a manifest website, builds rows, and enters every band."""
@@ -501,20 +504,28 @@ def _registered(identity: Identity, stack: ExitStack, acquisition: _Acquisition,
 
             def released() -> None:
                 """Unregisters class while the host holds it, a class whose property or `register` raised after the host took it included."""
-                if "bl_rna" in vars(cls):
-                    bpy.utils.unregister_class(cls)  # ty: ignore[invalid-argument-type]
+                match "bl_rna" in vars(cls):
+                    case True:
+                        bpy.utils.unregister_class(cls)  # ty: ignore[invalid-argument-type]
 
-            if "bl_rna" not in vars(cls):
-                stack.callback(released)
-            try:
-                cls.__name__ = identity.name(bpy.types.PropertyGroup, named) if issubclass(cls, bpy.types.PropertyGroup) else named
-                with hosting(cls):
-                    bpy.utils.register_class(cls)  # ty: ignore[invalid-argument-type]
-            except (ValueError, RuntimeError, AttributeError) as error:
-                return Error(Fault.of(Refusal.UNREGISTERED, named, error))
-            finally:
-                cls.__name__ = named
-            return Ok(None)
+            @catch(exception=Exception)
+            def installed() -> None:
+                with ExitStack() as name:
+                    name.callback(setattr, cls, "__name__", named)
+                    cls.__name__ = identity.name(bpy.types.PropertyGroup, named) if issubclass(cls, bpy.types.PropertyGroup) else named
+                    with hosting(cls):
+                        bpy.utils.register_class(cls)  # ty: ignore[invalid-argument-type]
+
+            match "bl_rna" in vars(cls):
+                case False:
+                    stack.callback(released)
+            match installed():
+                case Ok():
+                    return Ok(None)
+                case Error((ValueError() | RuntimeError() | AttributeError()) as error):
+                    return Error(Fault.of(Refusal.UNREGISTERED, named, error))
+                case Error(error):
+                    raise error
         case Classes(build=build):
             return build().bind(partial(entered, identity, stack))
         case manager:
@@ -556,17 +567,32 @@ def _mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, s
 
 def _walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> tuple[tuple[str, bpy.types.Struct], ...]:
     """Returns identifier and fixed target of each pointer and collection property breadth-first, entering each target `followed` accepts once."""
-    seen, frontier, edges = {start.identifier for start in starts}, deque(starts), list[tuple[str, bpy.types.Struct]]()
-    while frontier:
-        properties = frontier.popleft().properties
-        for identifier, target in (
-            (prop.identifier, target) for prop in properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) for target in option.of_optional(prop.fixed_type).to_list()
-        ):
-            edges.append((identifier, target))
-            if target.identifier not in seen and followed(target):
+    seen, frontier = {start.identifier for start in starts}, deque(starts)
+
+    def take() -> bpy.types.Struct | None:
+        return frontier.popleft() if frontier else None
+
+    def followed_edge(name: str, target: bpy.types.Struct, /) -> tuple[str, bpy.types.Struct]:
+        match target.identifier not in seen and followed(target):
+            case True:
                 seen.add(target.identifier)
                 frontier.append(target)
-    return tuple(edges)
+            case False:
+                pass
+        return name, target
+
+    return tuple(
+        starmap(
+            followed_edge,
+            (
+                (prop.identifier, target)
+                for held in iter(take, None)
+                for prop in held.properties
+                if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty)
+                for target in option.of_optional(prop.fixed_type).to_list()
+            ),
+        )
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

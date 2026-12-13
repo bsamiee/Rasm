@@ -9,7 +9,7 @@ from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 from rasm.typography.builds import Construction
 from rasm.typography.faces.declaration import Face
 from rasm.typography.faces.glyphs import Joinings
-from rasm.typography.requirements import Identity, LineMetrics, MarkClearance, MarkLine, PartClearance, requirements, Requirements, Seam
+from rasm.typography.requirements import Identity, LineMetrics, MarkClearance, MarkLine, PartClearance, Requirements, requirements, Seam
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 
@@ -18,8 +18,6 @@ from rasm.typography.shaping.runs import Binary
 _REQUIREMENTS = tuple(pytest.param(kind, id=f"requirement={kind.__struct_config__.tag}") for kind in (MarkClearance, PartClearance, MarkLine, Seam, LineMetrics, Identity))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 @pytest.mark.parametrize("kind", _REQUIREMENTS)

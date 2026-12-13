@@ -245,9 +245,7 @@ fn checked_import(input: &Imported, output: &Result<Option<Solid>, MeshError>) -
             Refused::equal(euler, 2, "imported Euler characteristic")?;
             Ok(digest([euler.to_le_bytes()]))
         }
-        (Tessellation::OpenSeam, Err(MeshError::Kernel { operation: Operation::Import, status: Error::NotManifold })) => {
-            Ok(digest([input.mesh.indices().len().strict_cast::<u64>().to_le_bytes()]))
-        }
+        (Tessellation::OpenSeam, Err(MeshError::Kernel { operation: Operation::Import, status: Error::NotManifold })) => Ok(digest([input.mesh.indices().len().strict_cast::<u64>().to_le_bytes()])),
         (Tessellation::Sphere, Ok(None)) => Err(Refused::from("closed sphere imported as no solid")),
         (Tessellation::OpenSeam, Ok(_)) => Err(Refused::from("open seam imported as a solid")),
         (Tessellation::Sphere | Tessellation::OpenSeam, Err(error)) => Err(Refused::from(format!("import refused as {error}"))),

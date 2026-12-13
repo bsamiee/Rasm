@@ -4,6 +4,20 @@ utils:
     script-guard:
         kind: if_statement
         has: { field: condition, regex: '^(__name__[\t-\r ]*==[\t-\r ]*["'']__main__["'']|(typing\.)?TYPE_CHECKING)$' }
+    platform-import:
+        kind: if_statement
+        inside: { kind: module }
+        has: { field: condition, regex: '^sys\.platform (==|!=) ' }
+        all:
+            - has: { field: consequence, kind: block, not: { has: { not: { kind: 'import_statement, import_from_statement' } } } }
+            - not: { has: { field: alternative, regex: '.' } }
+    returned-fault:
+        kind: try_statement
+        has:
+            kind: except_clause
+            has:
+                kind: block
+                has: { kind: return_statement, regex: '^return (Error\(|NOTHING$)' }
     host-procedure:
         kind: function_definition
         all:
@@ -17,6 +31,8 @@ rule:
     not:
         any:
             - matches: script-guard
+            - matches: platform-import
+            - matches: returned-fault
             - inside: { stopBy: end, matches: script-guard }
             - inside: { stopBy: { kind: 'function_definition, lambda' }, kind: function_definition, matches: host-procedure }
 transform:

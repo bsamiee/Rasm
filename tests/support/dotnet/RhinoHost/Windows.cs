@@ -53,6 +53,7 @@ internal static partial class RhinoPlatform {
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
         using WaitHandle completed = ((IAsyncResult)work).AsyncWaitHandle;
         nint handle = completed.SafeWaitHandle.DangerousGetHandle();
+        IO<Next<uint, Unit>> idle = IO.lift(() => Next.Loop<uint, Unit>(core.DoIdle() ? 0u : Infinite));
         _ = Monad.recur(0u, milliseconds =>
             IO.lift(() => Wait(count: 1u, in handle, milliseconds, AllInput, InputAvailable)).Bind(signal => signal switch {
                 Completed => IO.pure(Next.Done<uint, Unit>(unit)),
@@ -61,7 +62,7 @@ internal static partial class RhinoPlatform {
                     Application.Instance?.RunIteration();
                     return Next.Loop<uint, Unit>(0u);
                 }),
-                Drained => IO.lift(() => Next.Loop<uint, Unit>(core.DoIdle() ? 0u : Infinite)),
+                Drained => idle,
                 _ => throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Rhino could not wait on window messages and the {hostKind} run."),
             })).As().Run();
     }

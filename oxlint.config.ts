@@ -333,7 +333,6 @@ export default defineConfig({
             },
         },
         { files: ['**/*.config.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
-        // Native record creation keeps Effect out of the Oxlint runtime.
         { files: ['**/oxlint/*/{rule,plugin}.ts'], rules: { 'effecttsgo/prefer-effect-record': 'off' } },
         { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },

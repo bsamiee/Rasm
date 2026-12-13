@@ -1,5 +1,6 @@
 """Unit tests and live Blender smoke tests for `rasm.blender_host`."""
 
+from collections import deque
 from pathlib import Path
 import tempfile
 from zipfile import ZipFile
@@ -22,8 +23,8 @@ _PROBE_EXTENSION = Path(__file__).resolve().parent / "probe_extension"
 
 def _write_probe_zip(destination: Path, /) -> Path:
     with ZipFile(destination, "w") as packed:
-        for source in sorted(path for path in _PROBE_EXTENSION.iterdir() if path.is_file() and path.suffix in {".py", ".toml"}):
-            packed.write(source, arcname=source.name)
+        sources = sorted(path for path in _PROBE_EXTENSION.iterdir() if path.is_file() and path.suffix in {".py", ".toml"})
+        deque((packed.write(source, arcname=source.name) for source in sources), maxlen=0)
     return destination
 
 

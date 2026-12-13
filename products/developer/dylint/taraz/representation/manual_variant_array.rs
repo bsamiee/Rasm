@@ -31,11 +31,11 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let ExprKind::Array(elements @ [first, ..]) = expr.kind else { return };
         let typeck = cx.typeck_results();
-        let held = typeck.expr_ty(first);
         let slice = |source| matches!(typeck.expr_ty_adjusted(source).kind(), ty::Ref(_, target, Mutability::Not) if target.is_slice());
-        if !self.variants.is_empty()
+        if let ExprKind::Array(elements @ [first, ..]) = expr.kind
+            && !self.variants.is_empty()
+            && let held = typeck.expr_ty(first)
             && (slice(expr) || get_parent_expr(cx, expr).is_some_and(|parent| matches!(parent.kind, ExprKind::AddrOf(_, Mutability::Not, inner) if inner.hir_id == expr.hir_id) && slice(parent)))
             && let Some(keyed) = fieldless_local_enum(held)
             && is_copy(cx, held)

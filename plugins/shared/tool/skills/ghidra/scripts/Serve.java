@@ -16,6 +16,11 @@ import server.Server;
 
 public class Serve extends Script {
     @Override
+    protected String form() {
+        return "";
+    }
+
+    @Override
     protected String body() throws Exception {
         none(List.of(getScriptArgs()));
         ProjectLocator locator = state.getProject().getProjectLocator();

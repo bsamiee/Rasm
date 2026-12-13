@@ -1,6 +1,7 @@
 """Outcomes, fault assertions, and loopback HTTP hosting of `rasm.testing`."""
 
 from enum import StrEnum
+from functools import partial
 from io import BytesIO
 import socket
 from urllib.parse import urlparse
@@ -37,10 +38,7 @@ def _exchange(url: str, raw_request: bytes, /) -> bytes:
     assert parsed.port is not None
     with socket.create_connection((parsed.hostname, parsed.port), timeout=5.0) as connection:
         connection.sendall(raw_request)
-        chunks = list[bytes]()
-        while chunk := connection.recv(4096):
-            chunks.append(chunk)
-    return b"".join(chunks)
+        return b"".join(iter(partial(connection.recv, 4096), b""))
 
 
 @pytest.mark.parametrize("outcome, expected", [(Ok(42), 42), (Ok(""), ""), (Ok(None), None)], ids=["int", "empty-str", "none"])
@@ -103,8 +101,7 @@ def test_refused_fails_with_diagnostic_on_mismatch(outcome: Outcome[object], rea
     with pytest.raises(pytest.fail.Exception) as caught:
         refused(outcome, reason, subject=subject)
     message = str(caught.value)
-    for fragment in fragments:
-        assert fragment in message
+    assert not (missing := tuple(fragment for fragment in fragments if fragment not in message)), missing
 
 
 def test_tcp_opens_for_a_test_requesting_the_event_loop_and_stays_refused_for_others(pytester: pytest.Pytester) -> None:

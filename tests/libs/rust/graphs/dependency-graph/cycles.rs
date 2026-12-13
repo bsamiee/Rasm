@@ -15,9 +15,7 @@ use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> {
-    cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect())
-}
+fn canonical_cycle(cycle: &[NodeIndex]) -> Vec<usize> { cycle.iter().position_min().map_or_else(Vec::new, |start| iter::chain(&cycle[start..], &cycle[..start]).map(|node| node.index()).collect()) }
 
 fn brute_force_simple_cycles(graph: &StableDiGraph<(), ()>) -> BTreeSet<Vec<usize>> {
     fn closed(graph: &StableDiGraph<(), ()>, path: &[usize], current: usize) -> Vec<Vec<usize>> {
@@ -94,8 +92,11 @@ fn simple_cycles_match_brute_force_enumeration(
     #[strategy = (1_usize..=5).prop_flat_map(|count| (Just(count), proptest::collection::vec(proptest::bool::weighted(0.35), count * count)))] (count, adj): (usize, Vec<bool>),
 ) {
     let graph = StableDiGraph::<(), ()>::from_elements(
-        iter::repeat_n(Element::Node { weight: () }, count)
-            .chain((0..count).cartesian_product(0..count).zip(&adj).filter(|&(_, &linked)| linked).map(|((source, target), _)| Element::Edge { source, target, weight: () })),
+        iter::repeat_n(Element::Node { weight: () }, count).chain((0..count).cartesian_product(0..count).zip(&adj).filter(|&(_, &linked)| linked).map(|((source, target), _)| Element::Edge {
+            source,
+            target,
+            weight: (),
+        })),
     );
     let found = cycles::simple(&graph).map(|cycle| canonical_cycle(&cycle)).sorted().collect_vec();
     let expected = brute_force_simple_cycles(&graph).into_iter().collect::<Vec<_>>();

@@ -7,6 +7,7 @@ from typing import Annotated, Final, Generic, Protocol, Self, TypeVar
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 from typing_extensions import TypeForm
 
@@ -157,8 +158,7 @@ class _Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 )
 
             layout.context_pointer_set(name, holder)
-            for found in _held(holder).to_list():
-                shown(*found)
+            seq.iter(lambda found: shown(*found))(_held(holder).to_list())
 
         return partial(toggle, identity.identifier(self.owner), self.stored(identity))
 
@@ -202,13 +202,24 @@ class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
             )
             header, body = layout.panel(f"{entry.name}_{ENTRY_LOCKS.key}", default_closed=True)
             header.label(text=bpy.path.display_name(ENTRY_LOCKS.key))
-            for inner, (name, key) in ((inner, pair) for inner in option.of_optional(body).to_list() for pair in lockable):
-                line = inner.row(align=True)
+
+            def row(panel: bpy.types.UILayout, item: tuple[str, Key]) -> None:
+                name, key = item
+                line = panel.row(align=True)
                 line.label(text=name)
                 toggle(key, line, entry, context)
 
-        if isinstance(entry := holder, bpy.types.SceneCompositorEffect):
-            identity.reports.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
+            match body:
+                case bpy.types.UILayout() as panel:
+                    seq.iter(partial(row, panel))(lockable)
+                case None:
+                    pass
+
+        match holder:
+            case bpy.types.SceneCompositorEffect() as entry:
+                identity.reports.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
+            case _:
+                pass
 
 
 class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):

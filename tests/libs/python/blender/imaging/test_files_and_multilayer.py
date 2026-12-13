@@ -1,5 +1,6 @@
 """Image IO, storage/DWA headroom, layered TIFF documents, Linear Raw DNGs, multilayer EXRs, and Cryptomatte."""
 
+from collections import deque
 import itertools
 import pathlib
 
@@ -73,10 +74,10 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     assert reloaded_png.header.get_string_attribute("Artist") == "Rasm"
     assert tuple(reloaded_png.header.getattribute("CICP")) == (1, 13, 0, 1)
 
-    for channels in ((), (2, 0)):
-        swapped = settled(read_file(png_path, ocio_config, channels=Some(channels)))
-        assert swapped.pixels.shape == (2, 2, len(channels))
-        numpy.testing.assert_allclose(swapped.pixels[0, 0], plane[0, 0, list(channels)], atol=1.0 / 255.0)
+    requested = ((), (2, 0))
+    swapped = tuple(settled(read_file(png_path, ocio_config, channels=Some(channels))).pixels for channels in requested)
+    assert tuple(pixels.shape for pixels in swapped) == tuple((2, 2, len(channels)) for channels in requested)
+    numpy.testing.assert_allclose(numpy.concatenate([pixels[0, 0] for pixels in swapped]), plane[0, 0, [channel for channels in requested for channel in channels]], atol=1.0 / 255.0)
 
     (codes,) = settled(read_codes(png_path)).to_list()
     assert codes.dtype == numpy.uint8
@@ -92,8 +93,7 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
 
     untagged_cfg = PyOpenColorIO.Config()
     untagged_cfg.setVersion(2, 0)
-    for name in ("ByteSpace", "FloatSpace", "Fallback"):
-        untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name))
+    deque((untagged_cfg.addColorSpace(PyOpenColorIO.ColorSpace(name=name)) for name in ("ByteSpace", "FloatSpace", "Fallback")), maxlen=0)
     untagged_cfg.setRole("default_byte", "ByteSpace")
     untagged_cfg.setRole("default_float", "FloatSpace")
     rules = PyOpenColorIO.FileRules()
@@ -250,15 +250,17 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
 
     crypto_path = tmp_path / "crypto.exr"
     (out,) = option.of_optional(OpenImageIO.ImageOutput.create(str(crypto_path))).to_list()
-    specs = []
-    for view_name in ("left", "right"):
+
+    def spec_for(view_name: str) -> OpenImageIO.ImageSpec:
         spec = OpenImageIO.ImageSpec(2, 2, 4, OpenImageIO.FLOAT)
         spec.channelnames = ("CryptoObject00.R", "CryptoObject00.G", "CryptoObject00.B", "CryptoObject00.A")
         spec.attribute("name", f"CryptoObject00_{view_name}")
         spec.attribute("view", view_name)
         spec.attribute("cryptomatte/abc1234/name", "CryptoObject")
         spec.attribute("cryptomatte/abc1234/manifest", manifest)
-        specs.append(spec)
+        return spec
+
+    specs = list(map(spec_for, ("left", "right")))
     assert out.open(str(crypto_path), specs)
     assert out.write_image(rank_plane(clamped_zero, 0.75))
     assert out.open(str(crypto_path), specs[1], "AppendSubimage")

@@ -33,8 +33,6 @@ _DEVICES = (pytest.param("CPU", id="device=cpu"), pytest.param("GPU", id="device
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("device", _DEVICES)
 @pytest.mark.parametrize("height,width", _SIZES)
@@ -51,9 +49,12 @@ def test_compositor_stacks(
     device: Literal["CPU", "GPU"],
 ) -> None:
     """Measures one placed regime sampled over a linear plate on one device, checked against its untimed first sample and the untouched plate."""
-    if device == "GPU":
-        gpu.init()
-        assert gpu.platform.backend_type_get() == request.config.getoption("--blender-gpu-backend").upper()
+    match device:
+        case "GPU":
+            gpu.init()
+            assert gpu.platform.backend_type_get() == request.config.getoption("--blender-gpu-backend").upper()
+        case "CPU":
+            pass
     sampler.device(device)
     entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in regime(darkroom.catalog))
     plate = synthetic_hdr_grid(height, width, channels=4, seed=42)

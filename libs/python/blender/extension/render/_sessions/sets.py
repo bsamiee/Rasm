@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar, TYPE_CHECKING
 
 import bpy
 from expression import Ok, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -229,12 +230,13 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                     context = bpy.context
 
-                    def handed(record: Sets) -> None:
-                        for owner in (scene, context.view_layer) if record.across and scene == context.scene else ():
-                            if owner is not None and any(isinstance(owner, category.root) for category in members.categories):
-                                deferred(owner)
-
-                    return rooted(bpy.types.WindowManager, context).map(lambda manager: handed(members.sets.struct(manager)))
+                    return rooted(bpy.types.WindowManager, context).map(
+                        lambda manager: seq.iter(deferred)(
+                            owner
+                            for owner in ((scene, context.view_layer) if members.sets.struct(manager).across and scene == context.scene else ())
+                            if owner is not None and any(isinstance(owner, category.root) for category in members.categories)
+                        )
+                    )
 
                 listing = SetupScope(members=members, capture=self.capture).listing
                 return (

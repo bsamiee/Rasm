@@ -135,8 +135,10 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
     truncated = settled(Matched(ambient=None).arranged(reading))
     assert tuple(light.role for light in full.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM, LightRole.ACCENT, LightRole.ACCENT)
     assert tuple(light.role for light in truncated.lights) == (LightRole.KEY, LightRole.FILL, LightRole.RIM)
-    for accent, expected in zip(full.lights[3:], ((math.pi / 2.0, -math.pi / 2.0, -1.0), (-math.pi / 2.0, math.pi / 2.0, -2.0)), strict=True):
-        assert (accent.azimuth, accent.elevation, accent.stops) == pytest.approx(expected, abs=1e-12)
+    assert [(accent.azimuth, accent.elevation, accent.stops) for accent in full.lights[3:]] == [
+        pytest.approx((math.pi / 2.0, -math.pi / 2.0, -1.0), abs=1e-12),
+        pytest.approx((-math.pi / 2.0, math.pi / 2.0, -2.0), abs=1e-12),
+    ]
 
 
 @pytest.mark.parametrize("ambient, world_radiance", [(None, ()), (2.0, (8.0 / math.pi, 1.0, 1.0, 1.0))])
@@ -223,12 +225,12 @@ def test_every_preset_rig_places_finite_lights_and_power(ocio_config: PyOpenColo
     outcome = settled(rig.placements(ocio_config, 1.5, Some(reading)))
     (placed,) = outcome.to_list()
     assert placed.lights, name
-    for entry in placed.lights:
-        assert math.hypot(*entry.light.direction) == pytest.approx(1.0, abs=1e-12)
-        assert all(math.isfinite(channel) and channel >= 0.0 for channel in entry.light.color), name
-        power = settled(entry.power)
-        assert math.isfinite(power), name
-        assert power >= 0.0, name
-    if isinstance(rig.layout, Arranged):
-        assert placed.lights[0].irradiance == pytest.approx(rig.irradiance, rel=1e-12), name
-        assert settled(rig.placements(ocio_config, 1.5, NOTHING)).is_some()
+    assert [math.hypot(*entry.light.direction) for entry in placed.lights] == pytest.approx([1.0] * len(placed.lights), abs=1e-12)
+    assert all(math.isfinite(channel) and channel >= 0.0 for entry in placed.lights for channel in entry.light.color), name
+    assert all(math.isfinite(power) and power >= 0.0 for entry in placed.lights for power in (settled(entry.power),)), name
+    match rig.layout:
+        case Arranged():
+            assert placed.lights[0].irradiance == pytest.approx(rig.irradiance, rel=1e-12), name
+            assert settled(rig.placements(ocio_config, 1.5, NOTHING)).is_some()
+        case _:
+            pass

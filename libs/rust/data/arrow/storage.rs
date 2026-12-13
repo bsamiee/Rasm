@@ -128,7 +128,8 @@ where
                             if pages.offset_index(*group, leaf).is_some()
                                 && let Some(counts) = statistics.data_page_row_counts(pages, metadata.row_groups(), iter::once(group))? =>
                         {
-                            let [page_mins, page_maxes] = [StatisticsConverter::data_page_mins, StatisticsConverter::data_page_maxes].try_map(|bounds| bounds(&statistics, pages, iter::once(group)))?;
+                            let [page_mins, page_maxes] =
+                                [StatisticsConverter::data_page_mins, StatisticsConverter::data_page_maxes].try_map(|bounds| bounds(&statistics, pages, iter::once(group)))?;
                             process_results(
                                 iter::zip(iter::zip(page_mins.as_fixed_size_binary(), page_maxes.as_fixed_size_binary()), counts.values())
                                     .map(|((page_min, page_max), count)| usize::try_from(*count).map(|row_count| RowSelector { row_count, skip: !held(page_min, page_max, bloom.as_ref()) })),

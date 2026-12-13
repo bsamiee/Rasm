@@ -20,7 +20,7 @@ lazy from rasm.records import Outcome
 from ..faces.coverage import Coverage
 from ..faces.declaration import Arrangement, Code, Foot, Script
 from . import measures
-lazy from ..faces.glyphs import Component, Joining, Joinings, Mark, Point, Side, Source
+lazy from ..faces.glyphs import Component, Glyph, Joining, Joinings, Mark, Point, Side, Source
 lazy from ..faces.layout import Ligatures, Single
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
@@ -186,8 +186,12 @@ def _forms(joinings: Joinings, code: int, /) -> tuple[Form, ...]:
 
 def _resolved(joinings: Joinings, source: Source, code: int, form: Form, /) -> tuple[str, ...]:
     """Keys of the glyphs drawing a code point in a form: its own glyph, else the parts its canonical, positional, or no-break decomposition names resolved alike, empty where a part has none."""
-    if (own := source.key(code, form if form in _forms(joinings, code)[1:] else None)) in source.named:
-        return (own,)
+    own = source.key(code, form if form in _forms(joinings, code)[1:] else None)
+    match source.named.get(own):
+        case Glyph():
+            return (own,)
+        case None:
+            pass
     match unicodedata.decomposition(chr(code)).split():
         case [tag, head, *rest] if tag[1:5] in Form:
             shape = Form(tag[1:5])

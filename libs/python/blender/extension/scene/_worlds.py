@@ -220,8 +220,7 @@ def swapped(row: Ownership[bpy.types.World], values: Mapping[RnaPath, Value], sc
         Shown world, or the faults of binding, writing, and reconciling it.
     """
     predecessor = option.of_optional(scene.world)
-    for outer in scope.to_list():
-        outer.callback(written, scene, ("world",), predecessor.to_optional())
+    scope.map(lambda outer: outer.callback(written, scene, ("world",), predecessor.to_optional()))
 
     def displayed(attached: Attached[Environment], world: bpy.types.World) -> Outcome[bpy.types.World]:
         return (

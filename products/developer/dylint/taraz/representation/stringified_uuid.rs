@@ -31,9 +31,7 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if !matches!(expr.kind, ExprKind::Struct(..) | ExprKind::Call(..) | ExprKind::Field(..)) {
-            return;
-        }
+        if matches!(expr.kind, ExprKind::Struct(..) | ExprKind::Call(..) | ExprKind::Field(..)) && !expanded_externally(cx, expr.span) {
         let typeck = cx.typeck_results();
         let identifier = |held: Ty<'_>| held.peel_refs().ty_adt_def().is_some_and(|adt| self.identifiers.contains(&adt.did()));
         let rendered = |value: &'tcx Expr<'tcx>| {
@@ -52,9 +50,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 _ => None,
             }
         };
-        if expanded_externally(cx, expr.span) {
-            return;
-        }
         let built = constructed(typeck, expr)
             .into_iter()
             .flat_map(|(_, fields)| fields)
@@ -65,11 +60,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             (Some(Place::Field(_)), Access::Copied | Access::Borrowed | Access::Moved | Access::Mutated)
             | (Some(Place::Static(_) | Place::Local(_) | Place::Parameter(_)) | None, Access::Copied | Access::Borrowed | Access::Moved | Access::Mutated | Access::Assigned(_)) => None,
         };
-        for (field, (span, origin)) in built.chain(assigned).filter_map(|(field, value)| Some((field, rendered(value)?))) {
+        built.chain(assigned).filter_map(|(field, value)| Some((field, rendered(value)?))).for_each(|(field, (span, origin))| {
             emit(cx, STRINGIFIED_UUID, expr.hir_id, span, format!("field `{field}` holds a `Uuid` rendered to text"), |diag| {
                 self.renderings.record(cx, origin);
                 diag.help(format!("declare `{field}` as `newtype_uuid::TypedUuid<K>` for an entity identifier, or as `uuid::Uuid`"));
             });
+        });
         }
     }
 }

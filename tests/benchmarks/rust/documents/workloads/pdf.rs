@@ -520,7 +520,8 @@ fn specification(pages: u32) -> (Document, Vec<String>) {
     let kids = text
         .iter()
         .map(|page| {
-            let operators = itertools::Itertools::format_with(page.lines().zip(0..ROWS), "", |(row_text, row), line| line(&format_args!("BT /F1 10 Tf 36 {} Td ({row_text}) Tj ET\n", 750 - row * 14))).to_string();
+            let operators =
+                itertools::Itertools::format_with(page.lines().zip(0..ROWS), "", |(row_text, row), line| line(&format_args!("BT /F1 10 Tf 36 {} Td ({row_text}) Tj ET\n", 750 - row * 14))).to_string();
             let mut content = Stream::new(Dictionary::new(), operators.into_bytes());
             must(content.compress());
             let contents = must(structure.try_add_object(content));

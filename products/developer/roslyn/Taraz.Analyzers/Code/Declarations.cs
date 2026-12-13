@@ -181,19 +181,20 @@ public sealed class SingleReaderAnalyzer() : RuleAnalyzer(Descriptors.s_singleRe
             => (operation, Target(operation)) switch {
                 (INameOfOperation { SemanticModel: { } model } name, _) => Mentioned(model.GetSymbolInfo(name.Argument.Syntax, analysis.CancellationToken))
                     .Select(static symbol => (symbol.OriginalDefinition, (Sighting)new Sighting.Pin())),
-                (_, { } referenced) => (referenced is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : referenced).OriginalDefinition switch {
-                    var target when analysis.IsGeneratedCode => [(Member(target), new Sighting.Pin())],
-                    var target => [
-                        .. operation is IPropertyReferenceOperation read && Hidden(read.Property) && analysis.ContainingSymbol.ContainingType is { } containing
-                            ? [(read.Property.OriginalDefinition, new Sighting.Use(read, containing))]
-                            : Enumerable.Empty<(ISymbol, Sighting)>(),
-                        .. Candidate(target) || (target.DeclaredAccessibility is not Accessibility.Private && Sourced(target))
-                            ? [(Member(target), new Sighting.Read(operation, Member(Enclosing(analysis.ContainingSymbol))))]
-                            : Enumerable.Empty<(ISymbol, Sighting)>(),
-                    ],
-                },
+                (_, { } referenced) => Observed(operation, (referenced is IMethodSymbol { ReducedFrom: { } reduced } ? reduced : referenced).OriginalDefinition, analysis),
                 _ => [],
             };
+        IEnumerable<(ISymbol Key, Sighting Seen)> Observed(IOperation operation, ISymbol target, OperationAnalysisContext analysis)
+            => analysis.IsGeneratedCode
+                ? [(Member(target), new Sighting.Pin())]
+                : [
+                    .. operation is IPropertyReferenceOperation read && Hidden(read.Property) && analysis.ContainingSymbol.ContainingType is { } containing
+                        ? [(read.Property.OriginalDefinition, new Sighting.Use(read, containing))]
+                        : Enumerable.Empty<(ISymbol, Sighting)>(),
+                    .. Candidate(target) || (target.DeclaredAccessibility is not Accessibility.Private && Sourced(target))
+                        ? [(Member(target), new Sighting.Read(operation, Member(Enclosing(analysis.ContainingSymbol))))]
+                        : Enumerable.Empty<(ISymbol, Sighting)>(),
+                ];
         IEnumerable<(ISymbol Key, Sighting Seen)> Survey(OperationBlockAnalysisContext block)
             => !block.IsGeneratedCode && block.OperationBlocks is [var root] && block.OwningSymbol is not IMethodSymbol { MethodKind: MethodKind.PropertySet }
                 ? [(Member(block.OwningSymbol), new Sighting.Value(root))]
@@ -663,7 +664,8 @@ public sealed class SameNameEnumMappingAnalyzer() : RuleAnalyzer(Descriptors.s_s
                 IInvocationOperation { Type: { TypeKind: TypeKind.Enum } target } call
                     when Receiver(call) is { } receiver && Stripped(receiver) is IInvocationOperation listed && Among(listed.TargetMethod, listings)
                     && Same(Listed(listed), target)
-                    && call.Arguments.SelectMany(argument => Lambda(argument.Value) is { } function ? Equated(Sole(function.Body), token) : []).ToImmutableArray() is [var first, var second]
+                    && call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>()
+                        .SelectMany(function => Equated(Sole(function.Body), token)).ToImmutableArray() is [var first, var second]
                     => Same(first, target) ? (second, target) : Same(second, target) ? (first, target) : null,
                 _ => null,
             };

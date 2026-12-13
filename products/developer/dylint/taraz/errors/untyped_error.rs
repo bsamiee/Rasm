@@ -18,7 +18,9 @@ use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause, GenericA
 use rustc_span::{DesugaringKind, Span, Symbol};
 
 use super::{UntypedKind, body_output, text_source, untyped_kind};
-use crate::{associated_trait, awaited_output, constructed, emit, expanded_externally, exported, impl_owner, is_error, is_text, literal_or_const, parameter_of, result_parts, signature, workspace_def};
+use crate::{
+    associated_trait, awaited_output, constructed, emit, expanded_externally, exported, impl_owner, is_error, is_text, literal_or_const, parameter_of, result_parts, signature, workspace_def,
+};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

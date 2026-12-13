@@ -1,5 +1,7 @@
 """Deterministic procedural Blender 5.4 benchmark scene and HDR plate builders (zero checked-in `.blend` blobs)."""
 
+from collections import deque
+from contextlib import ExitStack
 import math
 from pathlib import Path
 from typing import Literal
@@ -57,15 +59,17 @@ def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, r
 def _subdivided_box_mesh(name: str, size: tuple[float, float, float], *, cuts: int) -> bpy.types.Mesh:
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(bm.free)
         bmesh.ops.create_cube(bm, size=1.0)
         bmesh.ops.scale(bm, vec=size, verts=bm.verts[:])
-        if cuts > 0:
-            bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=cuts, use_grid_fill=True)
+        match cuts:
+            case count if count > 0:
+                bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=count, use_grid_fill=True)
+            case _:
+                pass
         bmesh.ops.triangulate(bm, faces=bm.faces[:])
         bm.to_mesh(mesh)
-    finally:
-        bm.free()
     mesh.update()
     return mesh
 
@@ -127,9 +131,13 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     camera = _link_object(scene, "BenchCamera", camera_data, location=(0.0, -6.2, 2.2), rotation=(math.radians(82.0), 0.0, 0.0))
     scene.camera = camera
 
-    if scene.world is None:
-        scene.world = bpy.data.worlds.new("BenchWorld")
-    world_tree = scene.world.node_tree
+    world = scene.world
+    match world:
+        case None:
+            world = scene.world = bpy.data.worlds.new("BenchWorld")
+        case _:
+            pass
+    world_tree = world.node_tree
     assert world_tree is not None
     world_tree.nodes.clear()
     bg = world_tree.nodes.new("ShaderNodeBackground")
@@ -137,12 +145,15 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     _set_socket(bg.inputs["Color"], (0.06, 0.07, 0.09, 1.0))
     _set_socket(bg.inputs["Strength"], 0.8)
     world_tree.links.new(bg.outputs["Background"], output.inputs["Surface"])
-    if volumetric:
-        scatter = world_tree.nodes.new("ShaderNodeVolumeScatter")
-        _set_socket(scatter.inputs["Color"], (0.88, 0.92, 0.98, 1.0))
-        _set_socket(scatter.inputs["Density"], 0.012)
-        _set_socket(scatter.inputs["Anisotropy"], 0.45)
-        world_tree.links.new(scatter.outputs["Volume"], output.inputs["Volume"])
+    match volumetric:
+        case True:
+            scatter = world_tree.nodes.new("ShaderNodeVolumeScatter")
+            _set_socket(scatter.inputs["Color"], (0.88, 0.92, 0.98, 1.0))
+            _set_socket(scatter.inputs["Density"], 0.012)
+            _set_socket(scatter.inputs["Anisotropy"], 0.45)
+            world_tree.links.new(scatter.outputs["Volume"], output.inputs["Volume"])
+        case False:
+            pass
 
     triangles = sum(len(obj.data.polygons) for obj in created if isinstance(obj.data, bpy.types.Mesh))
     return StudioScene(object_count=len(created) + 3, triangle_count=triangles, camera_name=camera.name)
@@ -156,8 +167,11 @@ def build_instanced_field(scene: bpy.types.Scene, /, *, object_count: int, mesh_
         _link_object(scene, f"BenchInst_{index:04d}", shared_mesh, location=((index % side) * 0.75, (index // side) * 0.75, (index % 5) * 0.3), rotation=(0.0, 0.0, (index % 12) * 0.25))
         for index in range(object_count)
     )
-    if idprop_count > 0 and objects:
-        objects[0]["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(idprop_count)}
+    match objects:
+        case first, *_ if idprop_count > 0:
+            first["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(idprop_count)}
+        case _:
+            pass
     return objects
 
 
@@ -173,11 +187,14 @@ def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame
 
     shared = _subdivided_box_mesh("BenchTurntableCell", (0.35, 0.35, 0.8), cuts=1)
     shared.materials.append(_pbr_material("BenchTurntableMat", (0.45, 0.58, 0.76, 1.0), roughness=0.3))
-    for index in range(object_count):
+
+    def link_cell(index: int, /) -> None:
         ring = (index // 16) + 1
         theta = (index % 16) * (math.tau / 16.0)
         obj = _link_object(scene, f"BenchTurn_{index:04d}", shared, location=(math.cos(theta) * ring * 0.9, math.sin(theta) * ring * 0.9, (index % 3) * 0.35))
         obj.parent = pivot
+
+    deque(map(link_cell, range(object_count)), maxlen=0)
 
     light_data = bpy.data.lights.new("BenchTurnSun", type="SUN")
     assert isinstance(light_data, bpy.types.SunLight)
@@ -248,14 +265,17 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
     """Adds a compositor effect with a scene-linear RGBA EXR output."""
     tree = bpy.data.node_groups.new("EXR capture", "CompositorNodeTree")
     assert tree is not None
-    for socket in (tree.interface.new_socket(name="Image", in_out="INPUT"), tree.interface.new_socket(name="Image", in_out="OUTPUT")):
-        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
+    sockets = (tree.interface.new_socket(name="Image", in_out=direction) for direction in ("INPUT", "OUTPUT"))
+    deque((settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome) for socket in sockets), maxlen=0)
     source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
     end = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
     sink = tree.nodes.new(bpy.types.CompositorNodeOutputFile.__name__)
     assert isinstance(sink, bpy.types.CompositorNodeOutputFile)
-    if directory is not None:
-        sink.directory = str(directory)
+    match directory:
+        case None:
+            pass
+        case path:
+            sink.directory = str(path)
     sink.file_name = file_name
     fmt = sink.format
     fmt.media_type = "IMAGE"
@@ -267,13 +287,16 @@ def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | N
     inputs = sink.inputs
     assert inputs is not None
     image = source.outputs["Image"]
-    if exposure != 0.0:
-        node = tree.nodes.new(bpy.types.CompositorNodeExposure.__name__)
-        stops = node.inputs["Exposure"]
-        assert isinstance(stops, bpy.types.NodeSocketFloat)
-        stops.default_value = exposure
-        tree.links.new(image, node.inputs["Image"])
-        image = node.outputs["Image"]
+    match exposure:
+        case 0.0:
+            pass
+        case _:
+            node = tree.nodes.new(bpy.types.CompositorNodeExposure.__name__)
+            stops = node.inputs["Exposure"]
+            assert isinstance(stops, bpy.types.NodeSocketFloat)
+            stops.default_value = exposure
+            tree.links.new(image, node.inputs["Image"])
+            image = node.outputs["Image"]
     tree.links.new(image, inputs[0])
     tree.links.new(image, end.inputs["Image"])
     entry = scene.compositor_effects.new(tree.name)

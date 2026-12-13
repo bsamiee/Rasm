@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
+from expression.collections import seq
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -62,9 +63,9 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     assert _hue_dist(hue_keep, hue_in) <= _hue_dist(hue_no, hue_in) + 1e-4
 
     halftone = darkroom.place(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
-    for endpoint in (0.0, 1.0):
-        plane = uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))
-        assert_pixels_close(sampler((halftone,), plane)[..., :3], plane[..., :3], atol=2e-3, label=f"halftone-{endpoint}")
+    seq.iter(lambda row: assert_pixels_close(sampler((halftone,), row[1])[..., :3], row[1][..., :3], atol=2e-3, label=f"halftone-{row[0]}"))(
+        (endpoint, uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))) for endpoint in (0.0, 1.0)
+    )
     mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
     assert 0.30 <= float(sampler((halftone,), mid)[..., 0].mean()) <= 0.70
 
@@ -214,9 +215,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     assert float(numpy.max(numpy.abs(delta_mid))) <= step + 1e-5
     assert float(numpy.std(delta_mid)) > 1e-4
 
-    for endpoint in (0.0, 1.0):
-        plane = uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))
-        assert float(numpy.max(numpy.abs(sampler((dither_entry,), plane)[..., :3] - endpoint))) <= 0.5 * step + 1e-4
+    assert all(float(numpy.max(numpy.abs(sampler((dither_entry,), uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16)))[..., :3] - endpoint))) <= 0.5 * step + 1e-4 for endpoint in (0.0, 1.0))
 
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"

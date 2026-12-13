@@ -9,7 +9,7 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
 - Apps with `hosting.config.ts` deploy their own Cloudflare stack, `nx deploy <project>` as a preview and `-c release` to production
 - Doppler config `deploy` supplies provider settings, and `DOPPLER_IAC_TOKEN` authenticates Doppler provider calls
-- App secrets bound as `App.Binding.Webhook` state their receiver path, and the repository stack registers the Tailscale webhook at that path of the app's production stack
+- `App.Binding.Webhook` states the receiver path. The repository stack registers the Tailscale webhook at that path in the app's production stack
 - Stack writes workflow values to Doppler configs `ci` and `release`, which sync to repository Actions secrets and environment `release` secrets
 - GitHub environments accept the one branch or tag pattern their Forge row states
 - Sparkle's R2 token reaches its updates bucket alone, environment `release` holds bucket and endpoint, and Doppler config `release` holds keys
@@ -20,7 +20,7 @@ Cloud resources, local containers, and fleet operations. Hosts and stacks run no
 
 - Traefik routes local apps over HTTPS. Authelia authenticates sign-in requests and sets `Remote-User` and `Remote-Email`
 - Gotenberg answers at `https://office.rasm.localhost`
-- `nx install <project>` builds a local preview of an app with `hosting.config.ts` on the network of the local stack, with its buckets in Cloudflare R2
+- `nx install <project>` previews apps with `hosting.config.ts` on the local stack network and uses Cloudflare R2 buckets
 - `nx codegen @rasm/infra` generates the Doppler and 1Password providers
 - `nx upgrade @rasm/infra` updates provider and image pins. Image pulls and base images resolve to digests
 
@@ -39,7 +39,7 @@ Forge owns installation, activation, services, ports, Traefik routes, Tailscale 
 - Forge's `nix-env` action reads and writes the cache with those keys, and a job without them, a fork pull request among them, runs with no cache
 - Nx Cache on Derby stores task results in R2 bucket `nx-cache`
 - Rasm CI restores pnpm store, NuGet downloads, and vcpkg binary archives from GitHub Actions caches in parallel with Nix setup
-- Repositories whose Forge row sets `ciCache` share R2 bucket `ci-cache` through RunsOn, with bucket variables in their Actions and keys in their Doppler config `ci`
+- Forge rows with `ciCache` share R2 bucket `ci-cache` through RunsOn. Actions holds bucket variables and Doppler config `ci` holds keys
 - R2 lifecycles in the repository program expire cache objects and incomplete uploads
 
 ## [05]-[GOOGLE_CLOUD]

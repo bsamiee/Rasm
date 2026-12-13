@@ -73,10 +73,13 @@ class _IconSet:
         """Returns the icon ID of the source's preview at the place, its pixels rewritten as coverage times color, premultiplied as the host draws previews, while the place held another color."""
         name = repr((source.as_posix(), place))
         preview = self.collection.get(name) or self.collection.new(name)
-        if self.tints.get(name) != color:
-            coverage = self.coverage[source]
-            filled(preview, (coverage[..., None] * numpy.asarray((*color[:3], 1.0), dtype=numpy.float32)).reshape(-1), (coverage.shape[1], coverage.shape[0]))
-            self.tints[name] = color
+        match self.tints.get(name) == color:
+            case False:
+                coverage = self.coverage[source]
+                filled(preview, (coverage[..., None] * numpy.asarray((*color[:3], 1.0), dtype=numpy.float32)).reshape(-1), (coverage.shape[1], coverage.shape[0]))
+                self.tints[name] = color
+            case True:
+                pass
         return preview.icon_id
 
 

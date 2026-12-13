@@ -9,6 +9,7 @@ from types import ModuleType
 from zipfile import BadZipFile, ZipExtFile, ZipFile, ZipInfo
 
 from expression import Error, Ok, option
+from expression.extra.result import catch
 import msgspec
 
 from rasm.records import Fault, Outcome, Reason
@@ -48,11 +49,16 @@ def file_sha256(path: Path, /) -> str:
 
 def read_manifest(archive: Path, /) -> Outcome[ArchiveManifest]:
     """Reads and decodes `blender_manifest.toml` from a packed extension archive."""
-    try:
+
+    @catch(exception=OSError)
+    @catch(exception=BadZipFile)
+    @catch(exception=KeyError)
+    @catch(exception=msgspec.DecodeError)
+    def decoded() -> ArchiveManifest:
         with ZipFile(archive) as packed:
-            return Ok(msgspec.toml.decode(packed.read("blender_manifest.toml"), type=ArchiveManifest))
-    except (OSError, KeyError, BadZipFile, msgspec.DecodeError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, archive, error))
+            return msgspec.toml.decode(packed.read("blender_manifest.toml"), type=ArchiveManifest)
+
+    return decoded().map_error(partial(Fault.of, Reason.UNREADABLE, archive))
 
 
 def _verify_member(archive: Path, packed: ZipFile, root: Path, member: ZipInfo) -> Outcome[str]:
@@ -60,9 +66,11 @@ def _verify_member(archive: Path, packed: ZipFile, root: Path, member: ZipInfo) 
 
     def _check_digest(resolved: Path) -> Outcome[str]:
         with packed.open(member) as stream:
-            if not isinstance(stream, ZipExtFile):
-                return Error(Fault.of(Reason.UNREADABLE, archive, member.filename))
-            expected = hashlib.file_digest(stream, "sha256").hexdigest()
+            match stream:
+                case ZipExtFile():
+                    expected = hashlib.file_digest(stream, "sha256").hexdigest()
+                case _:
+                    return Error(Fault.of(Reason.UNREADABLE, archive, member.filename))
         actual = file_sha256(resolved)
         return Ok(member.filename) if actual == expected else Error(Fault.of(Reason.INVALID, resolved, f"sha256 {actual} != {expected}"))
 
@@ -81,13 +89,16 @@ def verify_archive_members(archive: Path, installed: Path, /) -> Outcome[tuple[i
         Count of verified members and their normalized archive names, or a fault on the first missing, escaping, or mismatched file.
     """
     root = installed.resolve()
-    try:
+
+    @catch(exception=OSError)
+    @catch(exception=BadZipFile)
+    def verified() -> Outcome[tuple[int, frozenset[str]]]:
         with ZipFile(archive) as packed:
             members = tuple(member for member in packed.infolist() if not member.is_dir())
             first_error = next((outcome for member in members if isinstance(outcome := _verify_member(archive, packed, root, member), Error)), None)
             return first_error if first_error is not None else Ok((len(members), frozenset(member.filename for member in members)))
-    except (OSError, BadZipFile) as error:
-        return Error(Fault.of(Reason.UNREADABLE, archive, error))
+
+    return verified().map_error(lambda error: Fault.of(Reason.UNREADABLE, archive, error) if isinstance(error, (OSError, BadZipFile)) else error)
 
 
 def _module_origin(module: ModuleType, /) -> Outcome[Path]:
@@ -107,23 +118,25 @@ def verify_installed_archive(
 
     def _assemble(origin: Path, verified: tuple[int, frozenset[str]]) -> Outcome[InstalledOrigins]:
         count, names = verified
-        for candidate in (origin, *library_origins.values()):
-            if not candidate.is_relative_to(root):
-                return Error(Fault.of(Reason.OUTSIDE, candidate, member=root))
-            if candidate.relative_to(root).as_posix() not in names:
+        invalid = (candidate for candidate in (origin, *library_origins.values()) if not candidate.is_relative_to(root) or candidate.relative_to(root).as_posix() not in names)
+        match next(invalid, None):
+            case None:
+                return Ok(
+                    InstalledOrigins(
+                        blender_version=blender_version,
+                        blender_build_hash=blender_build_hash,
+                        blender_binary=blender_binary,
+                        archive=archive.name,
+                        archive_sha256=file_sha256(archive),
+                        extension_origin=str(origin),
+                        library_origins={name: str(path) for name, path in library_origins.items()},
+                        verified_members=count,
+                    )
+                )
+            case candidate if candidate.is_relative_to(root):
                 return Error(Fault.of(Reason.ABSENT, archive, member=candidate))
-        return Ok(
-            InstalledOrigins(
-                blender_version=blender_version,
-                blender_build_hash=blender_build_hash,
-                blender_binary=blender_binary,
-                archive=archive.name,
-                archive_sha256=file_sha256(archive),
-                extension_origin=str(origin),
-                library_origins={name: str(path) for name, path in library_origins.items()},
-                verified_members=count,
-            )
-        )
+            case candidate:
+                return Error(Fault.of(Reason.OUTSIDE, candidate, member=root))
 
     return (
         option

@@ -101,14 +101,14 @@ public final class Machine extends PcodeEmulator {
         Trace.Stop stop = ScopedValue.where(Recorder.RUN, recording).call(() -> execute(thread));
         List<Register> inspected =
                 run.results().isEmpty() ? List.of(convention.result()) : run.results();
-        ImmutableMap<Register, BigInteger> results =
+        var results =
                 Maps.toMap(
                         inspected,
                         register ->
                                 thread.getState()
                                         .inspectRegisterValue(register)
                                         .getUnsignedValue());
-        ImmutableMap<Address, byte[]> reads =
+        var reads =
                 ImmutableMap.copyOf(
                         Maps.transformEntries(run.reads(), getSharedState()::inspectConcrete));
         return new Trace(run.id(), stop, thread.getCounter(), results, reads, recording.activity());

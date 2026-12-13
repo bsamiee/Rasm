@@ -8,6 +8,7 @@ from typing import Annotated, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -211,10 +212,12 @@ class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
 
 def shown(source: bpy.types.Scene, replaced: Iterable[bpy.types.Scene]) -> None:
     """Shows source in every window showing a replaced scene."""
+
+    def switched(window: bpy.types.Window) -> None:
+        window.scene = source
+
     held = frozenset(replaced)
-    for window in (window for manager in bpy.data.window_managers for window in manager.windows):
-        if window.scene in held:
-            window.scene = source
+    seq.iter(switched)(window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held)
 
 
 def removed(owner: bpy.types.Scene | tuple[bpy.types.Scene, bpy.types.ViewLayer]) -> Outcome[None]:
@@ -285,10 +288,9 @@ def render_set_adopt(members: Members, call: Call[Empty]) -> Outcome[Answer]:
 
     def joined(source: bpy.types.Scene) -> Outcome[Answer]:
         sources = frozenset(scene for _, mark in OWNERSHIP.held(members.identity) for scene in mark.of.to_list())
-        if not (unmarked := tuple(scene for scene in bpy.data.scenes if scene != source and scene not in sources and not scene.is_runtime_data and Mark.read(members.identity, scene).is_none())):
-            return Ok(Unchanged(reason="No unmarked scene to adopt"))
+        unmarked = tuple(scene for scene in bpy.data.scenes if scene != source and scene not in sources and not scene.is_runtime_data and Mark.read(members.identity, scene).is_none())
         edits = tuple(OWNERSHIP.owned(members.identity, scene, of=Some(source)) for scene in unmarked)
-        return tallied(edits, tuple(("INFO", f"Adopted {scene.name}") for edit in edits for scene in edit.to_option().to_list()))
+        return tallied(edits, tuple(("INFO", f"Adopted {scene.name}") for edit in edits for scene in edit.to_option().to_list())) if edits else Ok(Unchanged(reason="No unmarked scene to adopt"))
 
     return members.source(call.context).bind(joined)
 
@@ -298,9 +300,7 @@ def render_set_restore(members: Members, call: Call[Empty]) -> Outcome[Answer]:
 
     def restored(scenes: tuple[bpy.types.Scene, ...]) -> Outcome[Answer]:
         source, *copies = scenes
-        if not copies:
-            return Ok(Unchanged(reason=f"{source.name} holds no copied render set"))
-        return _dropped(source, tuple(copies))
+        return _dropped(source, tuple(copies)) if copies else Ok(Unchanged(reason=f"{source.name} holds no copied render set"))
 
     return members.copies(call.context).bind(restored)
 

@@ -31,9 +31,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 def pytest_load_initial_conftests(early_config: pytest.Config, args: list[str]) -> None:
     """Supplies the configured storage before command-line overrides when the plugin is loaded."""
-    if (storage := early_config.getini("benchmark_storage")) and early_config.getoption("benchmark_storage", None) is not None:
-        directory = early_config.inipath.parent if early_config.inipath is not None else early_config.rootpath
-        args.insert(0, f"--benchmark-storage={directory / storage}")
+    match early_config.getini("benchmark_storage"), early_config.getoption("benchmark_storage", None):
+        case str(storage), option if storage and option is not None:
+            directory = early_config.inipath.parent if early_config.inipath is not None else early_config.rootpath
+            args.insert(0, f"--benchmark-storage={directory / storage}")
+        case _:
+            pass
 
 
 def pytest_configure(config: pytest.Config) -> None:

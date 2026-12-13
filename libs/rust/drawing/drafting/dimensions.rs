@@ -175,9 +175,7 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
         let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
         let plain = |content: &str| Label { content: content.into(), .. };
         let nominal = &nominal;
-        let base = || {
-            fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.unwrap_or_default(), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)))
-        };
+        let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.unwrap_or_default(), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
         let (head, stack) = match tolerancing {
             None => (Some(framed(base().to_string())), None),
             Some(Tolerancing::Deviations(deviations)) => match ordered(*deviations) {
@@ -238,25 +236,23 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             Some(kept) => Element::Clip { region: kept.clone(), keep: Side::Outside, elements: vec![element].into() },
             None => element,
         };
-        let line = stroked(iter::chain(curve.subsegment(-reach(start)..reach(end) + 1.0).to_path(accuracy), underline).collect(), &style.pen, None)
-            .map(|stroke| match stroke {
-                stroke if crossing => outside(stroke),
-                stroke => stroke,
-            });
+        let line = stroked(iter::chain(curve.subsegment(-reach(start)..reach(end) + 1.0).to_path(accuracy), underline).collect(), &style.pen, None).map(|stroke| match stroke {
+            stroke if crossing => outside(stroke),
+            stroke => stroke,
+        });
         let leg = leader.map(|segment| stroked(segment.to_path(accuracy), &style.pen, None).map(outside));
-        let arrows = [start.map(|()| (curve.start(), -opening)), end.map(|()| (curve.end(), closing))]
-            .into_iter()
-            .flatten()
-            .map(|(tip, outward)| terminated(
-                    &settings.terminator,
-                    head,
-                    tip,
-                    match outward {
-                        outward if flipped => -outward,
-                        outward => outward,
-                    },
-                    style.tolerance,
-                ));
+        let arrows = [start.map(|()| (curve.start(), -opening)), end.map(|()| (curve.end(), closing))].into_iter().flatten().map(|(tip, outward)| {
+            terminated(
+                &settings.terminator,
+                head,
+                tip,
+                match outward {
+                    outward if flipped => -outward,
+                    outward => outward,
+                },
+                style.tolerance,
+            )
+        });
         joined(iter::once(line).chain(leg).chain(arrows), [Ok(text)])
     }
     let nominal = |length: Length| {
@@ -334,16 +330,19 @@ pub(crate) fn draw(shaper: &mut Typesetter, style: &crate::Style, placement: Pla
             }
         };
         let [first, rest] = dimension.extensions;
-        joined(reaches.into_iter().enumerate().filter_map(|(index, (point, level))| {
-                    extended(
-                        match index {
-                            0 => first,
-                            _ => rest,
-                        },
-                        *placement * point,
-                        foot(point, level),
-                    )
-                }), [spans])
+        joined(
+            reaches.into_iter().enumerate().filter_map(|(index, (point, level))| {
+                extended(
+                    match index {
+                        0 => first,
+                        _ => rest,
+                    },
+                    *placement * point,
+                    foot(point, level),
+                )
+            }),
+            [spans],
+        )
     };
     let angular = |typesetter: &mut Typesetter, Angular { first, second, radius, sweep, tolerancing }: &Angular| {
         let vertex = first.crossing_point(*second).filter(|vertex| vertex.is_finite()).ok_or(DraftingError::Geometry(Geometry::Parallel))?;

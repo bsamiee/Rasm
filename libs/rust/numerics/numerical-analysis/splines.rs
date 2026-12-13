@@ -69,8 +69,14 @@ pub struct Spline {
 
 // --- [FITS]
 
-pub fn grid<D>(axes: NESlice<'_, GridAxis<'_>>, values: ArrayView<'_, f64, D>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Spline, NEVec<AnalysisError>>
-where D: Dimension {
+pub fn grid<D>(
+    axes: NESlice<'_, GridAxis<'_>>,
+    values: ArrayView<'_, f64, D>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Spline, NEVec<AnalysisError>>
+where
+    D: Dimension,
+{
     let smoothed = |sites: ArrayView1<'_, f64>, weights: Option<ArrayView1<'_, f64>>, lanes: ArrayView2<'_, f64>, smooth: Option<f64>| -> Result<(Array2<f64>, Option<f64>), AnalysisError> {
         let fitted = CubicSmoothingSpline::new(sites, lanes).with_optional_weights(weights).with_optional_smooth(smooth).make()?;
         fitted.spline().map(|spline| (spline.coeffs().to_owned(), fitted.smooth())).ok_or(AnalysisError::Underdetermined { found: sites.len(), needed: 2 })
@@ -98,9 +104,7 @@ where D: Dimension {
             _ => vec![secants[0]; 2],
         };
         let rows = izip!(&widths, &secants, slopes.array_windows(), lane.iter())
-            .map(|(&width, &secant, &[start, last], &value)| {
-                [2.0_f64.mul_add(-secant, start + last) / (width * width), 3.0_f64.mul_add(secant, -(2.0_f64.mul_add(start, last))) / width, start, value]
-            })
+            .map(|(&width, &secant, &[start, last], &value)| [2.0_f64.mul_add(-secant, start + last) / (width * width), 3.0_f64.mul_add(secant, -(2.0_f64.mul_add(start, last))) / width, start, value])
             .collect::<Vec<_>>();
         (0..4).flat_map(|block| rows.iter().map(move |row| row[block])).collect()
     };
@@ -174,8 +178,7 @@ where D: Dimension {
                 smoothed(ArrayView1::from(&*sites), weights.as_deref().map(ArrayRef1::view), lanes.view(), smooth.map(NormalizedF64::get)).map(|(coefficients, smooth)| (coefficients, smooth, None))?,
             Method::Gcv =>
                 cross_validated(ArrayView1::from(&*sites), weights.as_deref().map(ArrayRef1::view), lanes.view()).map(|(coefficients, smooth, freedom)| (coefficients, smooth, Some(freedom)))?,
-            Method::Monotone =>
-                (Array2::from_shape_vec((lanes.nrows(), 4_usize * (sites.len() - 1)), lanes.rows().into_iter().flat_map(|lane| monotone(&sites, lane)).collect())?, None, None),
+            Method::Monotone => (Array2::from_shape_vec((lanes.nrows(), 4_usize * (sites.len() - 1)), lanes.rows().into_iter().flat_map(|lane| monotone(&sites, lane)).collect())?, None, None),
         };
         let shape = outer.iter().copied().chain(iter::once(coefficients.ncols())).collect::<Vec<_>>();
         let restored = (0..=last)
@@ -193,7 +196,12 @@ where D: Dimension {
     Ok(Spline { axes, coefficients })
 }
 
-pub fn curve(observations: &Observations, method: Method, period: Option<f64>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Spline, NEVec<AnalysisError>> {
+pub fn curve(
+    observations: &Observations,
+    method: Method,
+    period: Option<f64>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Spline, NEVec<AnalysisError>> {
     let Observations { sites, values, weights } = observations;
     [
         (sites.nrows() == 1).ok_or(AnalysisError::Shape { input: Input::Sites, expected: 1, found: sites.nrows() }),

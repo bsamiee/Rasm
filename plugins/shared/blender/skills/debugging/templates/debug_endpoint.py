@@ -1,6 +1,7 @@
 """Startup module with a debugpy endpoint on SIGUSR2 or a BLENDER_DEBUGPY_PORT launch, and stack dumps on SIGUSR1 and fatal signals."""
 
 import atexit
+from collections import deque
 import faulthandler
 import os
 from pathlib import Path
@@ -28,38 +29,47 @@ def listen(port: int, /) -> None:
 
 
 def watch(reader: int, /) -> None:
-    """Opens the endpoint once a SIGUSR2 dump arrives, as a main thread idle in Blender's event loop runs no Python signal handler."""
-    if os.read(reader, 1):
-        listen(0)
+    """Opens the endpoint once a signal.SIGUSR2 dump arrives, as a main thread idle in Blender's event loop runs no Python signal handler."""
+    match os.read(reader, 1):
+        case data if data:
+            listen(0)
 
 
 def release() -> None:
     """Removes the files of a process that exits normally."""
-    for path in RECORD.parent.glob(f"{RECORD.name}.*"):
-        path.unlink()
+    deque(map(Path.unlink, RECORD.parent.glob(f"{RECORD.name}.*")), maxlen=0)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 def register() -> None:
-    """Enables the dumps and the SIGUSR2 watch, then waits for a client at a BLENDER_DEBUGPY_PORT launch."""
+    """Enables the dumps and the signal.SIGUSR2 watch, then waits for a client at a BLENDER_DEBUGPY_PORT launch."""
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     arming = RECORD.with_suffix(".arming")
-    stacks = arming.open("w")
+    stacks = arming.open("w", encoding="utf-8")
     port = os.environ.pop("BLENDER_DEBUGPY_PORT", "")
     atexit.register(release)
+    atexit.register(stacks.close)
     faulthandler.enable(stacks)
-    if hasattr(faulthandler, "register") and hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2"):
-        faulthandler.register(signal.SIGUSR1, stacks)
-        if port:
-            signal.signal(signal.SIGUSR2, signal.SIG_IGN)
-        else:
-            reader, writer = os.pipe()
-            os.set_blocking(writer, False)
-            faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
-            threading.Thread(target=watch, args=(reader,), daemon=True).start()
+    atexit.register(faulthandler.disable)
+    match signal:
+        case _ if hasattr(signal, "SIGUSR1") and hasattr(signal, "SIGUSR2") and hasattr(faulthandler, "register") and hasattr(faulthandler, "unregister"):
+            faulthandler.register(signal.SIGUSR1, stacks)
+            atexit.register(faulthandler.unregister, signal.SIGUSR1)
+            match port:
+                case "":
+                    reader, writer = os.pipe()
+                    atexit.register(os.close, reader)
+                    atexit.register(os.close, writer)
+                    os.set_blocking(writer, False)
+                    faulthandler.register(signal.SIGUSR2, writer, all_threads=False)
+                    atexit.register(faulthandler.unregister, signal.SIGUSR2)
+                    threading.Thread(target=watch, args=(reader,), daemon=True).start()
+                case _:
+                    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
     arming.replace(RECORD.with_suffix(".stacks"))
-    if port:
-        listen(int(port))
-        debugpy.wait_for_client()
+    match port:
+        case value if value:
+            listen(int(value))
+            debugpy.wait_for_client()

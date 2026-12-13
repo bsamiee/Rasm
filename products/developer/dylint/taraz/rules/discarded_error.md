@@ -16,5 +16,5 @@ fn port(text: &str) -> u16 { text.parse().unwrap_or(0) }
 fn port(text: &str) -> Result<u16, ParseIntError> { text.parse() }
 ```
 
-- Callers match the `Result`, handle each error they act on, and return the rest with `?`, and a discard on purpose names the error type, `Err(<Type> { .. })`
+- Match `Result` and handle actionable errors. Propagate other errors with `?` or name a deliberately discarded type as `Err(<Type> { .. })`
 - Diagnostics state the rewrite in their help, with no automatic fix

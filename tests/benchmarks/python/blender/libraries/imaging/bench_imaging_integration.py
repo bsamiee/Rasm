@@ -26,8 +26,6 @@ def _framed(shape: tuple[int, int], /) -> Raster:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_footprint(benchmark: BenchmarkFixture, shape: tuple[int, int]) -> None:
     """Measures the per-pixel footprint mean of a radial field over a frame raster in greater-side units, each pixel holding its square's exact mean."""

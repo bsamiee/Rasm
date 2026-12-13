@@ -1,14 +1,16 @@
 """Render engines from native callbacks, replayed multilayer passes, and sample settings."""
 
+from collections import defaultdict, deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import islice, takewhile
+from itertools import accumulate, islice, starmap, takewhile
 from types import MappingProxyType
 from typing import ClassVar, Final, Literal, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -82,9 +84,8 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return file.plane(layer, known).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
 
         def grouped(planes: tuple[tuple[str, str, _EnginePass, NDArray[numpy.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
-            held: dict[str, dict[str, list[tuple[_EnginePass, NDArray[numpy.float32]]]]] = {}
-            for owner, view, declared, values in planes:
-                held.setdefault(owner, {}).setdefault(view, []).append((declared, values))
+            held: defaultdict[str, defaultdict[str, list[tuple[_EnginePass, NDArray[numpy.float32]]]]] = defaultdict(lambda: defaultdict(list))
+            seq.iter(lambda row: held[row[0]][row[1]].append((row[2], row[3])))(planes)
             return {owner: tuple(cls(x=0, y=0, planes=(found[0], *found[1:]), view=view, stamps=stamps) for view, found in views.items()) for owner, views in held.items()}
 
         return accumulated(plane(owner, layer) for layer in file.layers for owner in option.of_optional(next((name for name in names if layer.name.startswith(f"{name}.")), None)).to_list()).map(
@@ -117,8 +118,11 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
         def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
             """Registers Combined, then engine passes."""
-            for pass_ in (self.combined, *self.passes, *self.pass_builder.map(lambda build: build(scene, renderlayer)).default_value(())):
-                engine.register_pass(scene, renderlayer, pass_.name, len(pass_.chanid), pass_.chanid, pass_.kind)
+            seq.iter(lambda pass_: engine.register_pass(scene, renderlayer, pass_.name, len(pass_.chanid), pass_.chanid, pass_.kind))((
+                self.combined,
+                *self.passes,
+                *self.pass_builder.map(lambda build: build(scene, renderlayer)).default_value(()),
+            ))
 
         def render(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> None:
             """Writes body tiles into the render depsgraph's view layer, reporting each fault at ERROR level."""
@@ -128,27 +132,24 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
                 if isinstance(scene, bpy.types.Scene) and isinstance(layer, bpy.types.ViewLayer)
                 else Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)
             )
-            for _, text in rendered(failed):
-                engine.report({"ERROR"}, text)
+            seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(rendered(failed))
 
         def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Runs viewport update, logging faults."""
-            for body in self.view_update.to_list():
-                identity.reports.reported(body)(engine, context, depsgraph).to_optional()
+            self.view_update.map(lambda body: identity.reports.reported(body)(engine, context, depsgraph))
 
         def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
             """Draws under scene display space shader, unbinding it after, logging faults."""
             with ExitStack() as scope:
                 engine.bind_display_space_shader(depsgraph.scene)
                 scope.callback(engine.unbind_display_space_shader)
-                for body in self.view_draw.to_list():
-                    identity.reports.reported(body)(engine, context, depsgraph).to_optional()
+                self.view_draw.map(lambda body: identity.reports.reported(body)(engine, context, depsgraph))
 
         def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
             """Runs native bake body and reports its faults."""
-            for body in self.bake.to_list():
-                for _, text in body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().map(rendered).default_value(()):
-                    engine.report({"ERROR"}, text)
+            self.bake.map(
+                lambda body: seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().map(rendered).default_value(()))
+            )
 
         name = identity.name(bpy.types.RenderEngine, self.key)
         namespace: dict[str, object] = {
@@ -182,11 +183,16 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
     def joined(self, name: str) -> Generator[Outcome[None]]:
         """Adds engine to `COMPAT_ENGINES` sets holding a `compat_engines` name until scope exit."""
         with ExitStack() as scope:
-            for panel in bpy.types.Panel.__subclasses__() if self.compat_engines else ():
+
+            def joined(panel: type[bpy.types.Panel]) -> None:
                 match getattr(panel, "COMPAT_ENGINES", None):
                     case set(engines) if self.compat_engines.intersection(engines) and name not in engines:
                         engines.add(name)
                         scope.callback(engines.discard, name)
+                    case _:
+                        pass
+
+            seq.iter(joined)(bpy.types.Panel.__subclasses__() if self.compat_engines else ())
             yield Ok(None)
 
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
@@ -200,36 +206,38 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
 
 def _written(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]]) -> tuple[Fault, ...]:
     """Writes tiles into a view layer's results until cancellation or first fault, planes top row first into their registered pass and view, returning the faults that stopped it."""
-    absent, area = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult), 0
-    if (final := engine.get_result()) is None:
-        return absent
-    for answer in takewhile(lambda _: not engine.test_break(), tiles):
-        match answer:
-            case Error(faults):
-                return faults
-            case Ok(tile):
-                for field, value in tile.stamps:
-                    final.stamp_data_add_field(field, value)
-                height, width = tile.planes[0][1].shape[:2]
-                if (result := engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view)) is None:
-                    return absent
-                try:
-                    filled = accumulated(
-                        Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
-                        if found is None
-                        else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
-                            partial(Fault.of, Reason.INVALID, pass_.name)
-                        )
-                        for pass_, plane in tile.planes
-                        for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
-                    )
-                    area += result.resolution_x * result.resolution_y
-                finally:
-                    engine.end_result(result, cancel=engine.test_break())
-                if isinstance(filled, Error):
-                    return filled.error
-                engine.update_progress(area / (engine.resolution_x * engine.resolution_y))
-    return ()
+    absent = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
+
+    def scanned(final: bpy.types.RenderResult) -> tuple[Fault, ...]:
+        def wrote(tile: Tile) -> Outcome[int]:
+            deque(starmap(final.stamp_data_add_field, tile.stamps), maxlen=0)
+            height, width = tile.planes[0][1].shape[:2]
+            match engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view):
+                case None:
+                    return Error(absent)
+                case result:
+                    with ExitStack() as scope:
+                        scope.callback(lambda: engine.end_result(result, cancel=engine.test_break()))
+                        return accumulated(
+                            Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
+                            if found is None
+                            else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
+                                partial(Fault.of, Reason.INVALID, pass_.name)
+                            )
+                            for pass_, plane in tile.planes
+                            for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
+                        ).map(lambda _: result.resolution_x * result.resolution_y)
+
+        def advanced(area: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
+            def reported(total: int) -> int:
+                engine.update_progress(total / (engine.resolution_x * engine.resolution_y))
+                return total
+
+            return area.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
+
+        return next((outcome.error for outcome in accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0)) if isinstance(outcome, Error)), ())
+
+    return option.of_optional(engine.get_result()).map(scanned).default_value(absent)
 
 
 def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:

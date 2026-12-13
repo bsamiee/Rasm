@@ -4,23 +4,25 @@
 
 ## [01]-[REASON]
 
-A path joined with `/` ignores the host separator, and a `file://` URL built from text leaves reserved characters such as spaces and `#` unescaped. `join` of `node:path` or `Path.Path` builds paths, and `pathToFileURL`, `fileURLToPath`, `toFileUrl`, and `fromFileUrl` convert between paths and URLs. Glob patterns and `https://` URLs stay text.
+Join filesystem paths with `node:path` or `Path.Path`. A file URL has the origin `"null"`, and its pathname retains escapes such as `%20`. Pass the URL to Node, use `href` for its serialized form, or call `fileURLToPath` for a native path.
 
 ## [02]-[REFUSED]
 
 ```ts
-const a = `${import.meta.dirname}/x`;
-const b = [root, 'x'].join('/');
-const c = `file://${path}`;
+const path = `${import.meta.dirname}/report #1`;
+const file = new URL(`file://${path}`);
+const key = file.origin + file.pathname;
+await readFile(file.pathname);
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const a = join(import.meta.dirname, 'x');
-const c = pathToFileURL(path);
-const glob = `${import.meta.dirname}/**/*.ts`;
+const file = pathToFileURL(join(import.meta.dirname, 'report #1'));
+const key = file.href;
+await readFile(file);
 ```

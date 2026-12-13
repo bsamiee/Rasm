@@ -1,8 +1,9 @@
 """Node editor thumbnails: the cells each editor shows, the demands and per-package preview state behind them, and the overlay drawing them beside their nodes."""
 
-from collections import defaultdict
+from collections import deque
 from collections.abc import Hashable
 from contextlib import nullcontext
+from itertools import groupby
 import math
 from typing import ClassVar, Final
 
@@ -96,16 +97,19 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
             inner = Rect(x=rect.x + pad, y=rect.y + pad, width=rect.width - 2 * pad, height=rect.height - 2 * pad)
             center = (rect.x + rect.width / 2, rect.y + rect.height / 2)
             canvas.frame(rect, fill=display_color(theme.node_editor.node_backdrop), edge=display_color(theme.node_editor.wire), radius=0.0)
-            if settings.checker:
-                canvas.checkered(inner, checker)
-            for texture, _value in cache.shown(item.key).to_list():
-                canvas.picture(texture, inner, blend="ALPHA_PREMULT")
-            for number in (f"{held:.4g}" for held in item.value.to_list() if settings.show_values):
-                if canvas.measured(number, FontStyle(size=points))[0] <= inner.width:
-                    canvas.label(number, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER))
-            if labeled:
-                with Canvas.clipped(rect, view=Some(view)):
-                    canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points))
+            settings.checker and canvas.checkered(inner, checker)
+            cache.shown(item.key).map(lambda held: canvas.picture(held[0], inner, blend="ALPHA_PREMULT"))
+            (
+                item.value
+                .filter(lambda _: settings.show_values)
+                .map(lambda value: f"{value:.4g}")
+                .filter(lambda text: canvas.measured(text, FontStyle(size=points))[0] <= inner.width)
+                .map(lambda text: canvas.label(text, at=center, color=canvas.theme.text_hi, style=FontStyle(size=style, align=Align.CENTER)))
+            )
+            match labeled:
+                case True:
+                    with Canvas.clipped(rect, view=Some(view)):
+                        canvas.label(item.label, at=(inner.x, inner.y), color=canvas.theme.text, style=FontStyle(size=points))
 
         def grid(node: bpy.types.Node, cells: tuple[Cell, ...], grown: float, view: bpy.types.View2D) -> None:
             columns, scale = 2 if len(cells) > 1 else 1, metrics.scale
@@ -121,20 +125,33 @@ class NodeThumbnails(msgspec.Struct, frozen=True, kw_only=True):
                     x, y = left - gap - width, top - height
                 case Position.RIGHT:
                     x, y = left + node.dimensions[0] + gap, top - height
-            for index, item in enumerate(cells):
-                cell(item, Rect(x=x + (index % columns) * side, y=y + height - (index // columns + 1) * side, width=side, height=side), labeled=columns > 1, view=view)
+            deque(
+                (
+                    cell(item, Rect(x=x + (index % columns) * side, y=y + height - (index // columns + 1) * side, width=side, height=side), labeled=columns > 1, view=view)
+                    for index, item in enumerate(cells)
+                ),
+                maxlen=0,
+            )
 
         match canvas.space, bpy.context.region:
             case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree), bpy.types.Region() as region:
                 pass
             case _:
                 return
-        cells: defaultdict[str, list[Cell]] = defaultdict(list)
-        for item in shown:
-            cells[item.node].append(item)
+
+        def name(item: Cell) -> str:
+            return item.node
+
+        cells = {node: tuple(items) for node, items in groupby(sorted(shown, key=name), key=name)}
         active = tuple(option.of_optional(tree.nodes.active).filter(lambda _: settings.use_enlarge).to_list())
-        for node in (node for node in (*tuple(node for node in tree.nodes if node not in active), *active) if node.name in cells and node.width * metrics.scale >= metrics.unit / 2):
-            grid(node, tuple(cells[node.name]), settings.enlarge if node in active else 1.0, region.view2d)
+        deque(
+            (
+                grid(node, cells[node.name], settings.enlarge if node in active else 1.0, region.view2d)
+                for node in (*tuple(node for node in tree.nodes if node not in active), *active)
+                if node.name in cells and node.width * metrics.scale >= metrics.unit / 2
+            ),
+            maxlen=0,
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

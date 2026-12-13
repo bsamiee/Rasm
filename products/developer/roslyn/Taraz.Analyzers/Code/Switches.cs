@@ -24,10 +24,10 @@ public sealed class CatchAllArmAnalyzer() : RuleAnalyzer(Descriptors.s_coveredCa
                 : []),
         new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], (switched, _) =>
             Enumerated(switched, compilation) is ( { } subject, var unnamed)
-                ? switched.Arms
-                    .Where(static arm => CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any()))
-                    .Where(arm => unnamed.IsEmpty || !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol))
-                    .Select(arm => Diagnostic.Create(unnamed.IsEmpty ? Descriptors.s_coveredCatchAll : Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed)))
+                ? from arm in switched.Arms
+                  where CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any())
+                  where unnamed.IsEmpty || !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
+                  select Diagnostic.Create(unnamed.IsEmpty ? Descriptors.s_coveredCatchAll : Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))
                 : []),
     ];
 

@@ -89,7 +89,21 @@
     </rule>
     <rule ref="category/java/errorprone.xml/AvoidCatchingGenericException">
         <properties>
-            <property name="violationSuppressXPath" value="./ancestor::TryStatement[1]/Block//MethodCall[pmd-java:matchesSig('ghidra.app.script.GhidraScript#runScript(java.lang.String,java.lang.String[],ghidra.app.script.GhidraState)')]" />
+            <property name="violationSuppressXPath">
+                <value>
+<![CDATA[
+./ancestor::TryStatement[1]/Block//MethodCall[pmd-java:matchesSig('ghidra.app.script.GhidraScript#runScript(java.lang.String,java.lang.String[],ghidra.app.script.GhidraState)')]
+| (let $caught := ./ancestor::CatchClause[1]/CatchParameter/VariableId/@Name
+    return ./ancestor::CatchClause[1]/Block/ReturnStatement/ConditionalExpression[
+        *[1][self::MethodCall][pmd-java:matchesSig('java.util.stream.Stream#anyMatch(_)')]
+            /ArgumentList/LambdaExpression/MethodCall[pmd-java:matchesSig('java.lang.Class#isInstance(java.lang.Object)')]
+            /ArgumentList/VariableAccess/@Name = $caught
+        and *[3][self::MethodCall][pmd-java:matchesSig('org.apache.commons.lang3.exception.ExceptionUtils#rethrow(java.lang.Throwable)')]
+            /ArgumentList/VariableAccess/@Name = $caught
+    ])
+]]>
+                </value>
+            </property>
         </properties>
     </rule>
     <rule ref="category/java/errorprone.xml/CloseResource">
@@ -139,14 +153,22 @@
         </properties>
     </rule>
     <rule name="UncheckedDecompilerOpen" language="java" message="Unchecked decompiler open, check DecompInterface.openProgram()" class="net.sourceforge.pmd.lang.rule.xpath.XPathRule">
-        <description>`DecompilerCallback` ignores the `openProgram` result. Check it in the configurer and throw with `getLastMessage` on failure</description>
+        <description>`DecompilerCallback` ignores the `openProgram` result. Check the same program in a probe before allocating pooled decompilers, or check it in the configurer</description>
         <priority>1</priority>
         <properties>
             <property name="xpath">
                 <value>
 <![CDATA[
 //ExpressionStatement/MethodCall[pmd-java:matchesSig('ghidra.app.decompiler.DecompInterface#openProgram(_)')]
-| //ConstructorCall[pmd-java:typeIs('ghidra.app.decompiler.parallel.DecompilerCallback')][not(ArgumentList//MethodCall[pmd-java:matchesSig('ghidra.app.decompiler.DecompInterface#openProgram(_)')])]
+| //ConstructorCall[pmd-java:typeIs('ghidra.app.decompiler.parallel.DecompilerCallback')][
+    let $program := ArgumentList/*[1][self::VariableAccess]/@Name
+    return not(ArgumentList//MethodCall[pmd-java:matchesSig('ghidra.app.decompiler.DecompInterface#openProgram(_)')]
+        or ancestor::LocalVariableDeclaration[1]/preceding-sibling::*[1][self::TryStatement][not(CatchClause)]/Block/IfStatement[
+            UnaryExpression[@Operator = '!']/MethodCall[pmd-java:matchesSig('ghidra.app.decompiler.DecompInterface#openProgram(_)')]
+                /ArgumentList/*[1][self::VariableAccess]/@Name = $program
+            and *[2][self::Block]/*[last()][self::ReturnStatement or self::ThrowStatement]
+        ])
+]
 ]]>
                 </value>
             </property>

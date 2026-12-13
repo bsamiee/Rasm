@@ -25,4 +25,4 @@ Effect.retryOrElse(load, Schedule.max([Schedule.spaced('1 second'), Schedule.rec
 Effect.retry(load, Schedule.spaced('1 second'));
 ```
 
-The final example gives supervision responsibility for ending a recurring operation.
+Final example uses supervision to end a recurring operation.

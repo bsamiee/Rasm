@@ -1,5 +1,6 @@
 """Compositor stacks of `rasm.blender.render`: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
 
+from collections import deque
 from functools import partial
 from typing import override
 
@@ -72,8 +73,6 @@ def stack(request: pytest.FixtureRequest, registered: Registered, scene: bpy.typ
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_layer_stack_read(benchmark: BenchmarkFixture, stack: tuple[render.LayerStackService, bpy.types.NodeTree, render.LayerStack]) -> None:
     """Measures the join of the layer rows with the structure the stack group stores under each row's key."""
@@ -107,12 +106,11 @@ def test_offered_effects_placed(benchmark: BenchmarkFixture, registered: Registe
     scene.render.use_compositing = True
     held = tuple(settled(offered.placed(active, scene, grade, render.Entry(record=_Grade(gain=1.0 + index * 0.05)))).name for index in range(effects))
     last = settled(offered.placed(active, scene, finish, render.Entry(record=_Finish()))).name
+    retained = frozenset((*held, last))
     before = datablock_counts()
 
     def emptied() -> None:
-        for item in offered.owned(active, scene):
-            if item.entry.name not in {*held, last}:
-                settled(offered.removed(active, scene, item.entry.name))
+        deque((settled(offered.removed(active, scene, name)) for item in offered.owned(active, scene) if (name := item.entry.name) not in retained), maxlen=0)
 
     placed = benchmark.pedantic(lambda: settled(offered.placed(active, scene, grade, render.Entry(record=_Grade(gain=0.5)))).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
     names = tuple(item.entry.name for item in offered.owned(active, scene))

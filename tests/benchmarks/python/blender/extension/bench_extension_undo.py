@@ -44,13 +44,12 @@ def field(request: pytest.FixtureRequest, scene: bpy.types.Scene) -> tuple[tuple
     """Builds the instanced field of a case over one shared mesh and one IDProperty payload, returning object names and the mesh name, the keys undo keeps."""
     objects, cuts, idprops = request.param
     built = build_instanced_field(scene, object_count=objects, mesh_cuts=cuts, idprop_count=idprops)
-    assert isinstance(mesh := built[0].data, bpy.types.Mesh)
+    mesh = built[0].data
+    assert isinstance(mesh, bpy.types.Mesh)
     return tuple(obj.name for obj in built), mesh.name
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 def test_undo_pushed(benchmark: BenchmarkFixture, field: tuple[tuple[str, ...], str]) -> None:

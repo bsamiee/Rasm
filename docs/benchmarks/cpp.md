@@ -75,7 +75,8 @@ Benchmark names are ledger keys, stable across commits and spelled from code nam
 - Names take `<package>/<operation>[/<variant>]` in `snake_case`, the operation being the function the case calls (`handles/find/shuffled`)
 - Parameters take `ArgName` or `ArgNames`, so a run reads `handles/find/shuffled/count:16384` in place of a bare number
 - Variants a template parameter selects become a name segment, never an argument holding an enumerator index
-- Counters take canonical names of `docs/benchmarks/gate.md`, per-operation counts with `kAvgIterations` and per-case peaks with `kAvgThreads`, and rates go to run context
+- Use canonical counter names from `docs/benchmarks/gate.md`. Apply `kAvgIterations` to operation counts and `kAvgThreads` to case peaks
+- Record rates in run context
 
 Suite members follow `docs/Naming.md`, and these forms name their role:
 - Case functions take the operation they measure (`find`, `prepare`), with variants as template arguments (`find<Order::shuffled>`)
@@ -196,7 +197,7 @@ Native names map to canonical names:
 - `real_time` -> `wall_ns`, `real_time` of a `/manual_time` run -> `gpu_ns`, `cpu_time` -> `cpu_ns`
 - `allocs_per_iter` -> `alloc_count`, `max_bytes_used` -> `peak_bytes`
 - `total_allocated_bytes` and `net_heap_growth` divided by `memory_iterations` -> `alloc_bytes` and `live_bytes`
-- `rasm-bench` counters register `instructions`, `cycles`, and `energy_nj` with `kAvgIterations`, and `footprint_bytes`, a per-case interval peak, with `kAvgThreads`
+- `rasm-bench` registers `instructions`, `cycles`, and `energy_nj` with `kAvgIterations`. The per-case peak `footprint_bytes` uses `kAvgThreads`
 - `ipc`, `p_ipc`, `items_per_second`, `bytes_per_second`, `mpix_per_sec`, and `denoised_mse` go to run context
 - `p_core_ratio` goes to `host`, and GPU time reaches the decoder through `real_time` of a `UseManualTime` case alone
 - Fields outside these rows fail the case, as an unnamed counter holds no class

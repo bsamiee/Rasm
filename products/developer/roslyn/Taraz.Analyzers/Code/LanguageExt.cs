@@ -775,28 +775,26 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
                                                    from property in owner.GetMembers(name).OfType<IPropertySymbol>()
                                                    select property];
         ImmutableArray<IMethodSymbol> convertedReads = [.. package.Atoms.SelectMany(static owner => Members(owner, WellKnownMemberNames.ImplicitConversionName))];
+        static IOperation? Unconverted(ControlFlow.Value? value)
+            => value is { Operation: var operation } ? Stripped(operation) : null;
         bool SameCell(ControlFlow.Value? first, ControlFlow.Value? second, CancellationToken token)
-            => (first, second) switch {
+            => (Unconverted(first), Unconverted(second)) switch {
                 (null, null) => true,
-                ( { } before, { } after) => (Stripped(before.Operation), Stripped(after.Operation)) switch {
-                    (IMemberReferenceOperation left, IMemberReferenceOperation right) when Same(left.Member, right.Member) && left.Member switch {
-                        IFieldSymbol { IsReadOnly: true } => true,
-                        IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property => FixedDispatch(getter)
-                            && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)),
-                        _ => false,
-                    } =>
-                        SameCell(left.Instance is { } owner ? before.With(owner) : null, right.Instance is { } target ? after.With(target) : null, token),
-                    (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var left },
-                        IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => Same(left, right),
-                    (var left, var right) when Variable(left) is not null && Variable(right) is not null
-                        && flow.Origins(before.With(left), token) is [{ Operation: var origin }] && flow.Origins(after.With(right), token) is [{ Operation: var target }] =>
-                        (origin, target) switch {
-                            (IParameterReferenceOperation { Parameter.RefKind: RefKind.None } source, IParameterReferenceOperation sink) => Same(source.Parameter, sink.Parameter),
-                            (ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation, _) => false,
-                            _ => origin.Syntax.SyntaxTree == target.Syntax.SyntaxTree && origin.Syntax.Span == target.Syntax.Span,
-                        },
-                    _ => false,
-                },
+                (IMemberReferenceOperation left, IMemberReferenceOperation right)
+                    when first is { } before && second is { } after && Same(left.Member, right.Member)
+                    && (left.Member is IFieldSymbol { IsReadOnly: true }
+                        || (left.Member is IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property && FixedDispatch(getter)
+                            && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)))) =>
+                    SameCell(left.Instance is { } owner ? before.With(owner) : null, right.Instance is { } target ? after.With(target) : null, token),
+                (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var left },
+                    IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => Same(left, right),
+                ( { } left, { } right) when first is { } before && second is { } after && Variable(left) is not null && Variable(right) is not null
+                    && flow.Origins(before.With(left), token) is [{ Operation: var origin }] && flow.Origins(after.With(right), token) is [{ Operation: var target }] =>
+                    (origin, target) switch {
+                        (IParameterReferenceOperation { Parameter.RefKind: RefKind.None } source, IParameterReferenceOperation sink) => Same(source.Parameter, sink.Parameter),
+                        (ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation, _) => false,
+                        _ => origin.Syntax.SyntaxTree == target.Syntax.SyntaxTree && origin.Syntax.Span == target.Syntax.Span,
+                    },
                 _ => false,
             };
         IOperation? Source(IOperation operation)

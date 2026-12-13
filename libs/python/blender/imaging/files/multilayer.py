@@ -181,8 +181,9 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         def subimage(spec: OpenImageIO.ImageSpec, names: tuple[str, ...], array: NDArray[numpy.float32]) -> Subimage:
-            for frame in display.to_list():
-                spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
+            match display:
+                case Some(frame):
+                    spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
             spec.channelnames = names
             return Subimage(spec=spec, attributes=(), pixels=lambda: Ok(array))
 
@@ -215,8 +216,9 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             for key, name in declarations.items()
             if key.startswith("cryptomatte/") and key.endswith("/name") and (manifest := declarations.get(f"{key.removesuffix('/name')}/manifest")) is not None
         )
-        if not jobs:
-            return Ok(())
+        match jobs:
+            case ():
+                return Ok(())
         refused = (
             Error(Fault.of(Reason.OUTSIDE, f"{file.path}:{index}", multiview, member="per-part view metadata"))
             for index, spec in file.parts.items()

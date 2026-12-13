@@ -10,7 +10,8 @@ from typing import Final, Literal, Self
 
 import blf
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -297,8 +298,11 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         """Draws the transparency checker as indexed cell quads, clipping edge cells to the rectangle, an empty rectangle holding no cell to draw."""
         size = float(checker.cell)
         left, bottom = numpy.meshgrid(rect.x + numpy.arange(math.ceil(rect.width / size)) * size, rect.y + numpy.arange(math.ceil(rect.height / size)) * size)
-        if not left.size:
-            return
+        match left.size:
+            case 0:
+                return
+            case _:
+                pass
         right, top = numpy.minimum(left + size, rect.x + rect.width), numpy.minimum(bottom + size, rect.y + rect.height)
         corners = numpy.stack((left, bottom, right, bottom, right, top, left, top), axis=-1).reshape(-1, 2).astype(numpy.float32)
         rows, columns = numpy.indices(left.shape, sparse=True)
@@ -374,9 +378,7 @@ def configured(program: Program, *uniforms: Callable[[], None]) -> Program:
     shader, previous = program
 
     def setup() -> None:
-        for uniform in uniforms:
-            uniform()
-        previous()
+        seq.iter(lambda uniform: uniform())((*uniforms, previous))
 
     return shader, setup
 
@@ -397,17 +399,21 @@ def _typeset(metrics: Metrics, style: FontStyle) -> Generator[None]:
     shadow = style.shadow.default_with(lambda: Shadow.of(metrics) if isinstance(size, bpy.types.ThemeFontStyle) else NOTHING)
     blf.size(font, metrics.font(size) if isinstance(size, bpy.types.ThemeFontStyle) else size)
     with ExitStack() as stack:
-        for shade in shadow.to_list():
+
+        def shaded(shade: Shadow) -> None:
             blf.shadow(font, shade.level, *shade.color)
             blf.shadow_offset(font, round(shade.offset[0]), round(shade.offset[1]))
-        for width in wrap.to_list():
-            blf.word_wrap(font, round(width))
-        for bounds in clip.to_list():
-            blf.clipping(font, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height)
+
+        def enabled(flag: int) -> None:
+            blf.enable(font, flag)
+            stack.callback(blf.disable, font, flag)
+
+        shadow.map(shaded)
+        wrap.map(lambda width: blf.word_wrap(font, round(width)))
+        clip.map(lambda bounds: blf.clipping(font, bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height))
         blf.rotation(font, rotation)
-        for enabled in (flag for flag, held in ((blf.SHADOW, shadow.is_some()), (blf.WORD_WRAP, wrap.is_some()), (blf.CLIPPING, clip.is_some()), (blf.ROTATION, rotation != 0.0)) if held):
-            blf.enable(font, enabled)
-            stack.callback(blf.disable, font, enabled)
+        flags = ((blf.SHADOW, shadow.is_some()), (blf.WORD_WRAP, wrap.is_some()), (blf.CLIPPING, clip.is_some()), (blf.ROTATION, rotation != 0.0))
+        seq.iter(enabled)(flag for flag, active in flags if active)
         yield
 
 
@@ -438,12 +444,10 @@ def viewed(
     Returns:
         Top-first RGBA at the native resource's dimensions, or editor, transform and drawing faults.
     """
-    space = located.area.spaces.active
-    if not isinstance(space, bpy.types.SpaceView3D):
-        return Error(Fault.of(Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
+    space = option.of_optional(try_downcast(bpy.types.SpaceView3D, located.area.spaces.active))
 
-    def painted(region: bpy.types.Region, view: Matrix) -> Outcome[NDArray[numpy.float32]]:
-        overlay = space.overlay
+    def painted(editor: bpy.types.SpaceView3D, region: bpy.types.Region, view: Matrix) -> Outcome[NDArray[numpy.float32]]:
+        overlay = editor.overlay
         with ExitStack() as stack:
             stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
             stack.callback(gpu.state.viewport_set, *gpu.state.viewport_get())
@@ -455,7 +459,7 @@ def viewed(
                 catch(buffer.draw_view3d, exception=RuntimeError)(
                     scene,
                     view_layer,
-                    space,
+                    editor,
                     region,
                     view,
                     camera.calc_matrix_camera(view_layer.depsgraph, x=buffer.width, y=buffer.height),
@@ -466,16 +470,21 @@ def viewed(
                 .bind(lambda _: captured(Rect(x=0.0, y=0.0, width=float(buffer.width), height=float(buffer.height))))
             )
 
-    return (
-        located.region
-        .map(Ok)
-        .default_with(lambda: region_in(located.area))
-        .bind(
-            lambda region: (
-                catch(camera.matrix_world.normalized().inverted, exception=ValueError)().map_error(partial(Fault.of, Refusal.REFUSED, "mathutils.Matrix.inverted")).bind(partial(painted, region))
+    def framed(editor: bpy.types.SpaceView3D) -> Outcome[NDArray[numpy.float32]]:
+        return (
+            located.region
+            .map(Ok)
+            .default_with(lambda: region_in(located.area))
+            .bind(
+                lambda region: (
+                    catch(camera.matrix_world.normalized().inverted, exception=ValueError)()
+                    .map_error(partial(Fault.of, Refusal.REFUSED, "mathutils.Matrix.inverted"))
+                    .bind(partial(painted, editor, region))
+                )
             )
         )
-    )
+
+    return space.to_result_with(partial(Fault.of, Reason.ABSENT, located.area, member=bpy.types.SpaceView3D)).bind(framed)
 
 
 def captured(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
@@ -552,9 +561,11 @@ def programs(*clears: Callable[[], None]) -> Resource[None]:
     def cleared(_identity: object) -> Generator[None]:
         """Clears each builder's memoized program at scope exit."""
         with ExitStack() as stack:
-            for clear in clears:
+
+            def defer(clear: Callable[[], None]) -> None:
                 stack.callback(clear)
-            stack.callback(gpu.shader.unbind)
+
+            seq.iter(defer)((*clears, gpu.shader.unbind))
             yield
 
     return Resource[None](made=cleared)

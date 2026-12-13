@@ -25,8 +25,11 @@ _PHRASE = re.compile(r'"([^"]+)"')
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Collect each source as its own pytest case."""
-    if "case" in metafunc.fixturenames and metafunc.module is not None:
-        metafunc.parametrize("case", tuple(metafunc.module.CASES))
+    match "case" in metafunc.fixturenames, metafunc.module:
+        case True, module if module is not None:
+            metafunc.parametrize("case", tuple(module.CASES))
+        case _:
+            return
 
 
 @pytest.fixture(scope="module")
@@ -47,9 +50,11 @@ def check_sources(version: str) -> Callable[[Path, tuple[Path, ...], tuple[type[
             settings = load_settings(["--python-version", version, "--disable-all", *(arg for code in enabled for arg in ("--enable", code)), *map(str, files), "--", "-n0"])
             found = run_refurb(settings)
         failures = tuple(error for error in found if isinstance(error, str))
-        if failures:
-            pytest.fail("\n".join(failures), pytrace=False)
-        return tuple(error for error in found if isinstance(error, Error))
+        match failures:
+            case ():
+                return tuple(error for error in found if isinstance(error, Error))
+            case _:
+                pytest.fail("\n".join(failures), pytrace=False)
 
     return run
 
@@ -60,10 +65,13 @@ def findings(
 ) -> frozendict[str, tuple[Error, ...]]:
     """Build all source cases together so cross-module rules can see their imports."""
     folder = tmp_path_factory.mktemp("refurb")
-    files = frozendict({case: folder / f"{case}.py" for case in request.module.CASES})
 
-    for case, path in files.items():
-        path.write_text(request.module.CASES[case], encoding="utf-8")
+    def written(case: str, source: str) -> Path:
+        path = folder / f"{case}.py"
+        path.write_text(source, encoding="utf-8")
+        return path
+
+    files = frozendict({case: written(case, source) for case, source in request.module.CASES.items()})
     found = check_sources(folder, tuple(sorted(files.values())), request.module.RULES)
     paths = frozenset(map(str, files.values()))
     unexpected = tuple(str(error) for error in found if error.filename not in paths)
@@ -104,13 +112,15 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
 
         def expectations(line: int, items: str) -> tuple[tuple[int, int | None, str, tuple[str, ...], tuple[str, ...]], ...]:
             parsed = tuple(_ITEM.finditer(items))
-            if not parsed or "".join(item[0] for item in parsed) != items:
-                pytest.fail(f"{line}: invalid expectation marker {items!r}", pytrace=False)
-            return tuple(
-                (line, int(column) if (column := item["column"]) is not None else None, item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
-                for item in parsed
-                if item["version"] in {None, version}
-            )
+            match parsed:
+                case (_, *_) if "".join(item[0] for item in parsed) == items:
+                    return tuple(
+                        (line, int(column) if (column := item["column"]) is not None else None, item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
+                        for item in parsed
+                        if item["version"] in {None, version}
+                    )
+                case _:
+                    pytest.fail(f"{line}: invalid expectation marker {items!r}", pytrace=False)
 
         pending, missing = reduce(
             met,

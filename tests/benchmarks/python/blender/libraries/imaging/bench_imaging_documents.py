@@ -52,8 +52,6 @@ def _read(path: Path, /) -> tuple[NDArray[numpy.uint8], tuple[str, ...]]:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("layers", _LAYERS)
 def test_document_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, tmp_path: Path, layers: int) -> None:

@@ -1,8 +1,10 @@
 """Drawn in-memory TrueType probes with deterministic metrics and OpenType features."""
 
+from collections import deque
 from collections.abc import Iterable, Mapping
 from io import BytesIO
 
+from expression import Some
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
@@ -55,6 +57,12 @@ def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
             return contour
 
 
+def _glyph(contours: Iterable[tuple[tuple[int, int], ...]], /) -> TTGlyphPen:
+    pen = TTGlyphPen(None)
+    deque(((pen.moveTo(head), deque(map(pen.lineTo, tail), maxlen=0), pen.closePath()) for head, *tail in contours), maxlen=0)
+    return pen
+
+
 def draw_ttf(
     glyphs: Mapping[str, tuple[int, tuple[_Contour, ...]]], cmap: Mapping[int, str], features: str = "", /, *, family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300
 ) -> bytes:
@@ -66,27 +74,18 @@ def draw_ttf(
     drawings = {".notdef": (500, ()), **glyphs}
     order = list(drawings)
     polygons = {name: tuple(map(_polygon, contours)) for name, (_, contours) in drawings.items()}
-    pens = {name: TTGlyphPen(None) for name in order}
-    for name, contours in polygons.items():
-        for contour in contours:
-            head, *tail = contour
-            pens[name].moveTo(head)
-            for point in tail:
-                pens[name].lineTo(point)
-            pens[name].closePath()
 
     builder = FontBuilder(1000, isTTF=True)
     builder.setupHead(unitsPerEm=1000, created=2082844800, modified=2082844800)
     builder.setupGlyphOrder(order)
     builder.setupCharacterMap(dict(cmap))
-    builder.setupGlyf({name: pen.glyph() for name, pen in pens.items()})
+    builder.setupGlyf({name: _glyph(contours).glyph() for name, contours in polygons.items()})
     builder.setupHorizontalMetrics({name: (advance, min((x for contour in polygons[name] for x, _ in contour), default=0)) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
     builder.setupNameTable({"familyName": family, "styleName": style})
     builder.setupOS2(usWinAscent=ascent, usWinDescent=-descent)
     builder.setupPost()
-    if features:
-        builder.addOpenTypeFeatures(features)
+    Some(features).filter(bool).map(builder.addOpenTypeFeatures)
     buffer = BytesIO()
     builder.save(buffer)
     return buffer.getvalue()

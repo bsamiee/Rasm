@@ -1,5 +1,6 @@
 """Layer stacks held in scene compositor entries: the stack service selecting, reading, editing, and persisting each stack with its input values, and the node group it plans with every layer and composite filed to one multilayer data frame."""
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -25,7 +26,7 @@ from ...data._rna.paths import rooted, subclass
 from ...data._rna.snapshots import assigned, Snapshot
 from ...nodes import functions
 from ...nodes._addressing import owned
-from ...nodes._desired import FrameNode, Graph, INPUTS, item_key, Members, Node
+from ...nodes._desired import FrameNode, Graph, INPUTS, item_key, Members
 from ...nodes._graphs import Expr, group_input, math, switched
 from ...nodes._interfaces import Interface, InterfacePanel
 from ...nodes._trees import DATA_TYPES, new_group, ordered_items
@@ -139,12 +140,13 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
         def ordered(_: None) -> Outcome[None]:
             layers = self.layer_rows.struct(tree).layers
             current = tuple(row.key for row in layers)
-            for index, key in reversed(tuple(enumerate(current))):
-                if key not in desired:
-                    layers.remove(index)
-            for key in desired:
-                if key not in current:
-                    layers.add().key = key
+            missing = desired.keys() - current
+
+            def added(key: Key) -> None:
+                layers.add().key = key
+
+            deque((layers.remove(index) for index in reversed(range(len(current))) if current[index] not in desired), maxlen=0)
+            deque(map(added, filter(missing.__contains__, desired)), maxlen=0)
             ordered_items((row.key for row in layers), desired, layers.move)
             return accumulated(assigned(row, {("name",): layer.name, ("visible",): layer.visible, ("solo",): layer.solo, ("matte",): layer.matte}) for row, layer in zip(layers, desired.values())).map(
                 lambda _: None
@@ -158,10 +160,12 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
 
     def replaced(self, context: bpy.types.Context, held: Selection, record: LayerStack, active: int) -> Outcome[bool]:
         """Writes the stack and the active layer index when either changed, answering whether one did."""
-        if record == held.record and active == held.active:
-            return Ok(False)
-        rebuilt = rooted(bpy.types.Scene, context).bind(lambda scene: self.rebuilt(scene, held.tree, record, context))
-        return paired(rebuilt, rooted(bpy.types.Screen, context).bind(lambda screen: written(self.view.struct(screen), ("active",), active))).map(lambda _: True)
+        match record, active:
+            case unchanged, index if unchanged == held.record and index == held.active:
+                return Ok(False)
+            case _:
+                rebuilt = rooted(bpy.types.Scene, context).bind(lambda scene: self.rebuilt(scene, held.tree, record, context))
+                return paired(rebuilt, rooted(bpy.types.Screen, context).bind(lambda screen: written(self.view.struct(screen), ("active",), active))).map(lambda _: True)
 
     def rewritten[V](self, context: bpy.types.Context, held: Selection, kind: type[V], at: Lens, change: Callable[[V], object], active: int) -> Outcome[bool]:
         """Writes the stack with the `kind` value a lens reaches changed, answering whether the stack changed."""
@@ -443,15 +447,11 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
             roots = tuple((held.content, *held.composite.to_list(), *(term for _, term in held.parts)) for held in units)
 
             def enframed(group: NodeGroup, claimed: tuple[frozenset[Key], ...]) -> NodeGroup:
-                owner: dict[Key, Key] = {}
-                for layer, nodes in zip(record.layers, claimed):
-                    for node in nodes:
-                        owner.setdefault(node, layer.key)
-                partitions: dict[Key | None, dict[Key, Node | FrameNode]] = {None: {}, **{layer.key: {} for layer in record.layers}}
-                for node, value in group.graph.nodes.items():
-                    partitions[owner.get(node)][node] = value
-                frames = {f"{layer.key}_frame": FrameNode(members={"label": layer.name}, nodes=partitions[layer.key]) for layer in record.layers}
-                return msgspec.structs.replace(group, graph=msgspec.structs.replace(group.graph, nodes={**partitions[None], **frames}))
+                owner = {node: index for index in reversed(range(len(claimed))) for node in claimed[index]}
+                ordered = sorted(group.graph.nodes.items(), key=lambda row: owner.get(row[0], -1))
+                partitions = {index: dict(nodes) for index, nodes in itertools.groupby(ordered, key=lambda row: owner.get(row[0], -1))}
+                frames = {f"{layer.key}_frame": FrameNode(members={"label": layer.name}, nodes=partitions.get(index, {})) for index, layer in enumerate(record.layers)}
+                return msgspec.structs.replace(group, graph=msgspec.structs.replace(group.graph, nodes={**partitions.get(-1, {}), **frames}))
 
             backdrop = lowered(bpy.types.CompositorNodeTree, canvas).map(lambda body: frozenset(body.nodes))
             claimed = backdrop.bind(lambda shared: accumulated(lowered(bpy.types.CompositorNodeTree, *held).map(lambda body: frozenset(body.nodes) - shared - {INPUTS}) for held in roots))

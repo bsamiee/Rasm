@@ -28,7 +28,11 @@ where
         .collect()
 }
 
-pub fn steiner<G>(graph: G, terminals: impl IntoIterator<Item: Borrow<G::NodeId>>, cost: impl Fn(G::EdgeRef) -> PositiveFinite) -> Result<Option<BTreeSet<G::EdgeId>>, NetworkError<G::NodeId, G::EdgeId>>
+pub fn steiner<G>(
+    graph: G,
+    terminals: impl IntoIterator<Item: Borrow<G::NodeId>>,
+    cost: impl Fn(G::EdgeRef) -> PositiveFinite,
+) -> Result<Option<BTreeSet<G::EdgeId>>, NetworkError<G::NodeId, G::EdgeId>>
 where
     G: Network + GraphProp<EdgeType = Undirected>,
     G::NodeId: Send + Sync,

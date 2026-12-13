@@ -1,5 +1,6 @@
 """Overlay drawing of `rasm.blender.ui` per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
 
+from collections import deque
 from collections.abc import Generator
 import math
 
@@ -27,12 +28,17 @@ _STYLE = FontStyle(size=12.0)
 
 def _painted(labels: int, canvas: Canvas, /) -> None:
     """Draws `labels` framed labels in a grid over the canvas extent."""
+    extent = canvas.extent
     columns = max(1, math.isqrt(labels))
-    width, height = canvas.extent.width / columns, canvas.extent.height / -(-labels // columns)
-    for index in range(labels):
-        box = Rect(x=canvas.extent.x + (index % columns) * width + 2.0, y=canvas.extent.y + (index // columns) * height + 2.0, width=width - 4.0, height=height - 4.0)
+    width, height = extent.width / columns, extent.height / -(-labels // columns)
+
+    def paint(index: int) -> None:
+        row, column = divmod(index, columns)
+        box = Rect(x=extent.x + column * width + 2.0, y=extent.y + row * height + 2.0, width=width - 4.0, height=height - 4.0)
         canvas.frame(box, (0.1, 0.1, 0.1, 0.8), (0.9, 0.9, 0.9, 1.0), 4.0)
         canvas.label(f"label {index:03d}", (box.x + 4.0, box.y + 4.0), (1.0, 1.0, 1.0, 1.0), _STYLE)
+
+    deque(map(paint, range(labels)), maxlen=0)
 
 
 def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> Generator[float]:
@@ -44,8 +50,11 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
     planes: list[NDArray[numpy.float32]] = []
 
     def capture() -> None:
-        if bpy.context.region == region:
-            planes.append(settled(captured(Canvas.of(area, region).extent)))
+        match bpy.context.region:
+            case current if current == region:
+                planes.append(settled(captured(Canvas.of(area, region).extent)))
+            case _:
+                pass
 
     def redrawn() -> set[str]:
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
@@ -70,8 +79,6 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> Generator[float]:

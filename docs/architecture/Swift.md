@@ -186,6 +186,6 @@ Names take their field's term, casing from `docs/Naming.md`, and the form below:
 |  [03]   | `no-leading-underscore`            | `_`-prefixed Swift declarations outside SDK witnesses | `tools/ast-grep/rules/swift/syntax/` |
 |  [04]   | `no-reexported-import`             | `@_exported import`                                   | `tools/ast-grep/rules/swift/syntax/` |
 |  [05]   | `no-typealias`                     | `typealias` renaming a type                           | `tools/ast-grep/rules/swift/syntax/` |
-|  [06]   | `no-module-alias`                  | SwiftPM package and module remapping                 | `tools/ast-grep/rules/swift/syntax/` |
-|  [07]   | `no-forwarded-configuration`     | A public relay for a stored configuration member     | `tools/ast-grep/rules/swift/syntax/` |
+|  [06]   | `no-module-alias`                  | SwiftPM package and module remapping                  | `tools/ast-grep/rules/swift/syntax/` |
+|  [07]   | `no-forwarded-configuration`       | Public relay for a stored configuration member        | `tools/ast-grep/rules/swift/syntax/` |
 |  [08]   | `no-shader-library-default-in-lib` | `ShaderLibrary.default` in a library module           | `tools/ast-grep/rules/swift/metal/`  |

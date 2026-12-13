@@ -1,6 +1,5 @@
 """Node preview settings, target selection, and isolated renders: the node outputs a geometry node editor previews, the routed copies exposing them, and the clay and swatch renders each takes in the preview scene."""
 
-from collections import defaultdict
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial, reduce
@@ -9,8 +8,10 @@ from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
+import networkx
 import PyOpenColorIO
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
@@ -173,16 +174,16 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
 def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settings: NodePreviews) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
     """Returns in-scope tree nodes outside the zones valid unmuted links reach from a zone input before its output, with the targets their outputs and setting choose."""
     scope = PreviewScope[settings.scope]
-    following: defaultdict[str, set[str]] = defaultdict(set)
-    for source, _, sink, _ in (endpoints(link) for link in tree.links if link.is_valid and not link.is_muted):
-        following[source.name].add(sink.name)
-    zones: set[str] = set()
-    for start, end in ((node.name, end.name) for node in tree.nodes for end in struct_at(node, ("paired_output",), bpy.types.Node).to_list()):
-        frontier, seen = {start}, {start}
-        while frontier:
-            frontier = {sink for name in frontier - {end} for sink in following.get(name, ())} - seen
-            seen.update(frontier)
-        zones |= seen
+    following: networkx.DiGraph[str, dict[str, object], dict[str, object]] = networkx.DiGraph(
+        (source.name, sink.name) for link in tree.links if link.is_valid and not link.is_muted for source, _, sink, _ in (endpoints(link),)
+    )
+    following.add_nodes_from(node.name for node in tree.nodes)
+
+    def within(start: bpy.types.Node, end: bpy.types.Node) -> set[str]:
+        boundary = end.name
+        return {start.name} | networkx.descendants(networkx.subgraph_view(following, filter_edge=lambda source, _: source != boundary), start.name)
+
+    zones = set().union(*(within(start, end) for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list()))
 
     def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:
         eligible = (
@@ -250,11 +251,7 @@ def _copied[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) ->
     refused = partial(Fault.of, Refusal.REFUSED, block)
 
     def built() -> Outcome[T]:
-        try:
-            copied = block.copy()
-        except RuntimeError as error:
-            return Error(refused(error))
-        return option.of_optional(copied).to_result_with(refused)
+        return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
 
     return Ownership(kind=type(block), key="preview_route", saved=Saved.NEVER, single=False).made(identity, built, scope=Some(copies))
 

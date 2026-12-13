@@ -1,6 +1,6 @@
 """Per-node previews over every geometry node editor under the node previews preference: the commands, the feed planning a job per changed target, and the stored thumbnails each render writes."""
 
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Hashable, Mapping
 from functools import cache, cached_property, partial, reduce
 import itertools
@@ -178,8 +178,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
             def written_file(digest: ContentHash) -> Outcome[None]:
                 header = OpenImageIO.ImageSpec()
-                for held in number.to_list():
-                    header.attribute(name, held)
+                number.map(lambda held: header.attribute(name, held))
                 return (
                     ImageFile(pixels=readback.plane, colorspace=readback.colorspace, header=header)
                     .written(_thumbnail(identity, digest), Storage(depth=Depth.HALF), {}, config)
@@ -210,8 +209,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree() as tree) as space:
 
                     def kept(editors: Option[Editor]) -> None:
-                        for at, editor in itertools.product(found.within().to_option().to_list(), editors.to_list()):
-                            views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at)
+                        found.within().to_option().map2(lambda at, editor: views.setdefault(editor, (found.window.scene, space, tree, []))[3].append(at), editors)
 
                     return Editor.of(space, found.window.scene).map(kept)
                 case _:
@@ -347,12 +345,13 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 kept = frozenset(demand for *_, demand, held in plans if held is not Rank.REST)
 
                 def shown(ready: frozenset[Hashable]) -> Outcome[tuple[Job, ...]]:
-                    grouped: defaultdict[Editor, list[Cell]] = defaultdict(list)
-                    for socket, target, _size, demand, _rank in plans:
-                        grouped[target.editor].append(
+                    cells = {
+                        editor: tuple(
                             Cell(node=target.node, key=demand, label=socket.name, value=option.of_optional(NODE_TEXTURES[identity].held.get(demand)).bind(lambda held: held[1]))
+                            for socket, target, _size, demand, _rank in group
                         )
-                    cells = {editor: tuple(items) for editor, items in grouped.items()}
+                        for editor, group in itertools.groupby(plans, key=lambda plan: plan[1].editor)
+                    }
                     changed, state.cells = cells != state.cells, cells
                     return (self.signal.fired() if changed else Ok(None)).map(
                         lambda _: tuple(
@@ -419,15 +418,13 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns preview declarations, state, resources, overlay, and handlers, updates of a scene under a preview render left to the render."""
 
         def forgotten(switch: Callable[[NodePreviews], bool]) -> Outcome[None]:
-            read = NODE_PREVIEWS.read(identity)
-            for _ in read.to_option().filter(switch).to_list():
-                NODE_STATES[identity].demands.forgotten()
-            return read.map(lambda _: None)
+            def cleared(settings: NodePreviews) -> None:
+                switch(settings) and NODE_STATES[identity].demands.forgotten()
+
+            return NODE_PREVIEWS.read(identity).map(cleared)
 
         def dropped(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-            if scene.session_uid in INTERMEDIATES[identity]:
-                return Ok(None)
-            return forgotten(lambda settings: settings.automatic)
+            return Ok(None) if scene.session_uid in INTERMEDIATES[identity] else forgotten(lambda settings: settings.automatic)
 
         overlay = Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceNodeEditor), part=NodeThumbnails(identity=identity), refreshes=(self.signal,)))
         keymap = Keymap(
@@ -477,12 +474,9 @@ def _folder(identity: Identity) -> Path:
 def _thumbnails(identity: Identity) -> Outcome[tuple[Path, ...]]:
     """Stored thumbnail files of an extension."""
     folder = _folder(identity)
-    try:
-        return Ok(tuple(path for path in folder.iterdir() if path.suffix == _SUFFIX))
-    except FileNotFoundError:
-        return Ok(())
-    except OSError as error:
-        return Error(Fault.of(Reason.UNREADABLE, folder, error))
+    return catch(lambda: tuple(path for path in folder.iterdir() if path.suffix == _SUFFIX), exception=OSError)().or_else_with(
+        lambda error: Ok(()) if isinstance(error, FileNotFoundError) else Error(Fault.of(Reason.UNREADABLE, folder, error))
+    )
 
 
 def _thumbnail(identity: Identity, key: ContentHash) -> Path:
@@ -496,10 +490,12 @@ def _thumbnail(identity: Identity, key: ContentHash) -> Path:
 @Operator.of(Empty, condition=Some(Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, owner=("edit_tree",), prop=bpy.types.ID.bl_rna.properties["is_editable"]), accepted=(True,))))
 def mark_node_previews(call: Call[Empty]) -> Outcome[Answer]:
     """Toggle the node preview each selected node shows under the Marked scope."""
-    if not (nodes := tuple(call.context.selected_nodes)):
-        return Ok(Unchanged(reason="No node selected"))
-    edits = tuple(written(node, ("show_preview",), not node.show_preview) for node in nodes)
-    return tallied(edits, (("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
+    match tuple(call.context.selected_nodes):
+        case ():
+            return Ok(Unchanged(reason="No node selected"))
+        case nodes:
+            edits = tuple(written(node, ("show_preview",), not node.show_preview) for node in nodes)
+            return tallied(edits, (("INFO", f"Toggled {sum(edit.is_ok() for edit in edits)} node marks"),))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

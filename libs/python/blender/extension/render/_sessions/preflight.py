@@ -176,8 +176,8 @@ def file_audit() -> Outcome[None]:
     lost: list[Outcome[None]] = []
 
     def visited(owner: bpy.types.ID, path: str, _: bpy.types.BlendDataPathMeta) -> None:
-        if not (absolute := Path(os.path.abspath(bpy.path.abspath(path, library=owner.library)))).exists():
-            lost.append(absent(owner, str(absolute)))
+        absolute = Path(os.path.abspath(bpy.path.abspath(path, library=owner.library)))
+        lost.extend(() if absolute.exists() else (absent(owner, str(absolute)),))
 
     bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES"})
     nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)

@@ -1,17 +1,17 @@
 """Node editor edits: owned group insertion into an edited tree under rollback of links and selection, node-space measurement, and deferred layered placement of owned nodes."""
 
-from collections import defaultdict
+from collections import deque
 from collections.abc import Callable, Generator, Hashable, Iterable, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import partial
 from graphlib import TopologicalSorter
-from itertools import accumulate, chain, filterfalse
+from itertools import accumulate, chain, filterfalse, groupby
 from operator import sub
 from types import MappingProxyType
 from typing import ClassVar, Final
 
 import bpy
-from expression import NOTHING, Ok, Option, option
+from expression import NOTHING, Ok, Option
 from expression.collections import Block
 from expression.extra.result import traverse
 import msgspec
@@ -47,10 +47,9 @@ class Arranger(msgspec.Struct, frozen=True, kw_only=True):
         self, sizes: Mapping[K, tuple[float, float]], links: Iterable[tuple[K, int, K]], banded: Callable[[K], Hashable], origin: Callable[[K], tuple[float, ...]]
     ) -> dict[K, tuple[float, float]]:
         """Returns the top left corner per box of `(width, height)` size, at least one, columns by depth over acyclic (source, slot, target) links, rows by source slot order, one band's boxes stacked together, growing right and down from the first box's origin."""
-        feeds: dict[K, list[tuple[K, int]]] = {key: [] for key in sizes}
-        for source, slot, target in links:
-            feeds[target].append((source, slot))
-        sorter = TopologicalSorter({key: (source for source, _ in fed) for key, fed in feeds.items()})
+        order = {key: index for index, key in enumerate(sizes)}
+        feeds = {target: tuple((source, slot) for source, slot, _ in incoming) for target, incoming in groupby(sorted(links, key=lambda link: order[link[2]]), key=lambda link: link[2])}
+        sorter = TopologicalSorter({key: (source for source, _ in feeds.get(key, ())) for key in sizes})
         sorter.prepare()
 
         def settled() -> tuple[K, ...]:
@@ -61,16 +60,20 @@ class Arranger(msgspec.Struct, frozen=True, kw_only=True):
         columns = tuple(iter(settled, ()))
         position = {key: index for index, key in enumerate(chain.from_iterable(columns))}
         left, top = origin(columns[0][0])
-        stacks: defaultdict[Hashable, defaultdict[float, list[K]]] = defaultdict(lambda: defaultdict(list))
-        for x, column in zip(accumulate((max(sizes[key][0] for key in column) + self.across for column in columns), initial=left), columns):
-            for key in column:
-                stacks[banded(key)][x].append(key)
-        tops = accumulate((max(sum(sizes[key][1] for key in keys) + self.down * (len(keys) - 1) for keys in stack.values()) + self.band for stack in stacks.values()), sub, initial=top)
+        advances = accumulate((max(sizes[key][0] for key in column) + self.across for column in columns), initial=left)
+        entries = tuple((banded(key), x, key) for x, column in zip(advances, columns) for key in column)
+        bands = {band: index for index, band in enumerate(dict.fromkeys(band for band, _, _ in entries))}
+        positions = {place: index for index, place in enumerate(dict.fromkeys((band, x) for band, x, _ in entries))}
+        stacks = tuple(
+            tuple((x, tuple(key for _, _, key in placed)) for x, placed in groupby(members, key=lambda row: row[1]))
+            for _, members in groupby(sorted(entries, key=lambda row: (bands[row[0]], positions[row[:2]])), key=lambda row: row[0])
+        )
+        tops = accumulate((max(sum(sizes[key][1] for key in keys) + self.down * (len(keys) - 1) for _, keys in stack) + self.band for stack in stacks), sub, initial=top)
         return {
             key: (x, y)
-            for stack, start in zip(stacks.values(), tops)
-            for x, keys in stack.items()
-            for rows in (sorted(keys, key=lambda row: min(((position[source], slot) for source, slot in feeds[row]), default=(0, 0))),)
+            for stack, start in zip(stacks, tops)
+            for x, keys in stack
+            for rows in (sorted(keys, key=lambda row: min(((position[source], slot) for source, slot in feeds.get(row, ())), default=(0, 0))),)
             for key, y in zip(rows, accumulate((sizes[row][1] + self.down for row in rows), sub, initial=start))
         }
 
@@ -117,8 +120,7 @@ class Arranger(msgspec.Struct, frozen=True, kw_only=True):
                         case bpy.types.SpaceNodeEditor(edit_tree=bpy.types.NodeTree(is_editable=True) as tree), bpy.types.Window() as window if not window.modal_operators and (
                             places := self.moves(tree, identity)
                         ):
-                            for found in holder(tree).to_list():
-                                later(Handle.of(found), places)
+                            holder(tree).map(lambda found: later(Handle.of(found), places))
 
                 with draw_handler(bpy.types.SpaceNodeEditor, drew, "WINDOW", "POST_VIEW") as added:
                     yield added
@@ -149,8 +151,7 @@ def inserted(
     resources = ExitStack()
 
     def reselected() -> None:
-        for node, state in selected:
-            node.select = state
+        deque((setattr(node, "select", state) for node, state in selected), maxlen=0)
         tree.nodes.active = active
 
     def linked_into(target: bpy.types.NodeSocket, incoming: tuple[bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool], ...]) -> Outcome[None]:
@@ -159,13 +160,17 @@ def inserted(
         hidden = tuple((socket, socket.hide) for socket in (target, *(source for source, _, _ in original), *(each[0] for each in incoming if isinstance(each, tuple))))
 
         def relinked() -> None:
-            for removed in links_of(target):
-                tree.links.remove(removed)
-            for source, valid, muted in reversed(original):
-                for link in option.of_optional(tree.links.new(source, target, verify_limits=False)).to_list():
-                    link.is_valid, link.is_muted = valid, muted
-            for socket, state in hidden:
-                socket.hide = state
+            def restored(entry: tuple[bpy.types.NodeSocket, bool, bool]) -> None:
+                source, valid, muted = entry
+                match tree.links.new(source, target, verify_limits=False):
+                    case bpy.types.NodeLink() as link:
+                        link.is_valid, link.is_muted = valid, muted
+                    case None:
+                        pass
+
+            deque(map(tree.links.remove, links_of(target)), maxlen=0)
+            deque(map(restored, reversed(original)), maxlen=0)
+            deque((setattr(socket, "hide", state) for socket, state in hidden), maxlen=0)
 
         def linked(each: bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool]) -> Outcome[bpy.types.NodeLink]:
             match each:
@@ -175,8 +180,7 @@ def inserted(
                     return linked_sockets(tree, source, target, verify_limits=False, handle_dynamic_sockets=True).bind(lambda link: written(link, ("is_muted",), muted).map(lambda _: link))
 
         resources.callback(relinked)
-        for replaced in filterfalse(incoming.__contains__, current):
-            tree.links.remove(replaced)
+        deque(map(tree.links.remove, filterfalse(incoming.__contains__, current)), maxlen=0)
         return traverse(linked, Block.of_seq(incoming)).bind(lambda links: ordered(endpoints(links.head())[3], tuple(links)))
 
     def spliced(owned: bpy.types.NodeTree, node: bpy.types.Node) -> Outcome[bpy.types.Node]:

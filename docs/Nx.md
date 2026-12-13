@@ -65,7 +65,7 @@ Task scheduling:
 - Nx finishes each batch before dispatching other tasks, restores cache hits per batch wave, and records results before the next wave
 - Tasks writing a shared build tree (Xcode, CMake) set `parallelism: false`, which also keeps them out of batches
 - CMake tasks lock their source tree across concurrent Nx runs from configure through build and test
-- Xcode workspace tests build each selected scheme and test plan into an `.xctestproducts` archive and run from it, so workspace rebuilds leave running suites valid
+- Xcode tests archive each scheme and test plan as `.xctestproducts`. Suites run from the archive and survive workspace rebuilds
 - `clean -c cache` runs `nx reset` in `postTasksExecution`, after Nx writes the clean task's terminal output
 
 ## [05]-[REMOTE_CACHE]

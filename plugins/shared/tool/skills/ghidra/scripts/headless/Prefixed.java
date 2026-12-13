@@ -4,6 +4,7 @@ import module java.base;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+@FunctionalInterface
 public interface Prefixed {
     String prefix();
 

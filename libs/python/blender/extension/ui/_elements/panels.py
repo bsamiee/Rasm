@@ -10,6 +10,7 @@ import _bpy_types  # ruff: ignore[import-private-name]
 from bl_ui.space_properties import PropertiesAnimationMixin
 import bpy
 from expression import NOTHING, Option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
@@ -211,8 +212,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
         def draw(holder: bpy.types.AddonPreferences, context: bpy.types.Context) -> None:
             layout = holder.layout
             layout.use_property_split, layout.use_property_decorate = True, False
-            for body in bodies:
-                body(layout, holder, context)
+            seq.iter(lambda body: body(layout, holder, context))(bodies)
 
         pointers = {row.key: bpy.props.PointerProperty(type=row.form, name=bpy.path.display_name(row.key)) for row in preferred}
         kind = type(identity.package, (bpy.types.AddonPreferences,), {"bl_idname": identity.package, "__annotations__": {**pointers, **flags}, "draw": draw})

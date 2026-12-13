@@ -17,5 +17,5 @@ mod read;
 mod write;
 ```
 
-- Builds setting `TARAZ_MODULE_FILES_<package>` to a digest of the package's files rerun the check when a file appears or leaves, as Cargo tracks the variable
+- Set `TARAZ_MODULE_FILES_<package>` to a file-list digest. Cargo tracks it and reruns the check on file additions or removals
 - Diagnostics name the undeclared file, with no automatic fix

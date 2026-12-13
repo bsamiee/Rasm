@@ -145,23 +145,25 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def space(self) -> FrameSpace:
         """Camera frame of the entry input."""
-        if not isinstance(rasters := self.rasters, Some):
-            return FrameSpace.of(self.color, self.input(FRAME_ASPECT), self.input(FRAME_SCALE))
-        data, camera = rasters.some
-        grid = PixelGrid.of(self.color)
-        width, height = data.bounds.right - data.bounds.left, data.bounds.top - data.bounds.bottom
-        extent = xyz(camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
-        point = vector("MULTIPLY_ADD", grid.base, (width, height, 0.0), (data.bounds.left - camera.bounds.left, data.bounds.bottom - camera.bounds.bottom, 0.0))
-        pitch = data.step
-        return FrameSpace(
-            point=point,
-            extent=extent,
-            greater=math("DIVIDE", 1.0, float(pitch[1])),
-            fraction=vector("DIVIDE", point, extent),
-            scale=xyz(1.0 / float(pitch[0]), 1.0 / float(pitch[1])),
-            uv_scale=vector("DIVIDE", extent, (width, height, 1.0)),
-            margin=xyz((camera.bounds.left - data.bounds.left) / width, (camera.bounds.bottom - data.bounds.bottom) / height, 1.0),
-        )
+
+        def framed(rasters: tuple[Raster, Raster]) -> FrameSpace:
+            data, camera = rasters
+            width, height = data.bounds.right - data.bounds.left, data.bounds.top - data.bounds.bottom
+            extent = xyz(camera.bounds.right - camera.bounds.left, camera.bounds.top - camera.bounds.bottom)
+            offset = (data.bounds.left - camera.bounds.left, data.bounds.bottom - camera.bounds.bottom)
+            point = vector("MULTIPLY_ADD", PixelGrid.of(self.color).base, (width, height, 0.0), (*offset, 0.0))
+            dx, dy = map(float, data.step)
+            return FrameSpace(
+                point=point,
+                extent=extent,
+                greater=math("DIVIDE", 1.0, dy),
+                fraction=vector("DIVIDE", point, extent),
+                scale=xyz(1.0 / dx, 1.0 / dy),
+                uv_scale=vector("DIVIDE", extent, (width, height, 1.0)),
+                margin=xyz((camera.bounds.left - data.bounds.left) / width, (camera.bounds.bottom - data.bounds.bottom) / height, 1.0),
+            )
+
+        return self.rasters.map(framed).default_with(lambda: FrameSpace.of(self.color, self.input(FRAME_ASPECT), self.input(FRAME_SCALE)))
 
     def layer(self, socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
         """Reads one Render Layers output of the effect's pass request layer, in the shape of a color unless stated."""
@@ -209,8 +211,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     for owner in interface_input(entry, socket.identifier).to_option().to_list()
                     for descriptor in Descriptor.resolve(owner, ("value",), bpy.types.FloatProperty).to_option().to_list()
                 )
-                for _, values in held:
-                    cpu.applyRGB(values[:3])
+                deque((cpu.applyRGB(values[:3]) for _, values in held), maxlen=0)
                 return accumulated(written(owner, ("value",), tuple(values.tolist())).map(lambda wrote: wrote.is_some()) for owner, values in held).map(any)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:

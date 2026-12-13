@@ -29,8 +29,6 @@ def _metered(meter: Meter, config: PyOpenColorIO.Config, plane: NDArray[numpy.fl
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_samples_of(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: NDArray[numpy.float32]) -> None:
     """Measures a plate read as straight color, working luminance, and coverage, transparent pixels uncovered and unlit."""

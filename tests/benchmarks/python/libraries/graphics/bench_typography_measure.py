@@ -1,7 +1,7 @@
 """`rasm.typography.outlines.measure`: signed gaps between glyphs shaping places, a mark against its base and a letter against its neighbour, and recipe marks restroked to a mark pen, over a declared Text Naskh original."""
 
 from collections.abc import Callable
-from itertools import pairwise, permutations
+from itertools import pairwise, permutations, starmap
 import math
 
 import msgspec
@@ -18,16 +18,12 @@ from rasm.typography.shaping.runs import Binary
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _attached(
-    rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /
-) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
+def _attached(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
     """Pairs each drawn mark with the drawn base HarfBuzz merged into its cluster, the pairs anchors and mark clearance measure."""
     return tuple((base, mark) for (glyph, cluster, base), (other, held, mark) in permutations(rows, 2) if base and mark and other in marks and glyph not in marks and cluster == held)
 
 
-def _adjacent(
-    rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /
-) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
+def _adjacent(rows: tuple[tuple[str, int, tuple[tuple[Point, ...], ...]], ...], marks: frozenset[str], /) -> tuple[tuple[tuple[tuple[Point, ...], ...], tuple[tuple[Point, ...], ...]], ...]:
     """Pairs each two neighbouring drawn letters in visual order, joined ones overlapping, the pairs spacing and part clearance measure."""
     return tuple(pairwise(outline for glyph, _, outline in rows if outline and glyph not in marks))
 
@@ -43,10 +39,8 @@ def _apart(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
 
-
-@pytest.mark.parametrize("select", (pytest.param(_attached, id="pair=mark"), pytest.param(_adjacent, id="pair=letter")))
+@pytest.mark.parametrize("select", [pytest.param(_attached, id="pair=mark"), pytest.param(_adjacent, id="pair=letter")])
 def test_outline_gap(
     benchmark: BenchmarkFixture,
     naskh: tuple[bytes, Corpus],
@@ -63,7 +57,7 @@ def test_outline_gap(
     )
 
     def run() -> tuple[float, ...]:
-        return tuple(gap(a, b) for a, b in pairs)
+        return tuple(starmap(gap, pairs))
 
     gaps = benchmark(run)
     assert gaps

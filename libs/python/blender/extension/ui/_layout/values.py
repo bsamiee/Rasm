@@ -11,6 +11,7 @@ from typing import Annotated, Final, Generic, TYPE_CHECKING, TypeVar
 from bl_operators.presets import AddPresetBase
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, removed, Retention
@@ -171,13 +172,16 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
     def step_preset(self, call: operators.Call[_Offset]) -> Outcome[operators.Answer]:
         """Applies the preset the offset places from the first one the current values match, the first or last while none matches."""
         step = call.properties.offset
-        if not (values := tuple(self.preset.read(source) for source in self.preset.listed(call.identity).values())):
-            return Ok(operators.Unchanged(reason="No presets"))
+        values = tuple(self.preset.read(source) for source in self.preset.listed(call.identity).values())
 
         def stepped(stored: tuple[T, ...], marks: tuple[bool, ...]) -> Outcome[operators.Answer]:
             return self.applied(call.context, stored[next(((index + step) % len(stored) for index, matched in enumerate(marks) if matched), 0 if step > 0 else -1)])
 
-        return paired(accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))).bind(lambda pair: stepped(*pair))
+        return (
+            paired(accumulated(values), self.matches(call.context, tuple(held for value in values for held in value.to_option().to_list()))).bind(lambda pair: stepped(*pair))
+            if values
+            else Ok(operators.Unchanged(reason="No presets"))
+        )
 
     def save_preset(self, call: operators.Call[_Saved]) -> Outcome[operators.Answer]:
         """Saves the current values as a preset, replacing the saved preset of that name."""
@@ -229,16 +233,21 @@ class Listing[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True, dict
         commands = self.commands
         catalog = tuple((stem, kept, self.preset.read(kept)) for stem, kept in self.preset.listed(identity).items())
         valid = tuple((stem, held) for stem, _, value in catalog for held in value.to_option().to_list())
-        matched = identity.reports.settled(self.matches(context, tuple(value for _, value in valid)).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))))
-        for stem, kept, value in catalog:
+        matched = identity.reports.settled(self.matches(context, tuple(value for _, value in valid))).map(lambda marks: dict(zip((stem for stem, _ in valid), marks))).default_value({})
+
+        def drawn_preset(entry: tuple[str, Path, Outcome[T]]) -> None:
+            stem, kept, value = entry
             line, chosen, user, name = layout.row(align=True), {"stem": stem}, self.preset.owned(identity, kept), Preset.titled(stem, kept)
-            if identity.reports.settled(value).is_some():
-                label: Keywords = {"text": name, "translate": False, "icon": "CHECKMARK" if matched.default_value({}).get(stem, False) else "BLANK1"}
-                identity.reports.faulted(operator_button(line, identity, Placement(commands[StoreCommand.APPLY], chosen), label))
-            else:
-                line.label(text=name, translate=False, icon="ERROR")
-            for command in (StoreCommand.REPLACE, StoreCommand.RENAME, StoreCommand.EXPORT, StoreCommand.DELETE) if user else (StoreCommand.EXPORT,):
-                identity.reports.faulted(operator_button(line, identity, Placement(commands[command], chosen), {"text": "", "icon": command.icon}))
+            match identity.reports.settled(value):
+                case Some():
+                    label: Keywords = {"text": name, "translate": False, "icon": "CHECKMARK" if matched.get(stem, False) else "BLANK1"}
+                    identity.reports.faulted(operator_button(line, identity, Placement(commands[StoreCommand.APPLY], chosen), label))
+                case _:
+                    line.label(text=name, translate=False, icon="ERROR")
+            files = (StoreCommand.REPLACE, StoreCommand.RENAME, StoreCommand.EXPORT, StoreCommand.DELETE) if user else (StoreCommand.EXPORT,)
+            seq.iter(lambda command: identity.reports.faulted(operator_button(line, identity, Placement(commands[command], chosen), {"text": "", "icon": command.icon})))(files)
+
+        seq.iter(drawn_preset)(catalog)
         layout.separator()
         footer(layout.row(align=True), holder, context)
 
@@ -284,10 +293,12 @@ class Captured(msgspec.Struct, frozen=True, kw_only=True):
         owner = self.scope.owner_type.__name__
 
         def finished(outcomes: tuple[Applied, ...]) -> Outcome[operators.Answer]:
-            if not outcomes:
-                return Ok(operators.Unchanged(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner)))
-            absent = (Applied(outcome=Error(Fault.of(Reason.ABSENT, owner, member=rna(path)))) for path in dict.fromkeys(path for outcome in outcomes for path in outcome.skipped))
-            return operators.answered(Applied.join((*outcomes, *absent)), "Settings hold preset")
+            match outcomes:
+                case ():
+                    return Ok(operators.Unchanged(reason=bpy.app.translations.pgettext_rpt("No {} in scope").format(owner)))
+                case _:
+                    absent = (Applied(outcome=Error(Fault.of(Reason.ABSENT, owner, member=rna(path)))) for path in dict.fromkeys(path for outcome in outcomes for path in outcome.skipped))
+                    return operators.answered(Applied.join((*outcomes, *absent)), "Settings hold preset")
 
         return self.scope.owners(context).map(lambda owners: tuple(map(stored.apply, owners))).bind(finished)
 
@@ -366,9 +377,11 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
                 if prop.identifier not in inherited and not group.is_property_readonly(prop.identifier) and group.is_property_set(prop.identifier)
             )
 
-            for identifier in held:
+            def unset(identifier: str) -> None:
                 group.property_unset(identifier)
                 group.path_resolve(identifier, False).update()  # ruff: ignore[boolean-positional-value-in-call]
+
+            seq.iter(unset)(held)
             return Ok(Some(operators.Done()) if held else NOTHING)
 
         return self._recorded(call.identity, call.context, reset)
@@ -452,24 +465,30 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
     ) -> None:
         """Draws the catalog and member locks, the clipboard and history step lines, then one restore and forget line per history entry, times untranslated."""
         commands, found = self.commands, _hosted(attached, context)
-        for draw in listing.to_list():
-            draw(layout, holder, context)
-        for host, lock in ((host, lock) for host in found.to_option().to_list() for lock in option.of_optional(commands.get(StoreCommand.LOCK)).to_list()):
+        listing.map(lambda draw: draw(layout, holder, context))
+
+        def drawn_locks(host: Host, lock: Command) -> None:
             kept, group, declared = attached.locks(host), attached.struct(host), annotated(attached.form)
             locks = identity.reports.settled(kept).default_value(frozenset())
-            for prop in (prop for prop in rna_definition(group).properties if prop.identifier in declared):
+
+            def drawn_lock(prop: bpy.types.Property) -> None:
                 keywords: Keywords = {"text": prop.name, "text_ctxt": prop.translation_context, "icon": "LOCKED" if prop.identifier in locks else "UNLOCKED"}
                 identity.reports.faulted(operator_button(layout, identity, Placement(lock, {"field": prop.identifier}), keywords))
+
+            seq.iter(drawn_lock)(prop for prop in rna_definition(group).properties if prop.identifier in declared)
+
+        found.to_option().map(lambda host: option.of_optional(commands.get(StoreCommand.LOCK)).map(partial(drawn_locks, host)))
         layout.separator()
-        for draw in lines:
-            draw(layout.row(align=True), holder, context)
+        seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(lines)
         entries = (
             identity.reports
             .settled(found.bind(attached.history))
             .map(lambda value: (*((index, entry.moment) for index, entry in enumerate(value.past, 1)), *((-index, entry.moment) for index, entry in enumerate(value.future, 1))))
             .default_value(())
         )
-        for offset, moment in entries:
+
+        def drawn_history(entry: tuple[int, datetime.datetime]) -> None:
+            offset, moment = entry
             line, chosen = layout.row(align=True), {"offset": offset}
             identity.reports.faulted(
                 paired(
@@ -479,6 +498,8 @@ class Store(ConditionalRow, Generic[_T_co], frozen=True, kw_only=True, dict=True
                     operator_button(line, identity, Placement(commands[StoreCommand.FORGET], chosen), {"text": "", "icon": "X"}),
                 )
             )
+
+        seq.iter(drawn_history)(entries)
 
     # --- [REGISTRATION]
 

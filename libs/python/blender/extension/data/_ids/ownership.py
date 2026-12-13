@@ -1,6 +1,7 @@
 """Ownership marks, data-block lifetimes, reuse, replacement, and import merging."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections import deque
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from enum import auto, Enum
 from functools import partial
@@ -183,13 +184,6 @@ class _Merges:
 
     def merged(self, identity: Identity, context: bpy.types.BlendImportContext) -> Outcome[None]:
         """Scans each held kind once, remapping imported duplicates and removing them in one batch."""
-
-        def earliest[T: bpy.types.ID](pairs: Iterable[tuple[T, Mark]]) -> Mapping[Mark, T]:
-            earliest: dict[Mark, T] = {}
-            for block, mark in pairs:
-                earliest[mark] = min(earliest.get(mark, block), block, key=lambda item: item.session_uid)
-            return earliest
-
         imported = frozenset(item.id for item in context.import_items if item.id is not None and item.id.library is None)
         kinds = {kind: frozenset(key for held, key in self.rows if held is kind) for kind, _ in self.rows}
         duplicates = tuple(
@@ -197,12 +191,11 @@ class _Merges:
             for kind, keys in kinds.items()
             if any(isinstance(block, kind) for block in imported)
             for local in (_held(identity, kind, keys),)
-            for keepers in (earliest(local),)
+            for keepers in ({mark: block for block, mark in sorted(local, key=lambda pair: pair[0].session_uid, reverse=True)},)
             for block, mark in local
             if block in imported and block != (keeper := keepers[mark])
         )
-        for block, keeper in duplicates:
-            block.user_remap(keeper)
+        deque((block.user_remap(keeper) for block, keeper in duplicates), maxlen=0)
         return released(tuple(block for block, _ in duplicates)).map(lambda _: None)
 
 
@@ -213,11 +206,13 @@ _MERGES: Final = Resource[_Merges](made=_Merges.opened)
 
 def retained[T](result: Outcome[T], rollback: ExitStack, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
     """Moves rollback callbacks into scope on success, dropping them without scope."""
-    for _ in result.to_option().to_list():
+
+    def committed(value: T) -> T:
         held = rollback.pop_all()
-        for outer in scope.to_list():
-            outer.enter_context(held)
-    return result
+        scope.map(lambda outer: outer.enter_context(held))
+        return value
+
+    return result.map(committed)
 
 
 def kept_block[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T]], scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
@@ -233,9 +228,12 @@ def kept_block[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome
 
 def tracked[T](scope: ExitStack, removed: Callable[[T], object], made: Outcome[T], /) -> Outcome[T]:
     """Holds the removal of a made item on scope, so the scope's unwind takes it back."""
-    for item in made.to_option().to_list():
+
+    def registered(item: T) -> T:
         scope.callback(removed, item)
-    return made
+        return item
+
+    return made.map(registered)
 
 
 def released(blocks: tuple[bpy.types.ID, ...]) -> Outcome[int]:

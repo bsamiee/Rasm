@@ -36,18 +36,18 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
                Rectangle area = destination(pipeline);
                Option<Rectangle> current = Some(area);
                Option<Rectangle> previous = failures.Value.Find(viewport);
-               return previous == current && image is DisplayImage.Svg
-                   ? unit
-                   : Native.Invoke<Unit>((viewport, area), (session, _) =>
-                       NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area)) switch {
-                           Fin<Unit>.Fail when previous == current => unit,
-                           Fin<Unit>.Succ drawn when previous.IsNone => drawn,
-                           var drawn => failures.Exchange(rows => drawn switch {
-                               Fin<Unit>.Fail => rows.AddOrUpdate(viewport, area),
-                               _ when rows.Find(viewport) == previous => rows.Remove(viewport),
-                               _ => rows,
-                           }).RunSafe().Bind(prior => prior.Find(viewport) == current ? unit : drawn),
-                       };
+               if (previous == current && image is DisplayImage.Svg) return unit;
+
+               Fin<Unit> drawn = Native.Invoke<Unit>((viewport, area), (session, _) =>
+                   NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area));
+               if (drawn.IsFail && previous == current) return unit;
+               if (drawn.IsSucc && previous.IsNone) return drawn;
+
+               return failures.Exchange(rows => drawn switch {
+                   Fin<Unit>.Fail => rows.AddOrUpdate(viewport, area),
+                   _ when rows.Find(viewport) == previous => rows.Remove(viewport),
+                   _ => rows,
+               }).RunSafe().Bind(prior => prior.Find(viewport) == current ? unit : drawn);
            }, unit));
 
     // --- [OVERLAYS]

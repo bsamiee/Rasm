@@ -1,5 +1,6 @@
 """Object state, stacks, owned objects, mesh geometry, bounds, and scoped writes."""
 
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -183,8 +184,6 @@ def _vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcom
     """Moves a vertex group through the stock operator, preserving weights and active group."""
     groups = item.vertex_groups
     before = groups.find(name)
-    if (active := groups.active) is None:
-        return Error(Fault.of(Reason.ABSENT, groups, member="active"))
 
     def shifted(_: None) -> Outcome[None]:
         return called(bpy.ops.object.vertex_group_move, {"direction": "UP" if index < before else "DOWN"}, override=Some(bpy.context.temp_override(object=item, active_object=item))).map(
@@ -193,8 +192,10 @@ def _vertex_group_moved(item: bpy.types.Object, name: str, index: int) -> Outcom
 
     with ExitStack() as scope:
         return (
-            written(groups, ("active_index",), before)
-            .map(lambda _: scope.callback(setattr, groups, "active", active))
+            option
+            .of_optional(groups.active)
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, groups, member="active"))
+            .bind(lambda active: written(groups, ("active_index",), before).map(lambda _: scope.callback(setattr, groups, "active", active)))
             .bind(lambda _: reduce(lambda held, step: held.bind(step), repeat(shifted, abs(index - before)), Ok(None)))
         )
 
@@ -258,10 +259,9 @@ def _diverged(state: ObjectState, item: bpy.types.Object, layers: tuple[bpy.type
 
     def resized(slots: tuple[Snapshot, ...]) -> Outcome[tuple[_Step, ...]]:
         def sized(materials: bpy.types.IDMaterials) -> None:
-            for _ in range(len(slots) - len(materials)):
-                materials.append(None)
-            for _ in range(len(materials) - len(slots)):
-                materials.pop()
+            delta = len(slots) - len(materials)
+            change = partial(materials.append, None) if delta > 0 else materials.pop
+            deque((change() for _ in range(abs(delta))), maxlen=0)
 
         return (
             data
@@ -359,12 +359,11 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArra
     mesh.vertices.foreach_get("co", live)
     mesh.loops.foreach_get("vertex_index", loops)
     mesh.polygons.foreach_get("loop_start", starts)
-    if (
+    current = (
         numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32))
         and numpy.array_equal(loops, faces.ravel())
         and numpy.array_equal(starts, numpy.arange(0, faces.size, faces.shape[1]))
-    ):
-        return Ok(None)
+    )
 
     @catch(exception=RuntimeError)
     def filled() -> None:
@@ -378,7 +377,7 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArra
         mesh.update(calc_edges=True)
         mesh.shade_flat()
 
-    return filled().map_error(partial(Fault.of, Refusal.REFUSED, mesh))
+    return Ok(None) if current else filled().map_error(partial(Fault.of, Refusal.REFUSED, mesh))
 
 
 # --- [SCOPES]

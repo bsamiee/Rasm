@@ -5,12 +5,15 @@ from contextlib import ExitStack
 from datetime import timedelta
 import functools
 import socket
+from typing import TypeIs
 
 import anyio
 from anyio.from_thread import BlockingPortal, start_blocking_portal
+from anyio.itertools import accumulate, repeat, takewhile
+from expression import option, Some
 from hypercorn.asyncio import serve
 from hypercorn.config import Config
-from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, Scope
+from hypercorn.typing import ASGIReceiveCallable, ASGISendCallable, HTTPScope, Scope
 import msgspec
 import pytest
 
@@ -44,6 +47,10 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _http(scope: Scope, /) -> TypeIs[HTTPScope]:
+    return scope["type"] == "http"
+
+
 def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Received], Answer], /) -> tuple[str, Sequence[Received]]:
     """Serves HTTP/1.1 and h2c on a loopback port the system picks, answering each request from `answering` on the portal's event loop, until the exit stack's scope ends.
 
@@ -59,10 +66,8 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
 
         async def finish() -> None:
             nonlocal reached
-            if gate is not None:
-                await gate.wait()
-            if delay > timedelta():
-                await anyio.sleep(delay / timedelta(seconds=1))
+            await option.of_optional(gate).amap(lambda ready: ready.wait())
+            await Some(delay).filter(lambda duration: duration > timedelta()).amap(lambda duration: anyio.sleep(duration / timedelta(seconds=1)))
             reached = True
             waiting.cancel_scope.cancel()
 
@@ -75,25 +80,46 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
             waiting.start_soon(stop)
         return reached
 
-    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
-        if scope["type"] != "http":
-            return
-        body, more = b"", True
-        while more:
-            match await receive():
-                case {"type": "http.request", "body": bytes(chunk), "more_body": bool(more)}:
-                    body += chunk
+    async def read_body(receive: ASGIReceiveCallable, /) -> bytes:
+        async def chunk(prior: tuple[bytes, bool] | None, _: tuple[bytes, bool] | None, /) -> tuple[bytes, bool] | None:
+            match prior:
+                case _, True:
+                    match await receive():
+                        case {"type": "http.request", "body": bytes(value), "more_body": bool(more)}:
+                            return value, more
+                        case _:
+                            return None
                 case _:
-                    more = False
-        request = Received(
-            method=scope["method"], path=scope["path"], headers={name.decode(): value.decode() for name, value in scope["headers"]}, body=body, at=timedelta(seconds=anyio.current_time())
-        )
-        received.append(request)
-        answer = answering(request)
-        if not await waited(answer.gate, answer.delay):
-            return
-        await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode(), value.encode()) for name, value in answer.headers.items()]})
-        await send({"type": "http.response.body", "body": answer.body, "more_body": False})
+                    return None
+
+        async def present(part: tuple[bytes, bool] | None, /) -> bool:
+            await anyio.lowlevel.checkpoint_if_cancelled()
+            return part is not None
+
+        chunks = accumulate(repeat(None), chunk, initial=(b"", True))
+        return b"".join([part[0] async for part in takewhile(present, chunks) if part is not None])
+
+    async def app(scope: Scope, receive: ASGIReceiveCallable, send: ASGISendCallable) -> None:
+        match scope:
+            case request_scope if _http(request_scope):
+                body = await read_body(receive)
+                request = Received(
+                    method=request_scope["method"],
+                    path=request_scope["path"],
+                    headers={name.decode(): value.decode() for name, value in request_scope["headers"]},
+                    body=body,
+                    at=timedelta(seconds=anyio.current_time()),
+                )
+                received.append(request)
+                answer = answering(request)
+                match await waited(answer.gate, answer.delay):
+                    case True:
+                        await send({"type": "http.response.start", "status": answer.status, "headers": [(name.encode(), value.encode()) for name, value in answer.headers.items()]})
+                        await send({"type": "http.response.body", "body": answer.body, "more_body": False})
+                    case False:
+                        return
+            case _:
+                return
 
     listener = socket.create_server(("127.0.0.1", 0))
     host, port = listener.getsockname()
@@ -131,8 +157,11 @@ def loopback_socket() -> Iterator[socket.socket]:
 
 def pytest_itemcollected(item: pytest.Item) -> None:
     """Opens TCP for each test requesting the event loop thread and leaves every other test refused by pytest-socket."""
-    if isinstance(item, pytest.Function) and {portal.name, hosted.name, loopback_socket.name}.intersection(item.fixturenames):
-        item.add_marker(pytest.mark.enable_socket)
+    match item:
+        case pytest.Function(fixturenames=names) if not {portal.name, hosted.name, loopback_socket.name}.isdisjoint(names):
+            item.add_marker(pytest.mark.enable_socket)
+        case _:
+            pass
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

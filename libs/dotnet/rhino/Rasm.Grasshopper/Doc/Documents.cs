@@ -99,10 +99,11 @@ public static class DocumentFiles {
             None:
                 from changed in IO.lift(() => entry.Kind is SessionEntryKind.Named && entry.OriginalLastWriteUtc != default && File.Exists(entry.OriginalPath)
                     && File.GetLastWriteTimeUtc(entry.OriginalPath) > entry.OriginalLastWriteUtc.AddSeconds(1))
+                let restoredPath = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null
                 from loaded in changed
                     ? Load(entry.OriginalPath, trackFiles: true, blocking: roots)
                     : Load(entry.AutoSavePath, blocking: roots).Bind(IO<Document> (recovered) => IO.lift(() => {
-                        recovered.File.Path = entry.Kind is SessionEntryKind.Named ? entry.OriginalPath : null;
+                        recovered.File.Path = restoredPath;
                         recovered.File.FileOverwriteWarning = null;
                         recovered.Modify();
                         return recovered;

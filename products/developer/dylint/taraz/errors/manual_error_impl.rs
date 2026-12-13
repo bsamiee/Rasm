@@ -137,21 +137,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 })
             }
         {
-            emit(
-                cx,
-                MANUAL_ERROR_IMPL,
-                item.hir_id(),
-                cx.tcx.def_span(item.owner_id),
-                with_forced_trimmed_paths!(format!("`{implementor}` implements `core::error::Error` by hand")),
-                |diag| {
-                    diag.help(match sourced {
-                        Source::Field { field, .. } =>
-                            Cow::Owned(format!("derive `derive_more::Error` with `#[error(ignore)]` and mark field `{}` `#[error(source, not(backtrace))]`", cx.tcx.item_name(field))),
-                        Source::Default if adt.all_fields().next().is_some() => Cow::Borrowed("derive `derive_more::Error` with `#[error(ignore)]`"),
-                        Source::Default => Cow::Borrowed("derive `derive_more::Error`"),
-                    });
-                },
-            );
+            emit(cx, MANUAL_ERROR_IMPL, item.hir_id(), cx.tcx.def_span(item.owner_id), with_forced_trimmed_paths!(format!("`{implementor}` implements `core::error::Error` by hand")), |diag| {
+                diag.help(match sourced {
+                    Source::Field { field, .. } =>
+                        Cow::Owned(format!("derive `derive_more::Error` with `#[error(ignore)]` and mark field `{}` `#[error(source, not(backtrace))]`", cx.tcx.item_name(field))),
+                    Source::Default if adt.all_fields().next().is_some() => Cow::Borrowed("derive `derive_more::Error` with `#[error(ignore)]`"),
+                    Source::Default => Cow::Borrowed("derive `derive_more::Error`"),
+                });
+            });
         }
     }
 }

@@ -40,8 +40,7 @@ def test_display_view_encoding_data_and_inverse_gamma_boundaries(ocio_config: Py
     (data_view,) = DisplayView.data(ocio_config, "sRGB - Display").to_list()
     assert data_view.view == "Raw"
 
-    for gamma, expected in ((2.0, 0.5), (0.0, 2**23)):
-        assert DisplayView(display="sRGB - Display", view="Raw", gamma=gamma).inverse_gamma == pytest.approx(expected)
+    assert [DisplayView(display="sRGB - Display", view="Raw", gamma=gamma).inverse_gamma for gamma in (2.0, 0.0)] == pytest.approx([0.5, 2**23])
 
     raw_only = copy.deepcopy(ocio_config)
     raw_only.setActiveViews("Raw")
@@ -106,12 +105,11 @@ def test_basis_and_luma_match_bt709_and_reject_nonlinear_offset_and_bad_primarie
     offset_cfg = _display_config_with_matrix("Offset", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], offset=[0.1, 0.0, 0.0, 0.0])
     assert len(refused(basis(offset_cfg, "Offset"), Reason.INVALID)) == 1
 
-    for name, mat in (
+    refused_bases = (
         ("NonPositiveLuma", [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
         ("Singular", [0.4, 0.4, 0.4, 0, 0.3, 0.3, 0.3, 0, 0.2, 0.2, 0.2, 0, 0, 0, 0, 1]),
-    ):
-        bad_cfg = _display_config_with_matrix(name, mat)
-        assert len(refused(rendering_basis(bad_cfg, name), Reason.INVALID)) == 1
+    )
+    assert all(len(refused(rendering_basis(_display_config_with_matrix(name, matrix), name), Reason.INVALID)) == 1 for name, matrix in refused_bases)
 
 
 def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_config: PyOpenColorIO.Config) -> None:
@@ -137,6 +135,5 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     roundtrip = settled(converted(ocio_config, bracketed("ACEScg", processors.matrix(numpy.eye(3))), raw_pixels[..., :3]))
     numpy.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
 
-    for name, expected_flag in (("sRGB - Display", False), ("Rec.2100-PQ - Display", True)):
-        space = ocio_config.getColorSpace(name)
-        assert (hdr(space), pq(space)) == (expected_flag, expected_flag)
+    spaces = tuple(ocio_config.getColorSpace(name) for name in ("sRGB - Display", "Rec.2100-PQ - Display"))
+    assert [(hdr(space), pq(space)) for space in spaces] == [(False, False), (True, True)]

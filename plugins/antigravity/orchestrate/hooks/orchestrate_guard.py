@@ -8,18 +8,21 @@
 # ///
 """Antigravity orchestrate lifecycle hook guards."""
 
+from contextlib import suppress
 import json
 from pathlib import Path
 import re
 import sys
+lazy from collections import deque
 lazy from collections.abc import Mapping, Sequence
+lazy from itertools import starmap
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _ALLOW = frozendict(decision="allow")
 _DENY = frozendict(decision="deny", reason='parallel fork:"coordinator" causes worker start races and cloned boards; spawn fresh workers with explicit briefs')
 _UNSAFE = re.compile(r"[^\w.-]", re.ASCII)
-_COMPACT = frozendict(separators=(",", ":"), ensure_ascii=False)
+_COMPACT = json.JSONEncoder(separators=(",", ":"), ensure_ascii=False)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -27,14 +30,14 @@ _COMPACT = frozendict(separators=(",", ":"), ensure_ascii=False)
 
 
 def _object(raw: str | bytes, /) -> Mapping[str, object]:
-    try:
-        value = json.loads(raw)
-    except ValueError:
-        return frozendict()
-    return value if isinstance(value, dict) else frozendict()
+    with suppress(ValueError):
+        match json.loads(raw):
+            case dict() as value:
+                return value
+    return frozendict()
 
 
-def _text(record: Mapping[str, object], /, *keys: str) -> str:
+def _text[K](record: Mapping[K, object], /, *keys: str) -> str:
     return next((value for key in keys if isinstance(value := record.get(key), str) and value), "")
 
 
@@ -42,11 +45,9 @@ def _teamwork(name: str, /) -> bool:
     return name.casefold().partition("_")[0] == "teamwork"
 
 
-def _unpinned(args: Mapping[str, object], /) -> Mapping[str, object]:
+def _unpinned[K](args: Mapping[K, object], /) -> frozendict[str, str]:
     return (
-        frozendict({"Model" if "Model" in args else "model": "inherit"})
-        if _text(args, "Model", "model").casefold() == "pro" and not _teamwork(_text(args, "TypeName", "typeName"))
-        else frozendict()
+        frozendict({"Model" if "Model" in args else "model": "inherit"}) if _text(args, "Model", "model").casefold() == "pro" and not _teamwork(_text(args, "TypeName", "typeName")) else frozendict()
     )
 
 
@@ -58,18 +59,15 @@ def _state(event: Mapping[str, object], name: str, /) -> tuple[Path, ...]:
 
 
 def _read(paths: tuple[Path, ...], /) -> Mapping[str, object]:
-    try:
+    with suppress(OSError):
         return next((_object(path.read_bytes()) for path in paths), frozendict())
-    except OSError:
-        return frozendict()
+    return frozendict()
 
 
 def _written(path: Path, payload: Mapping[str, object], /) -> None:
-    try:
+    with suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, **_COMPACT), encoding="utf-8")
-    except OSError:
-        return
+        path.write_text(_COMPACT.encode(payload), encoding="utf-8")
 
 
 # --- [DECISION]
@@ -78,7 +76,7 @@ def _written(path: Path, payload: Mapping[str, object], /) -> None:
 def _decided(command: str, event: Mapping[str, object], /) -> tuple[Mapping[str, object], Mapping[Path, Mapping[str, object]]]:
     match command, event:
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": {"Subagents": list(entries)}}}:
-            rewritten = [entry | _unpinned(entry) if isinstance(entry, dict) else entry for entry in entries]
+            rewritten = [{**entry, **_unpinned(entry)} if isinstance(entry, dict) else entry for entry in entries]
             return (_ALLOW | {"overwrite": {"Subagents": rewritten}} if rewritten != entries else _ALLOW), frozendict()
         case "pre-orchestrate", {"toolCall": {"name": "invoke_subagent", "args": dict(args)}}:
             return (_ALLOW | {"overwrite": overwrite} if (overwrite := _unpinned(args)) else _ALLOW), frozendict()
@@ -123,9 +121,8 @@ def _decided(command: str, event: Mapping[str, object], /) -> tuple[Mapping[str,
 
 def _main(argv: Sequence[str], /) -> int:
     reply, writes = _decided(next(iter(argv[1:]), ""), _object(sys.stdin.buffer.read()))
-    for path, payload in writes.items():
-        _written(path, payload)
-    sys.stdout.write(json.dumps(reply, **_COMPACT))
+    deque(starmap(_written, writes.items()), maxlen=0)
+    sys.stdout.write(_COMPACT.encode(reply))
     return 0
 
 

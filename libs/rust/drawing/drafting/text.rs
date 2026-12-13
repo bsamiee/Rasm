@@ -121,15 +121,13 @@ impl Typesetter {
             .enumerate()
             .map(|(position, blob)| {
                 let key = blob.id();
-                let faces = Iterator::try_collect::<Vec<_>>(&mut collection
-                    .register_fonts(blob.clone(), None)
-                    .into_iter()
-                    .flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index())))
-                    .map(|(family, index)| {
+                let faces = Iterator::try_collect::<Vec<_>>(
+                    &mut collection.register_fonts(blob.clone(), None).into_iter().flat_map(|(family, infos)| infos.into_iter().map(move |info| (family, info.index()))).map(|(family, index)| {
                         collection.family_name(family).map(Arc::<str>::from).zip(Font::new(blob.clone().into_raw_parts().0, index)).map(|(name, font)| ((key, index), Face { family: name, font }))
-                    }))
-                    .and_then(NEVec::try_from_vec)
-                    .ok_or(DraftingError::Font { position });
+                    }),
+                )
+                .and_then(NEVec::try_from_vec)
+                .ok_or(DraftingError::Font { position });
                 database.load_font_source(Source::Binary(blob.into_raw_parts().0));
                 faces
             })
@@ -204,18 +202,20 @@ impl Typesetter {
             text.line_height.map(|pitch| StyleProperty::LineHeight(LineHeight::Absolute(pitch.get().cast::<f32>()))),
         ];
         defaults.into_iter().flatten().for_each(|property| builder.push_default(property));
-        text.spans.iter().flat_map(|Span { range, weight, style, features }| {
-            let bounds = range.start..range.end;
-            [
-                weight.map(|bold| StyleProperty::FontWeight(bold.into())),
-                style.map(|slant| StyleProperty::FontStyle(slant.into())),
-                (!features.is_empty()).then(|| StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(features)))),
-            ]
-            .into_iter()
-            .flatten()
-            .map(move |property| (property, bounds.clone()))
-        })
-        .for_each(|(property, bounds)| builder.push(property, bounds));
+        text.spans
+            .iter()
+            .flat_map(|Span { range, weight, style, features }| {
+                let bounds = range.start..range.end;
+                [
+                    weight.map(|bold| StyleProperty::FontWeight(bold.into())),
+                    style.map(|slant| StyleProperty::FontStyle(slant.into())),
+                    (!features.is_empty()).then(|| StyleProperty::FontFeatures(FontFeatures::List(Cow::Borrowed(features)))),
+                ]
+                .into_iter()
+                .flatten()
+                .map(move |property| (property, bounds.clone()))
+            })
+            .for_each(|(property, bounds)| builder.push(property, bounds));
         builder.build_into(layout, &text.content);
         let max_advance = text.max_advance.map(|advance| advance.get().cast::<f32>());
         layout.set_alignment(

@@ -1,6 +1,5 @@
 """Data-block content hashes over members, buffers, pixels, node graphs, and compositor entries, sharing dependencies across roots."""
 
-from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from functools import cache, partial, reduce
 from itertools import product, takewhile
@@ -11,10 +10,11 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
+import networkx
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, reached, Tree
+from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, Tree
 
 from ...data._ids.images import pixels
 from ...data._ids.store import IdName
@@ -105,10 +105,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
 
     def buffers[T](members: Iterable[bpy.types.Property], *collections: _Elements[T]) -> Iterator[NDArray[numpy.bool | numpy.int32 | numpy.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
-        for values, (name, size, dtype) in product(collections, fields):
-            buffer: NDArray[numpy.bool | numpy.int32 | numpy.float32] = numpy.empty(len(values) * size, dtype)
-            values.foreach_get(name, buffer)
-            yield buffer
+        return (buffer for values, (name, size, dtype) in product(collections, fields) for buffer in (numpy.empty(len(values) * size, dtype),) for _ in (values.foreach_get(name, buffer),))
 
     def image(block: bpy.types.Image) -> Outcome[Option[ContentHash]]:
         match block:
@@ -272,6 +269,12 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
         )
 
     @cache
+    def feeding(tree: bpy.types.NodeTree) -> networkx.DiGraph[bpy.types.Node, dict[str, object], dict[str, object]]:
+        links: networkx.DiGraph[bpy.types.Node, dict[str, object], dict[str, object]] = networkx.DiGraph((source, target) for source, _, target, _ in map(endpoints, tree.links))
+        links.add_nodes_from(tree.nodes)
+        return links
+
+    @cache
     def hashed(key: _Subject | tuple[_Subject]) -> Outcome[Option[ContentHash]]:
         """Hashes each subject once, a mesh in a tuple of its own together with its vertex group weights."""
         match key:
@@ -289,10 +292,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
             case bpy.types.NodeTree():
                 return graph(key, key, key.nodes)
             case bpy.types.Node(id_data=bpy.types.NodeTree() as tree):
-                feeding = defaultdict[bpy.types.Node, list[bpy.types.Node]](list)
-                for source, _, target, _ in map(endpoints, tree.links):
-                    feeding[target].append(source)
-                return graph(key, tree, reached((key,), lambda current: feeding.get(current, ())))
+                return graph(key, tree, {key, *networkx.ancestors(feeding(tree), key)})
             case bpy.types.Mesh() | bpy.types.Curve() | bpy.types.Curves() | bpy.types.PointCloud() | bpy.types.GreasePencil() | bpy.types.Lattice() | bpy.types.MetaBall() | bpy.types.Volume():
                 return elements(key)
             case bpy.types.ID():

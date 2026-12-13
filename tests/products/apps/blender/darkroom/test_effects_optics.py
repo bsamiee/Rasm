@@ -26,9 +26,11 @@ def test_bases_all_six_cases_and_voronoi_feature_cells_fallback(darkroom: Simple
 
     chosen = bases_mod.Wave()
     ordered = bases_mod.cased(kinds, chosen)
-    for fallback_feature in ("DISTANCE_TO_EDGE", "N_SPHERE_RADIUS"):
-        voronoi = bases_mod.Voronoi(texture=darkroom.nodes.textures.Voronoi(voronoi_dimensions="4D", feature=fallback_feature, distance="MANHATTAN"))
-        assert (voronoi.feature_cells.feature, voronoi.feature_cells.distance) == ("F1", "EUCLIDEAN")
+    assert all(
+        (cells.feature, cells.distance) == ("F1", "EUCLIDEAN")
+        for feature in ("DISTANCE_TO_EDGE", "N_SPHERE_RADIUS")
+        for cells in (bases_mod.Voronoi(texture=darkroom.nodes.textures.Voronoi(voronoi_dimensions="4D", feature=feature, distance="MANHATTAN")).feature_cells,)
+    )
 
     kept = bases_mod.Voronoi(texture=darkroom.nodes.textures.Voronoi(voronoi_dimensions="4D", feature="F2", distance="CHEBYCHEV"))
     assert kept.feature_cells == kept.texture
@@ -248,10 +250,11 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
         particles_mod.Particles(iris=darkroom.imaging.Aperture(obstruction=1.0)),
         particles_mod.Particles(coverage=None, emission=None),
     )
-    for record in empty_cases:
-        estimate = settled(record.applied(darkroom.identity, buf, bounds, frame=1.0, rate=24.0, shutter=(-0.25, 0.25), precision=precision, linear_rgb=linear_rgb))
-        assert estimate.value is buf
-        assert float(numpy.max(estimate.standard_error)) == 0.0
+    assert all(
+        estimate.value is buf and float(numpy.max(estimate.standard_error)) == 0.0
+        for record in empty_cases
+        for estimate in (settled(record.applied(darkroom.identity, buf, bounds, frame=1.0, rate=24.0, shutter=(-0.25, 0.25), precision=precision, linear_rgb=linear_rgb)),)
+    )
 
     lit = particles_mod.Particles(
         population=darkroom.imaging.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),

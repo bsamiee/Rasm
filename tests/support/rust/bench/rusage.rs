@@ -51,12 +51,7 @@ impl Counters {
         let advanced = |count: fn(&RusageInfoV6) -> u64| count(&after).checked_sub(count(&before)).ok_or_else(|| BenchError::from(Fault::CounterUnavailable { id }));
         match (advanced(|info| info.instructions)?, advanced(|info| info.cycles)?) {
             (0, _) | (_, 0) => Err(Fault::CounterUnavailable { id }.into()),
-            (instructions, cycles) => Ok(Counts {
-                instructions,
-                cycles,
-                p_cycles: advanced(|info| info.p_cycles)?,
-                energy_nj: advanced(|info| info.energy_nj)?,
-            }),
+            (instructions, cycles) => Ok(Counts { instructions, cycles, p_cycles: advanced(|info| info.p_cycles)?, energy_nj: advanced(|info| info.energy_nj)? }),
         }
     }
 

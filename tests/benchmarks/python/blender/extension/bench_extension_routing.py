@@ -1,5 +1,6 @@
 """View layer pass routing of `rasm.blender.render`: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
 
+from collections import deque
 import datetime
 from pathlib import Path
 
@@ -27,9 +28,12 @@ _EVERY = (frozenset(member.name for member in render.Family), frozenset(member.n
 
 def _routed(routing: render.PassRouting, scene: bpy.types.Scene, passes: tuple[frozenset[str], frozenset[str]], /) -> None:
     """Routes every view layer's pass classes to the totals and derived passes given."""
-    for layer in scene.view_layers:
+
+    def apply(layer: bpy.types.ViewLayer) -> None:
         held = routing.routing.struct(layer)
         held.split, held.totals, held.derived = "CLASSES", set(passes[0]), set(passes[1])
+
+    deque(map(apply, scene.view_layers), maxlen=0)
 
 
 def _placed(
@@ -41,16 +45,13 @@ def _placed(
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
     path = settled(render.OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
-    for index in range(1, layers):
-        scene.view_layers.new(f"Layer {index:02d}")
+    deque((scene.view_layers.new(f"Layer {index:02d}") for index in range(1, layers)), maxlen=0)
     _routed(routing, scene, passes)
     settled(routing.placed(scene, path))
     return routing, path, routing.held(scene).value
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 @pytest.mark.parametrize("passes", [pytest.param(_DIFFUSE, id="passes=diffuse"), pytest.param(_EVERY, id="passes=every")])

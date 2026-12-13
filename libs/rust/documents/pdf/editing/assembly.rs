@@ -153,8 +153,15 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
                     .map(|element| {
                         let verdict = match resolved(&assembly.structure, element)? {
                             Object::Dictionary(annotation) => link(annotation)?,
-                            Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Stream(_) | Object::Reference(_) =>
-                                Link::Dropped,
+                            Object::Null
+                            | Object::Boolean(_)
+                            | Object::Integer(_)
+                            | Object::Real(_)
+                            | Object::Name(_)
+                            | Object::String(_, _)
+                            | Object::Array(_)
+                            | Object::Stream(_)
+                            | Object::Reference(_) => Link::Dropped,
                         };
                         Ok::<_, lopdf::Error>((element.clone(), verdict))
                     })
@@ -216,7 +223,10 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             .flat_map(Dictionary::iter)
             .map(|(kind, root)| resolved(structure, root).and_then(Object::as_dict).and_then(|root| crate::leaves(structure, root, NAMES, &name)).map(|found| (kind.clone(), found)))
             .try_collect::<Vec<_>>()?;
-        Ok(itertools::Itertools::into_group_map(iter::once((DESTS.to_vec(), legacy)).chain(trees)).into_iter().map(|(kind, lists)| (kind, lists.into_iter().flatten().collect::<BTreeMap<_, _>>())).collect())
+        Ok(itertools::Itertools::into_group_map(iter::once((DESTS.to_vec(), legacy)).chain(trees))
+            .into_iter()
+            .map(|(kind, lists)| (kind, lists.into_iter().flatten().collect::<BTreeMap<_, _>>()))
+            .collect())
     };
     let trees = catalogs.iter().map(directory).try_collect::<Vec<_>>()?;
     let explicit = |value: &Object| -> Result<Option<Vec<Object>>, lopdf::Error> {
@@ -267,8 +277,8 @@ fn composed(parts: &NEVec<(&Source, &[(usize, ObjectId)])>, application: &str) -
             .flatten(),
     )
     .into_iter()
-        .map(|(category, entries)| (category, entries.into_iter().rev().flatten().collect::<Dictionary>()))
-        .collect::<BTreeMap<_, _>>();
+    .map(|(category, entries)| (category, entries.into_iter().rev().flatten().collect::<Dictionary>()))
+    .collect::<BTreeMap<_, _>>();
     let appearances = forms.iter().flatten().try_fold(false, |any, form| entry(&assembly.structure, form, NEED_APPEARANCES).map(|needed| any || matches!(needed, Some(Object::Boolean(true)))))?;
     let interactive = forms.into_iter().flatten().next().zip(NEVec::try_from_vec(fields)).map(|(form, fields)| {
         let resources = (!resources.is_empty()).then(|| Object::Dictionary(resources.into_iter().map(|(category, entries)| (category, Object::Dictionary(entries))).collect()));
@@ -517,58 +527,69 @@ fn tagging(assembly: &mut Assembly, catalog: &Dictionary, sheets: &[(ObjectId, O
             }
         }
     }
-    nested(&assembly.structure, catalog, &[STRUCT_TREE_ROOT])?.cloned().map(|tree| {
-        let numbers = nested(&assembly.structure, &tree, &[PARENT_TREE])?
-            .map(|numbers| crate::leaves(&assembly.structure, numbers, NUMS, &Object::as_i64))
-            .transpose()?
-            .unwrap_or_default()
-            .into_iter()
-            .collect::<BTreeMap<_, _>>();
-        let declared = entry(&assembly.structure, &tree, PARENT_TREE_NEXT_KEY)?.map(Object::as_i64).transpose()?;
-        let span = iter::chain(numbers.keys().next_back().map(|&key| i64::try_from(i128::from(key) + 1)).transpose()?, declared).max().unwrap_or_default();
-        let originals = sheets.iter().filter(|(original, page)| original == page).map(|&(page, _)| page).collect::<Vec<_>>();
-        let annotated = originals.iter().map(|&page| annotations(assembly, page)).try_collect::<Vec<_>>()?.concat();
-        let forms = originals.iter().try_fold(imbl::OrdSet::new(), |found, &page| {
-            nested(&assembly.structure, assembly.structure.get_dictionary(page)?, &[RESOURCES])?.into_iter().try_fold(found, |known, resources| super::forms(&assembly.structure, resources, known))
-        })?;
-        let numbered = originals
-            .iter()
-            .map(|&id| (id, STRUCT_PARENTS))
-            .chain(annotated.iter().map(|&id| (id, STRUCT_PARENT)))
-            .chain(forms.iter().map(|&id| (id, STRUCT_PARENTS)))
-            .map(|(id, key)| match assembly.structure.get_object_mut(id)? {
-                Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) => holder.as_hashmap().get(key).map(Object::as_i64).transpose()?.map_or(Ok::<_, lopdf::Error>(None), |own| {
-                    let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
-                    holder.set(key, shifted);
-                    Ok(numbers.get(&own).map(|value| (shifted, value.clone())))
-                }),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Reference(_) => Ok(None),
-            })
-            .filter_map(Result::transpose)
-            .try_collect::<Vec<_>>()?;
-        let kids = entry(&assembly.structure, &tree, K)?.cloned().map_or_else(Vec::new, |content| match content {
-            Object::Array(kids) => kids,
-            single @ (Object::Null
-            | Object::Boolean(_)
-            | Object::Integer(_)
-            | Object::Real(_)
-            | Object::Name(_)
-            | Object::String(_, _)
-            | Object::Dictionary(_)
-            | Object::Stream(_)
-            | Object::Reference(_)) => vec![single],
-        });
-        let tops = kids
-            .into_iter()
-            .filter_map(|kid| match kid {
-                Object::Reference(element) => Some(element),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Dictionary(_) | Object::Stream(_) => None,
-            })
-            .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &imbl::HashSet::new()).map(|keep| keep.then_some(element)))
-            .filter_map(Result::transpose)
-            .try_collect::<Vec<_>>()?;
-        tops.iter().try_for_each(|&element| assembly.structure.get_dictionary_mut(element).map(|node| node.set(P, root)))?;
-        Ok::<_, lopdf::Error>(Tagging { kids: tops.into_iter().map(Object::Reference).collect(), numbers: numbered, span, tree })
-    })
-    .transpose()
+    nested(&assembly.structure, catalog, &[STRUCT_TREE_ROOT])?
+        .cloned()
+        .map(|tree| {
+            let numbers = nested(&assembly.structure, &tree, &[PARENT_TREE])?
+                .map(|numbers| crate::leaves(&assembly.structure, numbers, NUMS, &Object::as_i64))
+                .transpose()?
+                .unwrap_or_default()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>();
+            let declared = entry(&assembly.structure, &tree, PARENT_TREE_NEXT_KEY)?.map(Object::as_i64).transpose()?;
+            let span = iter::chain(numbers.keys().next_back().map(|&key| i64::try_from(i128::from(key) + 1)).transpose()?, declared).max().unwrap_or_default();
+            let originals = sheets.iter().filter(|(original, page)| original == page).map(|&(page, _)| page).collect::<Vec<_>>();
+            let annotated = originals.iter().map(|&page| annotations(assembly, page)).try_collect::<Vec<_>>()?.concat();
+            let forms = originals.iter().try_fold(imbl::OrdSet::new(), |found, &page| {
+                nested(&assembly.structure, assembly.structure.get_dictionary(page)?, &[RESOURCES])?.into_iter().try_fold(found, |known, resources| super::forms(&assembly.structure, resources, known))
+            })?;
+            let numbered = originals
+                .iter()
+                .map(|&id| (id, STRUCT_PARENTS))
+                .chain(annotated.iter().map(|&id| (id, STRUCT_PARENT)))
+                .chain(forms.iter().map(|&id| (id, STRUCT_PARENTS)))
+                .map(|(id, key)| match assembly.structure.get_object_mut(id)? {
+                    Object::Dictionary(holder) | Object::Stream(Stream { dict: holder, .. }) =>
+                        holder.as_hashmap().get(key).map(Object::as_i64).transpose()?.map_or(Ok::<_, lopdf::Error>(None), |own| {
+                            let shifted = i64::try_from(i128::from(own) + i128::from(base))?;
+                            holder.set(key, shifted);
+                            Ok(numbers.get(&own).map(|value| (shifted, value.clone())))
+                        }),
+                    Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(_, _) | Object::Array(_) | Object::Reference(_) => Ok(None),
+                })
+                .filter_map(Result::transpose)
+                .try_collect::<Vec<_>>()?;
+            let kids = entry(&assembly.structure, &tree, K)?.cloned().map_or_else(Vec::new, |content| match content {
+                Object::Array(kids) => kids,
+                single @ (Object::Null
+                | Object::Boolean(_)
+                | Object::Integer(_)
+                | Object::Real(_)
+                | Object::Name(_)
+                | Object::String(_, _)
+                | Object::Dictionary(_)
+                | Object::Stream(_)
+                | Object::Reference(_)) => vec![single],
+            });
+            let tops = kids
+                .into_iter()
+                .filter_map(|kid| match kid {
+                    Object::Reference(element) => Some(element),
+                    Object::Null
+                    | Object::Boolean(_)
+                    | Object::Integer(_)
+                    | Object::Real(_)
+                    | Object::Name(_)
+                    | Object::String(_, _)
+                    | Object::Array(_)
+                    | Object::Dictionary(_)
+                    | Object::Stream(_) => None,
+                })
+                .map(|element| marked(&mut assembly.structure, &assembly.held, element, None, &imbl::HashSet::new()).map(|keep| keep.then_some(element)))
+                .filter_map(Result::transpose)
+                .try_collect::<Vec<_>>()?;
+            tops.iter().try_for_each(|&element| assembly.structure.get_dictionary_mut(element).map(|node| node.set(P, root)))?;
+            Ok::<_, lopdf::Error>(Tagging { kids: tops.into_iter().map(Object::Reference).collect(), numbers: numbered, span, tree })
+        })
+        .transpose()
 }

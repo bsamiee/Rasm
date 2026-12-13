@@ -1,11 +1,13 @@
 """Keyed owner trees with their edits, and walks reaching each node once."""
 
+from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
 from difflib import SequenceMatcher
-from itertools import chain, groupby, islice
+from functools import reduce
+from itertools import chain, groupby
 from operator import eq
 from types import MappingProxyType
-from typing import Self
+from typing import final, Self
 
 from expression import NOTHING, Option, Some
 from expression.collections import Block
@@ -83,14 +85,17 @@ class _Placed[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=
     rows: tuple[tuple[N, V], ...] = ()
 
 
+@final
 class Inserted[V, K: Hashable, N: Hashable](_Placed[V, K, N], frozen=True, kw_only=True):
     """Owner entering tree at place."""
 
 
+@final
 class Deleted[V, K: Hashable, N: Hashable](_Placed[V, K, N], frozen=True, kw_only=True):
     """Owner leaving tree from place."""
 
 
+@final
 class Moved[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
     """Owner changing parent or sibling position from before to place."""
 
@@ -99,6 +104,7 @@ class Moved[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
     place: Place[K]
 
 
+@final
 class Reparametrized[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True):
     """Owner values by name, changed or removed ones as before, and changed or added ones as after."""
 
@@ -142,12 +148,19 @@ def merge[V, K: Hashable, N: Hashable](state: Tree[V, K, N], edits: Iterable[Edi
     held = tuple(edits)
     gone = frozenset(edit.key for edit in held if isinstance(edit, Deleted))
     lifted = gone.union(edit.key for edit in held if isinstance(edit, Moved))
-    rows = dict(chain(((key, owner.rows) for key, owner in state.rows if key not in gone), ((edit.key, edit.rows) for edit in held if isinstance(edit, Inserted))))
-    for edit in (edit for edit in held if isinstance(edit, Reparametrized) and edit.key in rows):
-        rows[edit.key] = tuple({**{name: value for name, value in rows[edit.key] if name not in edit.before}, **edit.after}.items())
-    order = {parent: [key for key in children if key not in lifted] for parent, children in chain(((NOTHING, state.roots),), ((Some(key), owner.children) for key, owner in state.rows))}
-    for edit in sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index):
-        order.setdefault(edit.place.parent, []).insert(edit.place.index, edit.key)
+    rows: dict[K, tuple[tuple[N, V], ...]] = dict(chain(((key, owner.rows) for key, owner in state.rows if key not in gone), ((edit.key, edit.rows) for edit in held if isinstance(edit, Inserted))))
+    positions = {key: index for index, key in enumerate(rows)}
+    changed: list[Reparametrized[V, K, N]] = sorted((edit for edit in held if isinstance(edit, Reparametrized) and edit.key in rows), key=lambda edit: positions[edit.key])
+
+    def applied(values: tuple[tuple[N, V], ...], edit: Reparametrized[V, K, N], /) -> tuple[tuple[N, V], ...]:
+        return tuple({**{name: value for name, value in values if name not in edit.before}, **edit.after}.items())
+
+    rows.update((key, reduce(applied, changes, rows[key])) for key, changes in groupby(changed, key=lambda edit: edit.key))
+    order: defaultdict[Option[K], deque[K]] = defaultdict(
+        deque, {parent: deque(key for key in children if key not in lifted) for parent, children in chain(((NOTHING, state.roots),), ((Some(key), owner.children) for key, owner in state.rows))}
+    )
+    entering: list[Inserted[V, K, N] | Moved[K]] = sorted((edit for edit in held if isinstance(edit, Inserted | Moved)), key=lambda edit: edit.place.index)
+    deque((order[edit.place.parent].insert(edit.place.index, edit.key) for edit in entering), maxlen=0)
     return Tree(roots=tuple(order[NOTHING]), rows=tuple((key, Owner(rows=values, children=tuple(order.get(Some(key), ())))) for key, values in rows.items()))
 
 
@@ -181,12 +194,18 @@ def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterabl
 
 def reached[T: Hashable](seeds: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Block[T]:
     """Returns seeds and every node children reach from them, depth first in child order, each node once at its first reach."""
-    seen, pending = dict[T, None](), [None, iter(seeds)]
-    for nodes in iter(pending.pop, None):
-        for node in islice((node for node in nodes if node not in seen), 1):
-            seen[node] = None
-            pending.extend((nodes, iter(children(node))))
-    return Block(seen)
+    seen, pending = set[T](), [None, iter(seeds)]
+
+    def descend() -> tuple[T] | None:
+        match next(((nodes, node) for nodes in iter(pending.pop, None) for node in nodes if node not in seen), None):
+            case (nodes, node):
+                seen.add(node)
+                pending.extend((nodes, iter(children(node))))
+                return (node,)
+            case None:
+                return None
+
+    return Block(node for (node,) in iter(descend, None))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

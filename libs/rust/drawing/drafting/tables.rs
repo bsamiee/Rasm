@@ -63,10 +63,14 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
     fn spread(sizes: Vec<f64>, span: Range<usize>, open: impl Fn(usize) -> bool, need: f64) -> Vec<f64> {
         let excess = need - sizes[span].iter().sum::<f64>();
         let share = excess.max(0.0) / span.into_iter().filter(|&index| open(index)).map(|_| 1.0).sum::<f64>();
-        sizes.into_iter().enumerate().map(|(index, size)| match size {
+        sizes
+            .into_iter()
+            .enumerate()
+            .map(|(index, size)| match size {
                 size if span.contains(&index) && open(index) => size + share,
                 size => size,
-            }).collect()
+            })
+            .collect()
     }
 
     fn merged<I>(cells: I) -> HashSet<(usize, usize)>
@@ -126,7 +130,9 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
                 &Subject::Cell { row: rows.start, column: span.start },
                 sized.unwrap_or_else(|| {
                     PositiveFinite::new(gap.mul_add(-2.0, widths[span].iter().sum::<f64>()))
-                        .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| DraftingError::Geometry(Geometry::Gap).into())
+                        .map_err(|(InvalidNumber::NaN | InvalidNumber::Zero | InvalidNumber::Negative | InvalidNumber::Positive | InvalidNumber::Infinite)| {
+                            DraftingError::Geometry(Geometry::Gap).into()
+                        })
                         .and_then(|advance| set(cell, &lead, Some(advance)))
                 }),
             )

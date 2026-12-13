@@ -11,6 +11,7 @@ import _bpy_types  # ruff: ignore[import-private-name]
 from bl_ui import UI_MT_button_context_menu, UI_MT_list_item_context_menu
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -241,10 +242,12 @@ def _extended(append: Append, identity: Identity) -> Generator[Outcome[None]]:
     pointed: Outcome[Option[Callable[[bpy.types.Context], bool]]] = append.target.pointing(identity).map(Some) if isinstance(append.target, ContextMenu) else Ok(NOTHING)
     drawn = pointed.bind(lambda test: realized(append.rows, identity).map(lambda draw: partial(_shown, append, draw, test)))
     with ExitStack() as stack:
-        for draw in drawn.to_option().to_list():
+
+        def installed(draw: Callable[[LayoutOwner, bpy.types.Context], None]) -> None:
             (target.prepend if append.prepend else target.append)(draw)  # ty: ignore[invalid-argument-type]
             stack.callback(target.remove, draw)  # ty: ignore[invalid-argument-type]
-        yield drawn.map(lambda _: None)
+
+        yield drawn.map(installed)
 
 
 # --- [DRAWING]
@@ -257,16 +260,19 @@ def _ordered(identity: Identity, rows: tuple[RowContent, ...], order: Option[Cal
 
 def _picked(draws: tuple[RowDraw, ...], order: Option[Callable[[bpy.types.Context], Iterable[int]]], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws the entries the order names, skipping an index past them."""
-    for index in order.map(lambda read: read(context)).default_with(lambda: range(len(draws))):
-        if 0 <= index < len(draws):
-            draws[index](layout, holder, context)
+    available = range(len(draws))
+    chosen = order.map(lambda read: read(context)).default_value(available)
+    seq.iter(lambda draw: draw(layout, holder, context))(draws[index] for index in chosen if 0 <= index < len(draws))
 
 
 def _headed(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Leads with the search entry where the opener sets the `EXEC_REGION_WIN` context of code and keymap calls, as stock add menus do, then draws the entries."""
-    for entry in heading.to_list() if layout.operator_context == "EXEC_REGION_WIN" else ():
+
+    def lead(entry: RowDraw) -> None:
         entry(layout, holder, context)
         layout.separator()
+
+    heading.filter(lambda _: layout.operator_context == "EXEC_REGION_WIN").map(lead)
     draw(layout, holder, context)
 
 
@@ -289,22 +295,23 @@ def _radial_drawing(identity: Identity, slots: tuple[Option[_Slot], ...]) -> Out
 def _radial(draws: tuple[Option[RowDraw], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws each slot into the pie, a separator keeping an empty slot free."""
     pie = layout.menu_pie()
-    for drawn in draws:
-        drawn.map(lambda slot: slot(pie, holder, context)).default_with(pie.separator)
+    seq.iter(lambda drawn: drawn.map(lambda slot: slot(pie, holder, context)).default_with(pie.separator))(draws)
 
 
 def _shown(append: Append, draw: RowDraw, pointed: Option[Callable[[bpy.types.Context], bool]], extended: LayoutOwner, context: bpy.types.Context) -> None:
     """Draws the content while the condition holds and a context menu's hovered button passes its test."""
-    if (layout := extended.layout) is None or not (pointed.map(lambda test: test(context)).default_value(value=True) and satisfied(append.condition, context)):
-        return
-    match extended, append.prepend:
-        case bpy.types.Menu(), False:
+    match extended, extended.layout, append.prepend:
+        case _, None, _:
+            return
+        case _, _, _ if not (pointed.map(lambda test: test(context)).default_value(value=True) and satisfied(append.condition, context)):
+            return
+        case bpy.types.Menu(), layout, False:
             layout.separator()
             draw(layout, context, context)
-        case bpy.types.Menu(), True:
+        case bpy.types.Menu(), layout, True:
             draw(layout, context, context)
             layout.separator()
-        case _:
+        case _, layout, _:
             draw(layout, context, context)
 
 

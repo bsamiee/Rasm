@@ -161,6 +161,7 @@ const rankCompletions =
             const ordered = Query.default.index(values, Array.of).rank(input);
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
+
 // --- [STATE_TRANSITIONS]
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
@@ -585,7 +586,7 @@ const routes = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof pr
     );
 });
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [SERVER] --------------------------------------------------------------------------
 
 class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
     static readonly Handle = Handle;

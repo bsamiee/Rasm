@@ -36,7 +36,7 @@ public final class MessageStubs {
     public static boolean isStub(Function function) {
         return switch (function.getProgram().getMemory().getBlock(function.getEntryPoint())) {
             case null -> false;
-            case MemoryBlock block -> block.getName().equals(Objc2Constants.OBJC2_STUBS);
+            case MemoryBlock block -> Objects.equals(block.getName(), Objc2Constants.OBJC2_STUBS);
         };
     }
 

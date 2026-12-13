@@ -32,8 +32,6 @@ def _apparent(site: Site, seconds: NDArray[numpy.float64], /) -> NDArray[numpy.f
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("samples", _SAMPLES)
 def test_sun_position_at(benchmark: BenchmarkFixture, samples: int) -> None:

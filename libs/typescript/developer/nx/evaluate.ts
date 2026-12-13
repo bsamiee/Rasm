@@ -139,7 +139,7 @@ const walkStaticGraph = (staticGraph: ReadonlyMap<string, ReadonlyMap<string, st
         },
     });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [EVALUATION] ----------------------------------------------------------------------
 
 const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>({
     worker,

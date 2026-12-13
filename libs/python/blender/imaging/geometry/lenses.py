@@ -62,11 +62,13 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the continuous inward cubic rim over iris and obstruction at offsets in circumradii, hard edged at zero softness."""
         outer, thickness = self.band(ns.atan2(y, x), ns)
         gap = outer - ns.hypot(x, y)
-        if softness == 0.0:
-            inside = ns.where(ns.less(gap, thickness), 1.0, 0.0) if self.obstruction > 0.0 else 1.0
-            return ns.where(ns.greater(gap, 0.0), inside, 0.0)
-        outside = smoothstep(ns.minimum(ns.maximum(gap / softness, 0.0), 1.0))
-        return outside * smoothstep(ns.minimum(ns.maximum((thickness - gap) / softness, 0.0), 1.0)) if self.obstruction > 0.0 else outside
+        match softness:
+            case 0.0:
+                inside = ns.where(ns.less(gap, thickness), 1.0, 0.0) if self.obstruction > 0.0 else 1.0
+                return ns.where(ns.greater(gap, 0.0), inside, 0.0)
+            case _:
+                outside = smoothstep(ns.minimum(ns.maximum(gap / softness, 0.0), 1.0))
+                return outside * smoothstep(ns.minimum(ns.maximum((thickness - gap) / softness, 0.0), 1.0)) if self.obstruction > 0.0 else outside
 
     def integral(self, softness: float, *, epsabs: float, epsrel: float) -> tuple[float, float]:
         """Estimates unit-profile area with exact piecewise-polynomial radial integrals."""
@@ -74,10 +76,11 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         def radial_area(angle: float) -> NDArray[numpy.float64]:
             outside_radius, band = self.band(numpy.array((angle,)), numpy)
             outer, thickness = float(outside_radius[0]), float(band[0])
-            if softness == 0.0:
-                return numpy.array((thickness * (outer - thickness / 2.0),))
-            if thickness == 0.0:
-                return numpy.zeros(1, dtype=numpy.float64)
+            match softness, thickness:
+                case 0.0, _:
+                    return numpy.array((thickness * (outer - thickness / 2.0),))
+                case _, 0.0:
+                    return numpy.zeros(1, dtype=numpy.float64)
             cuts = sorted({0.0, 1.0, min(1.0, softness / thickness), max(0.0, 1.0 - softness / thickness)})
 
             def piece(first: float, last: float) -> float:
@@ -95,11 +98,12 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
 
     def coverage(self, xedges: NDArray[numpy.float64], yedges: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Estimates pupil area fractions for Cartesian cells in circumradii."""
+        match self.obstruction:
+            case 1.0:
+                return numpy.zeros((max(0, len(yedges) - 1), max(0, len(xedges) - 1)), dtype=numpy.float64)
         sector = self.sector
         x = numpy.stack((xedges[:-1], xedges[1:]))
         y = numpy.stack((yedges[:-1], yedges[1:]))
-        if self.obstruction == 1.0:
-            return numpy.zeros((y.shape[1], x.shape[1]), dtype=numpy.float64)
         half_edge = math.cos(sector / 2.0)
         polygon = 1.0 - self.roundness
         xc = x.mean(axis=0)[None, :]
@@ -112,8 +116,9 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         half_diagonal = numpy.hypot(numpy.diff(xedges)[None, :], numpy.diff(yedges)[:, None]) / 2.0
         rows, columns = numpy.nonzero((numpy.abs(outer_distance) <= (1.0 + polygon) * half_diagonal) | (numpy.abs(inner_distance) <= (1.0 + self.obstruction * polygon) * half_diagonal))
         result = numpy.asarray((outer_distance < 0.0) & (inner_distance > 0.0), dtype=numpy.float64)
-        if not len(rows):
-            return result
+        match len(rows):
+            case 0:
+                return result
         xmin = x.min(axis=0)[columns]
         xmax = x.max(axis=0)[columns]
         ymin = y.min(axis=0)[rows]

@@ -31,7 +31,6 @@ internal sealed class FrameRing : IDisposable {
 
     internal FrameRing(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, Vector4[]> read) {
         (_pass, _read) = (pass, read);
-        // Populate the cache before recording how the same rotation submits steady-state work.
         _ = frames.Iter(frame => _ = Warmed(frame));
         _frames = (from frame in frames
                    let segmented = Warmed(frame)
@@ -63,7 +62,6 @@ internal sealed class FrameRing : IDisposable {
     }
 
     private static void RequireTone(Vector4[] expected, Vector4[] pixels) {
-        // Parallel addition of weighted log luminance can change rounding within each tone cell.
         float maximum = expected.Zip(pixels, static (before, after) => {
             Vector3 error = Vector3.Abs(before.AsVector3() - after.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(before.AsVector3()));
             return before.W == after.W ? float.Max(error.X, float.Max(error.Y, error.Z)) : float.PositiveInfinity;

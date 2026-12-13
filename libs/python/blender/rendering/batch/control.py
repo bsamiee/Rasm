@@ -12,7 +12,6 @@ from threading import Event, Lock, Thread
 from typing import Annotated, Final, IO, override
 from uuid import UUID, uuid4
 
-from expression import Error, Ok
 from expression.extra.result import catch
 import msgspec
 import portalocker
@@ -47,12 +46,18 @@ class ControlAddress(msgspec.Struct, frozen=True, kw_only=True):
 
     def send(self, request: Request) -> Outcome[None]:
         """Sends a request to the owning attempt and reads its acceptance."""
-        try:
+
+        def accepted() -> bool:
             with socket.create_connection((_ADDRESS, self.port), timeout=_TIMEOUT) as client:
                 client.sendall(msgspec.json.encode((self.attempt, request)) + b"\n")
-                return Ok(None) if client.recv(1) == b"1" else Error(Fault.of(Reason.ABSENT, request, member="matching queue phase"))
-        except OSError as error:
-            return Error(Fault.of(Reason.ABSENT, request, error, member="live queue supervisor"))
+                return client.recv(1) == b"1"
+
+        return (
+            catch(accepted, exception=OSError)()
+            .map_error(lambda error: Fault.of(Reason.ABSENT, request, error, member="live queue supervisor"))
+            .filter_with(bool, lambda _: Fault.of(Reason.ABSENT, request, member="matching queue phase"))
+            .map(lambda _: None)
+        )
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -143,8 +148,9 @@ def locked(path: Path, *, flags: portalocker.LockFlags = LOCK_METHOD) -> Generat
 def leased[T](path: Path, operation: Callable[[], Outcome[T]], *, flags: portalocker.LockFlags = LOCK_METHOD) -> Outcome[T]:
     """Runs an operation while holding its queue's lease."""
     with ExitStack() as scope:
-        try:
-            acquired = scope.enter_context(locked(path, flags=flags))
-        except (OSError, portalocker.LockException) as error:
-            return Error(Fault.of(Reason.FAILED, path, error))
-        return operation() if acquired else Error(Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))
+        return (
+            catch(catch(lambda: scope.enter_context(locked(path, flags=flags)), exception=OSError), exception=portalocker.LockException)()
+            .map_error(lambda error: Fault.of(Reason.FAILED, path, error))
+            .filter_with(bool, lambda _: Fault.of(Reason.UNMET, path, member="exclusive queue ownership"))
+            .bind(lambda _: operation())
+        )

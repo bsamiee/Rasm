@@ -2,7 +2,7 @@
 
 from collections import UserDict
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from functools import partial
 import logging
 import re
@@ -29,6 +29,7 @@ from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 _CORRELATION: Final = ("trace_id", "span_id", "trace_flags")
 _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
 _SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
+_INVALID_UTF8: Final = re.compile(r"[\udc80-\udcff]")
 _SEVERITIES: Final = (
     *((SeverityNumber.UNSPECIFIED,) * logging.DEBUG),
     *(
@@ -134,8 +135,12 @@ def _nested(service: str, version: str, export: Callable[[logging.LogRecord], Lo
     event = {"event_name": event_dict.pop(OTEL_EVENT_NAME)} if OTEL_EVENT_NAME in event_dict else {}
     correlation = {key: event_dict.pop(key) for key in _CORRELATION if key in event_dict}
     attributes = {**(event_dict.pop("exception") if isinstance(event_dict.get("exception"), Mapping) else {}), **ProcessorFormatter.remove_processors_meta(logger, method, event_dict)}
-    if export is not None and (target := export(record)) is not None:
-        target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
+    target = export(record) if export is not None else None
+    match target:
+        case None:
+            pass
+        case target:
+            target.emit(timestamp=round(record.created * 1_000_000_000), severity_text=severity.name, severity_number=severity, body=body, attributes=attributes, **event)
     return {
         "timestamp": timestamp,
         "severity_text": severity.name,
@@ -175,13 +180,14 @@ def relayed(lines: Iterable[bytes], handler: logging.Handler, scope: str, /) -> 
     Yields:
         Each line written, trailing space removed, a line that is no UTF-8 as the `repr` of its bytes, blank lines left out.
     """
-    for line in filter(None, map(bytes.rstrip, lines)):
-        try:
-            text = line.decode()
-        except UnicodeDecodeError:
-            text = repr(line)
-        handler.handle(logging.LogRecord(scope, logging.INFO, "", 0, text, None, None))
-        yield text
+
+    def relayed_text(line: bytes, /) -> str:
+        text = line.decode(errors="surrogateescape")
+        message = repr(line) if not text.isascii() and _INVALID_UTF8.search(text) else text
+        handler.handle(logging.LogRecord(scope, logging.INFO, "", 0, message, None, None))
+        return message
+
+    yield from map(relayed_text, filter(None, map(bytes.rstrip, lines)))
 
 
 # --- [EXCEPTIONS]
@@ -200,19 +206,21 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
     Entering again with the same logger name and packages while the scope is open installs nothing, so each exception logs once.
     Scope exit restores a held hook while this one is still installed, and leaves a hook installed over it in place with this one passing every exception on unlogged.
     """
-    if (key := (log.name, packages)) in _UNHANDLED:
-        yield
-        return
+    key = (log.name, packages)
+    match key in _UNHANDLED:
+        case True:
+            yield
+            return
+        case False:
+            pass
     process, thread, unraisable = sys.excepthook, threading.excepthook, sys.unraisablehook
 
     def logged(level: int, value: BaseException | None, /) -> None:
-        if (
-            key in _UNHANDLED
-            and isinstance(value, Exception)
-            and (not packages or any(str(frame.f_globals.get("__name__", "")).startswith(packages) for frame, _ in traceback.walk_tb(value.__traceback__)))
-        ):
-            message = str(value)
-            log.log(level, message, exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
+        match value:
+            case Exception() if key in _UNHANDLED and (not packages or any(str(frame.f_globals.get("__name__", "")).startswith(packages) for frame, _ in traceback.walk_tb(value.__traceback__))):
+                log.log(level, str(value), exc_info=value, **{OTEL_EVENT_NAME: type(value).__name__})
+            case _:
+                pass
 
     def chained[**P](hook: Callable[P, object], level: int, failed: Callable[P, BaseException | None], /) -> Callable[P, None]:
         def raised(*args: P.args, **kwargs: P.kwargs) -> None:
@@ -227,19 +235,29 @@ def unhandled(log: BoundLogger, /, *packages: str) -> Generator[None]:
         chained(thread, logging.ERROR, lambda arguments: arguments.exc_value),
         chained(unraisable, logging.ERROR, lambda arguments: arguments.exc_value),
     )
-    try:
-        yield
-    except Exception as error:
-        logged(logging.CRITICAL, error)
-        raise
-    finally:
+
+    def restored() -> None:
         _UNHANDLED.discard(key)
-        if sys.excepthook is installed[0]:
-            sys.excepthook = process
-        if threading.excepthook is installed[1]:
-            threading.excepthook = thread
-        if sys.unraisablehook is installed[2]:
-            sys.unraisablehook = unraisable
+        match sys.excepthook is installed[0]:
+            case True:
+                sys.excepthook = process
+            case False:
+                pass
+        match threading.excepthook is installed[1]:
+            case True:
+                threading.excepthook = thread
+            case False:
+                pass
+        match sys.unraisablehook is installed[2]:
+            case True:
+                sys.unraisablehook = unraisable
+            case False:
+                pass
+
+    with ExitStack() as scope:
+        scope.callback(restored)
+        scope.push(lambda _, error, _traceback: logged(logging.CRITICAL, error))
+        yield
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

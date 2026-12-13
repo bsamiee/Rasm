@@ -1,5 +1,6 @@
 """Preview feeds and jobs under one timer budget, held demands, and source request generations with native invalidation."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Hashable, Iterable
 from contextlib import contextmanager, ExitStack, nullcontext
 from enum import auto, Enum, IntEnum
@@ -114,16 +115,21 @@ class Backlog:
         """Replaces each read feed's requests by its jobs, keeping a pending or equally failed request's place and failure."""
         arrivals = {(Some(feed), job.place): job for feed, jobs in reads for job in jobs}
         replaced = frozenset(Some(feed) for feed, _jobs in reads)
-        self.requests = {(owner, spot): request for (owner, spot), request in self.requests.items() if owner not in replaced or (owner, spot) in arrivals}
-        for place, job in arrivals.items():
-            match self.requests.get(place):
-                case Request(state=Phase.PENDING) as request:
-                    request.job = job
-                case Request(job=Job(key=key), state=Error()) as request if key == job.key:
-                    request.job = job
-                case _:
-                    self.requests.pop(place, None)
-                    self.requests[place] = Request(job=job)
+
+        def retained(request: Request, job: Job) -> bool:
+            return request.state is Phase.PENDING or (isinstance(request.state, Error) and request.job.key == job.key)
+
+        def refreshed(request: Request, job: Job) -> Request:
+            request.job = job
+            return request
+
+        kept = {
+            place: refreshed(request, job) if job is not None else request
+            for place, request in self.requests.items()
+            for job in (arrivals.get(place),)
+            if (job is not None and retained(request, job)) or (job is None and place[0] not in replaced)
+        }
+        self.requests = kept | {place: Request(job=job) for place, job in arrivals.items() if place not in kept}
 
 
 BACKLOG: Final = Resource[Backlog](made=lambda _identity: nullcontext(Backlog()), renewed=Some(lambda held: Backlog(feeds=held.feeds)))
@@ -199,8 +205,7 @@ class Latest[K: Hashable, R, V]:
     def cleared(self, stale: Callable[[R], bool] = lambda _request: True) -> bool:
         """Removes matching requests and values, returning whether any source changed."""
         dropped = tuple(slot for slot, (request, _token, _value) in self.held.items() if stale(request))
-        for slot in dropped:
-            del self.held[slot]
+        deque(map(self.held.__delitem__, dropped), maxlen=0)
         return bool(dropped)
 
     @staticmethod
@@ -217,8 +222,7 @@ class Latest[K: Hashable, R, V]:
         with identity.reports.deferred(lambda: notify().map(lambda _: NOTHING)) as later:
 
             def cleared(predicate: Callable[[R], bool]) -> Outcome[None]:
-                if resource[identity].cleared(predicate):
-                    later()
+                resource[identity].cleared(predicate) and later()
                 return Ok(None)
 
             yield (

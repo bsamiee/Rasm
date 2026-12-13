@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["msgspec", "portalocker", "pygit2", "pyromark", "pyyaml"]
+# dependencies = ["expression", "msgspec", "portalocker", "pygit2", "pyromark", "pyyaml"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -22,6 +22,8 @@ lazy import re
 lazy import tempfile
 lazy import textwrap
 
+from expression import Error, Ok, Result
+from expression.extra.result import catch
 import msgspec
 lazy import portalocker
 lazy import pygit2
@@ -127,61 +129,62 @@ def _ensure_excludes(repo: pygit2.Repository, /) -> None:
 
 
 def _commit(repo: pygit2.Repository, tree_id: pygit2.Oid, headline: str, /, *, source: str, reverts: str) -> None:
-    try:
-        sig = repo.default_signature
-    except KeyError:
-        sig = pygit2.Signature("dreamweave", "dreamweave@localhost")
+    sig = catch(lambda: repo.default_signature, exception=KeyError)().default_with(lambda _: pygit2.Signature("dreamweave", "dreamweave@localhost"))
     trailers = {"Session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "Source": source, "Reverts": reverts}
     message = f"{headline}\n\n{''.join(f'{key}: {value}\n' for key, value in trailers.items() if value)}"
     repo.create_commit("HEAD", sig, sig, message, tree_id, [] if repo.head_is_unborn else [repo.head.peel(pygit2.Commit).id])
 
 
 def _write_atomic(target: Path, held: str, text: str, /) -> None:
-    if text == held:
-        return
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as directory:
-        staged = Path(directory, target.name)
-        with staged.open("wb") as handle:
-            handle.write(text.encode())
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            staged.chmod(target.stat().st_mode)
-        except FileNotFoundError:
-            staged.chmod(0o644)
-        staged.replace(target)
+    match text == held:
+        case False:
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as directory:
+                staged = Path(directory, target.name)
+                with staged.open("wb") as handle:
+                    handle.write(text.encode())
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                mode = catch(target.stat, exception=FileNotFoundError)().map(lambda info: info.st_mode).default_value(0o644)
+                staged.chmod(mode)
+                staged.replace(target)
 
 
 # --- [VALIDATION]
 
 
 def _slice_frontmatter(text: str, /) -> tuple[_Frontmatter | tuple[int, str], str]:
-    if (hit := re.match(r"---\r?\n((?s:.*?))(?:^(---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)) is None:
-        return (1, "absent"), text
-    closing, body = hit[1].count("\n") + 2, "\n" * hit[0].count("\n") + text[hit.end() :]
-    match hit[2]:
+    match re.match(r"---\r?\n((?s:.*?))(?:^(---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE):
         case None:
-            return (1, "unclosed opening '---'"), body
-        case "...":
-            return (closing, "closed with '...' instead of '---'"), body
-        case _ if closing > _FRONTMATTER_LIMIT:
-            return (1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"), body
-        case _:
-            try:
-                return msgspec.convert(yaml.load(hit[1], Loader=CSafeLoader), _Frontmatter), body
-            except (yaml.YAMLError, msgspec.ValidationError, ValueError) as error:
-                match error:
-                    case yaml.MarkedYAMLError(problem=str(problem), problem_mark=mark) if mark is not None:
-                        return (mark.line + 2, problem), body
-                    case _:
-                        return (1, str(error)), body
+            return (1, "absent"), text
+        case re.Match() as hit:
+            closing = hit[1].count("\n") + 2
+            body = "\n" * hit[0].count("\n") + text[hit.end() :]
+            match hit[2]:
+                case None:
+                    return (1, "unclosed opening '---'"), body
+                case "...":
+                    return (closing, "closed with '...' instead of '---'"), body
+                case _ if closing > _FRONTMATTER_LIMIT:
+                    return (1, f"past line {_FRONTMATTER_LIMIT}, where the harness stops reading"), body
+                case _:
+
+                    def parsed_header() -> Result[_Frontmatter, yaml.YAMLError | ValueError | msgspec.ValidationError]:
+                        try:
+                            return Ok(msgspec.convert(yaml.load(hit[1], Loader=CSafeLoader), _Frontmatter))
+                        except (yaml.YAMLError, msgspec.ValidationError, ValueError) as error:
+                            return Error(error)
+
+                    match parsed_header():
+                        case Ok(ok=parsed):
+                            return parsed, body
+                        case Error(error=yaml.MarkedYAMLError(problem=str(problem), problem_mark=mark)) if mark is not None:
+                            return (mark.line + 2, problem), body
+                        case Error(error=error):
+                            return (1, str(error)), body
 
 
 def _wikilink_findings(body: str, stems: Container[str], /) -> Iterator[tuple[bool, int, str]]:
-    if "[[" not in body:
-        return
-    newlines = tuple(hit.start() for hit in re.finditer(rb"\n", body.encode()))
-    for event, rng in pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS):
+    def linked(event: object, /) -> tuple[str, bool] | None:
         match event:
             case {
                 "Start": (
@@ -189,20 +192,36 @@ def _wikilink_findings(body: str, stems: Container[str], /) -> Iterator[tuple[bo
                     | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
                 )
             }:
-                line = bisect_left(newlines, rng["start"]) + 1
-                yield pothole, line, f"link [[{dest}|...]]: aliased wikilink forbidden"
-                yield "#" in dest, line, f"link [[{dest}]]: section anchor forbidden"
-                yield "#" not in dest and dest not in stems, line, f"link [[{dest}]]: no memory file"
+                return dest, pothole
+            case _:
+                return None
+
+    match "[[" in body:
+        case True:
+            newlines = tuple(hit.start() for hit in re.finditer(rb"\n", body.encode()))
+            yield from (
+                row
+                for event, rng in pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS)
+                if (link := linked(event)) is not None
+                for dest, pothole in (link,)
+                for line in (bisect_left(newlines, rng["start"]) + 1,)
+                for row in (
+                    (pothole, line, f"link [[{dest}|...]]: aliased wikilink forbidden"),
+                    ("#" in dest, line, f"link [[{dest}]]: section anchor forbidden"),
+                    ("#" not in dest and dest not in stems, line, f"link [[{dest}]]: no memory file"),
+                )
+            )
 
 
 def _read_entry(stems: Container[str], listed: Mapping[str, str], path: Path, /) -> tuple[str, tuple[_Finding, ...], _Kind | None]:
     raw = path.read_bytes()
     index_line = listed.get(path.stem, f"- [{path.stem}]({path.name})")
     oversize = (_Finding(path.name, 1, f"file: {len(raw)} bytes, recall limit {_RECALL_BYTES}", blocking=False),) if len(raw) > _RECALL_BYTES else ()
-    try:
-        parsed, body = _slice_frontmatter(raw.decode("utf-8-sig"))
-    except UnicodeDecodeError:
-        return index_line, (_Finding(path.name, 1, "encoding: invalid UTF-8"), *oversize), None
+    match catch(raw.decode, exception=UnicodeDecodeError)("utf-8-sig").map(_slice_frontmatter):
+        case Ok(ok=(parsed, body)):
+            pass
+        case Error():
+            return index_line, (_Finding(path.name, 1, "encoding: invalid UTF-8"), *oversize), None
     match parsed:
         case _Frontmatter(name=name, description=description, type=kind):
             hook = " ".join(description.split())
@@ -261,13 +280,17 @@ def _is_topic(path: str, /) -> bool:
 
 
 def _changes(diff: pygit2.Diff, held: Container[str], /) -> Iterator[_Change]:
-    for patch in diff:
+    def change(patch: pygit2.Patch, /) -> _Change | None:
         match patch:
             case pygit2.Patch(delta=pygit2.DiffDelta(status=pygit2.enums.DeltaStatus.DELETED, old_file=side), line_stats=(_, insertions, deletions)) if _is_topic(side.path):
-                yield _Change(side.path, side.path.removesuffix(".md"), "deleted", insertions, deletions, side.size, side.path in held)
+                return _Change(side.path, side.path.removesuffix(".md"), "deleted", insertions, deletions, side.size, side.path in held)
             case pygit2.Patch(delta=pygit2.DiffDelta(status=status, new_file=side), line_stats=(_, insertions, deletions)) if _is_topic(side.path):
                 added = status in {pygit2.enums.DeltaStatus.ADDED, pygit2.enums.DeltaStatus.UNTRACKED}
-                yield _Change(side.path, side.path.removesuffix(".md"), "added" if added else "modified", insertions, deletions, side.size, side.path in held)
+                return _Change(side.path, side.path.removesuffix(".md"), "added" if added else "modified", insertions, deletions, side.size, side.path in held)
+            case _:
+                return None
+
+    return (row for patch in diff if patch is not None and (row := change(patch)) is not None)
 
 
 def _tree(repo: pygit2.Repository, base: str | None, /) -> pygit2.Tree:
@@ -299,9 +322,10 @@ def _subject(paths: Collection[str], /) -> str | None:
 def _run_default(memory: Path, /, *, source: str, reverts: str, since: str | None) -> int:
     with _locked(memory):
         fresh = not (memory / ".git").exists()
-        if fresh:
-            pygit2.init_repository(memory, initial_head="main").config["commit.gpgsign"] = False
-        repo = pygit2.Repository(memory)
+        repo = pygit2.init_repository(memory, initial_head="main") if fresh else pygit2.Repository(memory)
+        match fresh:
+            case True:
+                repo.config["commit.gpgsign"] = False
         _ensure_excludes(repo)
         previous, text, findings = _build_index(memory)
         _write_atomic(memory / _INDEX_NAME, previous, text)
@@ -312,11 +336,12 @@ def _run_default(memory: Path, /, *, source: str, reverts: str, since: str | Non
         committed = sorted(statuses.keys() - held)
         match _subject(committed):
             case str(subject):
-                repo.index.add_all(committed)
+                repo.index.add_all([*committed])
                 repo.index.write()
                 tree_id = repo.index.write_tree()
-                if repo.head_is_unborn or repo.head.peel(pygit2.Tree).id != tree_id:
-                    _commit(repo, tree_id, f"Update {subject}", source=source, reverts=reverts)
+                match repo.head_is_unborn or repo.head.peel(pygit2.Tree).id != tree_id:
+                    case True:
+                        _commit(repo, tree_id, f"Update {subject}", source=source, reverts=reverts)
         return _emit(*issues, *changes, *_head(repo))
 
 
@@ -324,8 +349,9 @@ def _run_default(memory: Path, /, *, source: str, reverts: str, since: str | Non
 
 
 def _run_undo(memory: Path, /) -> int:
-    if not (memory / ".git").exists():
-        return _emit(_Refusal(f"undo: no git repository in {memory}"))
+    match (memory / ".git").exists():
+        case False:
+            return _emit(_Refusal(f"undo: no git repository in {memory}"))
     with _locked(memory):
         repo = pygit2.Repository(memory)
         _ensure_excludes(repo)
@@ -338,14 +364,16 @@ def _run_undo(memory: Path, /) -> int:
         newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
         walked = accumulate(newest, lambda held, commit: (held[0] | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
         target = next((commit for reverted, commit in walked if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None)
-        if target is None:
-            return _emit(_Refusal("undo: no un-reverted dream commit found"))
+        match target:
+            case None:
+                return _emit(_Refusal("undo: no un-reverted dream commit found"))
         before = target.parents[0].tree if target.parents else repo[repo.TreeBuilder().write()].peel(pygit2.Tree)
         undone = frozenset(delta.new_file.path for delta in before.diff_to_tree(target.tree).deltas if delta.new_file.path != _INDEX_NAME)
-        if drifted := sorted(undone & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}):
-            return _emit(_Refusal(f"undo: drifted since {target.short_id}: {', '.join(drifted)}"))
-        if undone:
-            repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[*undone])
+        match sorted(undone & {delta.new_file.path for delta in target.tree.diff_to_tree(head.tree).deltas}), undone:
+            case [_, *_] as drifted, _:
+                return _emit(_Refusal(f"undo: drifted since {target.short_id}: {', '.join(drifted)}"))
+            case _, paths if paths:
+                repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[*paths])
         previous, text, findings = _build_index(memory)
         _write_atomic(memory / _INDEX_NAME, previous, text)
         repo.index.add_all()

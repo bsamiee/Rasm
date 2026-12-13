@@ -7,7 +7,7 @@ from itertools import chain, takewhile
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 
@@ -147,22 +147,29 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
 
             def followed(row: tuple[type[Struct], Struct]) -> Iterable[tuple[type[Struct], Struct]]:
                 _, owner = row
-                for pair in ((prop, getattr(owner, prop.identifier)) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty)):
-                    match pair:
+
+                def routed(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty) -> Iterable[tuple[type[Struct], Struct]]:
+                    match prop, getattr(owner, prop.identifier):
                         case (bpy.types.PointerProperty(is_readonly=False) as pointer, bpy.types.ID() as value) if value in mapping:
                             writes.append(Descriptor(root=type(owner), owner=(), prop=pointer).write(owner, mapping[value]).map(lambda _: None))
                         case (bpy.types.PointerProperty(is_readonly=True), bpy.types.ID() as value) if value in owned:
-                            yield type(value), value
+                            return ((type(value), value),)
                         case (bpy.types.PointerProperty(), bpy.types.ID()):
                             pass
                         case (bpy.types.PointerProperty(), bpy.types.bpy_struct(id_data=held) as value) if held in owned:
-                            yield type(value), value
+                            return ((type(value), value),)
                         case (bpy.types.CollectionProperty(), items):
-                            yield from ((type(item), item) for item in items if item.id_data in owned)
+                            return ((type(item), item) for item in items if item.id_data in owned)
                         case _:
                             pass
-                if hasattr(owner, "__getitem__"):
-                    writes.append(custom(owner))
+                    return ()
+
+                yield from chain.from_iterable(routed(prop) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty))
+                match owner:
+                    case _ if hasattr(owner, "__getitem__"):
+                        writes.append(custom(owner))
+                    case _:
+                        pass
 
             def rebuilt(original: bpy.types.Collection) -> Outcome[None]:
                 made = collections[original]
@@ -207,8 +214,11 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
                     .map(lambda _: made)
                 )
 
-            for original, made in objects.items():
+            def positioned(pair: tuple[bpy.types.Object, bpy.types.Object]) -> None:
+                original, made = pair
                 made.matrix_parent_inverse = original.matrix_parent_inverse.copy()
+
+            seq.iter(positioned)(objects.items())
             reached(((type(made), made) for made in mapping.values()), followed)
             return accumulated(writes).bind(lambda _: accumulated(rebuilt(held) for held in tree)).bind(placed)
 

@@ -8,6 +8,7 @@ import math
 from typing import Annotated, ClassVar, Final, Self
 import zoneinfo
 
+from expression import Error
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -44,10 +45,9 @@ class Site(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates zone as a key the time zone database holds."""
-        try:
-            zoneinfo.ZoneInfo(self.zone)
-        except zoneinfo.ZoneInfoNotFoundError as error:
-            raise ValueError(*error.args) from error
+        match catch(zoneinfo.ZoneInfo, exception=zoneinfo.ZoneInfoNotFoundError)(self.zone):
+            case Error(error):
+                raise ValueError(*error.args) from error
 
     @property
     def clock(self) -> zoneinfo.ZoneInfo:

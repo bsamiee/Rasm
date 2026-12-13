@@ -24,34 +24,32 @@ def test_drawn_is_deterministic_per_distribution_and_seed(distribution: Referenc
     assert first != other
 
 
-def test_drawn_respects_each_distributions_structural_and_range_contracts() -> None:
+@pytest.mark.parametrize("seed", range(25))
+def test_drawn_respects_each_distributions_structural_and_range_contracts(seed: int) -> None:
     """BALANCED, VIVID, and SOFT draws obey their highlight counts, tints, level ranges, and optional feature rules."""
     gel_colors = {gel.value for gel in Gel}
-    for seed in range(25):
-        balanced = ReferenceImage.drawn(ReferenceDistribution.BALANCED, seed)
-        assert 1 <= len(balanced.highlights) <= 3
-        assert balanced.tint in gel_colors
-        assert 0.03 <= balanced.level <= 0.5
-        assert 0.0 <= balanced.vignette <= 0.5
-        if balanced.blinds is not None:
-            assert balanced.blinds.cycles in {5.0, 7.0}
-        if balanced.dapple is not None:
-            assert balanced.dapple.count == 12
+    balanced = ReferenceImage.drawn(ReferenceDistribution.BALANCED, seed)
+    assert 1 <= len(balanced.highlights) <= 3
+    assert balanced.tint in gel_colors
+    assert 0.03 <= balanced.level <= 0.5
+    assert 0.0 <= balanced.vignette <= 0.5
+    assert balanced.blinds is None or balanced.blinds.cycles in {5.0, 7.0}
+    assert balanced.dapple is None or balanced.dapple.count == 12
 
-        vivid = ReferenceImage.drawn(ReferenceDistribution.VIVID, seed)
-        assert 3 <= len(vivid.highlights) <= 5
-        assert vivid.tint == (0.42, 0.46, 0.52)
-        assert 0.03 <= vivid.level <= 0.1
-        assert 0.15 <= vivid.vignette <= 0.45
-        assert vivid.blinds is None
-        assert vivid.dapple is None
+    vivid = ReferenceImage.drawn(ReferenceDistribution.VIVID, seed)
+    assert 3 <= len(vivid.highlights) <= 5
+    assert vivid.tint == (0.42, 0.46, 0.52)
+    assert 0.03 <= vivid.level <= 0.1
+    assert 0.15 <= vivid.vignette <= 0.45
+    assert vivid.blinds is None
+    assert vivid.dapple is None
 
-        soft = ReferenceImage.drawn(ReferenceDistribution.SOFT, seed)
-        assert 1 <= len(soft.highlights) <= 2
-        assert 0.32 <= soft.level <= 0.55
-        assert soft.rim is None
-        assert soft.blinds is None
-        assert soft.dapple is None
+    soft = ReferenceImage.drawn(ReferenceDistribution.SOFT, seed)
+    assert 1 <= len(soft.highlights) <= 2
+    assert 0.32 <= soft.level <= 0.55
+    assert soft.rim is None
+    assert soft.blinds is None
+    assert soft.dapple is None
 
 
 # --- [PLANE_SYNTHESIS]

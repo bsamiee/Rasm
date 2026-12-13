@@ -15,6 +15,15 @@ import org.apache.commons.io.file.PathUtils;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class IncludeTree {
+    private static final Pattern DIRECTIVE =
+            Pattern.compile(
+                    "(?m)^[ \\t]*#[ \\t]*(?:include(?:_next)?|import)["
+                            + " \\t]*[<\"]([^>\"\\r\\n]+)[>\"]");
+    private static final Pattern HAS_INCLUDE =
+            Pattern.compile("__has_include(_next)?\\s*\\(\\s*[<\"]([^>\"]+)[>\"]\\s*\\)");
+    private static final Pattern SCOPED_CONDITION =
+            Pattern.compile("(?m)^(\\s*#\\s*(?:el)?if)\\b.*::.*$");
+
     private final List<Path> roots;
     private final Path overlay;
     private final Pattern layers;
@@ -64,15 +73,10 @@ public final class IncludeTree {
 
     // --- [CLOSURE]
 
-    private static final Pattern DIRECTIVE =
-            Pattern.compile(
-                    "(?m)^[ \\t]*#[ \\t]*(?:include(?:_next)?|import)["
-                            + " \\t]*[<\"]([^>\"\\r\\n]+)[>\"]");
-
     private record Source(Path file, String text, List<Path> includes) {}
 
     public Result.Parts<Path> write(List<Path> headers) {
-        Map<Path, Result<Source>> sources = new HashMap<>();
+        var sources = new HashMap<Path, Result<Source>>();
         Traverser<Path> tree =
                 Traverser.forGraph(file ->
                         switch (sources.computeIfAbsent(file, this::read)) {
@@ -107,12 +111,6 @@ public final class IncludeTree {
     }
 
     // --- [REWRITES]
-
-    private static final Pattern HAS_INCLUDE =
-            Pattern.compile("__has_include(_next)?\\s*\\(\\s*[<\"]([^>\"]+)[>\"]\\s*\\)");
-
-    private static final Pattern SCOPED_CONDITION =
-            Pattern.compile("(?m)^(\\s*#\\s*(?:el)?if)\\b.*::.*$");
 
     private Result<Path> copy(Source source) {
         Path file = source.file();

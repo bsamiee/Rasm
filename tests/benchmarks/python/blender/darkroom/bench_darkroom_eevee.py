@@ -1,7 +1,9 @@
 """EEVEE turntables through Darkroom: the staged final render of a graded frame at HD and UHD in `bench`, and the rendered viewport redrawn through the Darkroom viewport compositor per frame in `-c viewport`."""
 
+from collections import deque
 from collections.abc import Generator
 from functools import partial
+from itertools import chain
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +13,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
+from rasm.blender.ui import draw_handler
 from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry
 from rasm.blender_host.pixels import assert_non_black, read_exr
 from rasm.blender_host.plugin import UiPump
@@ -29,8 +32,6 @@ _MEASURED = 120
 _SIZES = (pytest.param(1920, 1080, id="size=1920x1080"), pytest.param(3840, 2160, id="size=3840x2160"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 @pytest.mark.parametrize("width,height", _SIZES)
@@ -60,8 +61,11 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
     """Measures one rendered viewport redraw through the Darkroom viewport compositor per turntable frame, every shader compiled before the rounds, the composited frame differing from the frame without the compositor."""
     build_turntable_scene(camera_scene, object_count=_OBJECTS, frame_count=_WARMUP + _MEASURED)
     camera_scene.render.engine = "BLENDER_EEVEE"
-    for entry in darkroom.graded(camera_scene):
+
+    def previewed(entry: bpy.types.SceneCompositorEffect) -> None:
         entry.enable_for_preview = True
+
+    deque(map(previewed, darkroom.graded(camera_scene)), maxlen=0)
     area, region = ui_pump.area()
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceView3D)
@@ -80,22 +84,25 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
         held: list[NDArray[numpy.uint8]] = []
 
         def read() -> None:
-            if not held and bpy.context.region == region:
-                x, y, width, height = gpu.state.viewport_get()
-                held.append(numpy.asarray(gpu.state.active_framebuffer_get().read_color(x, y, width, height, 4, 0, "UBYTE").to_list(), dtype=numpy.uint8).reshape(height, width, 4))
+            match not held and bpy.context.region == region:
+                case True:
+                    x, y, width, height = gpu.state.viewport_get()
+                    held.append(numpy.asarray(gpu.state.active_framebuffer_get().read_color(x, y, width, height, 4, 0, "UBYTE").to_list(), dtype=numpy.uint8).reshape(height, width, 4))
+                case False:
+                    pass
 
-        handler = bpy.types.SpaceView3D.draw_handler_add(read, (), "WINDOW", "POST_PIXEL")
-        try:
+        with draw_handler(bpy.types.SpaceView3D, read, "WINDOW", "POST_PIXEL") as handler:
+            settled(handler)
             area.tag_redraw()
             yield from ui_pump.until(lambda: bool(held))
-        finally:
-            bpy.types.SpaceView3D.draw_handler_remove(handler, "WINDOW")
         return held[0]
 
-    for frame in range(1, _WARMUP + 1):
+    def warmed(frame: int) -> Generator[float]:
         drawn(frame)
         yield from ui_pump.step()
         yield from ui_pump.wait_shader_compilation()
+
+    yield from chain.from_iterable(map(warmed, range(1, _WARMUP + 1)))
     frames = iter(range(_WARMUP + 1, _WARMUP + _MEASURED + 1))
     benchmark.pedantic(lambda: drawn(next(frames)), rounds=_MEASURED)
     assert not bpy.app.is_job_running("SHADER_COMPILATION")

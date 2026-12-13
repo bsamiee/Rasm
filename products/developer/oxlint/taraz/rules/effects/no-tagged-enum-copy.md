@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-The proxy creates each constructor on a named read. Spreads, rest bindings and enumeration see no cases. Assigning a helper to the proxy makes a later read of that name return a case constructor.
+Proxy reads create each constructor by name. Spreads, rest bindings, and enumeration see no cases. Assigning a helper to the proxy makes a later read of its name return a case constructor.
 
 ## [02]-[REFUSED]
 

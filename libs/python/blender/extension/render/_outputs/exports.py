@@ -217,10 +217,10 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def image(file: ImageFile, program: Option[PyOpenColorIO.Processor], formation: Option[DisplayView]) -> Outcome[ImageFile]:
-            if program.is_none():
-                return Ok(file)
             return (
-                formation
+                Ok(file)
+                if program.is_none()
+                else formation
                 .filter(lambda _: properties.save_as_render)
                 .map(
                     lambda view: (

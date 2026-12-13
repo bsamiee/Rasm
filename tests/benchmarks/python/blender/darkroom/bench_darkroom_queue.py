@@ -1,7 +1,10 @@
 """Darkroom render queue from dispatch to written frames: the dispatch job preparing a ramped plane's queue, then the supervisor rendering every frame and delivering its temporal denoise companion, each round already a set of fresh Blender processes."""
 
+from collections import deque
+from contextlib import ExitStack
 from functools import partial
 from importlib import import_module
+from itertools import starmap
 import os
 from pathlib import Path
 import shutil
@@ -73,14 +76,15 @@ def _plane(scene: bpy.types.Scene, ramp: tuple[float, ...], /) -> None:
     mesh.materials.append(material)
     color = emission.inputs["Color"]
     assert isinstance(color, bpy.types.NodeSocketColor)
-    for frame, value in enumerate(ramp, start=1):
+
+    def keyframed(frame: int, value: float) -> None:
         color.default_value = (value, value, value, 1.0)
         assert color.keyframe_insert(data_path="default_value", frame=frame)
 
+    deque(starmap(keyframed, enumerate(ramp, start=1)), maxlen=0)
+
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
-
-# --- [TIMING]
 
 
 @pytest.mark.enable_socket
@@ -147,19 +151,18 @@ def test_queue_pipeline(
         preparing = dispatcher.state.preparing
         assert isinstance(preparing, Some)
         _, process = preparing.value
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(process.wait)
+            cleanup.callback(process.kill)
             assert process.wait(timeout=60) == 0
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
         binary, *args = host.argv(supervision.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
         with (folder / "supervisor.log").open("wb") as stream:
             subprocess.run((binary, "--offline-mode", *args), stdout=stream, stderr=subprocess.STDOUT, timeout=600, check=True)
         return folder
 
     def audited(folder: Path, /) -> None:
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(released)
             sent = _sent(dispatcher)
             base, temporal = sent.queue.jobs
             assert (temporal.raw_source, temporal.prerequisites) == (0, (0,))
@@ -174,16 +177,16 @@ def test_queue_pipeline(
             numpy.testing.assert_allclose(written[:, 0, 0], numpy.zeros((frames, 4)), rtol=0.0, atol=0.004)
             numpy.testing.assert_allclose(written[1:-1, height // 2, width // 2], interior, rtol=0.0, atol=0.004)
             digests.append(digest_array(written))
-        finally:
-            released()
         shutil.rmtree(folder)
 
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(released)
         last = benchmark.pedantic(pipeline, setup=setup, teardown=audited, rounds=3, warmup_rounds=1)
-        if request.config.getoption("benchmark_disable"):
-            audited(last)
-    finally:
-        released()
+        match request.config.getoption("benchmark_disable"):
+            case True:
+                audited(last)
+            case _:
+                pass
     with render_log.open("rb") as stream:
         stream.seek(logged)
         assert all(entry.severity_number < _WARNING for entry in msgspec.json.Decoder(_LogEntry).decode_lines(stream.read()))

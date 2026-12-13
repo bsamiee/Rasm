@@ -218,21 +218,17 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
             Item key, socket with side or panel, parent key, and position after the toggle socket a toggled panel holds first.
         """
 
-        def entries(held: Interface, parent: Option[Key]) -> Iterator[tuple[Key, DesiredItem, Option[Key], int]]:
-            items: tuple[DesiredItem, ...] = (*((socket, "OUTPUT") for socket in held.outputs), *((socket, "INPUT") for socket in held.inputs), *held.panels)
-            first = int(held.toggle.is_some()) if isinstance(held, InterfacePanel) else 0
-            return ((item.key if isinstance(item, InterfacePanel) else item[0].key, item, parent, position) for position, item in enumerate(items, first))
+        def rows(item: DesiredItem, position: int, /) -> Iterator[tuple[Key, DesiredItem, Option[Key], int]]:
+            match item:
+                case InterfacePanel(key=key):
+                    yield key, item, parent, position
+                    yield from item.walked(Some(key))
+                case socket, _:
+                    yield socket.key, item, parent, position
 
-        pending = [entries(self, parent)]
-        while pending:
-            match next(pending[-1], None):
-                case (key, InterfacePanel() as panel, parent, position):
-                    yield key, panel, parent, position
-                    pending.append(entries(panel, Some(key)))
-                case tuple(entry):
-                    yield entry
-                case None:
-                    pending.pop()
+        items: tuple[DesiredItem, ...] = (*((socket, "OUTPUT") for socket in self.outputs), *((socket, "INPUT") for socket in self.inputs), *self.panels)
+        first = int(self.toggle.is_some()) if isinstance(self, InterfacePanel) else 0
+        yield from (row for position, item in enumerate(items, first) for row in rows(item, position))
 
     def defaulted(self, values: Mapping[Key, Value], /) -> Self:
         """Returns the interface with the default of each socket at any depth `values` keys replaced."""
@@ -313,23 +309,26 @@ class InterfacePanel(Interface, frozen=True, kw_only=True):
 
 def fielded(record: msgspec.Struct, /) -> Interface:
     """Builds the interface of a record's fields keyed by field name: a `Socketed` record's stated sockets, else a socket at its value for each field `Socket.of` takes and a panel of its fields for each field holding a record other than node content."""
-    interfaces: dict[tuple[str, ...], Interface] = {}
-    for owner, path, fields in _records(record, lambda held: not isinstance(held, _Socketed)):
-        sockets = owner.sockets if isinstance(owner, _Socketed) else tuple(socket for field, _ in fields for socket in Socket.of(field.name, field.type, getattr(owner, field.name)).to_list())
-        interfaces[path] = Interface(
+
+    def filled(owner: msgspec.Struct, path: tuple[str, ...], /) -> Interface:
+        fields = _fields(owner) if not isinstance(owner, _Socketed) else ()
+        nested = tuple((field.name, value, filled(value, (*path, field.name))) for field, value in fields if _nested(value))
+        sockets = (
+            owner.sockets
+            if isinstance(owner, _Socketed)
+            else tuple(socket for field, value in fields if not _nested(value) for socket in Socket.of(field.name, field.type, getattr(owner, field.name)).to_list())
+        )
+        return Interface(
             inputs=tuple(msgspec.structs.replace(socket, key=item_key(*path, socket.key), name=socket.title) for socket in sockets) if path else sockets,
             panels=tuple(
                 InterfacePanel(
-                    key=item_key(*path, field.name),
-                    name=bpy.path.display_name(field.name) if path else None,
-                    description=inspect.cleandoc(type(value).__doc__ or ""),
-                    **msgspec.structs.asdict(interfaces.pop((*path, field.name))),
+                    key=item_key(*path, name), name=bpy.path.display_name(name) if path else None, description=inspect.cleandoc(type(value).__doc__ or ""), **msgspec.structs.asdict(interface)
                 )
-                for field, value in fields
-                if _nested(value)
+                for name, value, interface in nested
             ),
         )
-    return interfaces[()]
+
+    return filled(record, ())
 
 
 def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path: object) -> Outcome[T]:
@@ -343,83 +342,56 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path:
     Returns:
         `Ok` of record of the held values. `Error` of every `invalid` value by field key, or a refused record construction.
     """
-    if not values:
-        return Ok(record)
 
     def held(info: msgspec.inspect.Type, value: Value) -> object:
-        while isinstance(info, msgspec.inspect.Metadata):
-            info = info.type
         match info, value:
+            case msgspec.inspect.Metadata(type=inner), _:
+                return held(inner, value)
             case msgspec.inspect.EnumType(cls=kind), str(name):
                 return MenuItem.member(kind, name).map(lambda member: member.value).default_value(value)
             case _:
                 return value
 
     def rebuilt[S: msgspec.Struct](owner: S, changes: Mapping[str, object]) -> Outcome[S]:
-        if not changes:
-            return Ok(owner)
-        try:
-            return Ok(msgspec.structs.replace(owner, **changes))
-        except (TypeError, ValueError) as error:
-            return Error(Fault.of(Reason.INVALID, type(owner), error))
+        match catch(msgspec.structs.replace, exception=Exception)(owner, **changes) if changes else Ok(owner):
+            case Ok(found):
+                return Ok(found)
+            case Error((TypeError() | ValueError()) as error):
+                return Error(Fault.of(Reason.INVALID, type(owner), error))
+            case Error(error):
+                raise error
 
-    changes: dict[tuple[str, ...], Outcome[dict[str, object]]] = {}
+    def updates(owner: msgspec.Struct, names: tuple[str, ...], /) -> Outcome[dict[str, object]]:
+        fields = _fields(owner)
+        nested = {field.name: updates(value, (*names, field.name)) for field, value in fields if _nested(value)}
 
-    def changed(owner: msgspec.Struct, names: tuple[str, ...], field: msgspec.structs.FieldInfo, value: object) -> Outcome[tuple[tuple[str, object], ...]]:
-        at = item_key(*path, *names, field.name)
-        match value:
-            case _ if _nested(value):
-                return changes.pop((*names, field.name)).bind(lambda updates: rebuilt(value, updates).map(lambda found: ((field.name, found),)) if updates else Ok(()))
-            case _ if at in values and Socket.of(field.name, field.type).is_some():
-                return (
-                    catch(msgspec.convert, exception=msgspec.ValidationError)(held(msgspec.inspect.type_info(field.type), values[at]), field.type)
-                    .map_error(functools.partial(Fault.of, Reason.INVALID, type(owner), member=at))
-                    .map(lambda found: ((field.name, found),))
-                )
-            case _:
-                return Ok(())
+        def changed(field: msgspec.structs.FieldInfo, value: object) -> Outcome[tuple[tuple[str, object], ...]]:
+            at = item_key(*path, *names, field.name)
+            match value:
+                case _ if _nested(value):
+                    return nested[field.name].bind(lambda found: rebuilt(value, found).map(lambda result: ((field.name, result),)) if found else Ok(()))
+                case _ if at in values and Socket.of(field.name, field.type).is_some():
+                    return (
+                        catch(msgspec.convert, exception=msgspec.ValidationError)(held(msgspec.inspect.type_info(field.type), values[at]), field.type)
+                        .map_error(functools.partial(Fault.of, Reason.INVALID, type(owner), member=at))
+                        .map(lambda found: ((field.name, found),))
+                    )
+                case _:
+                    return Ok(())
 
-    for owner, names, fields in _records(record, lambda _: True):
-        changes[names] = accumulated(starmap(functools.partial(changed, owner, names), fields)).map(lambda rows: dict(chain.from_iterable(rows)))
-    return changes[()].bind(functools.partial(rebuilt, record))
+        return accumulated(starmap(changed, fields)).map(lambda rows: dict(chain.from_iterable(rows)))
+
+    return updates(record, ()).bind(functools.partial(rebuilt, record)) if values else Ok(record)
 
 
-def _records(record: msgspec.Struct, descend: Callable[[msgspec.Struct], bool], /) -> Iterator[tuple[msgspec.Struct, tuple[str, ...], tuple[tuple[msgspec.structs.FieldInfo, object], ...]]]:
-    """Reads actual record occurrences bottom up, snapshotting each field and value once."""
-
-    def entered(owner: msgspec.Struct, path: tuple[str, ...]) -> tuple[msgspec.Struct, tuple[str, ...], tuple[tuple[msgspec.structs.FieldInfo, object], ...], Iterator[tuple[str, msgspec.Struct]]]:
-        fields = tuple((field, getattr(owner, field.name)) for field in msgspec.structs.fields(owner)) if descend(owner) else ()
-        return owner, path, fields, iter((field.name, value) for field, value in fields if _nested(value))
-
-    pending = [entered(record, ())]
-    while pending:
-        owner, path, fields, children = pending[-1]
-        match next(children, None):
-            case (name, child):
-                pending.append(entered(child, (*path, name)))
-            case None:
-                pending.pop()
-                yield owner, path, fields
+def _fields(record: msgspec.Struct, /) -> tuple[tuple[msgspec.structs.FieldInfo, object], ...]:
+    return tuple((field, getattr(record, field.name)) for field in msgspec.structs.fields(record))
 
 
 def _mapped[I: Interface](interface: I, socket: Callable[[Socket], Socket], panel: Callable[[InterfacePanel], InterfacePanel], /) -> I:
     """Transforms sockets and panels bottom up, preserving root type and every other field."""
-
-    def rebuilt[S: Interface](owner: S, children: list[InterfacePanel]) -> S:
-        return msgspec.structs.replace(owner, outputs=tuple(map(socket, owner.outputs)), inputs=tuple(map(socket, owner.inputs)), panels=tuple(children))
-
-    panels: list[InterfacePanel] = []
-    pending: list[tuple[Option[InterfacePanel], Iterator[InterfacePanel], list[InterfacePanel]]] = [(NOTHING, iter(interface.panels), panels)]
-    while pending:
-        parent, children, ready = pending[-1]
-        match next(children, None):
-            case InterfacePanel() as child:
-                pending.append((Some(child), iter(child.panels), []))
-            case None:
-                pending.pop()
-                for child in parent.to_list():
-                    pending[-1][2].append(panel(rebuilt(child, ready)))
-    return rebuilt(interface, panels)
+    panels = tuple(panel(_mapped(child, socket, panel)) for child in interface.panels)
+    return msgspec.structs.replace(interface, outputs=tuple(map(socket, interface.outputs)), inputs=tuple(map(socket, interface.inputs)), panels=panels)
 
 
 @functools.cache
@@ -432,8 +404,11 @@ def _declared(socket: Socket, stock: StockInput, /) -> Socket:
     Raises:
         LookupError: For a node class no tree kind holds, or an input the node lacks or no interface item takes.
     """
-    if not (kinds := tuple(tree for base, tree in _TREES.items() if issubclass(stock.node, base))):
-        raise LookupError(f"{stock.node.__name__} belongs to no node tree kind")
+    match next((tree for base, tree in _TREES.items() if issubclass(stock.node, base)), None):
+        case None:
+            raise LookupError(f"{stock.node.__name__} belongs to no node tree kind")
+        case kind:
+            pass
     with ExitStack() as scratch:
 
         def linked(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
@@ -441,7 +416,7 @@ def _declared(socket: Socket, stock: StockInput, /) -> Socket:
             entered, node = tree.nodes.new(rna_definition(bpy.types.NodeGroupInput).identifier), tree.nodes.new(rna_definition(stock.node).identifier)
             return socket_at(node.inputs, stock.input).map(lambda target: tree.links.new(entered.outputs[-1], target, handle_dynamic_sockets=True)).map(lambda _: tree)
 
-        match new_group(kinds[0], ".stock").bind(linked):
+        match new_group(kind, ".stock").bind(linked):
             case Ok(held):
                 items = tuple(item for item in interface_of(held).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket))
             case Error(faults):

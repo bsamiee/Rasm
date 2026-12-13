@@ -12,4 +12,4 @@ Suppresses `CA1034` findings on forms Taraz.Analyzers requires.
 
 ## [02]-[SUPPRESSES]
 
-A case can sit inside its Thinktecture union, C# closed hierarchy, or abstract hierarchy that requires an assembly-local override. Callers name the case through its owner.
+Place cases inside their Thinktecture union, closed C# hierarchy, or abstract hierarchy requiring an assembly-local override. Callers name each case through its owner.

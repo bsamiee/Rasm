@@ -91,6 +91,13 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
                 (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= width,
                 _ => false,
             });
+        static BinaryOperatorKind Reversed(BinaryOperatorKind test) => test switch {
+            BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
+            BinaryOperatorKind.GreaterThan => BinaryOperatorKind.LessThan,
+            BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
+            BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
+            _ => test,
+        };
         bool ShortRead(IInvocationOperation read, IMethodSymbol method, CancellationToken token)
             => read.Arguments is [var source] && Width(method.ReturnType) is > 0 and var width && (Stripped(source.Value) switch {
                 IUtf8StringOperation literal => Encoding.UTF8.GetByteCount(literal.Value) < width,
@@ -99,13 +106,7 @@ public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.s_trySibling
                 var supplied => Incoming(supplied, token) && !(Stable(supplied) && flow.Guarded(read, (condition, holds) =>
                     condition.Operation is IBinaryOperation { LeftOperand: var left, RightOperand: var right, OperatorKind: var test }
                     && (AtLeast(left, right, supplied, test, holds, width)
-                        || AtLeast(right, left, supplied, test switch {
-                            BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
-                            BinaryOperatorKind.GreaterThan => BinaryOperatorKind.LessThan,
-                            BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
-                            BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
-                            _ => test,
-                        }, holds, width)), token)),
+                        || AtLeast(right, left, supplied, Reversed(test), holds, width)), token)),
             });
         static bool RefusesWith(IOperation body, IMethodSymbol method, IMethodSymbol sibling)
             => (body is IBlockOperation { Operations: [IReturnOperation { ReturnedValue: { } value }] } ? value : body) is IConditionalOperation {
@@ -188,16 +189,19 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
             => flow.Origins(input, token).Any(origin =>
                 origin.Originates(observed, token)
                 || (origin.Operation is IParameterReferenceOperation sent && observed.Operation is IParameterReferenceOperation read && Same(sent.Parameter, read.Parameter)));
+        (IEnumerable<(ControlFlow.Value Value, IOperation Read)> Sources, IEnumerable<(ControlFlow.Value Value, IOperation Read)> Ends)
+            Sources((ControlFlow.Value Value, IOperation Read) current, CancellationToken token)
+            => current.Value.Operation switch {
+                IInvocationOperation { Instance: { } source } call when Among(call.TargetMethod, copies) => ([(current.Value.With(source), call)], []),
+                _ => flow.Sources(current.Value, token) switch {
+                    var sources => (sources.Where(static source => source.HasValue).Select(source => (source.Value, current.Read)),
+                        sources.Any(static source => !source.HasValue) ? [current] : []),
+                },
+            };
         IInvocationOperation? Encoder(IOperation decoder, CancellationToken token)
             => (from argument in decoder.ChildOperations.OfType<IArgumentOperation>()
                 from observed in ControlFlow.Trace<(ControlFlow.Value Value, IOperation Read), (ControlFlow.Value Value, IOperation Read)>(
-                    [(ControlFlow.At(argument.Value), decoder)], current => current.Value.Operation switch {
-                        IInvocationOperation { Instance: { } source } call when Among(call.TargetMethod, copies) => ([(current.Value.With(source), call)], []),
-                        _ => flow.Sources(current.Value, token) switch {
-                            var sources => (sources.Where(static source => source.HasValue).Select(source => (source.Value, current.Read)),
-                                sources.Any(static source => !source.HasValue) ? [current] : []),
-                        },
-                    }, depthFirst: false, token)
+                    [(ControlFlow.At(argument.Value), decoder)], current => Sources(current, token), depthFirst: false, token)
                 from encoded in observed.Value.Operation switch {
                     IInvocationOperation call when Among(call.TargetMethod, encoders) => [call],
                     { Type: var type } when Streamed(type) && flow.Find(observed.Read, token) is { } scope =>
@@ -209,8 +213,8 @@ public sealed class EncodedHandoffAnalyzer() : RuleAnalyzer(Descriptors.s_encode
                                                 let overwritten = !encoded && prior.Instance is { } target && Overridden(prior.TargetMethod).Any(method => Among(method, writes))
                                                     && Carrier(new ControlFlow.Value(target, (scope, state)), observed.Value, token)
                                                 where encoded || overwritten
-                                                select (Found: true, Value: encoded ? prior : null)).FirstOrDefault(),
-                            token).OfType<IInvocationOperation>(),
+                                                select (Found: true, Value: (Encoded: encoded, Call: prior))).FirstOrDefault(),
+                            token).Where(static hit => hit.Encoded).Select(static hit => hit.Call),
                     _ => [],
                 }
                 where Png(encoded)

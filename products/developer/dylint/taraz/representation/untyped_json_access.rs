@@ -94,17 +94,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         let accessed = |method: Option<DefId>, arguments: &'tcx [Expr<'tcx>], operand: Option<&Expr<'tcx>>| {
             let method = method?;
             let kind = *self.methods.get(&method)?;
-            let access = match kind {
-                _ if let Some(key) = arguments.iter().find_map(|key| fixed(cx, key)) => format!("reads `{key}` from an untyped JSON document"),
-                Document::Value
+            let access = match (kind, arguments.iter().find_map(|key| fixed(cx, key))) {
+                (_, Some(key)) => Some(format!("reads `{key}` from an untyped JSON document")),
+                (Document::Value, None)
                     if arguments.is_empty()
                         && let output = signature(cx.tcx, method).output()
                         && !output.is_bool()
                         && self.document(output).is_none()
                         && !operand.is_some_and(|operand| self.keyed(cx, operand)) =>
-                    String::from("reads an untyped JSON document by variant"),
-                Document::Value | Document::Map => return None,
-            };
+                    Some(String::from("reads an untyped JSON document by variant")),
+                (Document::Value | Document::Map, None) => None,
+            }?;
             Some(with_forced_trimmed_paths!(format!("`{}` {access}", item_path(cx, method))))
         };
         if !expanded_externally(cx, expr.span)

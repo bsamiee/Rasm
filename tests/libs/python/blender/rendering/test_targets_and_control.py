@@ -116,10 +116,9 @@ def test_progress_resumed_preserves_unfinished_matching_queue_and_resets_otherwi
     marks = (FrameTime(job=0, frame=1, elapsed=timedelta(seconds=2)),)
 
     assert Progress.resumed(NOTHING, key) == Progress(queue=key)
-    for ending in (None, Ending.FAILED, Ending.CANCELLED):
-        prior = Progress(queue=key, marks=marks, ending=ending, pending=((0, 2),))
-        resumed = Progress.resumed(Some((prior, now)), key)
-        assert resumed == Progress(queue=key, marks=marks, pending=((0, 2),))
+    pending = ((0, 2),)
+    incomplete = tuple(Progress(queue=key, marks=marks, ending=ending, pending=pending) for ending in (None, Ending.FAILED, Ending.CANCELLED))
+    assert [Progress.resumed(Some((prior, now)), key) for prior in incomplete] == [Progress(queue=key, marks=marks, pending=pending)] * len(incomplete)
     succeeded = Progress(queue=key, marks=marks, ending=Ending.SUCCEEDED, pending=())
     assert Progress.resumed(Some((succeeded, now)), key) == Progress(queue=key)
     foreign = Progress(queue=other, marks=marks, ending=Ending.FAILED)
@@ -219,13 +218,8 @@ def test_local_machine_schedule_respects_all_dag_and_frame_dependencies(make_job
     positions = {step: index for index, step in enumerate(schedule)}
     assert set(schedule) == set(queue.steps)
     assert len(schedule) == len(queue.steps)
-    for part, job in enumerate(queue.jobs):
-        frames = list(job.frames.numbers)
-        for first, second in pairwise(frames):
-            assert positions[part, first] < positions[part, second]
-        for before in job.prerequisites:
-            last_before = queue.jobs[before].frames.numbers[-1]
-            assert positions[before, last_before] < positions[part, frames[0]]
+    assert all(positions[part, first] < positions[part, second] for part, job in enumerate(queue.jobs) for first, second in pairwise(job.frames.numbers))
+    assert all(positions[before, queue.jobs[before].frames.numbers[-1]] < positions[part, job.frames.numbers[0]] for part, job in enumerate(queue.jobs) for before in job.prerequisites)
 
 
 def test_argument_and_argued_roundtrip() -> None:

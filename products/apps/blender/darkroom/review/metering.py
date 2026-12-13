@@ -1,5 +1,6 @@
 """Darkroom metering: the scene meter written into the earliest Exposure entry, a meter region picked or dragged over the image, and viewport following through the inverse of the shown formation."""
 
+from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from functools import partial
@@ -236,14 +237,15 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             return () if value.is_some() else (queue.Job(place=request.scene.uid, key=token, rank=Rank.SHOWN, run=partial(AutoExposure.inverted, identity, request, token)),)
 
         def wanted(located: tuple[Located, ...]) -> Outcome[tuple[queue.Job, ...]]:
-            sources: dict[bpy.types.Scene, None] = {}
-            for at in (msgspec.structs.replace(viewport, region=Some(region)) for viewport in located for region in viewport.area.regions if region.type == "WINDOW"):
+            def composited(at: Located) -> bool:
                 with at.override:
-                    sources.update(dict.fromkeys((at.window.scene,) if _COMPOSITED.holds(bpy.context) else ()))
+                    return _COMPOSITED.holds(bpy.context)
+
+            viewports = (msgspec.structs.replace(viewport, region=Some(region)) for viewport in located for region in viewport.area.regions if region.type == "WINDOW")
+            sources = dict.fromkeys(at.window.scene for at in filter(composited, viewports))
             active = tuple((scene, entries) for scene in sources for entries in (AutoExposure.viewport_entries(identity, scene),) if entries)
             following, readings = frozenset(Handle.of(at.window.scene) for at in located), _READINGS[identity]
-            for handle in readings.keys() - following:
-                del readings[handle]
+            deque(map(readings.pop, readings.keys() - following), maxlen=0)
             sampled = frozenset(Handle.of(scene) for scene, _ in active)
             return (_SIGNAL[identity].fired() if held.cleared(lambda request: request.scene not in sampled) else Ok(None)).bind(
                 lambda _: accumulated(AutoExposure.requested(config, scene, entries, viewed(scene)).map(queued) for scene, entries in active).map(
@@ -261,9 +263,10 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         config = PyOpenColorIO.GetCurrentConfig()
 
         def followed(scene: bpy.types.Scene, metering: Metering) -> Outcome[Option[_Following]]:
-            if not metering.use_follow:
-                _READINGS[identity].pop(Handle.of(scene), None)
-                return Ok(NOTHING)
+            match metering.use_follow:
+                case False:
+                    _READINGS[identity].pop(Handle.of(scene), None)
+                    return Ok(NOTHING)
             view, composited = viewed(scene), _COMPOSITED.holds(bpy.context)
             entries = AutoExposure.viewport_entries(identity, scene) if composited else ()
             inverse = (
@@ -311,8 +314,9 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 agreed = option.of_optional(previous.get(state.scene)).filter(lambda prior: abs(value - prior[1]) <= state.tolerance).is_some()
                 token = object()
                 previous[state.scene] = token, value
-                if agreed:
-                    step(state.scene, token)
+                match agreed:
+                    case True:
+                        step(state.scene, token)
             case Nothing():
                 previous.pop(state.scene, None)
 
@@ -323,8 +327,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         """Redraws the viewports of followed window scenes each interval."""
 
         def redrawn(located: tuple[Located, ...]) -> Option[float]:
-            for at in located:
-                at.area.tag_redraw()
+            deque((at.area.tag_redraw() for at in located), maxlen=0)
             return Some(0.12)
 
         return AutoExposure.followed(identity, bpy.context).map(redrawn)

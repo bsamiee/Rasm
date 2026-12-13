@@ -1,6 +1,6 @@
 """Sparse-vs-dense temporal parity across two active view layers and two native stereo views."""
 
-from itertools import product
+from itertools import product, starmap
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -58,7 +58,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     source = blender_artifacts / "Motion_001.blend"
     sparse, dense = range(1, 6, 2), range(1, 6)
 
-    for mode, frames in (("sparse", sparse), ("dense", dense)):
+    def verify_render(mode: str, frames: range) -> Path:
         output = blender_artifacts / mode
         output.mkdir()
         host, receipt, dispatch = darkroom.configure_queue(blender_artifacts, render_output=output)
@@ -82,21 +82,22 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         expected = {Path(f"v{version:03}", name, "beauty", f"{frame:04}{suffix}.exr") for version in (1, 2) for name in layers for suffix in suffixes for frame in frames}
         actual = {file.relative_to(root) for file in root.rglob("*.exr")}
         assert actual == expected, f"{root}\nmissing: {sorted(expected - actual)}\nunexpected: {sorted(actual - expected)}"
+        return root
 
+    sparse_root, dense_root = starmap(verify_render, (("sparse", sparse), ("dense", dense)))
     middle = sparse[len(sparse) // 2]
-    changed = False
-    footprints: set[bytes] = set()
-    for name, suffix, frame in product(layers, suffixes, sparse):
+
+    def checked(name: str, suffix: str, frame: int) -> tuple[bool, bytes | None]:
         rel = Path(name, "beauty", f"{frame:04}{suffix}.exr")
-        delivered = read_exr(blender_artifacts / "sparse" / source.stem / "v002" / rel)
-        reference = read_exr(blender_artifacts / "dense" / source.stem / "v002" / rel)
-        base = read_exr(blender_artifacts / "sparse" / source.stem / "v001" / rel)
+        delivered = read_exr(sparse_root / "v002" / rel)
+        reference = read_exr(dense_root / "v002" / rel)
+        base = read_exr(sparse_root / "v001" / rel)
         assert numpy.isfinite(delivered).all()
         assert numpy.isfinite(reference).all()
         assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label=f"{name}-{suffix}-{frame}")
-        changed |= not numpy.allclose(delivered, base, rtol=0.0, atol=0.004)
-        if frame == middle:
-            footprints.add((delivered[..., 3] > 0.5).tobytes())
+        return not numpy.allclose(delivered, base, rtol=0.0, atol=0.004), (delivered[..., 3] > 0.5).tobytes() if frame == middle else None
 
-    assert changed, "Sparse temporal delivery matches every unblended frame"
+    proofs = tuple(starmap(checked, product(layers, suffixes, sparse)))
+    assert any(changed for changed, _ in proofs), "Sparse temporal delivery matches every unblended frame"
+    footprints = {mask for _, mask in proofs if mask is not None}
     assert len(footprints) == len(layers) * len(suffixes), f"Found {len(footprints)} distinct foreground masks at frame {middle}"

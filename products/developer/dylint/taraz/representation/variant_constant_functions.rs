@@ -92,13 +92,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     .filter(|functions| functions.len() > 1)
                     .map(move |functions| (keyed, functions))
             });
-        for (local, functions) in tables {
-            let Some(listed) = listify(&functions, |&function| format!("`{}`", cx.tcx.item_name(function))) else { continue };
-            let name = cx.tcx.item_name(local);
+        tables.filter_map(|(local, functions)| {
+            let listed = listify(&functions, |&function| format!("`{}`", cx.tcx.item_name(function)))?;
+            Some((local, functions, listed))
+        }).for_each(|(local, functions, listed)| {            let name = cx.tcx.item_name(local);
             emit(cx, VARIANT_CONSTANT_FUNCTIONS, cx.tcx.local_def_id_to_hir_id(local), cx.tcx.def_span(local), format!("{listed} always look up constants together for the same `{name}`"), |diag| {
                 diag.span_note(functions.iter().map(|&function| cx.tcx.def_span(function)).collect::<Vec<_>>(), "matched here");
                 diag.help(format!("return the values of {listed} from one match on `{name}`"));
             });
-        }
+        });
     }
 }

@@ -50,8 +50,7 @@ icu4x-datagen \
     --out "${output}/dictionaries.postcard"
 icu4x-datagen --format fs --markers SegmenterBreakWordOverrideV1 --locales full --out overrides
 jq -nc '$ARGS.positional | map(split("/")[-1] | rtrimstr(".json"))' --args overrides/*/**/*.json >"${output}/word-overrides.json"
-ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Copt-level=s -Clink-args=-zstack-size=100000' env -C "${OLDPWD}" cargo rustc \
-    --manifest-path "${work}/Cargo.toml" --target-dir "${work}/target" \
+ICU4X_DATA_DIR="${work}/data" RUSTFLAGS='-Zunstable-options -Cpanic=immediate-abort -Copt-level=s -Clink-args=-zstack-size=100000' cargo rustc \
     --locked --release --crate-type=cdylib \
     --config profile.release.codegen-units=1 \
     --config profile.release.lto=true \

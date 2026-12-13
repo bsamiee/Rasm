@@ -192,9 +192,7 @@ def test_sun_paths_arcs_distinguish_cyclic_daytime_loops_from_open_horizon_cross
     opened = tuple(piece for piece, is_cyclic in arcs if not is_cyclic)
     assert len(cyclic) >= 10
     assert opened
-    for piece, _ in arcs:
-        assert len(piece) > 1
-        assert numpy.all(piece[:, 2] >= 0.0)
+    assert all(len(piece) > 1 and numpy.all(piece[:, 2] >= 0.0) for piece, _ in arcs)
 
 
 # --- [STUDIES_AND_DST]

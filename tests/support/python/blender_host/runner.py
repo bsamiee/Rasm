@@ -1,7 +1,9 @@
 """Outer CLI launcher (`rasm-blender-pytest`): creates one isolated Blender profile, installs the archive once, and runs native pytest inside Blender."""
 
 import argparse
+from collections import deque
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from enum import StrEnum
 import os
 from pathlib import Path
@@ -13,7 +15,7 @@ import sys
 import sysconfig
 from tempfile import mkdtemp, TemporaryDirectory
 import tomllib
-from types import MappingProxyType
+from types import MappingProxyType, TracebackType
 
 from expression.extra.result import catch
 import msgspec
@@ -105,37 +107,40 @@ class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _run_process(arguments: Sequence[str], cwd: Path, environment: Mapping[str, str], log: Path, timeout: int, *, echo: bool = False) -> int:
-    def _stop(held: psutil.Process, terminated: list[psutil.Process]) -> None:
-        if catch(held.suspend, exception=psutil.NoSuchProcess)().is_error():
-            return
-        try:
-            for child in held.children():
-                _stop(child, terminated)
-        except psutil.NoSuchProcess:
-            return
-        finally:
-            if catch(held.kill, exception=psutil.NoSuchProcess)().is_ok():
-                terminated.append(held)
+    terminated: list[psutil.Process] = []
+
+    @catch(exception=psutil.NoSuchProcess)
+    def stop(held: psutil.Process, /) -> None:
+        held.suspend()
+        with ExitStack() as cleanup:
+            cleanup.callback(lambda: catch(held.kill, exception=psutil.NoSuchProcess)().map(lambda _: terminated.append(held)))
+            deque(map(stop, catch(held.children, exception=psutil.NoSuchProcess)().default_value([])), maxlen=0)
 
     with log.open("wb") as stream, subprocess.Popen(arguments, cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT) as command:
-        try:
-            status = command.wait(timeout=timeout)
-        except BaseException as failure:
-            failure.add_note(f"Blender process log: {log}")
-            terminated: list[psutil.Process] = []
-            try:
-                _stop(psutil.Process(command.pid), terminated)
-            except psutil.NoSuchProcess as exited:
-                failure.add_note(f"Blender exited before its process tree could be inspected: {exited}")
+
+        def terminate(_kind: type[BaseException] | None, failure: BaseException | None, _traceback: TracebackType | None) -> None:
+            match failure:
+                case None:
+                    return
+                case _:
+                    failure.add_note(f"Blender process log: {log}")
+            root = catch(psutil.Process, exception=psutil.NoSuchProcess)(command.pid)
+            root.map_error(lambda exited: failure.add_note(f"Blender exited before its process tree could be inspected: {exited}"))
+            root.bind(stop)
             command.kill()
             command.wait()
-            _, still_running = psutil.wait_procs(terminated, timeout=5)
-            if still_running:
-                failure.add_note(f"Blender descendants still visible after termination: {still_running}")
-            raise
-    if echo:
-        sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
-        sys.stdout.flush()
+            _, pending = psutil.wait_procs(terminated, timeout=5)
+            deque(map(failure.add_note, (f"Blender descendants still visible after termination: {pending}",) if pending else ()), maxlen=0)
+
+        with ExitStack() as cleanup:
+            cleanup.push(terminate)
+            status = command.wait(timeout=timeout)
+    match echo:
+        case True:
+            sys.stdout.write(log.read_text(encoding="utf-8", errors="replace"))
+            sys.stdout.flush()
+        case False:
+            pass
     return status
 
 
@@ -143,9 +148,7 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
     """Copies profile `.log` and `.crash.txt` files into `artifacts/profile-logs` and returns every crash or severity >= 17 log record."""
     logs, crashes = (tuple(sorted(profile.rglob(kind))) for kind in ("*.log", "*.crash.txt"))
     copies = {source: artifacts / "profile-logs" / source.relative_to(profile) for source in (*logs, *crashes)}
-    for source, destination in copies.items():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
+    deque(((destination.parent.mkdir(parents=True, exist_ok=True), shutil.copyfile(source, destination)) for source, destination in copies.items()), maxlen=0)
     return (
         *(str(copies[source]) for source in crashes),
         *(f"{copies[source]}: {line}" for source in logs for line in source.read_text(encoding="utf-8", errors="replace").splitlines() if _SEVERITY_FAULT.search(line)),
@@ -155,10 +158,11 @@ def collect_profile_faults(profile: Path, artifacts: Path) -> tuple[str, ...]:
 def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> SessionResult:
     """Creates one isolated Blender profile, installs the optional extension archive once, and runs native pytest inside Blender."""
     requested = options.blender_bin or os.environ.get("BLENDER_BIN") or "blender"
-    found = shutil.which(requested)
-    if found is None:
-        raise FileNotFoundError(f"Blender executable not found: {requested!r} (set --blender-bin or BLENDER_BIN)")
-    binary = Path(found).resolve()
+    match shutil.which(requested):
+        case None:
+            raise FileNotFoundError(f"Blender executable not found: {requested!r} (set --blender-bin or BLENDER_BIN)")
+        case found:
+            binary = Path(found).resolve()
     expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
     window, measured = {
         RunMode.HEADLESS: (("--background",), False),
@@ -171,12 +175,14 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
     cycles = ("--debug-cycles", "--verbose", "2") if options.debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
-    configured_args = options.pytest_args
-    if not any(arg == "-c" or (arg.startswith("-c") and not arg.startswith("--")) or arg == "--config-file" or arg.startswith("--config-file=") for arg in options.pytest_args):
-        config = (
-            options.config_file.resolve()
-            if options.config_file is not None
-            else next(
+    explicit_config = any(arg == "-c" or (arg.startswith("-c") and not arg.startswith("--")) or arg == "--config-file" or arg.startswith("--config-file=") for arg in options.pytest_args)
+    match explicit_config, options.config_file:
+        case True, _:
+            config = None
+        case False, Path() as supplied:
+            config = supplied.resolve()
+        case False, None:
+            config = next(
                 (
                     candidate
                     for origin in (Path.cwd(), Path(__file__).resolve().parent)
@@ -185,15 +191,12 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
                 ),
                 None,
             )
-        )
-        if config is not None:
-            configured_args = ("-c", str(config), *configured_args)
+    configured_args = (*(() if config is None else ("-c", str(config))), *options.pytest_args)
 
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
         profile = Path(temporary).resolve()
         resources, system = profile / "user", profile / "system-extensions"
-        for directory in (resources / "config", resources / "extensions" / "user_default", system):
-            directory.mkdir(parents=True)
+        deque((directory.mkdir(parents=True) for directory in (resources / "config", resources / "extensions" / "user_default", system)), maxlen=0)
         environment = {
             **{key: value for key, value in os.environ.items() if not key.startswith(("BLENDER_", "PYTHON")) and key not in _STRIPPED_ENV_KEYS},
             "BLENDER_USER_RESOURCES": str(resources),
@@ -203,22 +206,32 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
         }
         artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
         artifacts.mkdir(parents=True, exist_ok=True)
-        for stale in ("session-exit.json", "metrics.json"):
-            (artifacts / stale).unlink(missing_ok=True)
-        copied_archive: Path | None = None
+        deque(((artifacts / stale).unlink(missing_ok=True) for stale in ("session-exit.json", "metrics.json")), maxlen=0)
+        profile_faults: list[str] = []
 
-        try:
-            if options.archive is not None:
-                source_archive = options.archive.resolve()
-                copied_archive = Path(shutil.copyfile(source_archive, profile / source_archive.name))
-                install_log = artifacts / "install.log"
-                install_status = _run_process(
-                    (str(binary), *startup, "--command", "extension", "install-file", "--repo", "user_default", str(copied_archive)), profile, environment, install_log, timeout=120
-                )
-                install_output = install_log.read_text(encoding="utf-8", errors="replace")
-                if install_status != 0 or _INSTALL_FAILURE.search(install_output):
+        def installed(source_archive: Path, /) -> Path:
+            source_archive = source_archive.resolve()
+            copied = Path(shutil.copyfile(source_archive, profile / source_archive.name))
+            install_log = artifacts / "install.log"
+            install_status = _run_process((str(binary), *startup, "--command", "extension", "install-file", "--repo", "user_default", str(copied)), profile, environment, install_log, timeout=120)
+            install_output = install_log.read_text(encoding="utf-8", errors="replace")
+            match install_status, _INSTALL_FAILURE.search(install_output):
+                case 0, None:
+                    return copied
+                case _:
                     raise RuntimeError(f"Blender extension install failed (exit {install_status}): {install_log}\n{install_output[-8000:]}")
 
+        def note_artifacts(_kind: type[BaseException] | None, failure: BaseException | None, _traceback: TracebackType | None) -> None:
+            match failure:
+                case OSError() | subprocess.TimeoutExpired() | msgspec.DecodeError():
+                    failure.add_note(f"Blender test artifacts: {artifacts}")
+                case _:
+                    pass
+
+        with ExitStack() as cleanup:
+            cleanup.callback(lambda: profile_faults.extend(collect_profile_faults(profile, artifacts)))
+            cleanup.push(note_artifacts)
+            copied_archive = None if options.archive is None else installed(options.archive)
             verdict_path = artifacts / "session-exit.json"
             bootstrap_args = (
                 "--artifacts",
@@ -253,17 +266,15 @@ def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> Sess
             blender_log = artifacts / "blender.log"
             process_status = _run_process(command, Path.cwd(), environment, blender_log, timeout=options.timeout, echo=echo)
             verdict = catch(verdict_path.read_bytes, exception=FileNotFoundError)().map(lambda raw: msgspec.json.decode(raw, type=SessionVerdict)).to_option().to_optional()
-        except (OSError, subprocess.TimeoutExpired, msgspec.DecodeError) as failure:
-            failure.add_note(f"Blender test artifacts: {artifacts}")
-            raise
-        finally:
-            profile_faults = collect_profile_faults(profile, artifacts)
 
         exit_code = process_status or (verdict.exit_code if verdict is not None else 1) or int(bool(profile_faults))
-        retained = options.artifacts is not None or exit_code != 0
-        if not retained:
-            shutil.rmtree(artifacts)
-        return SessionResult(exit_code=exit_code, artifacts=artifacts if retained else None, verdict=verdict, profile_faults=profile_faults)
+        match options.artifacts, exit_code:
+            case None, 0:
+                shutil.rmtree(artifacts)
+                evidence = None
+            case _:
+                evidence = artifacts
+        return SessionResult(exit_code=exit_code, artifacts=evidence, verdict=verdict, profile_faults=tuple(profile_faults))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -299,12 +310,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         config_file=parsed.config_file,
     )
     result = run_blender_pytest(options)
-    if result.verdict is None:
-        sys.stderr.write("Blender exited without writing session-exit.json\n")
-    if result.exit_code != 0:
-        sys.stderr.write(f"Blender test artifacts: {result.artifacts}\n")
-    if result.profile_faults:
-        sys.stderr.write("Blender profile faults detected:\n" + "\n".join(result.profile_faults) + "\n")
+    sys.stderr.writelines((
+        *(("Blender exited without writing session-exit.json\n",) if result.verdict is None else ()),
+        *((f"Blender test artifacts: {result.artifacts}\n",) if result.exit_code else ()),
+        *(("Blender profile faults detected:\n", *(f"{fault}\n" for fault in result.profile_faults)) if result.profile_faults else ()),
+    ))
     return result.exit_code
 
 

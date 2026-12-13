@@ -1,6 +1,8 @@
 """CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm.cli`."""
 
+from collections import deque
 from collections.abc import Callable
+from itertools import starmap
 from pathlib import Path
 from typing import Annotated, TypedDict
 
@@ -160,8 +162,7 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
     (tmp_path / "not-a-dir").write_text("occupied", encoding="utf-8")
     (tmp_path / "bad-otel.yaml").write_text("file_format: '0.0'\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
+    deque(starmap(monkeypatch.setenv, env.items()), maxlen=0)
     with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), Settings(output_dir=tmp_path / output)):
         pass
     assert exited_with.value.code == status
@@ -176,8 +177,7 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
 @pytest.fixture
 def probe_app(monkeypatch: pytest.MonkeyPatch) -> App:
     """Returns a cyclopts probe app with isolated, quiet telemetry."""
-    for name, value in QUIET_OTEL_ENV.items():
-        monkeypatch.setenv(name, value)
+    deque(starmap(monkeypatch.setenv, QUIET_OTEL_ENV.items()), maxlen=0)
     app = App(name="probe", version="2.4.0")
 
     @app.command

@@ -968,8 +968,65 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-joined-path': {
-        valid: ['const a = `${import.meta.dirname}/**/*.ts`; const b = join(import.meta.dirname, "x"); const c = `https://${host}/x`;'],
+        valid: [
+            'const a = `${import.meta.dirname}/**/*.ts`; const b = join(import.meta.dirname, "x"); const c = `https://${host}/x`;',
+            `import { readFile } from 'node:fs/promises'; import { fileURLToPath, pathToFileURL } from 'node:url'; const file = pathToFileURL(path); readFile(file); readFile(fileURLToPath(file)); log(file.pathname, file.href);`,
+            `const site = new URL('https://example.test'); const link = new URL('./page', import.meta.url); const a = site.origin + site.pathname; const b = link.origin + link.pathname;`,
+            `import { writeFile } from 'node:fs/promises'; const file = new URL('file:///tmp/a'); writeFile(file, file.pathname); const a = web.origin + file.pathname;`,
+            `const load = (URL, readFile) => { const file = new URL('file:///x'); readFile(file.pathname); return file.origin + file.pathname; };`,
+            `import { pathToFileURL } from 'custom'; const file = pathToFileURL(path); const key = file.origin + file.pathname;`,
+            `function Folder() { return new.target.dirname + '/module'; }`,
+            `import * as fs from 'node:fs'; const file = new URL('file:///tmp/data'); fs.writeFileSync(other, file.pathname); fs.glob(file.pathname, onMatch);`,
+            `import { readFile } from 'node:fs/promises'; const load = (url) => readFile(url.pathname);`,
+            `const url = new URL('file:///before'); const address = url; address.href = 'https://example.test/page'; const key = url.origin + url.pathname;`,
+            `import { readFileSync } from 'node:fs'; const file = new URL('file:///before'); mutate(file); readFileSync(file.pathname);`,
+            `import { readFile } from 'node:fs/promises'; const url = new URL('https://example.test/data', 'file:///fallback/'); readFile(url.pathname);`,
+            `import { rename } from 'node:fs'; const file = new URL('file:///x'); const move = (rename) => rename(path, file.pathname);`,
+            `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry); Option.map(path, () => { const url = new URL(site); return url.origin + url.pathname; });`,
+            `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry).pipe(Option.orElse(() => Option.some('.'))); Option.map(path, () => { const url = new URL(entry); return url.origin + url.pathname; });`,
+            `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const resolved = next(); const path = Option.liftThrowable(fileURLToPath)(resolved.url); resolved.url = 'https://example.test/'; Option.map(path, () => { const url = new URL(resolved.url); return url.origin + url.pathname; });`,
+            `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry); Option.map(path, entry => { const url = new URL(entry); return url.origin + url.pathname; });`,
+        ],
         invalid: [
+            {
+                code: 'import { pathToFileURL } from "node:url";\nconst file = pathToFileURL(path);\nconst copy = file;\nconst a = `${file.origin}${copy.pathname}`;\nconst b = copy.origin + file["pathname"];',
+                errors: [
+                    ['origin', 4],
+                    ['origin', 5],
+                ],
+            },
+            {
+                code: `import { URL } from 'node:url';\nimport { readFile } from 'node:fs/promises';\nimport * as fs from 'node:fs';\nconst file = new URL('file:///a%20b');\nreadFile(file.pathname);\nfs.readFileSync(new URL('./c', import.meta.url).pathname);\nconst label = file.origin + file.pathname;`,
+                errors: [
+                    ['pathname', 5],
+                    ['pathname', 6],
+                    ['origin', 7],
+                ],
+            },
+            {
+                code: `import { pathToFileURL } from 'node:url';\nimport * as fs from 'node:fs';\nconst native = fs;\nconst path = pathToFileURL(source).pathname;\nconst move = native.promises.rename;\nmove(path, new URL('child', 'file:///tmp/').pathname);\nfs.copyFileSync(from, path);\nnative.link(from, path, done);`,
+                errors: [
+                    ['pathname', 6],
+                    ['pathname', 6],
+                    ['pathname', 7],
+                    ['pathname', 8],
+                ],
+            },
+            {
+                code: `import { Option } from 'effect'; import { fileURLToPath } from 'node:url';\nconst resolved = next();\nconst input = Option.liftPredicate(resolved.url, allowed);\nconst path = Option.flatMap(input, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(owned));\nOption.map(path, () => { const url = new URL(resolved.url); return url.origin + url.pathname; });\nOption.map(Option.liftThrowable(fileURLToPath)(resolved.url), () => { const url = new URL(resolved.url); return url.origin + url.pathname; });`,
+                errors: [
+                    ['origin', 5],
+                    ['origin', 6],
+                ],
+            },
+            {
+                code: `import { createReadStream, existsSync } from 'node:fs'; import { mkdtempDisposable } from 'node:fs/promises'; import { pathToFileURL } from 'node:url';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);\nexistsSync(pathToFileURL(name).pathname);`,
+                errors: [
+                    ['pathname', 2],
+                    ['pathname', 3],
+                    ['pathname', 4],
+                ],
+            },
             {
                 code: 'const a = `${import.meta.dirname}/x`;\nconst b = import.meta.dirname + "/x";\nconst root = import.meta.dirname;\nconst c = [root, "x"].join("/");\nconst d = `file://${path}`;',
                 errors: [
@@ -1122,6 +1179,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.tryPromise({ try: async (signal) => (await fetch(new Request('https://example.test', { signal }))).json(), catch: wrap });`,
             `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', { signal: AbortSignal.any([external, signal]) })).pipe(Effect.timeout('2 seconds'));`,
             `import { Effect } from 'effect'; Effect.promise(() => fetch(request));`,
+            `import { Effect } from 'effect'; class URL extends Request {} const call = (url: URL) => Effect.promise(() => fetch(url));`,
+            `import { Effect } from 'effect'; Effect.promise(signal => fetch(address, { signal: [signal, external][0] })).pipe(Effect.timeout(100));`,
             `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));`,
             `import { Effect } from 'effect'; Effect.promise((signal) => fetch('https://example.test', configured(signal))).pipe(Effect.timeout('2 seconds'));`,
             `import { Effect } from 'effect'; const make = (fetch) => Effect.promise(() => fetch('https://example.test'));`,
@@ -1132,6 +1191,15 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));`,
         ],
         invalid: [
+            {
+                code: `import { Effect } from 'effect'; import { URL } from 'node:url';\nEffect.promise(() => fetch(new URL(endpoint)));\nEffect.promise(() => fetch(URL.parse(endpoint)!));\nconst request = (url: URL) => Effect.promise(() => fetch(url));\nEffect.promise(signal => fetch(endpoint, { signal: [signal, external][1] })).pipe(Effect.timeout(100));`,
+                errors: [
+                    ['dropped', 2],
+                    ['dropped', 3],
+                    ['dropped', 4],
+                    ['timeout', 5],
+                ],
+            },
             {
                 code: `import { Effect, pipe } from 'effect';\nEffect.tryPromise(() => globalThis.fetch('https://example.test'));\nEffect.timeout(Effect.promise((signal) => { observe(signal); return fetch('https://example.test'); }), '2 seconds');\npipe(Effect.promise(() => fetch('https://example.test', { signal: external })), Effect.map(convert), Effect.timeoutOption('2 seconds'));\nEffect.promise((signal = external) => fetch('https://example.test', { signal }));`,
                 errors: [

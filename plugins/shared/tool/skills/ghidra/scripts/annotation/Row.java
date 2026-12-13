@@ -19,6 +19,10 @@ import org.apache.commons.lang3.EnumUtils;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed interface Row {
+    Pattern LOCAL_PATTERN =
+            Pattern.compile(
+                    "\\s*(?<local>(?<regex>re:)?(?<pattern>.*?))\\s*=\\s*(?<name>[^:=]*?)\\s*(?::\\s*(?<type>[^=]*?)\\s*)?");
+
     Address address();
 
     Optional<String> namespace();
@@ -77,12 +81,8 @@ public sealed interface Row {
         }
     }
 
-    Pattern LOCAL =
-            Pattern.compile(
-                    "\\s*(?<local>(?<regex>re:)?(?<pattern>.*?))\\s*=\\s*(?<name>[^:=]*?)\\s*(?::\\s*(?<type>[^=]*?)\\s*)?");
-
     private static Result<Local> local(String entry) {
-        Matcher parts = LOCAL.matcher(entry);
+        Matcher parts = LOCAL_PATTERN.matcher(entry);
         return Result.cond(
                         parts.matches(), parts, new Fault.Invalid("Local", entry, "holds no `=`"))
                 .flatMap(Row::local);

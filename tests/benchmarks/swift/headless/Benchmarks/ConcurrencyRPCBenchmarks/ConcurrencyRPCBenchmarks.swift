@@ -7,8 +7,6 @@ internal import JSONRPC
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIXTURES]
-
 private func envelope(_ index: Int) -> JSONValue {
     switch index % 3 {
     case 0: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int128(index * 17)), "raise": .bool(true)])])

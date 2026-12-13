@@ -139,10 +139,11 @@ public sealed record GrasshopperTheme(string Name) {
         Memo<SkinDefinition> host = memo(static () => SkinDefinition.Default);
         return id => {
             PropertyId variant = SkinProperties.Variant(id);
+            OpenColor.Family family = variant.HasFlag(PropertyId.Selected) ? accent : neutral;
             return SkinProperties.Family(id) is PropertyId.Messaging or PropertyId.Icons || variant.HasFlag(PropertyId.Tentative)
                 ? None : Optional(host.Value[id]).Filter(static binding => !binding.IsInherited && binding.Kind is PropertyType.Colour).Map(_ => {
                     Color source = host.Value.Resolve(id).ToEto();
-                    return Binding.Literal(SkinValue.From(new Color(OpenColor.Approximate(variant.HasFlag(PropertyId.Selected) ? accent : neutral, source), source.A)));
+                    return Binding.Literal(SkinValue.From(new Color(OpenColor.Approximate(family, source), source.A)));
                 });
         };
     }

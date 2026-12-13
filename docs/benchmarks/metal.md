@@ -111,7 +111,9 @@ GPU clock state decides `gpu_ns` as much as the kernel does:
 
 Dead work and correctness:
 - GPU drivers run every encoded dispatch, so elimination risk sits in the encoding: a zero grid, an early return, a failed pipeline, or a cache hit
-- Cases read output after the measured loop and require finite, non-uniform pixels matching the warmup digest (`DigestValidator`, `verify_oracle`). The .NET local tone pass checks each channel because parallel sums in the tone grid can round differently. Alpha must match exactly and each RGB channel must satisfy `abs(actual - expected) <= 1e-5 * max(1, abs(expected))`
+- After timing, use `DigestValidator` or `verify_oracle` to require finite, non-uniform pixels matching the warmup digest
+- .NET local tone checks alpha exactly and each RGB channel with `abs(actual - expected) <= 1e-5 * max(1, abs(expected))`
+- Parallel sums in the tone grid can round differently
 - Command buffer status `Completed` or a nil feedback `error`, a nonzero start, and an end at or past the start hold for every sample
 
 Samples come from per-iteration GPU intervals:

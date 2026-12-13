@@ -1,3 +1,5 @@
+use core::slice;
+
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sym;
 use rustc_data_structures::fx::FxIndexMap;
@@ -52,15 +54,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let (receiver, arguments) = match expr.kind {
-            ExprKind::MethodCall(_, receiver, arguments, _) => (Some(receiver), arguments),
-            ExprKind::Call(_, arguments) => (None, arguments),
-            ExprKind::Field(receiver, _) => (Some(receiver), &[][..]),
-            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[][..]),
-            _ => return,
-        };
         let typeck = cx.typeck_results();
-        receiver.into_iter().chain(arguments).for_each(|used| {
+        let (receivers, arguments) = match expr.kind {
+            ExprKind::MethodCall(_, receiver, arguments, _) => (slice::from_ref(receiver), arguments),
+            ExprKind::Call(_, arguments) => (&[][..], arguments),
+            ExprKind::Field(receiver, _) => (slice::from_ref(receiver), &[][..]),
+            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (slice::from_ref(expr), &[][..]),
+            _ => (&[][..], &[][..]),
+        };
+        receivers.iter().chain(arguments).for_each(|used| {
             self.disqualify(typeck.expr_ty(used), || generated(cx, expr.hir_id));
             self.disqualify(typeck.expr_ty_adjusted(used), || generated(cx, expr.hir_id));
         });
@@ -82,7 +84,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        for (&structure, _) in self.structs.iter().filter(|&(_, &needless)| needless) {
+        self.structs.iter().filter(|&(_, &needless)| needless).for_each(|(&structure, _)| {
             let name = cx.tcx.item_name(structure);
             let held = with_forced_trimmed_paths!(cx.tcx.type_of(cx.tcx.adt_def(structure).non_enum_variant().single_field().did).instantiate_identity().skip_normalization().to_string());
             emit(
@@ -95,6 +97,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     diag.help(format!("replace `{name}` with its field type `{held}`"));
                 },
             );
-        }
+        });
     }
 }

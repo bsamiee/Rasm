@@ -6,7 +6,7 @@ from pathlib import PurePath
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block
+from expression.collections import Block, seq
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
@@ -48,17 +48,22 @@ class SettingsTable(ConditionalRow, frozen=True, kw_only=True):
 
     def shown(self, identity: Identity, name: bpy.types.StringProperty, held: tuple[tuple[Descriptor, RowDraw], ...], layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws owner names over one row of cells per setting across the scope's owners, labelled with the setting name or its mark while owner values differ."""
-        for owners in identity.reports.settled(self.scope.owners(context)).to_list():
+
+        def drawn_table(owners: tuple[Struct, ...]) -> None:
             heads = _grid(layout, len(owners))[1]
-            for owner in owners:
-                heads.label(text=getattr(owner, name.identifier), translate=False)
-            for setting, drawing in held:
+            seq.iter(lambda owner: heads.label(text=getattr(owner, name.identifier), translate=False))(owners)
+
+            def drawn_row(entry: tuple[Descriptor, RowDraw]) -> None:
+                setting, drawing = entry
                 names, cells = _grid(layout, len(owners))
                 names.alignment = "RIGHT"
                 mixed = identity.reports.settled(marked(setting, owners)).default_value(NOTHING)
                 names.label(text=mixed.default_value(setting.prop.name), text_ctxt=setting.prop.translation_context, translate=mixed.is_none())
-                for owner in owners:
-                    drawing(cells.column(), owner, context)
+                seq.iter(lambda owner: drawing(cells.column(), owner, context))(owners)
+
+            seq.iter(drawn_row)(held)
+
+        identity.reports.settled(self.scope.owners(context)).map(drawn_table)
 
 
 class Tree(ConditionalRow, frozen=True, kw_only=True):
@@ -72,13 +77,19 @@ class Tree(ConditionalRow, frozen=True, kw_only=True):
 
     def shown(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
         """Draws every path prefix once in order, indented by depth, a file icon on full paths and a folder icon on the rest."""
-        for paths in identity.reports.settled(self.paths(context)).to_list():
+
+        def drawn_tree(paths: tuple[PurePath, ...]) -> None:
             files = {path.parts for path in paths}
-            for node in sorted({path.parts[:end] for path in paths for end in range(1, len(path.parts) + 1)}):
+            nodes = sorted({parts[:end] for parts in files for end in range(1, len(parts) + 1)})
+
+            def drawn_node(node: tuple[str, ...]) -> None:
                 line = layout.row(align=True)
-                for _ in node[1:]:
-                    line.label(text="", icon="BLANK1")
+                _indented(line, len(node) - 1)
                 line.label(text=node[-1], icon="FILE_BLANK" if node in files else "FILE_FOLDER", translate=False)
+
+            seq.iter(drawn_node)(nodes)
+
+        identity.reports.settled(self.paths(context)).map(drawn_tree)
 
 
 class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True):
@@ -105,22 +116,31 @@ class TreeTable[L: Struct, C: Struct](ConditionalRow, frozen=True, kw_only=True)
         """Draws column owner names, then each branch with its cells."""
         owners, branches = self.tree(context)
         heads = _grid(layout, len(owners))[1]
-        for owner in owners:
-            heads.label(text=owner, translate=False)
-        for depth, label, cells in branches:
+        seq.iter(lambda owner: heads.label(text=owner, translate=False))(owners)
+
+        def drawn_branch(entry: tuple[int, L, tuple[Option[C], ...]]) -> None:
+            depth, label, cells = entry
             names, row = _grid(layout, len(owners))
-            for _ in range(depth):
-                names.label(text="", icon="BLANK1")
-            for named in option.of_optional(rna_definition(label).name_property).to_list():
-                names.label(text=getattr(label, named.identifier), translate=False)
+            _indented(names, depth)
+            option.of_optional(rna_definition(label).name_property).map(lambda named: names.label(text=getattr(label, named.identifier), translate=False))
             marks(names, label, context)
-            for owner, found in zip(owners, cells):
+
+            def drawn_cell(cell: tuple[str, Option[C]]) -> None:
+                owner, found = cell
                 line = row.row(align=True)
-                for each in found.to_list():
-                    identity.reports.faulted(self.cell(line, owner, each, label))
+                found.map(lambda each: identity.reports.faulted(self.cell(line, owner, each, label)))
+
+            seq.iter(drawn_cell)(zip(owners, cells))
+
+        seq.iter(drawn_branch)(branches)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _indented(layout: bpy.types.UILayout, depth: int) -> None:
+    """Draws one empty icon cell per level of indentation."""
+    seq.iter(lambda _: layout.label(text="", icon="BLANK1"))(range(depth))
 
 
 def _grid(layout: bpy.types.UILayout, columns: int) -> tuple[bpy.types.UILayout, bpy.types.UILayout]:
@@ -131,19 +151,19 @@ def _grid(layout: bpy.types.UILayout, columns: int) -> tuple[bpy.types.UILayout,
 
 def _edited(setting: Descriptor, place: Callable[[bpy.types.UILayout, Native, str], None], action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws a compound setting through its editor at each located owner, its action row first."""
-    for owner in setting.owner_of(context, Some(holder)).to_list():
-        for draw in action:
-            draw(layout.row(align=True), holder, context)
+
+    def edited(owner: Native) -> None:
+        seq.iter(lambda draw: draw(layout.row(align=True), holder, context))(action)
         place(layout, owner, setting.prop.identifier)
+
+    setting.owner_of(context, Some(holder)).map(edited)
 
 
 def _beside(setting: Descriptor, action: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
     """Draws a field with its action after it in one row."""
     line = layout.row(align=True) if action else layout
-    for owner in setting.owner_of(context, Some(holder)).to_list():
-        line.prop(owner, setting.prop.identifier, text="", index=setting.index.default_value(-1))
-    for draw in action:
-        draw(line, holder, context)
+    setting.owner_of(context, Some(holder)).map(lambda owner: line.prop(owner, setting.prop.identifier, text="", index=setting.index.default_value(-1)))
+    seq.iter(lambda draw: draw(line, holder, context))(action)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

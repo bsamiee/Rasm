@@ -117,13 +117,14 @@ internal static partial class RhinoPlatform {
 
         CFRunLoop loop = CFRunLoop.Main;
         work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
+        IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
+            CFRunLoopExitReason.Finished when !work.IsCompleted =>
+                throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
+            _ => Next.Loop<Unit, Unit>(unit),
+        });
         _ = Monad.recur(unit, _ => work.IsCompleted
             ? IO.pure(Next.Done<Unit, Unit>(unit))
-            : IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
-                CFRunLoopExitReason.Finished when !work.IsCompleted =>
-                    throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
-                _ => Next.Loop<Unit, Unit>(unit),
-            })).As().Run();
+            : events).As().Run();
     }
 
     internal static partial void EndHostedProcess(int status) => Exit(status);

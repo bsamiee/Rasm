@@ -1,13 +1,15 @@
 """RGB and HSY grading curves of OCIO's linear curve grades, sampled into compositor curve tables beside native curve editors whose knots the entry takes back, with knots inserted from covered frames."""
 
 from bisect import bisect_left
+from collections import deque
 from collections.abc import Callable, Mapping
 from functools import partial
 from itertools import chain
 from typing import ClassVar, Final, override
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Option, option, Some
+from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -152,8 +154,7 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
     def splines(self) -> tuple[PyOpenColorIO.GradingBSplineCurve, ...]:
         """Splines of each curve typed as the neutral grade's curve of the same name."""
         splines = tuple(map(_spline, self.curves))
-        for held, row in zip(splines, self.rows):
-            held.setSplineType(getattr(_NEUTRAL_HUE, row.key).getSplineType())
+        deque((held.setSplineType(getattr(_NEUTRAL_HUE, row.key).getSplineType()) for held, row in zip(splines, self.rows)), maxlen=0)
         return splines
 
     @property
@@ -232,12 +233,12 @@ def _spline(held: Knots) -> PyOpenColorIO.GradingBSplineCurve:
 
 def _validated(record: Curves | HueCurves, validate: Callable[[], object]) -> None:
     """Refuses curves outside their rows' bounds, then any OCIO refuses through `validate`."""
-    if len(record.curves) != len(record.rows) or not all(map(Curve.holds, record.rows, record.curves)):
-        raise ValueError(f"{len(record.rows)} curves required, each 2 to {record.rows[0].knots} knots at distinct inputs inside its bounds")
-    try:
-        validate()
-    except PyOpenColorIO.Exception as error:
-        raise ValueError(error) from error
+    match len(record.curves):
+        case count if count != len(record.rows) or not all(map(Curve.holds, record.rows, record.curves)):
+            raise ValueError(f"{len(record.rows)} curves required, each 2 to {record.rows[0].knots} knots at distinct inputs inside its bounds")
+    match catch(validate, exception=PyOpenColorIO.Exception)():
+        case Error(error):
+            raise ValueError(error) from error
 
 
 def _read(table: Points, level: float) -> float:
@@ -254,10 +255,7 @@ def _tables(record: Curves | HueCurves) -> Outcome[dict[Key, Points]]:
 
 def _rebuilt[R: Curves | HueCurves](record: R, curves: tuple[Knots, ...]) -> Outcome[R]:
     """Record holding the curves, refused outside their bounds or by OCIO."""
-    try:
-        return Ok(msgspec.structs.replace(record, curves=curves))
-    except ValueError as error:
-        return Error(Fault.of(Reason.INVALID, type(record), error))
+    return catch(lambda: msgspec.structs.replace(record, curves=curves), exception=ValueError)().map_error(partial(Fault.of, Reason.INVALID, type(record)))
 
 
 # --- [EDITORS]

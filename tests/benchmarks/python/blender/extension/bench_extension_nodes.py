@@ -1,5 +1,6 @@
 """Node group construction and reconciliation of `rasm.blender.nodes`: a cold nested build, a pass finding nothing to change beside unowned groups, and a ten-percent change."""
 
+from collections import deque
 from functools import partial
 
 import bpy
@@ -18,7 +19,7 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 pytestmark = (
     pytest.mark.usefixtures("release_benchmark_data"),
-    pytest.mark.parametrize(("nodes", "depth", "sockets"), [pytest.param(25, 1, 8, id="nodes=25-depth=1-sockets=8"), pytest.param(400, 6, 50, id="nodes=400-depth=6-sockets=50")]),
+    pytest.mark.parametrize("nodes,depth,sockets", [pytest.param(25, 1, 8, id="nodes=25-depth=1-sockets=8"), pytest.param(400, 6, 50, id="nodes=400-depth=6-sockets=50")]),
 )
 
 _ROUNDS = 30
@@ -29,7 +30,8 @@ _ROUNDS = 30
 def _nested(key: str, nodes: int, depth: int, sockets: int, /, *, mutated: bool = False) -> NodeGroup:
     """Nests `depth` geometry node groups holding `nodes` nodes in all, each level a multiply-add chain over its paneled inputs and its child's result.
 
-    Mutated groups compare at every tenth node of each level and raise each top-level input default by one.
+    Returns:
+        A node group with comparisons every tenth node and raised input defaults when mutated.
     """
 
     def level(at: int, remaining: int) -> NodeGroup:
@@ -92,8 +94,6 @@ def _verified(group: NodeGroup, tree: bpy.types.NodeTree, identity: Identity, /)
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth: int, sockets: int) -> None:
     """Measures the build of fresh nested node groups, the groups of the previous round removed in setup."""
@@ -114,8 +114,7 @@ def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth
 @pytest.mark.parametrize("groups", [pytest.param(0, id="groups=0"), pytest.param(500, id="groups=500")])
 def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth: int, sockets: int, groups: int) -> None:
     """Measures a reconciliation finding nothing to change in a file holding `groups` unowned node groups, each read for its ownership mark."""
-    for index in range(groups):
-        bpy.data.node_groups.new(f"Bystander {index:03d}", bpy.types.GeometryNodeTree.__name__)
+    deque((bpy.data.node_groups.new(f"Bystander {index:03d}", bpy.types.GeometryNodeTree.__name__) for index in range(groups)), maxlen=0)
     group = _nested("unchanged", nodes, depth, sockets)
     tree = settled(made(group, identity))
     expected = _verified(group, tree, identity)

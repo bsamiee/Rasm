@@ -1,3 +1,4 @@
+import { isBuiltin } from 'node:module';
 import type { Definition, ESTree, Reference, Scope, SourceCode, Variable } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
@@ -143,13 +144,36 @@ const Scopes = {
         return read(node, new Set());
     },
     imported: (sourceCode: SourceCode, node: ESTree.Node): { readonly source: string; readonly name: string } | undefined => {
-        const definition = Scopes.definition(Scopes.resolve(sourceCode, node.type === 'MemberExpression' ? node.object : node));
+        const subject = node.type === 'MemberExpression' ? Scopes.origin(sourceCode, node.object) : node;
+        const definition = subject === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, subject));
         const specifier = definition?.type === 'ImportBinding' ? definition.node : undefined;
         const declaration = specifier?.parent;
         const isModule = specifier?.type === 'ImportNamespaceSpecifier' || specifier?.type === 'ImportDefaultSpecifier';
         const direct = node.type === 'Identifier' && specifier?.type === 'ImportSpecifier' && specifier.importKind !== 'type' ? specifier.imported : undefined;
         const name = (isModule && node.type === 'MemberExpression' ? Nodes.key(node) : undefined) ?? (direct?.type === 'Identifier' ? direct.name : direct?.value);
         return declaration?.type === 'ImportDeclaration' && declaration.importKind !== 'type' && name !== undefined ? { source: declaration.source.value, name } : undefined;
+    },
+    builtin: (sourceCode: SourceCode, node: ESTree.Node | undefined) => {
+        const callee = Scopes.origin(sourceCode, node);
+        const member = callee === undefined ? undefined : Scopes.imported(sourceCode, callee);
+        const owner = member === undefined && callee?.type === 'MemberExpression' ? Scopes.origin(sourceCode, callee.object) : undefined;
+        const namespace = owner === undefined ? undefined : Scopes.imported(sourceCode, owner);
+        const specifier = (member ?? namespace)?.source;
+        const source = specifier !== undefined && isBuiltin(specifier) ? specifier.replace(/^node:/u, '') : undefined;
+        const promises = source === 'fs' && namespace?.name === 'promises';
+        const name = member?.name ?? (promises || (source === 'timers/promises' && namespace?.name === 'scheduler') ? Nodes.key(callee) : undefined);
+        return name !== undefined && source !== undefined ? { source: promises ? 'fs/promises' : source, name } : undefined;
+    },
+    isUrl: (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+        const value = Scopes.origin(sourceCode, node);
+        const member = Scopes.builtin(sourceCode, value);
+        return (value !== undefined && Scopes.isGlobal(sourceCode, value, 'URL')) || (member?.source === 'url' && member.name === 'URL');
+    },
+    urlInput: (sourceCode: SourceCode, node: ESTree.Node | undefined) => {
+        const call = node?.type === 'NewExpression' || node?.type === 'CallExpression' ? node : undefined;
+        const method = call?.callee.type === 'MemberExpression' && Nodes.key(call.callee) === 'parse' ? call.callee.object : undefined;
+        const constructor = call?.type === 'NewExpression' ? call.callee : method;
+        return constructor !== undefined && Scopes.isUrl(sourceCode, constructor) ? call?.arguments : undefined;
     },
     isGlobal: (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => {
         const global = (identifier: ESTree.Node, named: string): boolean => identifier.type === 'Identifier' && identifier.name === named && (Scopes.resolve(sourceCode, identifier)?.defs.length ?? 0) === 0;

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from expression import Error, Ok
+from expression.collections import seq
 import pytest
 
 from rasm.foundry._checks import inspected
@@ -39,8 +40,11 @@ def test_the_installed_fontspector_report_decodes_for_every_face(tmp_path: Path)
     """The installed fontspector's report over a Regular and a Bold of one family decodes, each face holding checks of its own file and the `opentype/family/` checks of the folder they share."""
     faces = (tmp_path / "Probe-Regular.ttf", tmp_path / "Probe-Bold.ttf")
     triangle = (((100, 0), (300, 700), (500, 0)),)
-    for face in faces:
+
+    def write_face(face: Path) -> None:
         face.write_bytes(draw_ttf({"A": (600, triangle)}, {0x41: "A"}, family="Probe", style=face.stem.removeprefix("Probe-"), descent=-200))
+
+    seq.iter(write_face)(faces)
     family = inspected(faces).map(lambda checks: {face: frozenset(check.check_id.startswith("opentype/family/") for check in held) for face, held in checks.items()})
     assert family == Ok(dict.fromkeys(faces, frozenset({True, False})))
 

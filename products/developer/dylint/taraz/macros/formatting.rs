@@ -60,7 +60,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             }
         };
 
-        if let Some(parent) = first_node_in_macro(cx, expr)
+        let display = || {
+            if let Some(parent) = first_node_in_macro(cx, expr)
             && let Some(call) = matching_root_macro_call(cx, expr.span, sym::format_macro)
             && parent != call.expn
             && !expanded_externally(cx, call.span)
@@ -75,10 +76,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let Some(borrowed) = get_parent_expr(cx, value)
             && matches!(borrowed.kind, ExprKind::AddrOf(..))
             && !has_temporary_drop(cx, borrowed)
-        {
+            {
+                Some(call.span)
+            } else {
+                None
+            }
+        };
+        display().into_iter().for_each(|span| {
             let owner = cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(expr.hir_id));
-            self.pending.entry(owner).or_default().push((expr.hir_id, call.span));
-        }
+            self.pending.entry(owner).or_default().push((expr.hir_id, span));
+        });
 
         if let ExprKind::MethodCall(_, receiver, [_], _) = expr.kind
             && let Some(call) = root_macro_call_first_node(cx, expr)

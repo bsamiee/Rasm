@@ -197,7 +197,8 @@ pub fn linear(notation: &Linear, length: Length, sign: Sign) -> impl fmt::Displa
                     match (feet, count.is_zero()) {
                         (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => write!(formatter, "{mark}{}\"", shown(magnitude, Visibility::Hidden)),
                         (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => write!(formatter, "{mark}{count}'"),
-                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) => write!(formatter, "{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
+                        (Some(Zeros { feet: Visibility::Visible, .. }), _) | (Some(Zeros { feet: Visibility::Hidden, .. }), false) =>
+                            write!(formatter, "{mark}{count}'-{}\"", shown(rest, Visibility::Visible)),
                     }
                 }
             }

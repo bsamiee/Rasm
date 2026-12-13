@@ -29,6 +29,7 @@ interface RankContext {
     readonly minCurated: number;
     readonly maxInformativeDf: number;
 }
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BM25 = { k1: 1.2, b: 0.75, floor: 1.2, window: 16, stride: 4, smallCorpus: 8, weights: { stem: 3, description: 2, body: 1 } } as const;

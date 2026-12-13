@@ -15,15 +15,15 @@ Vitest runs each file in a forked process with fresh modules (`pool: 'forks'`, `
 - `experimental.importDurations` reports slow imports against `thresholds`, and `failOnDanger` fails a run over them
 - `openTelemetry: { enabled: true, sdkPath, browserSdkPath }` sits at the top level and traces a run through an OpenTelemetry SDK module
 
-A shared harness package exports config presets.
+Shared harness package exports config presets.
 
-- A preset takes `import.meta.dirname` and derives `root`, the manifest `name`, `cacheDir`, `fsModuleCachePath`, and artifact folders from it
+- Presets derive `root`, the manifest `name`, `cacheDir`, `fsModuleCachePath`, and artifact folders from `import.meta.dirname`
 - Presets compose through `mergeConfig` of `vitest/config`, which concatenates arrays (`exclude`, `execArgv`, `plugins`) and returns a typed config
-- A partition preset names projects `<name> <label>`, and a project without `include` excludes every other project's `include` to take the rest
+- Partition presets name projects `<name> <label>`. Without `include`, a project takes paths no other project includes
 - Workers and browser presets partition a suite into a Node project and a `cloudflareTest` or Playwright Chromium project
 - One benchmark config sets the run seed and derives project names and roots from manifests
 - Node benchmarks use native imports (`experimental.viteModuleRunner: false`), and browser benchmarks use the browser module runner
-- A root config deriving inline projects from manifests skips the harness by its `vitest` peer and suites owning a `vitest.config.ts`
+- Root config built from manifests skips the harness by its `vitest` peer and suites that own a `vitest.config.ts`
 
 `makeMethods` gives Effect tests the fixtures of `test.extend`, set up for tests that name them:
 

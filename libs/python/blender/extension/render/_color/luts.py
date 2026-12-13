@@ -10,7 +10,7 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
 import bpy
-from expression import Error, NOTHING, Some
+from expression import Error, NOTHING, Ok, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -83,9 +83,10 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Owns a marked runtime scene, removed on exit on every path."""
         made = self.lattices.created(identity, bpy.data.scenes.new, "LUT Lattice")
         with ExitStack() as scope:
-            for scene in made.to_option().to_list():
-                scope.callback(bpy.data.scenes.remove, scene)
-                scope.enter_context(intermediate(identity, scene))
+            match made:
+                case Ok(scene):
+                    scope.callback(bpy.data.scenes.remove, scene)
+                    scope.enter_context(intermediate(identity, scene))
             yield made
 
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
@@ -180,13 +181,15 @@ def extension(properties: Baking | Writing) -> tuple[str]:
 def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Outcome[str]:
     """Returns the resolved path, clearing OCIO's process-wide caches when the file's modification time or size differs from the extension's last read."""
     resolved, stamps = Path(bpy.path.abspath(path)).resolve(), _STAMPS[identity]
+    name = str(resolved)
 
     def held(status: os.stat_result) -> str:
-        if stamps.get(str(resolved)) != (stamp := (status.st_mtime_ns, status.st_size)):
-            PyOpenColorIO.ClearAllCaches()
-            config.clearProcessorCache()
-            stamps[str(resolved)] = stamp
-        return str(resolved)
+        match (status.st_mtime_ns, status.st_size):
+            case stamp if stamps.get(name) != stamp:
+                PyOpenColorIO.ClearAllCaches()
+                config.clearProcessorCache()
+                stamps[name] = stamp
+        return name
 
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).map(held)
 

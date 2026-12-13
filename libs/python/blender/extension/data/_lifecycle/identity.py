@@ -105,7 +105,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     @property
     def installed(self) -> Path:
-        """Returns the loaded extension's directory for Blender APIs that take filesystem paths."""
+        """Loaded extension directory for Blender APIs that take filesystem paths."""
         return Path(getfile(sys.modules[self.package])).parent
 
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:

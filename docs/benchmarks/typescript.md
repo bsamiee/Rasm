@@ -64,7 +64,7 @@ Layout rules:
 - One project per category limits `nx affected -t bench` and each paired run to the categories a change reaches
 - Shared configuration retains each package's root and benchmark IDs, so changes select each affected package independently
 - `*.browser.bench.ts` files select a separate headless Chromium project with the browser provider, and Node excludes those files
-- The provider in `libraries/macos/provider.ts` adds instruction counts and the performance-core ratio. Its code generation dependencies belong to benchmark targets
+- `libraries/macos/provider.ts` records instruction counts and performance-core ratio. Benchmark targets own its code generation dependencies
 - Hosts keep a top-level folder named for the host, with no `hosts/` level, and headless packages of a host stay in their category
 - Products keep one project each, as products differ in dependencies, fixtures, and harness kind
 - Harnesses outside Vitest declare `bench` in their manifest and call `BenchGate` from `cli.ts`
@@ -95,7 +95,7 @@ Benchmarks measure public Rasm operations over inputs shaped like production dat
 - Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
 - Fixtures come from pinned corpora under `fixtures/` (stylesheets, Material Symbols, packaged fonts, ICC profiles) or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
-- The benchmark config sets `seed: 'bench'` for the run, and generators split the `random` fixture per input with `random.fork(<label>)`
+- Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
 - Each family runs at least 2 sizes a decade apart, and `Oracle.scale` fails a run growing less than the family's ratio, 2 by default
 - Regimes that change an algorithm's path (Latin against Nastaliq shaping, holes against no holes) take separate families
 
@@ -106,14 +106,14 @@ Results stay observable so V8 keeps the work:
 - Executor compares digests across rounds, so an operation returning different output per process fails
 - Inputs live in closures built at registration, never literals V8 folds, and cheap pure operations rotate through a precomputed input array
 
-The provider batches short operations against a 100 µs target in Node and 1 ms in Chromium.
+Short operations batch against a 100 µs target in Node and 1 ms in Chromium.
 - Batch size `k` is the power of ten selected from one calibration call. Latency samples divide by `k`
 - Paired runs calibrate on the merge base and reuse its `k` on head, as V8 compiles a loop differently per batch size
 - `classifyTimerSaturation` over the batched samples refuses a benchmark, so no family needs a batch count in its name
 
 Setup stays outside the measured call:
 - Layers build once per `it` through `Layer.build` inside `Effect.scoped`, and `work` runs programs with `Effect.runPromiseWith(context)`
-- WASM modules, fonts, and database connections load in the `it` body. Each per-call reset uses `beforeEach` and a batch of one, with setup and cleanup outside timing, counters, and heap sampling
+- Load WASM modules, fonts, and connections in `it`. Reset with `beforeEach` and batch size 1 to exclude setup and cleanup from measurement
 - Cold starts run in a fresh worker or child process that measures its own load and returns `{ overriddenDuration }`, so process startup stays out
 - Node loads modules natively (`experimental.viteModuleRunner: false`), and Chromium loads its provider through Vitest's browser module runner
 
@@ -121,15 +121,15 @@ Measured tasks use at least 250 ms and 25 iterations after 8 warmup iterations a
 
 Noise sources and their control:
 
-| [INDEX] | [SOURCE]                         | [HOST]        | [CONTROL]                                                |
-| :-----: | :------------------------------- | :------------ | :------------------------------------------------------- |
-|  [01]   | Warmup garbage in early samples  | Any           | Provider `setup` collects garbage when `mode` is `'run'` |
-|  [02]   | JIT tiering mid-run              | Any           | Warmup iterations, fresh-process rounds                  |
-|  [03]   | Efficiency-core scheduling       | Apple silicon | `p_core_ratio` floor, runner job at interactive QoS      |
-|  [04]   | Thermal and frequency scaling    | Mac and Linux | Timing in `paired` sessions alone                        |
-|  [05]   | Shared vCPUs and neighbors       | Linux runners | Smoke and exact counts there, timing on owner's Mac      |
-|  [06]   | V8 compile cache across rounds   | Linux         | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`   |
-|  [07]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample            |
+| [INDEX] | [SOURCE]                         | [HOST]        | [CONTROL]                                                 |
+| :-----: | :------------------------------- | :------------ | :-------------------------------------------------------- |
+|  [01]   | Warmup garbage in early samples  | Any           | Provider `setup` collects garbage when `mode` is `'run'`  |
+|  [02]   | JIT tiering mid-run              | Any           | Warmup iterations, fresh-process rounds                   |
+|  [03]   | Efficiency-core scheduling       | Apple silicon | `p_core_ratio` floor, runner job at interactive QoS       |
+|  [04]   | Thermal and frequency scaling    | Mac and Linux | Timing in `paired` sessions alone                         |
+|  [05]   | Shared vCPUs and neighbors       | Linux runners | Smoke and exact counts there, timing on owner's Mac       |
+|  [06]   | V8 compile cache across rounds   | Linux         | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`    |
+|  [07]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample             |
 |  [08]   | Event loop work from other tests | Any           | Vitest benchmark groups run one worker and task at a time |
 
 ## [04]-[MEASUREMENTS]
@@ -139,26 +139,26 @@ Provider measures each registration in separate passes, so no profiler runs whil
 2. Counter batch reading `resourceUsage` before and after, giving `instructions`
 3. Heap batch under `startHeapProfile` with `sampleInterval: 1`, `forceGC`, and objects collected by minor and major GC included
 
-| [INDEX] | [METRIC]              | [SOURCE]                                                 | [CLASS] |
-| :-----: | :-------------------- | :------------------------------------------------------- | :------ |
-|  [01]   | `wall_ns`             | Tinybench latency samples divided by `k`                 | Timing  |
-|  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch     | Sampled |
-|  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation           | Exact   |
-|  [04]   | `alloc_count`         | Heap-profile sample count per operation                  | Exact   |
-|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch      | Exact   |
-|  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation   | Exact   |
-|  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process                | Timing  |
-|  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process           | Sampled |
-|  [09]   | `type_instantiations` | `tsc --extendedDiagnostics` `Instantiations`             | Exact   |
-|  [10]   | `type_count`          | `tsc --extendedDiagnostics` `Types`                      | Exact   |
-|  [11]   | `symbol_count`        | `tsc --extendedDiagnostics` `Symbols`                    | Exact   |
+| [INDEX] | [METRIC]              | [SOURCE]                                               | [CLASS] |
+| :-----: | :-------------------- | :----------------------------------------------------- | :------ |
+|  [01]   | `wall_ns`             | Tinybench latency samples divided by `k`               | Timing  |
+|  [02]   | `instructions`        | `ri_instructions` delta per operation, one per batch   | Sampled |
+|  [03]   | `alloc_bytes`         | Sum of heap-profile sample sizes per operation         | Exact   |
+|  [04]   | `alloc_count`         | Heap-profile sample count per operation                | Exact   |
+|  [05]   | `live_bytes`          | Live samples after forced GC, net of the empty batch   | Exact   |
+|  [06]   | `external_live_bytes` | `external_memory` growth after forced GC per operation | Exact   |
+|  [07]   | `wall_ns`             | `hyperfine` `time_wall_clock` per process              | Timing  |
+|  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process         | Sampled |
+|  [09]   | `type_instantiations` | `tsc --extendedDiagnostics` `Instantiations`           | Exact   |
+|  [10]   | `type_count`          | `tsc --extendedDiagnostics` `Types`                    | Exact   |
+|  [11]   | `symbol_count`        | `tsc --extendedDiagnostics` `Symbols`                  | Exact   |
 
 Measurement rules:
 - `sampleInterval: 1` samples every allocation, so per-operation bytes and counts repeat exactly after the first batch
 - Heap batches call `fn` in a plain loop, as an Effect loop around each call allocates and those bytes join the operation's
 - `sampleInterval` default of 512 KiB samples nothing below a megabyte
 - Each heap batch subtracts an empty registration measured the same way, the profiler's own floor
-- Retention uses the difference between two batch sizes. For isolated calls it uses the larger of two samples with a fresh reset each time
+- Retention subtracts measurements at distinct batch sizes. For isolated calls, take the larger of 2 samples with a fresh reset each time
 - `getHeapStatistics().total_allocated_bytes` stays unused, as each reading pair adds allocation-buffer bias of hundreds of kilobytes
 - `used_heap_size` deltas stay unused, as `isLive` samples after `forceGC` give retention with its allocation sites
 - Typed array and `Buffer` contents sit outside the V8 heap, so `external_memory` holds them
@@ -166,7 +166,7 @@ Measurement rules:
 - `proc_pid_rusage` exists on macOS alone, so Linux suites hold no `instructions` series
 - `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into `host`, and cold-start worker cases record it without the floor
 - Type-check counts repeat exactly only with a fresh `--tsBuildInfoFile`, as a composite project otherwise reuses its build info and checks nothing
-- The type-check harness excludes inherited bases and `files: []` solutions. Each program gets its own fresh build info file
+- Type-check harness excludes inherited bases and `files: []` solutions. Each program gets a fresh build info file
 - `Memory allocs` and `Check time` from `tsc` vary between runs and stay out of `Suite` metrics
 - Browser benchmarks require layout, style, and script durations from CDP `Performance.getMetrics` and record their deltas in test metadata
 - Tinybench throughput goes to run context, as it derives per sample from latency

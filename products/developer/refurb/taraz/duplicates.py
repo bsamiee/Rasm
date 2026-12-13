@@ -132,8 +132,11 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
             case GeneratorExpr() | DictionaryComprehension() if not any(held.is_async):
                 targets = tuple(chain.from_iterable(map(flatten, held.indices)))
                 variables = tuple(item.node for item in targets if isinstance(item, NameExpr) and isinstance(item.node, Var))
-                if len(variables) != len(targets):
-                    return None, ()
+                match len(variables) == len(targets):
+                    case False:
+                        return None, ()
+                    case True:
+                        pass
                 inner = dict(chain(scope.items(), zip(dict.fromkeys(variables), count(len(scope)))))
                 output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
                 nested = chain(held.indices, *held.condlists, output)
@@ -153,29 +156,34 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
 
     def returned(function: FuncDef, /) -> tuple[Hashable, bool] | None:
         """The function's computation, with a flag for a traversal across collection or first-result callers."""
-        signature = get_proper_type(function.type)
-        if (
-            not isinstance(signature, CallableType)
-            or signature.implicit
-            or function.is_generator
-            or function.is_mypy_only
-            or function.is_decorated
-            or signature.variables
-            or any(argument.initializer is not None for argument in function.arguments)
-            or any(isinstance(get_proper_type(argument), AnyType) for argument in signature.arg_types)
-        ):
-            return None
-        body = function.body.body
-        steps = body[1:] if body and isinstance(body[0], ExpressionStmt) and isinstance(body[0].expr, StrExpr) else body
+        match get_proper_type(function.type):
+            case CallableType(implicit=False, variables=[]) as signature if (
+                not (function.is_generator or function.is_mypy_only or function.is_decorated)
+                and not any(argument.initializer is not None for argument in function.arguments)
+                and not any(isinstance(get_proper_type(argument), AnyType) for argument in signature.arg_types)
+            ):
+                pass
+            case _:
+                return None
+        match function.body.body:
+            case [ExpressionStmt(expr=StrExpr()), *steps]:
+                pass
+            case steps:
+                pass
         match steps:
+            case [ReturnStmt(expr=NameExpr() | StrExpr() | BytesExpr() | IntExpr() | FloatExpr() | ComplexExpr() | EllipsisExpr() | MemberExpr())]:
+                return None
             case [*assignments, ReturnStmt(expr=Expression() as returned)]:
                 locals_ = tuple(
                     (lhs.node, step.type, step.rvalue)
                     for step in assignments
                     if isinstance(step, AssignmentStmt) and len(step.lvalues) == 1 and isinstance(lhs := step.lvalues[0], NameExpr) and isinstance(lhs.node, Var) and lhs.is_new_def
                 )
-                if len(locals_) != len(assignments) or (not assignments and isinstance(returned, NameExpr | StrExpr | BytesExpr | IntExpr | FloatExpr | ComplexExpr | EllipsisExpr | MemberExpr)):
-                    return None
+                match len(locals_) == len(assignments):
+                    case False:
+                        return None
+                    case True:
+                        pass
                 arguments = (argument.variable for argument in function.arguments)
                 bind: dict[SymbolNode, int] = dict(zip(chain(arguments, (symbol for symbol, _, _ in locals_)), count()))
                 consumed = returned.args[0] if isinstance(returned, CallExpr) and returned.arg_kinds == [ARG_POS] and isinstance(returned.args[0], CallExpr) else returned
@@ -190,15 +198,13 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
                     case _:
                         traversal = None
                 keys = (*(_fingerprint(rhs, bind) for _, _, rhs in locals_), _fingerprint(returned if traversal is None else traversal, bind))
-                if None in keys:
-                    return None
                 types = (
                     tuple(zip(signature.arg_kinds, signature.arg_types, (name is None for name in signature.arg_names))),
                     tuple(annotation for _, annotation, _ in locals_),
                     function.is_coroutine,
                     None if traversal is not None else signature.ret_type,
                 )
-                return (types, keys), traversal is not None
+                return ((types, keys), traversal is not None) if None not in keys else None
             case _:
                 return None
 
@@ -210,9 +216,7 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
         for function in siblings
         if isinstance(function, FuncDef) and not function.name.startswith("__") and (not isinstance(node, ClassDef) or not any(function.name in base.names for base in node.info.mro[1:]))
     )
-    if len(functions) < 2:
-        return
-    rows = tuple((key, traversal, function) for function in functions if (found := returned(function)) is not None for key, traversal in (found,))
+    rows = tuple((key, traversal, function) for function in functions if (found := returned(function)) is not None for key, traversal in (found,)) if len(functions) > 1 else ()
     original = {key: function for key, _, function in reversed(rows)}
     errors.extend(
         ErrorDuplicateDefinition.from_node(

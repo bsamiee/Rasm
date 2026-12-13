@@ -39,13 +39,13 @@ def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geomet
     clean = ChartPlacement(quad=Quad(corners=((0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (0.2, 0.2))))
     assert settled(clean.findings(1.0)).to_list() == [()]
 
-    for corners, predicate in (
+    cases = (
         (((0.2, 0.2), (0.8, 0.2), (0.8, 0.8), (0.2, 0.8)), lambda item: isinstance(item, Reversed) and item.area > 0.0),
         (((0.45, 0.6), (0.55, 0.6), (0.95, 0.2), (0.05, 0.2)), lambda item: isinstance(item, Skewed) and (item.narrowest < math.radians(60.0) or item.widest > math.radians(120.0))),
         (((-0.2, 0.8), (0.8, 0.8), (0.8, 0.2), (-0.2, 0.2)), lambda item: isinstance(item, Clipped) and bool(item.patches)),
-    ):
-        (findings,) = settled(ChartPlacement(quad=Quad(corners=corners)).findings(1.0)).to_list()
-        assert any(map(predicate, findings)), corners
+    )
+    missing = [corners for corners, predicate in cases for rows in (settled(ChartPlacement(quad=Quad(corners=corners)).findings(1.0)).to_list(),) if len(rows) != 1 or not any(map(predicate, rows[0]))]
+    assert not missing
 
     wide_view = PanoramaView(source=Equirectangular(), view=Rectilinear(aspect=1.5, field_of_view=math.radians(135.0)))
     pano_quad = Quad.of(wide_view.to_panorama(clean.quad.samples))

@@ -4,7 +4,7 @@ Reports adjacent `filter` collections splitting one unchanged slice on a pure pr
 
 ## [01]-[REASON]
 
-Two `filter` passes over one slice test each item twice, where `Iterator::partition` splits it in one pass.
+Repeated `filter` passes over one slice test each item twice. `Iterator::partition` splits it in one pass.
 
 ## [02]-[REWRITE]
 

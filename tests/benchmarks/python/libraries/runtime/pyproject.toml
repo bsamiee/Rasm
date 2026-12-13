@@ -5,13 +5,13 @@ name    = "rasm-bench-runtime"
 version = "0.1.0"
 
 dependencies = [
-    "cyclopts",                  # App and meta command of the generated tool
-    "expression",                # Results the generated commands answer in
-    "msgspec",                   # Result lines and log records the oracles decode
-    "opentelemetry-sdk",         # Tracer provider whose spans the entries correlate with
-    "pytest",                    # Benchmark discovery, parametrization, and fixtures
-    "rasm-cli",                  # Settings, invocation scope, and exit statuses under test
-    "rasm-records",              # Fault reasons the refused commands exit with
-    "rasm-telemetry",            # Log settings, handlers, and relayed output under test
-    "rasm-testing[telemetry]",   # Telemetry isolation and benchmark passes
+    "cyclopts",                # App and meta command of the generated tool
+    "expression",              # Results the generated commands answer in
+    "msgspec",                 # Result lines and log records the oracles decode
+    "opentelemetry-sdk",       # Tracer provider whose spans the entries correlate with
+    "pytest",                  # Benchmark discovery, parametrization, and fixtures
+    "rasm-cli",                # Settings, invocation scope, and exit statuses under test
+    "rasm-records",            # Fault reasons the refused commands exit with
+    "rasm-telemetry",          # Log settings, handlers, and relayed output under test
+    "rasm-testing[telemetry]", # Telemetry isolation and benchmark passes
 ]

@@ -17,6 +17,7 @@ from bl_ui.space_userpref import USERPREF_MT_interface_theme_presets
 import bpy
 from coloraide.everything import ColorAll
 from expression import Error, Ok, option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -140,12 +141,13 @@ class _Binding(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses a selection regular expression that fails to compile and a source, bands, and steps reading different kinds."""
-        try:
-            re.compile(self.members)
-        except re.PatternError as error:
-            raise ValueError(f"{self.members} is no regular expression: {error}") from error
-        if len(self.kinds) > 1:
-            raise ValueError(f"{self.members} binds a source, bands, and steps over {', '.join(kind.__name__ for kind in self.kinds)}")
+        match catch(re.compile, exception=re.PatternError)(self.members):
+            case Error(error):
+                raise ValueError(f"{self.members} is no regular expression: {error}") from error
+            case _ if len(kinds := self.kinds) > 1:
+                raise ValueError(f"{self.members} binds a source, bands, and steps over {', '.join(kind.__name__ for kind in kinds)}")
+            case _:
+                return
 
     @property
     def reads(self) -> frozenset[str]:
@@ -305,23 +307,27 @@ def installed(context: bpy.types.Context, theme: _InterfaceTheme, name: str, /) 
         chosen = {key: binding for binding, keys in reached for key in keys}
         reads = {key: (binding.reads & chosen.keys()) - {key} for key, binding in chosen.items()}
         missed = tuple(Error(Fault.of(Reason.ABSENT, "Interface theme", member=binding.members)) for binding, keys in reached if not keys)
-        try:
-            order = tuple(TopologicalSorter(reads).static_order())
-        except CycleError as error:
-            return Error(Fault.of(Reason.INVALID, "Interface theme", error))
-        values, known = base.copy(), dict[str, Outcome[Value]]()
 
-        def settled(key: str) -> Outcome[Value]:
-            return accumulated(known[other] for other in reads[key]).bind(lambda _: _evaluated(theme.fit, chosen[key], descriptors[key].prop, values, key))
+        @catch(exception=CycleError)
+        def ordered() -> tuple[str, ...]:
+            return tuple(TopologicalSorter(reads).static_order())
 
-        for key in order:
-            known[key] = settled(key)
-            values.update((key, value) for value in known[key].to_option().to_list())
-        return (
-            accumulated((*missed, *(known[key] for key in order if all(known[other].is_ok() for other in reads[key]))))
-            .bind(lambda _: accumulated(assigned(root, {descriptors[key].path: values[key] for key in chosen if descriptors[key].root is type(root)}) for root in roots))
-            .map(lambda _: MappingProxyType({key: values[key] for key in chosen}))
-        )
+        def applied(order: tuple[str, ...]) -> Outcome[Mapping[str, Value]]:
+            values, known = base.copy(), dict[str, Outcome[Value]]()
+
+            def settled(key: str) -> None:
+                outcome = accumulated(known[other] for other in reads[key]).bind(lambda _: _evaluated(theme.fit, chosen[key], descriptors[key].prop, values, key))
+                known[key] = outcome
+                values.update((key, value) for value in outcome.to_option().to_list())
+
+            seq.iter(settled)(order)
+            return (
+                accumulated((*missed, *(known[key] for key in order if all(known[other].is_ok() for other in reads[key]))))
+                .bind(lambda _: accumulated(assigned(root, {descriptors[key].path: values[key] for key in chosen if descriptors[key].root is type(root)}) for root in roots))
+                .map(lambda _: MappingProxyType({key: values[key] for key in chosen}))
+            )
+
+        return ordered().map_error(partial(Fault.of, Reason.INVALID, "Interface theme")).bind(applied)
 
     with tempfile.TemporaryDirectory() as folder:
         target = Path(folder) / f"{name}.xml"

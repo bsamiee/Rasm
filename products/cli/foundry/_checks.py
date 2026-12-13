@@ -58,12 +58,15 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
 
 def ran(*command: str, check: bool = True) -> Outcome[bytes]:
     """Runs a program to its exit and returns its stdout, `FAILED` for a failed launch or, under `check`, a nonzero exit with its stderr as cause."""
-    try:
-        return Ok(subprocess.run(command, capture_output=True, check=check).stdout)
-    except OSError as error:
-        return Error(Fault.of(Reason.FAILED, shlex.join(command), error))
-    except subprocess.CalledProcessError as error:
-        return Error(Fault.of(Reason.FAILED, shlex.join(command), error.stderr.decode().strip()))
+    match catch(lambda: subprocess.run(command, capture_output=True, check=check).stdout, exception=Exception)():
+        case Ok() as stdout:
+            return stdout
+        case Error(subprocess.CalledProcessError(stderr=stderr)):
+            return Error(Fault.of(Reason.FAILED, shlex.join(command), stderr.decode().strip()))
+        case Error(OSError() as error):
+            return Error(Fault.of(Reason.FAILED, shlex.join(command), error))
+        case Error(error):
+            raise error
 
 
 def inspected(paths: tuple[Path, ...], /) -> Outcome[frozendict[Path, tuple[Check, ...]]]:

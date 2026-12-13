@@ -11,6 +11,7 @@ import time
 from blender_asset_tracer.hashing import get_hasher
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -116,19 +117,24 @@ def _job(dispatcher: Dispatcher, scope: JobScope, plan: Plan, source: Path, stem
             layer = option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(soloed)).default_value(Ok(None))
 
             def placed(path: OutputPath) -> Outcome[OutputPath]:
-                if scope.version is not None:
-                    path = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers={**path.fields.numbers, NumberKey.VERSION: scope.version}))
-                return dispatcher.routing.placed(scene, path.copied)
+                version = scope.version
+                selected = msgspec.structs.replace(path, fields=msgspec.structs.replace(path.fields, numbers={**path.fields.numbers, NumberKey.VERSION: version})) if version is not None else path
+                return dispatcher.routing.placed(scene, selected.copied)
 
             def routed(path: OutputPath) -> OutputPath:
-                if scope.raw_source is not None:
-                    formatter = Formatter()
-                    managed = dispatcher.routing.held(scene).to_optional()
-                    effects = nested(entry.node_group for entry in scene.compositor_effects if entry.enable_for_render and entry.node_group is not None and entry.node_group != managed)
-                    for node in (node for tree in effects for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile)):
-                        templates = catch(lambda: (*formatter.parse(node.directory), *formatter.parse(node.file_name)), exception=ValueError)().default_value(())
-                        if ("blend_name", "", None) not in ((field, spec, conversion) for _, field, spec, conversion in templates):
+                formatter = Formatter()
+                managed = dispatcher.routing.held(scene).to_optional()
+                effects = nested(entry.node_group for entry in scene.compositor_effects if entry.enable_for_render and entry.node_group is not None and entry.node_group != managed)
+
+                def scope_output(node: bpy.types.CompositorNodeOutputFile) -> None:
+                    templates = catch(lambda: (*formatter.parse(node.directory), *formatter.parse(node.file_name)), exception=ValueError)().default_value(())
+                    match ("blend_name", "", None) in ((field, spec, conversion) for _, field, spec, conversion in templates):
+                        case False:
                             node.directory = posixpath.join(node.directory, "{blend_name}")
+                        case True:
+                            pass
+
+                seq.iter(scope_output)(node for tree in effects for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeOutputFile))
                 return path
 
             def located(active: bpy.types.ViewLayer) -> Outcome[Job]:
@@ -136,7 +142,7 @@ def _job(dispatcher: Dispatcher, scope: JobScope, plan: Plan, source: Path, stem
                     return (
                         dispatcher.framed
                         .grown(scene)
-                        .bind(lambda framed: dispatcher.routing.pathed.path(scene, day).bind(placed).map(routed).map(lambda path: (path, framed[1])))
+                        .bind(lambda framed: dispatcher.routing.pathed.path(scene, day).bind(placed).map(lambda path: (routed(path) if scope.raw_source is not None else path, framed[1])))
                         .bind(lambda parts: written(scene, *parts))
                     )
 
@@ -161,9 +167,13 @@ def prepared(dispatcher: Dispatcher, arguments: PrepareArguments, trailing: tupl
         return arguments.target.sent(queue, dispatcher.host).bind(recorded)
 
     def planned(plan: Plan) -> Outcome[tuple[Job, ...]]:
-        if dispatcher.temporal.is_some() and any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes):
-            return Error(Fault.of(Reason.OUTSIDE, source, member="dispatch a new temporal queue from the source blend file"))
-        pending = reserved(plan, dispatcher.routing.pathed) if dispatcher.temporal.is_some() else Ok(plan)
+        pending = (
+            Ok(plan)
+            if dispatcher.temporal.is_none()
+            else Error(Fault.of(Reason.OUTSIDE, source, member="dispatch a new temporal queue from the source blend file"))
+            if any(scope.prerequisites and scope.raw_source is None for scope in plan.scopes)
+            else reserved(plan, dispatcher.routing.pathed)
+        )
         return pending.bind(lambda held: accumulated(_job(dispatcher, scope, held, source, arguments.plan, part) for part, scope in enumerate(held.scopes)))
 
     def refused(faults: Faults) -> Outcome[Sent]:
@@ -221,14 +231,17 @@ def _rendered(dispatcher: Dispatcher, run: Run) -> Outcome[tuple[FrameTime, ...]
         def finished(progress: Progress, mark: FrameTime) -> Outcome[FrameTime]:
             before = frozenset(held.job for held in progress.marks[:-1])
             first = holding <= before | {mark.job} and not holding <= before
-            for forecast in progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).to_list():
-                identity.reports.reported(dispatcher.posted)(preferences.listener, Estimated(forecast=forecast)).to_optional()
+            progress.forecast(queue, datetime.datetime.now(datetime.UTC)).filter(lambda _: first).map(
+                lambda forecast: identity.reports.reported(dispatcher.posted)(preferences.listener, Estimated(forecast=forecast))
+            )
             job = queue.jobs[mark.job]
 
             def cleared(scene: bpy.types.Scene) -> Outcome[None]:
-                if not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None):
-                    return Ok(None)
-                return _job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
+                return (
+                    Ok(None)
+                    if not scene.render.use_compositing and (job.raw_frames or job.raw_source is not None)
+                    else _job_path(dispatcher, scene).bind(lambda path: path.removed(scene, job.frames.numbers))
+                )
 
             return scene_of(job.scene).bind(cleared).map(lambda _: mark) if all(part != mark.job for part, _ in progress.remaining(queue)) else Ok(mark)
 
@@ -240,13 +253,15 @@ def _rendered(dispatcher: Dispatcher, run: Run) -> Outcome[tuple[FrameTime, ...]
             match tuple(step for step in progress.pending if step in remaining):
                 case ((part, _), *_) as steps:
                     job = queue.jobs[part]
-                    if (producer := job.raw_source) is not None:
-                        blend = dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction"))
-                        raw = blend.map(lambda held: RawStore(job=queue.jobs[producer], identity=identity).following(held))
-                    elif job.prerequisites and dispatcher.temporal.is_some():
-                        return Error(Fault.of(Reason.OUTSIDE, job.file, member="dispatch a new temporal queue from the source blend file"))
-                    else:
-                        raw = Ok(RawStore(job=job, identity=identity).available if job.raw_frames else None)
+                    match job.raw_source:
+                        case None if job.prerequisites and dispatcher.temporal.is_some():
+                            return Error(Fault.of(Reason.OUTSIDE, job.file, member="dispatch a new temporal queue from the source blend file"))
+                        case None:
+                            raw = Ok(RawStore(job=job, identity=identity).available if job.raw_frames else None)
+                        case producer:
+                            raw = dispatcher.temporal.to_result_with(lambda: Fault.of(Reason.ABSENT, job.file, member="temporal reconstruction")).map(
+                                lambda held: RawStore(job=queue.jobs[producer], identity=identity).following(held)
+                            )
                     return paired(scene_of(job.scene), raw).bind(
                         lambda pair: _frames(
                             dispatcher,
@@ -297,8 +312,11 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
             return Error(faults)
 
         def started(progress: Progress) -> None:
-            if not progress.marks:
-                identity.reports.reported(dispatcher.posted)(preferences.listener, Started(jobs=len(queue.jobs), frames=len(queue.steps))).to_optional()
+            match progress.marks:
+                case ():
+                    identity.reports.reported(dispatcher.posted)(preferences.listener, Started(jobs=len(queue.jobs), frames=len(queue.steps))).to_optional()
+                case _:
+                    pass
 
         operation = partial(
             supervise,

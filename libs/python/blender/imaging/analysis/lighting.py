@@ -128,8 +128,9 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             covered = samples.finite
             height, width = covered.shape
             subject, central, core = (covered & region.mask(height, width) for region in (self.subject, self.center, self.core))
-            if not subject.any():
-                return NOTHING
+            match bool(subject.any()):
+                case False:
+                    return NOTHING
             levels = numpy.where(covered, numpy.maximum(samples.luminance, Samples.floor), numpy.nan)
             found = levels[subject]
             colors, raw = samples.color[subject].astype(numpy.float64), samples.luminance[subject]

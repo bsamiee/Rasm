@@ -61,7 +61,7 @@ tokio              = { workspace = true, features = ["io-std", "io-util", "rt"] 
 tracing-subscriber = { workspace = true }
 xxhash-rust        = { workspace = true }
 
-[target.'cfg(unix)'.dependencies]
+[target."cfg(unix)".dependencies]
 nix = { workspace = true, features = ["fs", "poll", "process", "term"] } # Peer session detach, and the PTY, polling, and descriptor flags of the key session
 
 [dev-dependencies]

@@ -17,7 +17,7 @@ public record TypeInfo(
         VMI("21__vmi_class_type_infoE");
 
         private final String suffix;
-        private final String label = name().toLowerCase(Locale.ROOT);
+        private final String shortName = name().toLowerCase(Locale.ROOT);
 
         Kind(String suffix) {
             this.suffix = suffix;
@@ -28,7 +28,7 @@ public record TypeInfo(
         }
 
         String label() {
-            return label;
+            return shortName;
         }
     }
 

@@ -19,9 +19,7 @@ public abstract class Script extends GhidraScript {
 
     // --- [OPERANDS]
 
-    protected String form() {
-        return "";
-    }
+    protected abstract String form();
 
     protected final <T> T value(Result<T> result) {
         return switch (result) {

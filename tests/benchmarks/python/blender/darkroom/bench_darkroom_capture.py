@@ -24,8 +24,6 @@ _COMPLEXITIES = (pytest.param("easy", id="complexity=easy"), pytest.param("hard"
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.blender_gpu
 @pytest.mark.parametrize("complexity", _COMPLEXITIES)

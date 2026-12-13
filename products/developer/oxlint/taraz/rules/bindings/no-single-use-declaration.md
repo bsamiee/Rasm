@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-A declaration with one reader makes the reader jump to another line for a value it alone needs. A private type can move into an ordinary type position when its references keep their bindings. Interfaces in heritage clauses, merged declarations, recursive types, and generic conditional types retain their declaration.
+Inline private declarations with one reader when their references keep their bindings. Interfaces in heritage clauses, merged declarations, recursive types, and generic conditional types retain their declarations.
 
 Moving an array, object, set, or schema into a function or loop can repeat its construction. Test tables read by `each` or `for`, named numeric constants, and annotated or checked configuration values keep their declarations.
 

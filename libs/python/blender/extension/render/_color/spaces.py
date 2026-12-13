@@ -1,6 +1,7 @@
 """Color-managed view and display settings records, scene, display node, and preview views, HDR window showing, Blender tint, and OCIO installation."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache, cached_property, partial, reduce
 from itertools import takewhile
 from pathlib import Path
@@ -312,61 +313,74 @@ def _traced(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket: bpy.
     def linked(owner: bpy.types.NodeTree) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
         return feeds((owner,))
 
-    def agreed(children: Iterable[tuple[bpy.types.NodeSocket, int | None]]) -> Generator[tuple[bpy.types.NodeSocket, int | None], Option[_Origin], Option[_Origin]]:
-        held: Option[Option[_Origin]] = NOTHING
-        for child in children:
-            origin = yield child
-            if held.filter(lambda prior: prior != origin).is_some():
-                return NOTHING
-            held = Some(origin)
-        return held.default_value(linear)  # ruff: ignore[return-in-generator]
-
-    def walked(state: tuple[bpy.types.NodeSocket, int | None]) -> Generator[tuple[bpy.types.NodeSocket, int | None], Option[_Origin], Option[_Origin]]:
-        inlet, context = state
+    def sources(inlet: bpy.types.NodeSocket, context: int | None) -> tuple[Option[_Origin], Iterable[tuple[bpy.types.NodeSocket, int | None]]]:
         fed = linked(tree if context is None else parents[context][1])
-        if not inlet.is_output:
-            return (yield from agreed((outlet, context) for _, outlet in fed.get(inlet, ())))
-        match inlet.node:
-            case bpy.types.Node(mute=True) as node:
+        match inlet.is_output, inlet.node, context:
+            case False, _, _:
+                return linear, ((outlet, context) for _, outlet in fed.get(inlet, ()))
+            case _, bpy.types.Node(mute=True) as node, _:
                 source = next((link.from_socket for link in node.internal_links if link.to_socket == inlet), None)
-                return linear if source is None else (yield (source, context))
-            case bpy.types.NodeGroupInput():
-                if context is None:
-                    return entering(inlet.identifier)
-                parent, _, enclosing = parents[context]
+                return linear, ((source, context),) if source is not None else ()
+            case _, bpy.types.NodeGroupInput(), None:
+                return entering(inlet.identifier), ()
+            case _, bpy.types.NodeGroupInput(), int() as enclosing_group:
+                parent, _, enclosing = parents[enclosing_group]
                 source = socket_at(parent.inputs, inlet.identifier).to_option().to_optional()
-                return NOTHING if source is None else (yield (source, enclosing))
-            case bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display:
-                return NOTHING if (invert := inputs["Invert"]) in fed else linear if invert.default_value else Some(viewed(display))
-            case bpy.types.CompositorNodeConvertColorSpace(to_color_space=name):
-                return option.of_optional(config.getColorSpace(name)).map(lambda found: found.getName())
-            case bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name))):
-                return Some(name)
-            case bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node:
-                if (key := (node, context)) not in instances:
-                    instances[key] = len(parents)
-                    parents.append((node, inner, context))
+                return NOTHING, ((source, enclosing),) if source is not None else ()
+            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display, _:
+                invert = inputs["Invert"]
+                return (NOTHING if invert in fed else linear if invert.default_value else Some(viewed(display))), ()
+            case _, bpy.types.CompositorNodeConvertColorSpace(to_color_space=name), _:
+                return option.of_optional(config.getColorSpace(name)).map(lambda found: found.getName()), ()
+            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name))), _:
+                return Some(name), ()
+            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node, _:
+                instance = instances.setdefault((node, context), len(parents))
+                instance == len(parents) and parents.append((node, inner, context))
                 source = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option().to_optional()
-                return linear if source is None else (yield (source, instances[key]))
+                return linear, ((source, instance),) if source is not None else ()
+            case _, bpy.types.Node() as node, _:
+                return linear, ((held, context) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor))
             case _:
-                return (yield from agreed((held, context) for node in option.of_optional(inlet.node).to_list() for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor)))  # ruff: ignore[return-in-generator]
+                return linear, ()
 
     root: tuple[bpy.types.NodeSocket, int | None] = socket, None
-    pending: list[tuple[tuple[bpy.types.NodeSocket, int | None], Generator[tuple[bpy.types.NodeSocket, int | None], Option[_Origin], Option[_Origin]]]] = [(root, walked(root))]
-    active, completed = {root}, dict[tuple[bpy.types.NodeSocket, int | None], Option[_Origin]]()
+    pending: list[tuple[tuple[bpy.types.NodeSocket, int | None], Iterator[tuple[bpy.types.NodeSocket, int | None]], Option[_Origin], Option[Option[_Origin]]]] = []
+    active: set[tuple[bpy.types.NodeSocket, int | None]] = set()
+    completed: dict[tuple[bpy.types.NodeSocket, int | None], Option[_Origin]] = {}
     answer: Option[Option[_Origin]] = NOTHING
-    while pending:
-        try:
-            child = answer.map(pending[-1][1].send).default_with(lambda: next(pending[-1][1]))
-        except StopIteration as finished:
-            state, _ = pending.pop()
-            completed[state] = finished.value
-            active.remove(state)
-            answer = Some(completed[state])
-        else:
-            if (answer := Some(completed[child]) if child in completed else Some(NOTHING) if child in active else NOTHING).is_none():
-                active.add(child)
-                pending.append((child, walked(child)))
+
+    def asked(state: tuple[bpy.types.NodeSocket, int | None]) -> None:
+        fallback, children = sources(*state)
+        pending.append((state, iter(children), fallback, NOTHING))
+        active.add(state)
+
+    def stepped() -> bool:
+        nonlocal answer
+        state, children, fallback, prior = pending[-1]
+        disagrees = prior.is_some() and answer.is_some() and prior != answer
+        agreed = prior.or_else(answer)
+        match None if disagrees else next(children, None):
+            case None:
+                value = NOTHING if disagrees else agreed.default_value(fallback)
+                completed[state] = value
+                active.remove(state)
+                pending.pop()
+                answer = Some(value)
+            case child:
+                pending[-1] = state, children, fallback, agreed
+                match completed.get(child):
+                    case None if child in active:
+                        answer = Some(NOTHING)
+                    case None:
+                        answer = NOTHING
+                        asked(child)
+                    case origin:
+                        answer = Some(origin)
+        return bool(pending)
+
+    asked(root)
+    deque(iter(stepped, False), maxlen=0)
     return completed[root]
 
 
@@ -391,9 +405,7 @@ def _exited(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect
     match entry.node_group:
         case None | bpy.types.NodeTree(is_missing=True):
             return Some(entering)
-        case tree:
-            if not isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
-                return NOTHING
+        case tree if isinstance(socket := next(interface_sockets(tree, "OUTPUT"), None), bpy.types.NodeTreeInterfaceSocketColor):
             first = next((item.identifier for item in interface_sockets(tree)), None)
             linear: Option[_Origin] = _linear(config)
             return Some(
@@ -402,6 +414,8 @@ def _exited(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect
                 .map(lambda output: _traced(config, tree, output.inputs[socket.identifier], lambda identifier: entering if identifier == first else linear))
                 .default_value(linear)
             )
+        case _:
+            return NOTHING
 
 
 def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect], entering: Option[_Origin]) -> Option[Option[_Origin]]:

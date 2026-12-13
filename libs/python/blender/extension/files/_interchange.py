@@ -141,8 +141,7 @@ def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporte
                 ).map(lambda _: None)
 
             def replaced() -> Outcome[bpy.types.CollectionExport]:
-                for item in option.of_optional(existing.get(name)).to_list():
-                    held.remove(item)
+                option.of_optional(existing.get(name)).map(held.remove)
                 return made(name, exporter.handler)
 
             def current(item: bpy.types.CollectionExport) -> bool:

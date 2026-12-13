@@ -1,5 +1,6 @@
 """Invocations of a command-line tool: one command line run inside the process telemetry scope, its command supplied the tool's folders, and its result ending the process."""
 
+from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass
@@ -10,6 +11,7 @@ from typing import NoReturn
 
 from cyclopts import App
 from expression import Error, Ok
+from expression.extra.result import catch
 from opentelemetry import trace
 from opentelemetry.configuration import ConfigurationError
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
@@ -46,11 +48,13 @@ class Invocation:
         """Writes a command's result through `exited`, logs each fault with its fields, marks the span failed by the first, logs the one `INFO` entry of the run with its status, and exits with that status."""
         status = exited(result)
         faults = result.error if isinstance(result, Error) else ()
-        for fault in faults:
-            self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause)
-        for fault in faults[:1]:
-            self.span.set_status(Status(StatusCode.ERROR, fault.message))
-            self.span.set_attribute(ERROR_TYPE, fault.reason.name)
+        deque((self.log.error("Command refused", reason=fault.reason.name, subject=fault.subject, member=fault.member, cause=fault.cause) for fault in faults), maxlen=0)
+        match faults:
+            case (fault, *_):
+                self.span.set_status(Status(StatusCode.ERROR, fault.message))
+                self.span.set_attribute(ERROR_TYPE, fault.reason.name)
+            case ():
+                pass
         self.log.info("Command ended", status=status)
         sys.exit(status)
 
@@ -84,22 +88,26 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generat
     sinks = {"file": settings.folder(Folder.LOG, tool), "stderr": sys.stderr}
     unrecognized = (*((("target", settings.log_target, " ".join(sinks)),) if settings.log_target not in sinks else ()), *settings.log.unrecognized)
     with ExitStack() as stack:
-        try:
-            reload = stack.enter_context(
-                instrumented(
-                    sinks.get(settings.log_target, sinks[DEFAULTS.log_target]),
-                    service=tool,
-                    version=app.version if isinstance(app.version, str) else "",
-                    settings=settings.log,
-                    scopes=(tool, spec.parent) if spec is not None and spec.parent else (tool,),
-                )
+        opened = catch(stack.enter_context, exception=Exception)(
+            instrumented(
+                sinks.get(settings.log_target, sinks[DEFAULTS.log_target]),
+                service=tool,
+                version=app.version if isinstance(app.version, str) else "",
+                settings=settings.log,
+                scopes=(tool, spec.parent) if spec is not None and spec.parent is not None else (tool,),
             )
-        except OSError as error:
-            sys.exit(exited(Error(Fault.of(Reason.UNWRITABLE, tool, error))))
-        except (RuntimeError, ConfigurationError) as error:
-            sys.exit(exited(Error(Fault.of(Reason.INVALID, tool, error))))
-        for name, value, accepted in unrecognized:
-            structlog.stdlib.get_logger(__name__).warning("Setting unrecognized", variable=f"{tool.upper()}_LOG_{name.upper()}", value=value, accepted=accepted)
+        )
+        match opened:
+            case Ok(reload):
+                pass
+            case Error(OSError() as error):
+                sys.exit(exited(Error(Fault.of(Reason.UNWRITABLE, tool, error))))
+            case Error((RuntimeError() | ConfigurationError()) as error):
+                sys.exit(exited(Error(Fault.of(Reason.INVALID, tool, error))))
+            case Error(error):
+                raise error
+        warning = structlog.stdlib.get_logger(__name__).warning
+        deque((warning("Setting unrecognized", variable=f"{tool.upper()}_LOG_{name.upper()}", value=value, accepted=accepted) for name, value, accepted in unrecognized), maxlen=0)
         span = stack.enter_context(trace.get_tracer(tool).start_as_current_span(" ".join((tool, *(token for token in tokens[:1] if token in app)))))
         yield Invocation(app=app, tokens=tokens, settings=settings, log=structlog.stdlib.get_logger(tool), reload=reload, span=span)
 

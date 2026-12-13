@@ -1,5 +1,6 @@
 """Filter primitives a compositor graph composes: rank statistics over tap sets, bilateral grids, unit-variance tile sampling, Gaussian blur, kernel convolution, and block means."""
 
+from collections.abc import Iterator
 from functools import reduce
 from itertools import product, starmap
 
@@ -30,27 +31,28 @@ def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) ->
     """
     grid = PixelGrid.of(source)
     count = len(offsets)
-    pairs = tuple(
-        (i + j, i + j + k)
+    stages = (
+        ((i + j, i + j + k) for j in range(k % p, count - k, 2 * k) for i in range(min(k, count - j - k)) if (i + j) // (2 * p) == (i + j + k) // (2 * p))
         for p in (1 << exponent for exponent in range((count - 1).bit_length()))
         for k in (p >> shift for shift in range(p.bit_length()))
-        for j in range(k % p, count - k, 2 * k)
-        for i in range(min(k, count - j - k))
-        if (i + j) // (2 * p) == (i + j + k) // (2 * p)
     )
 
     def tap(dx: float, dy: float) -> tuple[Expr, Expr]:
         uv = grid.at((dx, dy, 0.0), grid.inverse)
         return uv_mapped(source, uv, interpolation="Nearest", socket_type=bpy.types.NodeSocketFloat), (uv["X"] > 0.0) * (uv["X"] < 1.0) * ((uv["Y"] > 0.0) * (uv["Y"] < 1.0))
 
-    taps = tuple(starmap(tap, offsets))
-    wires = list(taps)
-    for low, high in pairs:
-        (left, left_valid), (right, right_valid) = wires[low], wires[high]
-        choose = (left_valid > right_valid) + math("COMPARE", left_valid, right_valid, 0.0) * (left > right)
-        wires[low], wires[high] = (where(choose, right, left), math("MINIMUM", left_valid, right_valid)), (where(choose, left, right), math("MAXIMUM", left_valid, right_valid))
+    def compared(low: int, high: int, left: tuple[Expr, Expr], right: tuple[Expr, Expr]) -> tuple[tuple[int, tuple[Expr, Expr]], tuple[int, tuple[Expr, Expr]]]:
+        value, valid = left
+        peer, peer_valid = right
+        choose = (valid > peer_valid) + math("COMPARE", valid, peer_valid, 0.0) * (value > peer)
+        return (low, (where(choose, peer, value), math("MINIMUM", valid, peer_valid))), (high, (where(choose, value, peer), math("MAXIMUM", valid, peer_valid)))
 
-    return wires[count - rank][0], sum((valid for _, valid in taps[1:]), taps[0][1])
+    def staged(wires: tuple[tuple[Expr, Expr], ...], pairs: Iterator[tuple[int, int]]) -> tuple[tuple[Expr, Expr], ...]:
+        updates = dict(row for low, high in pairs for row in compared(low, high, wires[low], wires[high]))
+        return tuple(starmap(updates.get, enumerate(wires)))
+
+    taps = tuple(starmap(tap, offsets))
+    return reduce(staged, stages, taps)[count - rank][0], sum((valid for _, valid in taps[1:]), taps[0][1])
 
 
 def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallback: Scalar, *, bounds: tuple[float, float], pairs: int, radius: float) -> Expr:

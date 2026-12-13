@@ -4,7 +4,7 @@ __lazy_modules__ = ("memray",)
 
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, ExitStack
 import ctypes
 from functools import cache
 import gc
@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 import tracemalloc
 from typing import Final, Protocol
 
+from expression import Some
 import msgspec
 import pytest
 
@@ -198,8 +199,11 @@ def fixture_word(seed: int, step: int, /) -> int:
 def fixture_cache_filter(*builders: object, native_caches: tuple[tuple[str, *tuple[str, ...]], ...] = ()) -> Callable[[_Stack], bool]:
     """Reports workload allocations except profiler bookkeeping and the bounded caches each builder function or innermost native frame prefix names."""
     functions = tuple(filter(inspect.isfunction, map(inspect.unwrap, filter(callable, builders))))
-    if len(functions) != len(builders):
-        raise TypeError("Fixture cache filters require Python functions")
+    match len(functions) == len(builders):
+        case False:
+            raise TypeError("Fixture cache filters require Python functions")
+        case True:
+            pass
     caches = frozenset((function.__code__.co_filename, function.__name__) for function in functions)
 
     def reported(stack: _Stack) -> bool:
@@ -234,12 +238,14 @@ def _proc_pid_rusage() -> Callable[[int, int, object], int]:
 
 def darwin_counters() -> DarwinCounters | None:
     """Reads the process's `RUSAGE_INFO_V6` counters, or returns None outside Darwin or when the kernel refuses the flavor."""
-    if sys.platform != "darwin":
-        return None
-    info = _RusageInfoV6()
-    match _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
-        case 0:
-            return DarwinCounters(**{field: int(getattr(info, f"ri_{field}")) for field in DarwinCounters.__struct_fields__})
+    match sys.platform:
+        case "darwin":
+            info = _RusageInfoV6()
+            match _proc_pid_rusage()(os.getpid(), 6, ctypes.byref(info)):
+                case 0:
+                    return DarwinCounters(**{field: int(getattr(info, f"ri_{field}")) for field in DarwinCounters.__struct_fields__})
+                case _:
+                    return None
         case _:
             return None
 
@@ -268,9 +274,11 @@ def memory_footprint() -> int:
             information = _ProcessMemoryCounters(cb=ctypes.sizeof(_ProcessMemoryCounters))
             read = ctypes.CDLL("psapi.dll", use_errno=True).GetProcessMemoryInfo
             read.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
-            if not read(ctypes.c_void_p(-1), ctypes.byref(information), information.cb):
-                raise OSError("GetProcessMemoryInfo failed")
-            return int(information.WorkingSetSize)
+            match read(ctypes.c_void_p(-1), ctypes.byref(information), information.cb):
+                case 0:
+                    raise OSError("GetProcessMemoryInfo failed")
+                case _:
+                    return int(information.WorkingSetSize)
         case platform, _:
             raise OSError(f"Memory footprint unavailable on {platform}")
 
@@ -299,13 +307,12 @@ def _drained(run: Callable[[], object], calls: int, /) -> None:
 @contextmanager
 def _settled() -> Generator[None]:
     gc.collect()
-    enabled = gc.isenabled()
-    gc.disable()
-    try:
+    with ExitStack() as cleanup:
+        match gc.isenabled():
+            case True:
+                cleanup.callback(gc.enable)
+        gc.disable()
         yield
-    finally:
-        if enabled:
-            gc.enable()
 
 
 def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters:
@@ -345,19 +352,19 @@ def _collections() -> tuple[int, ...]:
 def traced(run: Callable[[], object], /) -> dict[str, float]:
     """Returns the Python heap peak of one call above the heap it started on and the collections it ran per generation, apart from any counter pass as tracing adds instructions to every allocation."""
     gc.collect()
-    owned = not tracemalloc.is_tracing()
-    if owned:
-        tracemalloc.start()
-    try:
+    with ExitStack() as cleanup:
+        match tracemalloc.is_tracing():
+            case False:
+                tracemalloc.start()
+                cleanup.callback(tracemalloc.stop)
+            case True:
+                pass
         held, _ = tracemalloc.get_traced_memory()
         tracemalloc.reset_peak()
         before = _collections()
         run()
         after = _collections()
         _, peak = tracemalloc.get_traced_memory()
-    finally:
-        if owned:
-            tracemalloc.stop()
     return {"peak_bytes": peak - held, **{f"gen{generation}_collections": end - start for generation, (start, end) in enumerate(zip(before, after, strict=True))}}
 
 
@@ -382,15 +389,19 @@ def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
 
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
     """Returns a child's peak resident bytes from POSIX `os.wait4` where available, failing a child that exits non-zero."""
-    if hasattr(os, "wait4") and hasattr(os, "posix_spawnp") and hasattr(os, "POSIX_SPAWN_OPEN") and hasattr(os, "POSIX_SPAWN_DUP2"):
-        silent = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2))
-        _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
-        code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
-    else:
-        code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode, {}
-    if code != 0:
-        pytest.fail(f"{command[0]} exited {code}", pytrace=False)
-    return metrics
+    match os:
+        case _ if hasattr(os, "wait4") and hasattr(os, "posix_spawnp") and hasattr(os, "POSIX_SPAWN_DUP2") and hasattr(os, "POSIX_SPAWN_OPEN"):
+            silent = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2))
+            _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
+            code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
+        case _:
+            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode, {}
+
+    match code:
+        case 0:
+            return metrics
+        case _:
+            pytest.fail(f"{command[0]} exited {code}", pytrace=False)
 
 
 # --- [GATES]
@@ -399,15 +410,19 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
 @contextmanager
 def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], object] = gc.collect) -> Generator[None]:
     """Fails a scope that completes holding more footprint bytes than its budget after `settle`, for memory memray never sees: GPU driver and IOSurface mappings, and Windows."""
-    if max_delta_bytes < 0:
-        raise ValueError("Memory footprint budget must be nonnegative")
-    before = memory_footprint()
-    try:
+    match max_delta_bytes:
+        case budget if budget < 0:
+            raise ValueError("Memory footprint budget must be nonnegative")
+        case _:
+            before = memory_footprint()
+    with ExitStack() as cleanup:
+        cleanup.callback(settle)
         yield
-    finally:
-        settle()
-    if (delta := memory_footprint() - before) > max_delta_bytes:
-        pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
+    match memory_footprint() - before:
+        case delta if delta > max_delta_bytes:
+            pytest.fail(f"Memory footprint grew by {delta:,} bytes; budget {max_delta_bytes:,} bytes", pytrace=False)
+        case _:
+            pass
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -436,15 +451,13 @@ def _measured(item: pytest.Item, /) -> bool:
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Collects unreachable objects before a measured case sets up."""
-    if _measured(item):
-        gc.collect()
+    Some(item).filter(_measured).map(lambda _: gc.collect())
 
 
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item: pytest.Item) -> None:
     """Collects unreachable objects after a measured case tears down."""
-    if _measured(item):
-        gc.collect()
+    Some(item).filter(_measured).map(lambda _: gc.collect())
 
 
 @pytest.hookimpl(wrapper=True)
@@ -454,6 +467,8 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
     match report:
         case pytest.TestReport(outcome="skipped", longrepr=(_, _, str(reason))) if _measured(item):
             report.outcome, report.longrepr = "failed", f"Measured case skipped: {reason}"
+        case _:
+            pass
     return report
 
 
@@ -464,6 +479,8 @@ def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, p
     match collector, report:
         case pytest.Module(), pytest.CollectReport(outcome="skipped", longrepr=(_, _, str(reason))) if _measuring(collector.config):
             report.outcome, report.longrepr = "failed", f"Measured module skipped: {reason}"
+        case _:
+            pass
     return report
 
 

@@ -17,8 +17,8 @@ Custom packages take one shape:
 - Banned-symbol lists ship as `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
 - `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
 - `PrivateAssets="none"` on the BannedApiAnalyzers reference carries it to each consumer with the lists
-- `DiagnosticSuppressor` removes an SDK finding on one construct a generator emits (`CA1034` and `CA1000` on nested union cases), in place of a project-wide `none`
-- ast-grep holds a syntax count no analyzer reports (nesting depth), never a rule reading symbols
+- Use `DiagnosticSuppressor` for a generated construct (`CA1034` and `CA1000` on nested union cases). Keep the diagnostic active elsewhere
+- Use ast-grep for syntax counts analyzers lack, such as nesting depth. Symbol rules belong to analyzers
 
 ## [02]-[REGISTRATION]
 

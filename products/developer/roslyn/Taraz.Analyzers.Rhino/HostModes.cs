@@ -71,7 +71,8 @@ public sealed class HostModeAnalyzer() : RuleAnalyzer(Descriptors.s_mainThreadDi
                         && !(Covered(barsHeadless, expected: false) && Covered(barsBatch, expected: false)),
                     _ => false,
                 }
-                ? [Diagnostic.Create(dispatch ? Descriptors.s_mainThreadDispatch : Descriptors.s_unattendedDialog, call.Syntax.GetLocation(), Label(call.TargetMethod))]
+                && (dispatch ? Descriptors.s_mainThreadDispatch : Descriptors.s_unattendedDialog) is var descriptor
+                ? [Diagnostic.Create(descriptor, call.Syntax.GetLocation(), Label(call.TargetMethod))]
                 : [];
 
             bool Covered(ImmutableArray<ISymbol> probes, bool expected)

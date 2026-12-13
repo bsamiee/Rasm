@@ -14,7 +14,8 @@ from blender_asset_tracer.file_usage import Options
 from blender_asset_tracer.pack import BATPacker, BATPackReporter
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Result, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.extra.result import catch
 import msgspec
 import numpy
 
@@ -228,8 +229,7 @@ def relinked(relink: Rebased | Mapping[tuple[Handle[bpy.types.ID], str], str]) -
 
     def visited(owner: bpy.types.ID, path: str, meta: bpy.types.BlendDataPathMeta) -> str | None:
         after = NOTHING if meta.is_readonly else rewritten(owner, path)
-        for text in after.filter(lambda text: text != path).to_list():
-            changes[Handle.of(owner), text] = path
+        after.filter(lambda text: text != path).map(lambda text: changes.update({(Handle.of(owner), text): path}))
         return after.to_optional()
 
     bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "SKIP_LINKED"})
@@ -245,12 +245,12 @@ def _released[T](release: ExitStack, faults: Faults) -> Outcome[T]:
     return Error(faults)
 
 
-def _bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:
+@catch(exception=OSError)
+@catch(exception=BlendFileError)
+@catch(exception=BackgroundProcessNotRunningError)
+def _bat_called[T](step: Callable[[], T]) -> T:
     """Runs one blender-asset-tracer call, which raises for an unreadable file, an unparsable blend file, and a stopped rewrite process."""
-    try:
-        return Ok(step())
-    except (OSError, BlendFileError, BackgroundProcessNotRunningError) as error:
-        return Error(error)
+    return step()
 
 
 # --- [PROJECTS]
@@ -269,11 +269,13 @@ def project_reconciled(project: Project) -> Outcome[None]:
         with ExitStack() as cleanup:
 
             def created[T](request: str, name: str, made: Callable[[], T | None], removed: Callable[[T], object]) -> Outcome[T]:
-                try:
-                    item = made()
-                except RuntimeError as error:
-                    return Error(Fault.of(Refusal.REFUSED, request, error))
-                return tracked(cleanup, removed, option.of_optional(item).to_result_with(lambda: Fault.of(Reason.ABSENT, request, member=name)))
+                return tracked(
+                    cleanup,
+                    removed,
+                    catch(made, exception=RuntimeError)()
+                    .map_error(partial(Fault.of, Refusal.REFUSED, request))
+                    .bind(lambda item: option.of_optional(item).to_result_with(lambda: Fault.of(Reason.ABSENT, request, member=name))),
+                )
 
             def placed(name: str, variable: TemplateVariable) -> Outcome[None]:
                 kind: Literal["STRING", "INTEGER", "FLOAT"]
@@ -287,8 +289,7 @@ def project_reconciled(project: Project) -> Outcome[None]:
                         values = {("value",): number}
 
                 def replaced() -> Outcome[bpy.types.ProjectVariable]:
-                    for item in option.of_optional(variables.get(name)).to_list():
-                        current.variables.remove(item)
+                    option.of_optional(variables.get(name)).map(current.variables.remove)
                     return created(repr(current.variables), name, lambda: current.variables.new(name, type=kind), current.variables.remove)
 
                 return (

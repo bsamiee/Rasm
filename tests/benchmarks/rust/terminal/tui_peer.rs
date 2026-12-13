@@ -105,7 +105,7 @@ fn session() -> ExitCode {
 
 fn main() -> ExitCode {
     cfg_select! {
-        unix => { nix::unistd::setsid().map_or_else(|source| sysexits::ExitCode::from(io::Error::from(source)).into(), |_| session()) }
-        _ => { session() }
+        unix => nix::unistd::setsid().map_or_else(|source| sysexits::ExitCode::from(io::Error::from(source)).into(), |_| session()),
+        _ => session(),
     }
 }

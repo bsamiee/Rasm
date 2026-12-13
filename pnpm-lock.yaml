@@ -6800,9 +6800,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
-      harfbuzzjs:
-        specifier: 'catalog:'
-        version: link:../../../libs/typescript/typography/harfbuzz
       html-validate:
         specifier: 'catalog:'
         version: 11.28.0(vitest@5.2.0-beta.2)

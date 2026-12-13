@@ -281,11 +281,11 @@ def _path_bytes(text: str, reserve: int = 0) -> str:
 def _path_frame(text: str, frame: int, digits: int) -> str:
     """Expands the last basename hash group, appending requested frame digits when absent."""
     name = ntpath.basename(text)
-    if not (width := len(found[0]) if (found := re.search(r"#+(?=[^#]*$)", name)) else digits):
-        return text
-    number = f"{'-' if frame < 0 else ''}{abs(frame):0{width}d}"
-    start = len(text) - len(name)
-    return _path_bytes(f"{text[: start + found.start()]}{number}{text[start + found.end() :]}" if found else f"{text}{number}")
+    found = re.search(r"#+(?=[^#]*$)", name)
+    width = len(found[0]) if found else digits
+    start = len(text) - len(name) + found.start() if found else len(text)
+    end = start + width if found else start
+    return _path_bytes(f"{text[:start]}{'-' if frame < 0 else ''}{abs(frame):0{width}d}{text[end:]}") if width else text
 
 
 def _path_suffix(text: str, suffix: str) -> str:
@@ -312,11 +312,9 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
     def filename(value: str) -> str:
         safe = re.sub(r'[\x01-\x1f/\\?*:|"<>]', "_", _path_bytes(value))
         safe = f"_{safe[1:]}" if safe and not safe.strip(".") else safe
-        if os.name == "nt":
-            reserved = re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|$)", safe, re.IGNORECASE | re.ASCII)
-            safe = f"{safe[:-1]}_" if safe.endswith(".") else safe
-            safe = f"_{safe[1:]}" if reserved else safe
-        return safe
+        reserved = os.name == "nt" and re.match(r"(?:con|prn|aux|null|com[1-9]|lpt[1-9])(?:\.|$)", safe, re.IGNORECASE | re.ASCII) is not None
+        safe = f"{safe[:-1]}_" if os.name == "nt" and safe.endswith(".") else safe
+        return f"_{safe[1:]}" if reserved else safe
 
     variables = {
         _NATIVE[TextKey.SCENE]: filename(scene.name),
@@ -330,13 +328,9 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         },
     }
 
-    def resolved() -> str:
-        parts = tuple(string.Formatter().parse(_path_bytes(base, 10)))
-        if any(spec or conversion is not None for _, key, spec, conversion in parts if key is not None):
-            raise ValueError(base)
+    def resolved(parts: tuple[tuple[str, str | None, str | None, str | None], ...]) -> str:
         text = _path_bytes("".join(literal + (variables[key] if key is not None else "") for literal, key, _, _ in parts))
-        if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", text):
-            text = f"/{text[0].lower()}{text[2:]}"
+        text = f"/{text[0].lower()}{text[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", text) else text
         prefix = 4 if text.startswith("\\\\?\\") else 2 if text.startswith("\\\\") else 0
         text = text[:prefix] + text[prefix:].replace("\\", "/")
         text = _path_bytes(f"{bpy.path.abspath('//')}{text[2:]}" if text.startswith("//") else bpy.path.abspath(text))
@@ -352,15 +346,18 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
         previous = ntpath.splitext(text)[1]
         text = view_path(scene, text, view)
         accepted = {".jpg": {".jpg", ".jpeg"}, ".tif": {".tif", ".tiff"}}.get(extension, {extension})
-        if use_extension and previous.lower() not in accepted:
-            stem, previous = ntpath.splitext(text)
-            replaced = previous.lower() in bpy.path.extensions_image  # ty: ignore[missing-attribute]
-            target = stem if replaced else text.rstrip(".")
-            text = f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < _CAPACITY else text if replaced else target
-        return text
+        match use_extension and previous.lower() not in accepted:
+            case False:
+                return text
+            case True:
+                stem, suffix = ntpath.splitext(text)
+                replaced = suffix.lower() in bpy.path.extensions_image  # ty: ignore[missing-attribute]
+                target = stem if replaced else text.rstrip(".")
+                return f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < _CAPACITY else text if replaced else target
 
     try:
-        return Ok(resolved())
+        parts = tuple(string.Formatter().parse(_path_bytes(base, 10)))
+        return Error(Fault.of(Reason.INVALID, base, ValueError(base))) if any(spec or conversion is not None for _, key, spec, conversion in parts if key is not None) else Ok(resolved(parts))
     except (KeyError, ValueError) as error:
         return Error(Fault.of(Reason.INVALID, base, error))
 
@@ -443,22 +440,24 @@ def _planned(nodes: Iterable[bpy.types.Node], properties: Replace) -> Outcome[tu
 
 def _applied(renames: tuple[_Rename, ...], unmatched: str) -> Outcome[Answer]:
     """Writes original requests after freeing renamed items for swaps, unchanged when every request matches its current text."""
-    if not (changed := tuple(rename for rename in renames if rename.requested != rename.before)):
-        return Ok(Unchanged(reason=unmatched))
-    taken = {
-        *(rename.before for rename in changed),
-        *(rename.requested for rename in changed),
-        *(item.name for rename in changed if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
-    }
+    match tuple(rename for rename in renames if rename.requested != rename.before):
+        case ():
+            return Ok(Unchanged(reason=unmatched))
+        case changed:
+            taken = {
+                *(rename.before for rename in changed),
+                *(rename.requested for rename in changed),
+                *(item.name for rename in changed if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
+            }
 
-    def reported(writes: tuple[Outcome[object], ...]) -> Outcome[Answer]:
-        return tallied(writes, (("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
+            def reported(writes: tuple[Outcome[object], ...]) -> Outcome[Answer]:
+                return tallied(writes, (("INFO", f"Requested {len(changed)} fields across {len({rename.node.name for rename in changed})} nodes"),))
 
-    return accumulated(
-        written(rename.owner, (rename.prop.identifier,), next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken))
-        for index, rename in enumerate(changed)
-        if rename.owner is not rename.node
-    ).bind(lambda _: reported(tuple(written(rename.owner, (rename.prop.identifier,), rename.requested) for rename in changed)))
+            return accumulated(
+                written(rename.owner, (rename.prop.identifier,), next(f"{index}{'_' * number}" for number in count() if f"{index}{'_' * number}" not in taken))
+                for index, rename in enumerate(changed)
+                if rename.owner is not rename.node
+            ).bind(lambda _: reported(tuple(written(rename.owner, (rename.prop.identifier,), rename.requested) for rename in changed)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

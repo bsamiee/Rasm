@@ -1,7 +1,8 @@
 """Local queue supervision, cancellation, retries, receipt retention, and power-off scoping."""
 
+from collections import deque
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timedelta, UTC
 from functools import partial
 import os
@@ -35,13 +36,19 @@ def _supervising(records: RecordFile[Progress], action: Callable[[], Outcome[Pro
     outcomes = Queue[Outcome[Progress]]()
     thread = Thread(target=lambda: outcomes.put(action()))
     thread.start()
-    try:
-        yield outcomes
-    finally:
-        if thread.is_alive():
-            records.read().bind(cancel)
+
+    def release() -> None:
+        match thread.is_alive():
+            case True:
+                records.read().bind(cancel)
+            case False:
+                pass
         thread.join(timeout=5)
         assert not thread.is_alive(), "supervisor failed to release its worker"
+
+    with ExitStack() as cleanup:
+        cleanup.callback(release)
+        yield outcomes
 
 
 def _snapshot(job: Job) -> Path:
@@ -252,10 +259,13 @@ def test_expired_queue_removes_only_its_snapshot_receipts(local_queue: _LocalQue
     producer = queue.jobs[0]
     snapshot = Path(producer.file)
     unrelated = tmp_path / "outside" / "1_unrelated.blend"
-    for path in (snapshot, unrelated):
+
+    def output(path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
         path.with_suffix(".raw").mkdir()
+
+    deque(map(output, (snapshot, unrelated)), maxlen=0)
     changed = msgspec.structs.replace(queue, jobs=(producer, msgspec.structs.replace(producer, file=str(unrelated))))
     path = host.path(changed.stem, RunFile.QUEUE)
     settled(host.recorded(changed.stem, changed))

@@ -131,7 +131,7 @@ One process per test decides what state a test can share:
 
 Processes a test starts run in its folder, isolated from the host:
 - `Command::env_clear()` comes first, then `PATH` and each variable the case states, with `current_dir`, `HOME`, and `TMPDIR` inside the folder
-- Harnesses await the child's exit before the verdict. Tokio's `kill_on_drop(true)` requests termination if a dropped handle still owns a running child
+- Await child exit before the verdict. Tokio's `kill_on_drop(true)` requests termination when a dropped handle owns a running child
 - Children ignoring SIGTERM outlive a test that exits on `slow-timeout`'s SIGTERM, as its SIGKILL follows only a test still running
 
 ## [09]-[CONFIGURATION]

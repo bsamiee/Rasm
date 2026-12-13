@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar, Final, TYPE_CHECKING
 import bpy
 from bpy_extras.io_utils import axis_conversion
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
@@ -171,9 +172,7 @@ class _LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 touched = frozenset(block.original for update in updates if (block := update.id) is not None)
 
                 def placed(attached: Attached[RigSetup]) -> None:
-                    for rig, _ in _LightRig.empty.held(identity):
-                        if attached.struct(rig).reference in touched:
-                            deferred(Handle.of(rig), identity)
+                    seq.iter(lambda rig: deferred(Handle.of(rig), identity))(rig for rig, _ in _LightRig.empty.held(identity) if attached.struct(rig).reference in touched)
 
                 return _LightRig.setup.bound(identity).map(placed)
 

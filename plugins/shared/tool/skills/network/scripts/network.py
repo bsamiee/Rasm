@@ -1,24 +1,27 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "msgspec", "psutil", "zeroconf"]
+# dependencies = ["anyio", "expression", "msgspec", "psutil", "zeroconf"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
 """Diagnoses, monitors, audits, and organizes macOS and remote Linux network, Wi-Fi, LAN, and Tailscale state."""
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from functools import cache
 import os
 from pathlib import Path
 import sys
 from typing import Literal
 lazy import argparse
 lazy from collections import Counter
-lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+lazy from collections.abc import Awaitable, Callable, Sequence
 lazy from contextlib import AsyncExitStack
 lazy import ctypes
 lazy from datetime import datetime, timedelta, UTC
+lazy from functools import reduce
+lazy from heapq import nlargest
 lazy import io
 lazy import ipaddress
 lazy from itertools import groupby, pairwise
@@ -34,8 +37,11 @@ lazy import xml.parsers.expat
 
 import msgspec
 lazy import anyio
+lazy from anyio import to_thread
 lazy from anyio.abc import ByteReceiveStream
 lazy from anyio.streams.buffered import BufferedByteReceiveStream
+lazy from expression import Error, Ok, Result
+lazy from expression.extra.result import catch
 lazy import psutil
 lazy from zeroconf import DNSIncoming, DNSOutgoing, DNSPointer, DNSQuestion, IncomingDecodeError, ServiceStateChange
 lazy from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
@@ -160,9 +166,7 @@ class _LanBaseline(msgspec.Struct, frozen=True):
 
 
 def _at(obj: object, *keys: str) -> object:
-    for key in keys:
-        obj = obj.get(key) if isinstance(obj, Mapping) else None
-    return obj
+    return reduce(lambda value, key: value.get(key) if isinstance(value, Mapping) else None, keys, obj)
 
 
 def _map(obj: object, *keys: str) -> _Obj:
@@ -202,24 +206,37 @@ def _ok(res: _Out[str], /) -> str:
     return "" if isinstance(res, _Failure) else res
 
 
-def _decode[T](src: _Out[str] | str | bytes, kind: type[T], /) -> _Out[T]:
-    try:
-        return src if isinstance(src, _Failure) else (msgspec.json.decode(src, type=kind) if src.strip() else _Failure("empty JSON"))
-    except msgspec.DecodeError as exc:
-        return _Failure(str(exc))
+@cache
+def _decoder[T](kind: type[T], /) -> Callable[[str | bytes], Result[T, msgspec.DecodeError]]:
+    return catch(msgspec.json.Decoder(kind).decode, exception=msgspec.DecodeError)
+
+
+def _decode[T](src: _Out[str] | bytes, kind: type[T], /) -> _Out[T]:
+    match src:
+        case _Failure():
+            return src
+        case str() | bytes() if src.strip():
+            return _decoder(kind)(src).map_error(lambda exc: _Failure(str(exc))).merge()
+        case _:
+            return _Failure("empty JSON")
 
 
 def _raw_json(src: _Out[str] | str, default: bytes = b"{}", /) -> msgspec.Raw:
     return msgspec.Raw(default) if isinstance(r := _decode(src, msgspec.Raw), _Failure) else r
 
 
-async def _iter_lines(stream: ByteReceiveStream | None, /) -> AsyncIterator[bytes]:
-    try:
-        buf = BufferedByteReceiveStream(stream) if stream is not None else None
-        while buf is not None:
-            yield await buf.receive_until(b"\n", 65536)
-    except anyio.EndOfStream, anyio.IncompleteRead:
-        return
+class _Lines(AsyncIterator[bytes]):
+    def __init__(self, stream: ByteReceiveStream | None, /) -> None:
+        self.buffer = BufferedByteReceiveStream(stream) if stream is not None else None
+
+    async def __anext__(self) -> bytes:
+        match self.buffer:
+            case BufferedByteReceiveStream() as buffer:
+                try:
+                    return await buffer.receive_until(b"\n", 65536)
+                except anyio.EndOfStream, anyio.IncompleteRead:
+                    self.buffer = None
+        raise StopAsyncIteration
 
 
 async def _run_cmd(args: Sequence[str], /) -> _Out[str]:
@@ -244,19 +261,25 @@ def _dedupe(*groups: Sequence[_Finding]) -> tuple[_Finding, ...]:
 
 
 async def _load_baseline[T](path_str: str | None, schema: type[T], /) -> _Out[T | None]:
-    try:
-        raw = None if path_str is None else await anyio.Path(path_str).read_bytes()
-    except OSError as exc:
-        return _Failure(f"cannot read baseline {path_str}: {exc}")
-    return None if raw is None else (_Failure(f"invalid baseline JSON in {path_str}: {d.message}") if isinstance(d := _decode(raw, schema), _Failure) else d)
+    match path_str:
+        case None:
+            return None
+    match await to_thread.run_sync(catch(Path(path_str).read_bytes, exception=OSError)):
+        case Error(exc):
+            return _Failure(f"cannot read baseline {path_str}: {exc}")
+        case Ok(raw):
+            decoded = _decode(raw, schema)
+            return _Failure(f"invalid baseline JSON in {path_str}: {decoded.message}") if isinstance(decoded, _Failure) else decoded
 
 
 async def _save_snapshot(path_str: str | None, payload: object, /) -> _Out[object]:
-    try:
-        if path_str is not None:
-            await anyio.Path(path_str).write_bytes(msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n")
-    except OSError as exc:
-        return _Failure(f"cannot write snapshot {path_str}: {exc}")
+    match path_str:
+        case None:
+            return payload
+    data = msgspec.json.format(msgspec.json.encode(payload), indent=2) + b"\n"
+    match await to_thread.run_sync(catch(Path(path_str).write_bytes, exception=OSError), data):
+        case Error(exc):
+            return _Failure(f"cannot write snapshot {path_str}: {exc}")
     return payload
 
 
@@ -264,32 +287,36 @@ async def _save_snapshot(path_str: str | None, payload: object, /) -> _Out[objec
 
 
 def _read_sysctls() -> frozendict[str, int]:
-    try:
-        if sys.platform != "darwin":
+    match catch(ctypes.CDLL, exception=OSError)(None) if sys.platform == "darwin" else None:
+        case Ok(lib):
+            fn = lib.sysctlbyname
+        case _:
             return frozendict()
-        fn = ctypes.CDLL("/usr/lib/libSystem.B.dylib").sysctlbyname
-    except OSError:
-        return frozendict()
     fn.argtypes, fn.restype = [ctypes.c_char_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t], ctypes.c_int
-    buf, sz, values = ctypes.create_string_buffer(8), ctypes.c_size_t(8), dict[str, int]()
-    for key in _SYSCTL_KEYS:
-        sz.value = 8
-        if fn(key.encode("ascii"), buf, ctypes.byref(sz), None, 0) == 0 and sz.value in {4, 8}:
-            values[key] = int.from_bytes(buf.raw[: sz.value], sys.byteorder, signed=True)
-    return frozendict(values)
+    buf = ctypes.create_string_buffer(8)
+    return frozendict(
+        (key, int.from_bytes(buf.raw[: size.value], sys.byteorder, signed=True))
+        for key in _SYSCTL_KEYS
+        for size in (ctypes.c_size_t(ctypes.sizeof(buf)),)
+        if fn(key.encode("ascii"), buf, ctypes.byref(size), None, 0) == 0 and size.value in {4, 8}
+    )
 
 
 async def _resolve_route(override: str | None, /) -> _Out[_Route]:
     r_txt = (_ok(r) for r in await anyio.amap(_run_cmd, (("route", "-n", "get", "default"), ("route", "-n", "get", "-inet6", "default"))))
     r_kv = ((dict(re.findall(r"(?m)^\s*(gateway|interface):\s*(\S+)", t)), _pint(_rx(r"(?m)^\s*(?:\d+\s+){6}(\d+)\s+\d+\s*$", t))) for t in r_txt)
     r4, r6 = (frozendict(gateway=f.get("gateway"), interface=f.get("interface"), mtu=m) for f, m in r_kv)
-    if (iface := override or _str(r4, "interface") or _str(r6, "interface")) is None:
-        return _Failure("no active default IPv4 or IPv6 route found; pass --interface <name>")
-    if iface not in (addrs := psutil.net_if_addrs()):
-        return _Failure(f"interface {iface} unavailable")
-    va, vm = next(((a.address or None, a.netmask or None) for a in addrs[iface] if a.family == socket.AF_INET), (None, None))
+    iface = override or _str(r4, "interface") or _str(r6, "interface")
+    match iface:
+        case None:
+            return _Failure("no active default IPv4 or IPv6 route found; pass --interface <name>")
+    addrs = psutil.net_if_addrs().get(iface)
+    match addrs:
+        case None:
+            return _Failure(f"interface {iface} unavailable")
+    va, vm = next(((a.address or None, a.netmask or None) for a in addrs if a.family == socket.AF_INET), (None, None))
     net4 = ipaddress.IPv4Network(f"{va}/{vm}", strict=False) if va is not None and vm is not None else None
-    ipv6 = tuple(dict.fromkeys(u for a in addrs[iface] if a.family == socket.AF_INET6 and (u := a.address.partition("%")[0]) and not u.lower().startswith("fe80:")))
+    ipv6 = tuple(dict.fromkeys(u for a in addrs if a.family == socket.AF_INET6 and (u := a.address.partition("%")[0]) and not u.lower().startswith("fe80:")))
     return (r4, r6, iface, va, net4, ipv6)
 
 
@@ -321,17 +348,22 @@ async def _collect_stack(rt: _Route, /) -> _Obj:
 
 
 def _parse_wdutil(res: _Out[str], /) -> _Obj:
-    if isinstance(res, _Failure):
-        return frozendict(error=res.message or "wdutil failed")
+    match res:
+        case _Failure(message):
+            return frozendict(error=message or "wdutil failed")
     secs = dict(zip((p := re.split(r"(?m)^—+\n([A-Z0-9 ]+)\n—+\n", res))[1::2], p[2::2], strict=True))
     w, a, nil = *({k.strip(): v.strip() for k, v in re.findall(r"(?m)^\s{4}([A-Za-z0-9 .]+?)\s+:\s*(.*)$", secs.get(s, ""))} for s in ("WIFI", "AWDL")), {None, "", "n/a", "None"}
     i_s = (("rssi_dbm", "RSSI"), ("noise_dbm", "Noise"), ("cca_pct", "CCA"), ("mcs_index", "MCS Index"), ("nss", "NSS"), ("guard_interval_ns", "Guard Interval"))
     s_s = (("interface", "Interface Name"), ("op_mode", "Op Mode"), ("phy_mode", "PHY Mode"), ("channel_spec", "Channel"), ("security", "Security"), ("btc_mode", "BTC Mode"))
     b_s = (("supports_6e", w, "Supports 6e"), ("awdl_enabled", a, "AWDL Enabled"), ("awdl_real_time", a, "Real Time Mode"))
     l_s = (("faults_last_hour", "WIFI FAULTS LAST HOUR"), ("recoveries_last_hour", "WIFI RECOVERIES LAST HOUR"))
-    tbl: dict[str, object] = {**{k: _pint(w.get(v)) for k, v in i_s}, **{k: w.get(v) for k, v in s_s}, **{k: (t[v].lower() == "yes" if v in t else None) for k, t, v in b_s}}
-    tbl |= {k: (None if (v := a.get(s)) in nil else v) for k, s in (("awdl_schedule_state", "Schedule State"), ("awdl_channel_sequence", "Channel Sequence"))}
-    tbl |= {k: (None if (v := ", ".join(x for ln in secs.get(s, "").splitlines() if (x := ln.strip()))) in nil else v) for k, s in l_s}
+    tbl = {
+        **{k: _pint(w.get(v)) for k, v in i_s},
+        **{k: w.get(v) for k, v in s_s},
+        **{k: (t[v].lower() == "yes" if v in t else None) for k, t, v in b_s},
+        **{k: (None if (v := a.get(s)) in nil else v) for k, s in (("awdl_schedule_state", "Schedule State"), ("awdl_channel_sequence", "Channel Sequence"))},
+        **{k: (None if (v := ", ".join(x for ln in secs.get(s, "").splitlines() if (x := ln.strip()))) in nil else v) for k, s in l_s},
+    }
     return frozendict(tbl, tx_rate_mbps=float(v) if (v := _rx(r"(-?\d+(?:\.\d+)?)", w.get("Tx Rate", ""))) is not None else None, awdl_airdrop_mode=a.get("AirDrop Disc Mode"), error=None)
 
 
@@ -361,22 +393,38 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
 
 
 def _summarize_latency(host: str, samples: Sequence[tuple[int, float, float | None]], interval_ms: int, summary: tuple[int, int, float] | None = None, /) -> _Obj:
-    ordered, rtts = (o := tuple(sorted(samples, key=lambda item: item[0]))), tuple(item[2] for item in o if item[2] is not None)
+    ordered = tuple(sorted(samples, key=lambda item: item[0]))
+    rtts = tuple(item[2] for item in ordered if item[2] is not None)
     sent, received = (summary[0], summary[1]) if summary is not None else (len(ordered), len(rtts))
     loss = round(summary[2] if summary is not None else (100.0 * (sent - received) / sent if sent else 0.0), 2)
-    per, stats, spikes = frozendict(detected=False, median_interval_ms=None, cv=None, intervals_count=0, awdl_cadence_match=False), frozendict((k, None) for k in _LAT_KEYS), ordered
-    if rtts:
-        qs = statistics.quantiles(rtts, n=100, method="inclusive") if len(rtts) >= 2 else None
-        p25, p50, p75, p95, p99 = (qs[24], qs[49], qs[74], qs[94], qs[98]) if qs is not None else (rtts[0],) * 5
-        thresh, diffs = max(p75 + 3.0 * (p75 - p25), p50 * 3.0), tuple(abs(b - a) for a, b in pairwise(rtts))
-        spikes = tuple(item for item in ordered if item[2] is None or item[2] >= thresh)
-        onsets = [spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)] if len(spikes) >= 3 else []
-        if len(deltas := tuple((b[0] - a[0]) * float(interval_ms) for a, b in pairwise(onsets) if b[0] > a[0])) >= 2 and (med := statistics.median(deltas)) > 0.0:
-            cv, awdl = (c := statistics.pstdev(deltas) / med), (512 * 1.024 * 0.8) <= med <= (512 * 1.024 * 1.2) and c <= 0.35
-            per = frozendict(detected=(cv <= 0.25 and len(deltas) >= 3) or awdl, median_interval_ms=round(med, 1), cv=round(cv, 3), intervals_count=len(deltas), awdl_cadence_match=awdl)
-        stats = frozendict({k: round(v, 2) for k, v in zip(_LAT_KEYS, (min(rtts), p50, statistics.fmean(rtts), p95, p99, max(rtts), statistics.fmean(diffs) if diffs else 0.0, thresh), strict=True)})
+    stats: dict[str, float | None]
+    match rtts:
+        case ():
+            stats = dict.fromkeys(_LAT_KEYS)
+            spikes = ordered
+        case _:
+            qs = statistics.quantiles(rtts, n=100, method="inclusive")
+            p25, p50, p75, p95, p99 = (qs[i - 1] for i in (25, 50, 75, 95, 99))
+            threshold = max(p75 + 3.0 * (p75 - p25), p50 * 3.0)
+            jitter = statistics.fmean(abs(b - a) for a, b in pairwise(rtts)) if len(rtts) > 1 else 0.0
+            metrics = (min(rtts), p50, statistics.fmean(rtts), p95, p99, max(rtts), jitter, threshold)
+            stats = {k: round(v, 2) for k, v in zip(_LAT_KEYS, metrics, strict=True)}
+            spikes = tuple(item for item in ordered if item[2] is None or item[2] >= threshold)
+    step = float(interval_ms)
+    onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
+    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets) if b[0] > a[0])
+    median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
+    cv = statistics.pstdev(deltas) / median if median > 0.0 else None
+    awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
+    per = frozendict(
+        detected=awdl or (cv is not None and cv <= 0.25 and len(deltas) >= 3),
+        median_interval_ms=round(median, 1) if cv is not None else None,
+        cv=round(cv, 3) if cv is not None else None,
+        intervals_count=len(deltas) if cv is not None else 0,
+        awdl_cadence_match=awdl,
+    )
     grps = (tuple(x for _, x in g) for _, g in groupby(enumerate(spikes), key=lambda p: p[1][0] - p[0]))
-    b_rows = ((r, None if (p := max((x[2] for x in r if x[2] is not None), default=None)) is None else round(p, 2), round(len(r) * float(interval_ms), 1)) for r in grps)
+    b_rows = ((r, None if (p := max((x[2] for x in r if x[2] is not None), default=None)) is None else round(p, 2), round(len(r) * step, 1)) for r in grps)
     bursts = tuple(frozendict(start_seq=r[0][0], end_seq=r[-1][0], count=len(r), peak_ms=pk, timeouts=sum(x[2] is None for x in r), duration_ms=d) for r, pk, d in b_rows)
     return frozendict(stats, host=host, sent=sent, received=received, loss_pct=loss, spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
 
@@ -399,7 +447,7 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
     async with proc, anyio.create_task_group() as tasks:
         if catch_signals:
             tasks.start_soon(watch_sig)
-        async for raw in _iter_lines(proc.stdout):
+        async for raw in _Lines(proc.stdout):
             el = round(time.monotonic() - started, 3)
             match _decode(raw, dict[str, object]):
                 case {"resp": {"host": str(h), "seq": int(sq), "rtt": int() | float()}} | {"timeout": {"host": str(h), "seq": int(sq)}} as msg:
@@ -417,22 +465,26 @@ async def _run_fping(targets: Sequence[str], /, *, count: int | None, interval_m
 
 
 async def _run_speed(*, run_nq: bool, run_cf: bool, max_seconds: int, interface: str | None) -> _Obj:
-    nq: _Obj | None = None
-    if run_nq:
-        nq_c = ("networkQuality", "-s", "-c", "-M", str(max_seconds), *(("-I", interface) if interface is not None else ()))
-        if isinstance(d := _decode(await _run_cmd(nq_c), dict[str, object]), _Failure):
-            nq = frozendict(error=d.message)
-        else:
-            o_k = ("protocols_seen", "ecn_values", "l4s_enablement")
+    nq_c = ("networkQuality", "-s", "-c", "-M", str(max_seconds), *(("-I", interface) if interface is not None else ()))
+    match _decode(await _run_cmd(nq_c), dict[str, object]) if run_nq else None:
+        case None:
+            nq = None
+        case _Failure(message):
+            nq = frozendict(error=message)
+        case d:
             dl_m, ul_m, br = (round(v / s, 2) if (v := _flt(d, k)) is not None else None for k, s in (("dl_throughput", 1e6), ("ul_throughput", 1e6), ("base_rtt", 1.0)))
             dl_rm, ul_rm, ep = *(round(v, 1) if (v := _flt(d, k)) is not None else None for k in ("dl_responsiveness", "ul_responsiveness")), _str(d, "test_endpoint")
             p_dl, p_ul = (round(mv, 2) if (mv := max((v for x in _seq(d, f"lud_self_{s}_h2_req_resp") if (v := _flt(x)) is not None), default=None)) is not None else None for s in ("dl", "ul"))
-            pr, ec, l4 = (max(((str(x), _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in o_k)
+            pr, ec, l4 = (
+                max(((str(x), _flt(v) or 0.0) for x, v in _map(d, "other", s).items()), key=lambda p: p[1], default=(None, 0.0))[0] for s in ("protocols_seen", "ecn_values", "l4s_enablement")
+            )
             nq = frozendict(dl_mbps=dl_m, ul_mbps=ul_m, base_rtt_ms=br, dl_rpm=dl_rm, ul_rpm=ul_rm, peak_dl_ms=p_dl, peak_ul_ms=p_ul, protocol=pr, ecn=ec, l4s=l4, endpoint=ep, error=None)
 
     async def cf(fam: str, /) -> _Obj:
-        if isinstance(cf_r := _decode(await _run_cmd(("cfspeedtest", "-o", "json", f"--{fam}", "-n", "2", "-m", "10m")), dict[str, object]), _Failure):
-            return frozendict(family=fam, error=cf_r.message)
+        cf_r = _decode(await _run_cmd(("cfspeedtest", "-o", "json", f"--{fam}", "-n", "2", "-m", "10m")), dict[str, object])
+        match cf_r:
+            case _Failure(message):
+                return frozendict(family=fam, error=message)
         rows = [_map(item) for item in _seq(cf_r, "speed_measurements")]
         dl, ul = (max(((_int(r, "payload_size") or 0, m) for r in rows if r.get("test_type") == k and (m := _flt(r, "median")) is not None), default=(0, None))[1] for k in ("Download", "Upload"))
         avg_ms, dl_m, ul_m = (round(v, 2) if v is not None else None for v in (_flt(cf_r, "latency_measurement", "avg_latency_ms"), dl, ul))
@@ -637,8 +689,10 @@ def _fill_mac(stack: _Obj, hw_iface: str | None, hw_mac: str | None, iface: str,
 
 
 async def _cmd_diagnose(ns: argparse.Namespace, /) -> _Out[object]:
-    if isinstance(loaded := await _load_baseline(ns.baseline, _DiagBaseline), _Failure):
-        return loaded
+    loaded = await _load_baseline(ns.baseline, _DiagBaseline)
+    match loaded:
+        case _Failure():
+            return loaded
 
     async def snap_nettop() -> tuple[float, dict[tuple[str, int], tuple[int, int]]]:
         res = await _run_cmd(("nettop", "-P", "-L", "1", "-n", "-x", "-t", "external", "-J", "bytes_in,bytes_out"))
@@ -646,33 +700,42 @@ async def _cmd_diagnose(ns: argparse.Namespace, /) -> _Out[object]:
         return time.monotonic(), {(n, int(pid)): (int(r[1]), int(r[2])) for r in rows for n, _, pid in (r[0].rpartition("."),) if pid.isdigit()}
 
     rt, (t0, nt0) = await anyio.gather(_resolve_route(ns.interface), snap_nettop())
-    if isinstance(rt, _Failure):
-        return rt
+    match rt:
+        case _Failure():
+            return rt
     gw, iface = _str(rt[0], "gateway"), rt[2]
     c0, ping_t = psutil.net_io_counters(pernic=True).get(iface), tuple(dict.fromkeys((*(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None), *ns.targets)))
     t_a = (_collect_stack(rt), _collect_wifi(mode="cached", include_scan_lists=False), _collect_tailscale(include_dns=False))
     stack_raw, (wifi_d, wf, (hw_if, hw_mac)), (ts_d, _, _), lat_d = await anyio.gather(*t_a, _run_fping(ping_t, count=ns.count, interval_ms=ns.interval_ms))
     stack_d, (t1, nt1), c1 = _fill_mac(stack_raw, hw_if, hw_mac, iface), await snap_nettop(), psutil.net_io_counters(pernic=True).get(iface)
-    raw_p = ((n, pid, max(0, rx2 - rx1) / (dt := max(t1 - t0, 0.05)), max(0, tx2 - tx1) / dt) for (n, pid), (rx2, tx2) in nt1.items() for rx1, tx1 in (nt0.get((n, pid), (rx2, tx2)),))
+    dt = max(t1 - t0, 0.05)
+    raw_p = ((n, pid, max(0, rx2 - rx1) / dt, max(0, tx2 - tx1) / dt) for (n, pid), (rx2, tx2) in nt1.items() for rx1, tx1 in (nt0.get((n, pid), (rx2, tx2)),))
     p_rows = (frozendict(process=n, pid=pid, rx_bytes_per_s=round(rx, 1), tx_bytes_per_s=round(tx, 1), total_bytes_per_s=round(rx + tx, 1)) for n, pid, rx, tx in raw_p if rx + tx > 0.0)
-    proc_d = tuple(sorted(p_rows, key=lambda r: _flt(r, "total_bytes_per_s") or 0.0, reverse=True)[:10])
+    proc_d = tuple(nlargest(10, p_rows, key=lambda r: _flt(r, "total_bytes_per_s") or 0.0))
     io_d = (max(0, c1.errin - c0.errin), max(0, c1.errout - c0.errout), max(0, c1.dropin - c0.dropin), max(0, c1.dropout - c0.dropout)) if c0 is not None and c1 is not None else None
     busy = any((_flt(p, "total_bytes_per_s") or 0.0) >= 1_048_576.0 for p in proc_d[:3])
     pre_lat, run_cf = (pl := _classify_latency(lat_d, gw, busy=busy)), ns.family_split or (ns.speed and any(f.code == "ipv4_v6_gap" for f in pl))
     speed_blk = await _run_speed(run_nq=ns.speed, run_cf=run_cf, max_seconds=ns.speed_seconds, interface=ns.interface) if ns.speed or ns.family_split else None
     lat_f = _classify_latency(lat_d, gw, busy=busy, speed=speed_blk) if speed_blk is not None else pre_lat
     findings = _dedupe(wf, lat_f, _classify_tailscale(ts_d), _classify_stack(stack_d, proc_d, io_d=io_d, speed=speed_blk))
-    comparison: _Obj | None = None
-    if loaded is not None and ns.baseline is not None:
-        ol, lm = {str(x["host"]): x for x in loaded.latency if "host" in x}, {str(x["host"]): x for x in lat_d}
-        og, ng, bn, an = ol.get(_str(loaded.stack, "route_v4", "gateway") or ""), lm.get(gw or ""), _at(loaded.speed, "network_quality"), _at(speed_blk, "network_quality")
-        m_gw = ((f"gateway_{k}", _flt(og, f"{k}_ms"), _flt(ng, f"{k}_ms"), "ms") for k in ("p50", "p95", "max"))
-        m_wn = ((f"wan_{t}_p50", _flt(ol.get(h), "p50_ms"), _flt(lm.get(h), "p50_ms"), "ms") for t, h in (("v4", _WAN_V4), ("v6", _WAN_V6)))
-        m_wf = ((m, _flt(loaded.wifi, "wdutil", k), _flt(wifi_d, "wdutil", k), u) for m, k, u in (("wifi_cca", "cca_pct", "%"), ("wifi_tx_rate", "tx_rate_mbps", "Mbps")))
-        m_nq = ((m, _flt(bn, k), _flt(an, k), u) for m, k, u in (("download", "dl_mbps", "Mbps"), ("upload", "ul_mbps", "Mbps"), ("dl_rpm", "dl_rpm", "RPM"), ("ul_rpm", "ul_rpm", "RPM")))
-        raw_d, oc, nc = (*m_gw, *m_wn, *m_wf, *m_nq), {f.code for f in loaded.findings}, {f.code for f in findings}
-        deltas = tuple(frozendict(metric=n, before=b, after=a, delta=round(a - b, 2) if b is not None and a is not None else None, unit=u) for n, b, a, u in raw_d if b is not None or a is not None)
-        comparison = frozendict(baseline_path=ns.baseline, baseline_timestamp=loaded.timestamp, deltas=deltas, resolved_findings=tuple(sorted(oc - nc)), new_findings=tuple(sorted(nc - oc)))
+    match loaded, ns.baseline:
+        case _DiagBaseline() as baseline, path if path is not None:
+            ol = {str(x["host"]): x for x in baseline.latency if "host" in x}
+            lm = {str(x["host"]): x for x in lat_d}
+            og, ng, bn, an = ol.get(_str(baseline.stack, "route_v4", "gateway") or ""), lm.get(gw or ""), _at(baseline.speed, "network_quality"), _at(speed_blk, "network_quality")
+            m_gw = ((f"gateway_{k}", _flt(og, f"{k}_ms"), _flt(ng, f"{k}_ms"), "ms") for k in ("p50", "p95", "max"))
+            m_wn = ((f"wan_{t}_p50", _flt(ol.get(h), "p50_ms"), _flt(lm.get(h), "p50_ms"), "ms") for t, h in (("v4", _WAN_V4), ("v6", _WAN_V6)))
+            m_wf = ((m, _flt(baseline.wifi, "wdutil", k), _flt(wifi_d, "wdutil", k), u) for m, k, u in (("wifi_cca", "cca_pct", "%"), ("wifi_tx_rate", "tx_rate_mbps", "Mbps")))
+            m_nq = ((m, _flt(bn, k), _flt(an, k), u) for m, k, u in (("download", "dl_mbps", "Mbps"), ("upload", "ul_mbps", "Mbps"), ("dl_rpm", "dl_rpm", "RPM"), ("ul_rpm", "ul_rpm", "RPM")))
+            oc, nc = {f.code for f in baseline.findings}, {f.code for f in findings}
+            deltas = tuple(
+                frozendict(metric=n, before=b, after=a, delta=round(a - b, 2) if b is not None and a is not None else None, unit=u)
+                for n, b, a, u in (*m_gw, *m_wn, *m_wf, *m_nq)
+                if b is not None or a is not None
+            )
+            comparison = frozendict(baseline_path=path, baseline_timestamp=baseline.timestamp, deltas=deltas, resolved_findings=tuple(sorted(oc - nc)), new_findings=tuple(sorted(nc - oc)))
+        case _:
+            comparison = None
     report = frozendict(timestamp=_now_iso(), stack=stack_d, wifi=wifi_d, tailscale=ts_d, latency=lat_d, top_processes=proc_d, speed=speed_blk, findings=findings, comparison=comparison)
     return await _save_snapshot(ns.save, report)
 
@@ -746,7 +809,7 @@ async def _cmd_monitor(ns: argparse.Namespace, /) -> _Out[object]:
             except OSError:
                 return
             try:
-                async for raw in _iter_lines(proc.stdout):
+                async for raw in _Lines(proc.stdout):
                     dec, wd, ts, el = _decode(raw, dict[str, object]), _parse_wdutil(await _run_cmd(("sudo", "-n", "wdutil", "info"))), _now_iso(), round(time.monotonic() - started_mono, 3)
                     wifi_samples.append(item := frozendict(_wifi_metrics(None if isinstance(dec, _Failure) else dec, wd), timestamp=ts, elapsed_s=el))
                     await emit_ndjson(frozendict(kind="wifi", timestamp=ts, elapsed_s=el, wifi=item))

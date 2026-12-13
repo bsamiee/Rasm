@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
 use std::fs::Metadata;
-use std::{io, panic};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
@@ -15,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
+use std::{io, panic};
 
 use axum::extract::FromRequestParts;
 use axum::response::{IntoResponse, Response};

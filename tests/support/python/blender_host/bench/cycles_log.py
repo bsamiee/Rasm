@@ -42,9 +42,8 @@ def _first_ns(text: str, /, *patterns: re.Pattern[str]) -> int | None:
 def parse_cycles_log(log_text: str, /) -> tuple[CyclesMetrics, ...]:
     """Extracts each completed render's non-overlapping metrics in order, including Cycles 5.4's raw-byte memory and scheduler summary."""
     anchors = tuple(_NO_SYNC.finditer(log_text))
-    if not anchors:
-        return ()
-    summary = _TRAILING_SUMMARY if _PEAK.search(log_text, 0, anchors[0].start()) else _TRAILING_SUMMARY_WITH_PEAK
+    first = next(iter(anchors), None)
+    summary = _TRAILING_SUMMARY if first is not None and _PEAK.search(log_text, 0, first.start()) else _TRAILING_SUMMARY_WITH_PEAK
 
     def _pass_end(after_no_sync: int, /) -> int:
         line_end = log_text.find("\n", after_no_sync)

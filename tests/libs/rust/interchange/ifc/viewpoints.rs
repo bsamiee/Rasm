@@ -15,7 +15,7 @@ use crate::{Failure, composed, layer, path, schema};
 
 #[rstest]
 #[case::ifc_guid_22("0000000000000000000001", Some(1))]
-#[case::hyphenated_uuid_36("9808fd7f-dc48-478e-9217-628e833d5611", Some(0x9808_fd7f_dc48_478e_9217_628e_833d_5611))]
+#[case::hyphenated_uuid_36("9808fd7f-dc48-478e-9217-628e833d5611", Some(0x9808_FD7F_DC48_478E_9217_628E_833D_5611))]
 #[case::short_name("Wall1", None)]
 #[case::non_guid_22_chars("MainEntranceDoorFrame1", None)]
 #[case::non_guid_36_chars("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", None)]
@@ -27,12 +27,9 @@ fn reference_recognizes_guids_and_treats_non_guid_names_as_none(#[case] head_nam
 
 #[test]
 fn referent_hint_and_node_presentation_integrate_with_bcf_components() -> Result<(), Failure> {
-    let uuid = Uuid::from_u128(0x9808_fd7f_dc48_478e_9217_628e_833d_5611);
+    let uuid = Uuid::from_u128(0x9808_FD7F_DC48_478E_9217_628E_833D_5611);
     let guid = IfcGuid::from(uuid);
-    let definitions = IndexMap::from([
-        (Class::ID.into(), schema(DataType::Object { restrictions: None })),
-        (SpaceBoundary::ID.into(), schema(DataType::Object { restrictions: None })),
-    ]);
+    let definitions = IndexMap::from([(Class::ID.into(), schema(DataType::Object { restrictions: None })), (SpaceBoundary::ID.into(), schema(DataType::Object { restrictions: None }))]);
     let mut space = Node::new(path(&uuid.hyphenated().to_string())?);
     space.attributes.insert(Class::ID.into(), Some(json!({ "code": "IfcSpace", "uri": "https://example.com/ifc" })));
     let mut opening = Node::new(path(&guid.to_string())?);

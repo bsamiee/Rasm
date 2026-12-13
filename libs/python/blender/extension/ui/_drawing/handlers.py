@@ -7,6 +7,7 @@ from typing import Protocol, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Outcome
@@ -79,8 +80,8 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
 
         def refreshed() -> Outcome[None]:
             """Redraws matching areas."""
-            for located in self.area.located(window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows):
-                located.area.tag_redraw()
+            windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
+            seq.iter(lambda located: located.area.tag_redraw())(self.area.located(windows))
             return Ok(None)
 
         def callback(phase: DrawType, pointer: Option[tuple[int, int]]) -> None:
@@ -89,9 +90,12 @@ class Drawing[S](msgspec.Struct, frozen=True, kw_only=True):
             match context.area, context.region:
                 case bpy.types.Area() as area, bpy.types.Region() as region if self.area.matches(area):
                     canvas = Canvas.of(area, region, phase, pointer)
-                    for state in reported(canvas.metrics).bind(lambda state: state).to_list():
-                        with canvas.drawn():
-                            self.part.drawn(state, canvas)
+                    match reported(canvas.metrics).bind(lambda state: state):
+                        case Some(state):
+                            with canvas.drawn():
+                                self.part.drawn(state, canvas)
+                        case _:
+                            return
                 case _:
                     pass
 

@@ -1,5 +1,6 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
+from contextlib import ExitStack
 import ctypes
 import os
 
@@ -33,8 +34,11 @@ def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-if os.environ.get("MTL_CAPTURE_ENABLED") != "1":
-    raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
+match os.environ.get("MTL_CAPTURE_ENABLED"):
+    case "1":
+        pass
+    case _:
+        raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
 manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
 descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
 send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
@@ -42,9 +46,9 @@ send(descriptor, "setDestination:", GPU_TRACE_DOCUMENT)
 send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
 error = Id()
 send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
-if error:
-    raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
-try:
+match error:
+    case failed if failed:
+        raise RuntimeError(ctypes.string_at(send(send(failed, "localizedDescription"), "UTF8String")).decode())
+with ExitStack() as capture:
+    capture.callback(send, manager, "stopCapture")
     bpy.ops.render.render()
-finally:
-    send(manager, "stopCapture")

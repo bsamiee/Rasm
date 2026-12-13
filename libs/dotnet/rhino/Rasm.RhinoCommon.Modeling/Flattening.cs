@@ -49,7 +49,6 @@ public static class Flattening {
                                       flatCurves.Map(curve => (Curve: curve, Source: Conversions.Present(unroller.FollowingGeometryIndex(curve)))).Strict(),
                                       Conversions.Rows(unrolled.Out.Points),
                                       flatDots.Map(dot => (Dot: dot, Source: Conversions.Present(unroller.FollowingGeometryIndex(dot)))).Strict());
-        // Rhino joins flat panels with the active document's tolerance, independently of Unroller.AbsoluteTolerance.
         return explode.Match(
             Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)) >> unroll,
             None: () => (IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc))) >> unroll).OnUiThread());

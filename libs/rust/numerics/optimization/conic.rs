@@ -32,8 +32,7 @@ impl Block {
                 SupportedConeT::ZeroConeT(order) | SupportedConeT::NonnegativeConeT(order) | SupportedConeT::SecondOrderConeT(order) => dimension(Some(*order)),
                 SupportedConeT::ExponentialConeT() => dimension(Some(3)),
                 SupportedConeT::PowerConeT(alpha) if 0.0 < *alpha && *alpha < 1.0 => dimension(Some(3)),
-                SupportedConeT::GenPowerConeT(alpha, order)
-                    if alpha.iter().all(|&power| power > 0.0) && (1.0 - alpha.iter().sum::<f64>()).abs() < f64::EPSILON * alpha.len() as f64 * 0.5 =>
+                SupportedConeT::GenPowerConeT(alpha, order) if alpha.iter().all(|&power| power > 0.0) && (1.0 - alpha.iter().sum::<f64>()).abs() < f64::EPSILON * alpha.len() as f64 * 0.5 =>
                     dimension(alpha.len().checked_add(*order)),
                 SupportedConeT::PSDTriangleConeT(order) => dimension(order.checked_add(1).and_then(|next| order.checked_mul(next)).map(|count| count / 2)),
                 SupportedConeT::PowerConeT(_) | SupportedConeT::GenPowerConeT(_, _) => Err(Refusal::Power),

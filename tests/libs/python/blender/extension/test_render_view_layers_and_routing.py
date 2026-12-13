@@ -1,5 +1,6 @@
 """View layer operations (`view_layer_split` with `.blend` persistence, cyclic `view_layer_rename`, `view_layer_solo`, `view_layer_override`, `collection_state`), pass flags & `RoutingRow` reconciliation, Cryptomatte ID validation, and `freestyle_copy`."""
 
+from collections import deque
 import datetime
 from pathlib import Path
 
@@ -20,16 +21,14 @@ from rasm.testing import refused, settled
 def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, tmp_path: Path) -> None:
     """`view_layer_split` creates one isolated view layer per top-level collection, stays idempotent on repeat, and survives `.blend` save/reopen."""
     active = registered((render.LAYERS,))
-    for name in ("Hero", "Props", "Env"):
-        scene.collection.children.link(bpy.data.collections.new(name))
+    names = ("Hero", "Props", "Env")
+    deque(map(scene.collection.children.link, map(bpy.data.collections.new, names)), maxlen=0)
 
     settled(call_op(active, render.view_layer_split.key, {"others": "indirect_only"}))
-    assert {"Hero", "Props", "Env"} <= {layer.name for layer in scene.view_layers}
+    assert set(names) <= {layer.name for layer in scene.view_layers}
 
-    for target in ("Hero", "Props", "Env"):
-        flags = {child.collection.name: child.indirect_only for child in scene.view_layers[target].layer_collection.children}
-        assert not flags[target]
-        assert all(flags[other] for other in ("Hero", "Props", "Env") if other != target)
+    flags = {target: {child.collection.name: child.indirect_only for child in scene.view_layers[target].layer_collection.children} for target in names}
+    assert {(target, source): row[source] for target, row in flags.items() for source in names} == {(target, source): source != target for target in names for source in names}
 
     count_before = len(scene.view_layers)
     refused(call_op(active, render.view_layer_split.key, {"others": "indirect_only"}), Reason.FAILED)
@@ -40,7 +39,7 @@ def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persi
     assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
     reloaded = bpy.context.scene
     assert reloaded is not None
-    assert {"Hero", "Props", "Env"} <= {layer.name for layer in reloaded.view_layers}
+    assert set(names) <= {layer.name for layer in reloaded.view_layers}
     hero_flags = {child.collection.name: child.indirect_only for child in reloaded.view_layers["Hero"].layer_collection.children}
     assert (hero_flags["Hero"], hero_flags["Props"], hero_flags["Env"]) == (False, True, True)
 

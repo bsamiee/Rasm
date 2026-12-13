@@ -38,6 +38,7 @@ const ROOT_SOURCE_EXPORT = /^\.\/(?!index\.ts$)[^/*]+\.(?:[cm]?ts|tsx)$/u;
 const SUBPATH_EXPORT = /^\.\/[^*]+$/u;
 const ALLOWED_DEP_SPECIFIER = /^(?:catalog:|workspace:|link:|file:)/u;
 const LEGACY_ENTRY_FIELDS = ['main', 'module', 'types', 'typings'] as const;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PackageManifest extends Schema.Opaque<PackageManifest>()(

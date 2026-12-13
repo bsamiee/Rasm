@@ -21,7 +21,9 @@ template <typename Value>
 auto checked(std::expected<Value, Compute_error> result) -> Value {
     const auto [kind, detail] = result.error_or(Compute_error{});
     INFO(detail);
-    (result.has_value() || kind != Compute_failure::feature) ? void() : [&detail] { SKIP(detail); }();
+    if (!result && kind == Compute_failure::feature) {
+        SKIP(detail);
+    }
     REQUIRE(result.has_value());
     return *std::move(result);
 }

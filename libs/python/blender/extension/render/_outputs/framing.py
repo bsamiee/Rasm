@@ -149,19 +149,15 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
 
     def rendered(self) -> Outcome[tuple[Self, tuple[int, int]]]:
         """Validates pixels, folding overscan into resolution within the host's resolution bounds."""
-        pixels = self.pixels()
-        if any(side < 1 for side in pixels):
-            return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member="at least 1 pixel per side"))
-        if not any(self.padding):
-            return Ok((self, pixels))
-        return (
-            Ok(pixels)
-            .filter_with(
-                lambda _: all(RESOLUTION.hard_min <= side <= RESOLUTION.hard_max for side in pixels),
-                lambda _: Fault.of(Reason.OUTSIDE, type(self), pixels, member=f"{RESOLUTION.hard_min} to {RESOLUTION.hard_max} pixels per side with overscan"),
-            )
-            .map(lambda _: (msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, extent=Whole()), pixels))
-        )
+        match self.pixels():
+            case pixels if min(pixels) < 1:
+                return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member="at least 1 pixel per side"))
+            case pixels if not any(self.padding):
+                return Ok((self, pixels))
+            case pixels if RESOLUTION.hard_min <= min(pixels) <= max(pixels) <= RESOLUTION.hard_max:
+                return Ok((msgspec.structs.replace(self, resolution_x=pixels[0], resolution_y=pixels[1], resolution_percentage=100, extent=Whole()), pixels))
+            case pixels:
+                return Error(Fault.of(Reason.OUTSIDE, type(self), pixels, member=f"{RESOLUTION.hard_min} to {RESOLUTION.hard_max} pixels per side with overscan"))
 
     def growth(self, camera: bpy.types.Camera) -> Option[Fraction]:
         """Returns exact native view-factor growth, Nothing for a zero-pixel fit axis."""
@@ -241,10 +237,10 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
             def wrote(formed: tuple[Framing, tuple[int, int]]) -> Outcome[tuple[Framing, tuple[int, int]]]:
                 bigger, covered = formed
                 result = (bigger, bigger.size if isinstance(bigger.extent, RenderRegion) and not bigger.extent.crop else covered)
-                if held.is_some() or not any(base.padding):
-                    return Ok(result)
                 return (
-                    render_cameras(scene)
+                    Ok(result)
+                    if held.is_some() or not any(base.padding)
+                    else render_cameras(scene)
                     .bind(
                         lambda cameras: self.recovery.recorded(
                             scene,

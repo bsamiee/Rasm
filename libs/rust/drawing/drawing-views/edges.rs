@@ -108,21 +108,18 @@ pub(super) fn features(frame: &Frame, prepared: &Prepared, crease: Deflection) -
             .filter_map(|(index, half)| {
                 let twin = half.twin.strict_cast::<usize>();
                 let ends @ [start, _] = (index < twin).then(|| span(half))?;
-                half_edges.get(twin).map_or(
-                    Some(Feature { ends, kind: Some(EdgeKind::Boundary) }),
-                    |partner| {
-                        let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
-                        let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
-                        let kind = match [side(half), side(partner)] {
-                            [(None, _), (None, _)] => None,
-                            [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
-                            [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
-                            [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
-                            [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
-                        }?;
-                        Some(Feature { ends, kind })
-                    },
-                )
+                half_edges.get(twin).map_or(Some(Feature { ends, kind: Some(EdgeKind::Boundary) }), |partner| {
+                    let toward = viewpoint.xyz() - start.coords.scale(viewpoint.w);
+                    let facing = |normal: &Vector3<f64>| normal.dot(&toward) > noise * toward.norm();
+                    let kind = match [side(half), side(partner)] {
+                        [(None, _), (None, _)] => None,
+                        [(None, _), (Some(_), _)] | [(Some(_), _), (None, _)] => Some(Some(EdgeKind::Cut)),
+                        [(Some(_), Some(left)), (Some(_), Some(right))] if facing(&left) != facing(&right) => Some(Some(EdgeKind::Silhouette)),
+                        [(Some(_), Some(left)), (Some(_), Some(right))] if left.angle(&right) > crease.into_inner().get::<radian>() => Some(Some(EdgeKind::Crease)),
+                        [(Some(left), _), (Some(right), _)] => (left != right).then_some(None),
+                    }?;
+                    Some(Feature { ends, kind })
+                })
             })
             .collect()
     })

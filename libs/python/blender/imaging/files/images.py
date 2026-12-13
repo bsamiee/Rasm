@@ -1,9 +1,11 @@
 """Image files, formats, storage settings, JPEG generation loss, and atomic writes."""
 
+from collections import deque
 from collections.abc import Callable, Mapping
 import contextlib
 from enum import StrEnum
 import functools
+from itertools import starmap
 import pathlib
 from types import MappingProxyType
 from typing import Annotated, Final, get_args, Literal, Self
@@ -235,8 +237,9 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def fitted(self, size: tuple[int, int], /) -> Outcome[Self]:
         """Shrinks the pixel canvas within width and height, recording native fit windows and retaining source metadata."""
-        if self.pixels.shape[1] <= size[0] and self.pixels.shape[0] <= size[1]:
-            return Ok(self)
+        match self.pixels.shape[:2], size:
+            case (height, width), (limit_x, limit_y) if width <= limit_x and height <= limit_y:
+                return Ok(self)
         source = OpenImageIO.ImageBuf(self.pixels)
         source.specmod().extra_attribs.merge(self.header.extra_attribs)
         return checked(OpenImageIO.ImageBufAlgo.fit(source, roi=OpenImageIO.ROI(0, size[0], 0, size[1]))).bind(
@@ -334,8 +337,9 @@ def read_file(
 
 def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, channels: Option[tuple[int, ...]] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
     """Returns selected float32 channels through one span read, every channel when absent, or an `UNREADABLE` fault."""
-    if channels == Some(()):
-        return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
+    match channels:
+        case Some(()):
+            return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
     first, last = channels.map(lambda selected: (min(selected), max(selected) + 1)).default_value((0, spec.nchannels))
     return (
         option
@@ -405,8 +409,7 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 
         def specified(subimage: Subimage) -> OpenImageIO.ImageSpec:
             spec = OpenImageIO.ImageSpec(subimage.spec)
-            for name, kind, value in subimage.attributes:
-                spec.attribute(name, kind, value)
+            deque(starmap(spec.attribute, subimage.attributes), maxlen=0)
             return spec
 
         def step(written: Outcome[pathlib.Path], indexed: tuple[int, tuple[OpenImageIO.ImageSpec, Subimage]]) -> Outcome[pathlib.Path]:

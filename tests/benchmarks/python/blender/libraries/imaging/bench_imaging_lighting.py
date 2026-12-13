@@ -12,8 +12,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_lighting_read(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, shape: tuple[int, int]) -> None:
     """Measures one lighting reading of a studio plate keyed from the upper right, filled from the left, and rimmed from the lower left, its light read from above."""

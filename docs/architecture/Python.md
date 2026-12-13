@@ -42,7 +42,7 @@ Distributions share one implicit namespace package, `<namespace>`, the one segme
 - `<namespace>` and its category levels hold no `__init__.py`, as one regular package there ends the path scan and hides other leaves
 - Every folder at and below a leaf holds `__init__.py`, as a namespace subpackage lets a second distribution add modules to the first's package
 - Distribution folder is the import package, its modules beside `pyproject.toml` with no `src/` or `<namespace>/<category>/<package>/` below it
-- Internal products, tools, and test support take `<namespace>.<project>`. A published product can own a top-level package matching its distribution name
+- Internal products, tools, and test support use `<namespace>.<project>`. Published products can use the distribution name at top level
 - Extensions a host loads take the import path the host assigns from their id (`bl_ext.<repository>.<id>`), their folder named by that id
 
 | [INDEX] | [SMELL]                                                                            | [REBUILD]                             |

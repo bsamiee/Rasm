@@ -1,6 +1,6 @@
 """Desired graph reconciliation onto node trees: owned groups, node change rows that write themselves, and write phases over them and the interface rows."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Mapping
 from functools import cache, partial, reduce
 from types import MappingProxyType
@@ -221,9 +221,11 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
     fresh = wanted - items.keys()
     located = {key: (option.of_optional(item.parent).bind(lambda panel: option.of_optional(inverse.get(panel.identifier))), item.position) for key, item in items.items()}
     shifted = frozenset(parent for key, _, parent, position in walked if key in fresh or located.get(key) != (parent, position) or any(frame in fresh for frame in parent.to_list()))
-    depths: dict[Key, int] = {}
-    for key, _, parent, _ in walked:
-        depths[key] = parent.map(lambda panel: depths[panel] + 1).default_value(0)
+    parents = {key: parent for key, _, parent, _ in walked}
+
+    @cache
+    def depth(key: Key) -> int:
+        return parents[key].map(lambda panel: depth(panel) + 1).default_value(0)
 
     def changed[T](now: T, wanted: T) -> Option[T]:
         return NOTHING if now == wanted else Some(wanted)
@@ -325,10 +327,10 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
         keys = {node: {identifier: key for key, identifier in sockets[node].items()} for node in interfaces}
 
         def retained(end: End, *, output: bool) -> bool:
-            if end.node in future_ids:
-                return end.socket in future_ids[end.node][output]
-            match end.socket:
-                case str(socket) if end.node in interfaces:
+            match future_ids.get(end.node), end.socket:
+                case found, _ if found is not None:
+                    return end.socket in found[output]
+                case _, str(socket) if end.node in interfaces:
                     return any(identifier == socket and keys[end.node].get(socket, socket) in {key, identifier} for key, (identifier, _) in interfaces[end.node].items())
                 case _:
                     return end.node not in interfaces
@@ -338,16 +340,14 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
         joined_ends = {link: (ends[outlet], ends[inlet]) for link in tree.links for source, outlet, target, inlet in (endpoints(link),) if source in owners and target in owners}
         existing = tuple(sorted(joined_ends, key=lambda link: link.multi_input_sort_id, reverse=True))
         present: defaultdict[End, list[End]] = defaultdict(list)
-        for source, target in map(joined_ends.__getitem__, existing):
-            present[target].append(source)
+        deque((present[target].append(source) for source, target in map(joined_ends.__getitem__, existing)), maxlen=0)
         matched = matched_items(
             (((source, target), link) for link in existing for source, target in (joined_ends[link],) if retained(source, output=True) and retained(target, output=False)),
             ((addressed_end(link.source, output=True), addressed_end(link.target, output=False)) for link in wanted),
         )
         kept_links = frozenset(matched)
         desired_links: defaultdict[End, list[End]] = defaultdict(list)
-        for declared in wanted:
-            desired_links[declared.target].append(declared.source)
+        deque((desired_links[declared.target].append(declared.source) for declared in wanted), maxlen=0)
         return (
             tuple(Removed(item=link) for link in existing if link not in kept_links),
             tuple(Connected(link=link) for link, found in zip(reversed(wanted), reversed(matched), strict=True) if found is None),
@@ -400,7 +400,7 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
                         .filter(lambda row: row != Placed(key=row.key))
                         .to_list()
                     ),
-                    key=lambda row: -depths[row.key],
+                    key=lambda row: -depth(row.key),
                 )
             ),
             alterations,

@@ -27,8 +27,6 @@ def _coded(depth: IntegerDepth, coding: Coding, plane: NDArray[numpy.float32], /
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("depth", _DEPTHS)
 @pytest.mark.parametrize("coding", _CODINGS)

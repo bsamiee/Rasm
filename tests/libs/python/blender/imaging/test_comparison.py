@@ -93,8 +93,10 @@ def test_tiny_plane_omits_ssim_and_thresholds_grade_error_and_similarity_metrics
 
     rms_bar = Threshold(metric=Metric.RMS_ERROR, advisory=0.1, refuse=0.2)
     ssim_bar = Threshold(metric=Metric.SSIM, advisory=0.95, refuse=0.9)
-    for bar, values in ((rms_bar, (0.1, 0.15, 0.25)), (ssim_bar, (0.95, 0.92, 0.85))):
-        assert tuple(bar.graded({bar.metric: value}) for value in values) == (Severity.PASS, Severity.ADVISORY, Severity.REFUSE)
+    assert all(
+        tuple(bar.graded({bar.metric: value}) for value in values) == (Severity.PASS, Severity.ADVISORY, Severity.REFUSE)
+        for bar, values in ((rms_bar, (0.1, 0.15, 0.25)), (ssim_bar, (0.95, 0.92, 0.85)))
+    )
     assert ssim_bar.graded({}) is Severity.UNMEASURED
     assert compared.severity(()) is Severity.PASS
     assert compared.severity((ssim_bar, rms_bar)) is Severity.REFUSE

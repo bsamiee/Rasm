@@ -58,8 +58,6 @@ def _polled(saved: bytes, queue: RenderQueue, /) -> tuple[tuple[tuple[int, int],
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("jobs,frames", _JOBS)
 def test_render_queue_decoded(benchmark: BenchmarkFixture, jobs: int, frames: int) -> None:

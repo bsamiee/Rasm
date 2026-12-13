@@ -1,6 +1,6 @@
 """`rasm.telemetry` entries: the level check of a filtered call, one entry formatted into a JSON line with its credentials redacted and its trace context, and child output relayed as records."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, ExitStack
 from functools import partial
 import io
@@ -80,15 +80,13 @@ def handlers() -> Iterator[tuple[logging.Handler, logging.Handler, io.StringIO]]
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
 
-
-def test_logger_disabled(benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, logging.Handler, io.StringIO], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_logger_disabled(benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, logging.Handler, io.StringIO], isolated_telemetry: Callable[[], list[logging.Handler]]) -> None:
     """Level check of a `debug` entry a `warning` threshold filters, context merge included, the cost every disabled entry pays."""
     _, checked, stream = handlers
     log = logger("bench.disabled")
     log.setLevel(logging.WARNING)
-    monkeypatch.setattr(logging.root, "handlers", [checked])
+    isolated_telemetry()[:] = [checked]
     skipped = partial(log.debug, "Frame skipped", frame=12)
     assert benchmark(skipped) is None
     benchmark.extra_info |= counted(skipped, calls=4096)
@@ -98,18 +96,22 @@ def test_logger_disabled(benchmark: BenchmarkFixture, handlers: tuple[logging.Ha
 
 @pytest.mark.parametrize("fields, masked", _NESTING)
 def test_handler_formatted(
-    benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, logging.Handler, io.StringIO], monkeypatch: pytest.MonkeyPatch, fields: dict[str, object], masked: dict[str, object]
+    benchmark: BenchmarkFixture,
+    handlers: tuple[logging.Handler, logging.Handler, io.StringIO],
+    isolated_telemetry: Callable[[], list[logging.Handler]],
+    fields: dict[str, object],
+    masked: dict[str, object],
 ) -> None:
     """One `info` entry through the logger chain into a JSON line: call site, credentials redacted at any depth, the current span's trace context, and resource."""
     timed, checked, stream = handlers
     log = logger("bench.formatted")
     log.setLevel(logging.INFO)
-    monkeypatch.setattr(logging.root, "handlers", [timed])
+    isolated_telemetry()[:] = [timed]
     entered = partial(log.info, "Frame rendered", **fields)
     with TracerProvider(shutdown_on_exit=False).get_tracer("bench").start_as_current_span("bench-entry") as span:
         benchmark(entered)
         costs = {**counted(entered, calls=1024), **traced(entered)}
-        monkeypatch.setattr(logging.root, "handlers", [checked])
+        isolated_telemetry()[:] = [checked]
         log.info("Frame rendered", **fields)
     line = msgspec.json.decode(stream.getvalue(), type=_Line)
     assert (line.body, line.severity_text, line.scope) == ("Frame rendered", "INFO", log.name)

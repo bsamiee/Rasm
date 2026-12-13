@@ -7,6 +7,7 @@ prerelease-mode = "allow"
 
 [manifest]
 requirements = [
+    { name = "expression" },
     { name = "msgspec" },
     { name = "psutil" },
     { name = "pygments" },
@@ -15,6 +16,18 @@ requirements = [
     { name = "regex" },
     { name = "unidiff" },
     { name = "wcwidth" },
+]
+
+[[package]]
+name = "expression"
+version = "7.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9d/6e/aff645c4123d7a0659653bd1a90e7250bbb9d575b7a1607284ebcd3cda33/expression-7.0.0.tar.gz", hash = "sha256:5c0876e786a87d79af6aebf8409f52c1f74b3821acedfd64f2329e623b621e02", size = 239711, upload-time = "2026-12-03T22:54:49.773Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/01/32/cb21e3c6330b55f2ced893105d0cbb11925d3c6b87a1839168b5c2d35650/expression-7.0.0-py3-none-any.whl", hash = "sha256:9b270a7585840a8cff43a707758b9f3c39d794384a45a35e18b417515e30ff79", size = 93998, upload-time = "2026-12-03T22:54:48.714Z" },
 ]
 
 [[package]]

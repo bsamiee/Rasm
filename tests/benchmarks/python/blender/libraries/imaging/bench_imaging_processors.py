@@ -36,8 +36,6 @@ def _checked(config: PyOpenColorIO.Config, converted_file: ImageFile, plate: NDA
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_display_view_form(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: NDArray[numpy.float32]) -> None:
     """Measures a plate formed for the config's default display and view through the viewing pipeline, matching OCIO's own display-view transform."""

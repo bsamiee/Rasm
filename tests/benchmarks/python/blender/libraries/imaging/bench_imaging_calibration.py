@@ -34,8 +34,6 @@ def _reference(config: PyOpenColorIO.Config, patches: int, /) -> NDArray[numpy.f
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_chart_placement_means(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, positions: NDArray[numpy.float64]) -> None:
     """Measures the homography fit and patch means of a 24-patch chart photographed in perspective, each mean its patch's printed color."""

@@ -1,13 +1,14 @@
 """Camera framing, render camera requirements, and the camera display and multi-view sections."""
 
 from functools import partial
+from itertools import accumulate, chain
 from typing import Final
 
 from bl_ui.properties_data_camera import CAMERA_PT_presets, DATA_PT_camera_display_composition_guides
 from bl_ui.space_view3d import VIEW3D_MT_object_context_menu
 import bpy
 from bpy_extras.view3d_utils import location_3d_to_region_2d
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import numpy
@@ -47,32 +48,37 @@ def render_views(render: bpy.types.RenderSettings) -> tuple[bpy.types.SceneRende
 
 def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) -> Outcome[dict[tuple[bpy.types.Object, bpy.types.SceneRenderView], bpy.types.Object]]:
     """Returns native cameras keyed by supplied camera and active view, refreshing searched layers once, or their native update faults."""
-    if not cameras:
-        return Ok({})
-    views = render_views(scene.render)
-    if scene.render.views_format != "MULTIVIEW" or not views:
-        return Ok({(camera, view): camera for camera in cameras for view in views})
-    capacity = Descriptor.of(bpy.types.SceneRenderView, ("camera_suffix",), bpy.types.StringProperty).prop.length_max
-    suffixes = tuple(view.camera_suffix for view in scene.render.views)
-    requests = tuple(
-        (camera, view, prefix.map(lambda prefix: (prefix + view.camera_suffix).encode()[: capacity - 1]))
-        for camera in cameras
-        for name in (camera.name,)
-        for prefix in (option.of_optional(max((suffix for suffix in suffixes if name.endswith(suffix)), key=len, default=None)).map(name.removesuffix),)
-        for view in views
-    )
-    wanted = frozenset(key for _, _, request in requests for key in request.to_list() if key)
-    found: dict[bytes, bpy.types.Object] = {}
-    for layer in scene.view_layers if wanted else ():
-        if wanted.issubset(found):
-            break
-        match catch(layer.update, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, layer)):
-            case Ok(None):
-                for key, item in ((key, item) for item in layer.objects if (key := item.name.encode()) in wanted):
-                    found.setdefault(key, item)
-            case Error(faults):
-                return Error(faults)
-    return Ok({(camera, view): request.bind(lambda key: option.of_optional(found.get(key))).default_value(camera) for camera, view, request in requests})
+    views = render_views(scene.render) if cameras else ()
+    match views:
+        case (_, *_) if scene.render.views_format == "MULTIVIEW":
+            capacity = Descriptor.of(bpy.types.SceneRenderView, ("camera_suffix",), bpy.types.StringProperty).prop.length_max
+            suffixes = tuple(view.camera_suffix for view in scene.render.views)
+            requests = tuple(
+                (camera, view, prefix.map(lambda prefix: (prefix + view.camera_suffix).encode()[: capacity - 1]))
+                for camera in cameras
+                for name in (camera.name,)
+                for prefix in (option.of_optional(max((suffix for suffix in suffixes if name.endswith(suffix)), key=len, default=None)).map(name.removesuffix),)
+                for view in views
+            )
+            wanted = frozenset(key for _, _, request in requests for key in request.to_list() if key)
+            initial: tuple[bool, Outcome[dict[bytes, bpy.types.Object]]] = (not wanted, Ok({}))
+
+            def searched(state: tuple[bool, Outcome[dict[bytes, bpy.types.Object]]], layer: bpy.types.ViewLayer | None) -> tuple[bool, Outcome[dict[bytes, bpy.types.Object]]]:
+                match layer:
+                    case None:
+                        return True, state[1]
+                    case _:
+
+                        def matches(found: dict[bytes, bpy.types.Object]) -> dict[bytes, bpy.types.Object]:
+                            return dict(reversed(tuple((key, item) for item in layer.objects if (key := item.name.encode()) in wanted and key not in found))) | found
+
+                        result = catch(layer.update, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, layer)).bind(lambda _: state[1].map(matches))
+                        return result.map(wanted.issubset).default_value(value=True), result
+
+            found = next(result for done, result in accumulate(chain(scene.view_layers if wanted else (), (None,)), searched, initial=initial) if done)
+            return found.map(lambda matches: {(camera, view): request.map(lambda key: matches.get(key, camera)).default_value(camera) for camera, view, request in requests})
+        case _:
+            return Ok({(camera, view): camera for camera in cameras for view in views})
 
 
 def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ...]]:
@@ -100,13 +106,14 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     frame = matrix.normalized()
     clips = tuple(Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end"))
 
-    def clipped(camera: bpy.types.Camera, points: tuple[Vector, ...], scale: float) -> Outcome[None]:
-        try:
-            item.matrix_world = matrix
-            depsgraph.update()
-            view = item.evaluated_get(depsgraph).matrix_world.normalized().inverted()
-        except (RuntimeError, ValueError) as error:
-            return Error(Fault.of(Refusal.REFUSED, item, error))
+    @catch(exception=RuntimeError)
+    @catch(exception=ValueError)
+    def applied() -> Matrix:
+        item.matrix_world = matrix
+        depsgraph.update()
+        return item.evaluated_get(depsgraph).matrix_world.normalized().inverted()
+
+    def clipped(camera: bpy.types.Camera, points: tuple[Vector, ...], scale: float, view: Matrix) -> Outcome[None]:
         depths = tuple(-(view @ point).z for point in points)
         span = min(depths), max(depths)
         ortho = Descriptor.of(bpy.types.Camera, ("ortho_scale",), bpy.types.FloatProperty).prop
@@ -117,8 +124,11 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
                 float(numpy.nextafter(numpy.float32(span[0]), numpy.float32(clips[0].hard_min))),
                 float(numpy.nextafter(numpy.float32(span[1]), numpy.float32(clips[1].hard_max))),
             )
-            if scaled:
-                camera.ortho_scale = scale
+            match scaled:
+                case True:
+                    camera.ortho_scale = scale
+                case False:
+                    pass
 
         return paired(
             Ok(span).filter_with(
@@ -132,12 +142,15 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         axis = numpy.asarray(view, numpy.float64)[2, :3]
         backward = numpy.asarray(frame)[:3, 2].astype(numpy.float64)
         clearance = float(numpy.nextafter(numpy.float32(clips[0].hard_min), numpy.float32(numpy.inf)))
-        if displacement := max(0.0, clearance - min(-(view @ point).z for point in points)) / float(axis @ backward):
-            translated = numpy.asarray(matrix.translation, numpy.float64) + backward * displacement
-            matrix.translation = Vector(
-                numpy.where(axis == 0.0, translated, numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))).tolist()
-            )
-        return clipped(camera, points, scale)
+        match max(0.0, clearance - min(-(view @ point).z for point in points)) / float(axis @ backward):
+            case 0.0:
+                pass
+            case displacement:
+                translated = numpy.asarray(matrix.translation, numpy.float64) + backward * displacement
+                matrix.translation = Vector(
+                    numpy.where(axis == 0.0, translated, numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))).tolist()
+                )
+        return applied().map_error(partial(Fault.of, Refusal.REFUSED, item)).bind(lambda evaluated: clipped(camera, points, scale, evaluated))
 
     def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32], fit: tuple[Vector, float]) -> Outcome[None]:
         location, scale = fit
@@ -215,8 +228,7 @@ def _camera_row(member: str, switch: Option[str] = NOTHING, *, under: RnaPath = 
 
 def _guides(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
     """Draws the scene camera's composition guides through the stock panel's drawing."""
-    for camera in _camera(context).to_list():
-        DATA_PT_camera_display_composition_guides.draw_panel(layout.column(), camera)
+    _camera(context).map(lambda camera: DATA_PT_camera_display_composition_guides.draw_panel(layout.column(), camera))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

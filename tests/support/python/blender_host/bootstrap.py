@@ -1,7 +1,9 @@
 """In-Blender `--python` entrypoint: verifies host isolation, injects locked test site-packages, and drives pytest in headless or UI timer mode."""
 
 import argparse
+from collections import deque
 from collections.abc import Callable, Generator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib import import_module
 import inspect
@@ -11,6 +13,7 @@ import site
 import sys
 import time
 import tomllib
+from types import TracebackType
 from zipfile import ZipFile
 
 import bpy
@@ -19,19 +22,21 @@ import bpy
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
-    for entry in paths:
-        if entry not in sys.path:
-            site.addsitedir(entry)
+    deque((site.addsitedir(entry) for entry in paths if entry not in sys.path), maxlen=0)
 
 
 def _enable_extension(package: str, /) -> None:
-    preferences = bpy.context.preferences
-    if preferences is None:
-        raise RuntimeError("Blender context holds no preferences")
-    if not any(entry.module == package for entry in preferences.addons):
-        result = bpy.ops.preferences.addon_enable(module=package)
-        if "FINISHED" not in result:
-            raise RuntimeError(f"Failed to enable extension {package}: {result}")
+    match bpy.context.preferences:
+        case None:
+            raise RuntimeError("Blender context holds no preferences")
+        case preferences if any(entry.module == package for entry in preferences.addons):
+            return
+        case _:
+            match bpy.ops.preferences.addon_enable(module=package):
+                case result if "FINISHED" in result:
+                    return
+                case result:
+                    raise RuntimeError(f"Failed to enable extension {package}: {result}")
 
 
 def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None], /) -> None:
@@ -55,8 +60,11 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
 
     type UiPhase = UiReady | UiActive
 
-    if bpy.context.preferences is not None:
-        bpy.context.preferences.view.show_splash = False
+    match bpy.context.preferences:
+        case None:
+            pass
+        case preferences:
+            preferences.view.show_splash = False
 
     config = get_config(pytest_args)
     config.parse(pytest_args)
@@ -64,20 +72,22 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
     phase: UiPhase | None = None
 
     def _window() -> bpy.types.Window:
-        manager = bpy.context.window_manager
-        if manager is None or not manager.windows:
-            raise RuntimeError("Blender UI window closed before pytest completed")
-        return manager.windows[0]
+        match bpy.context.window_manager:
+            case manager if manager is not None and manager.windows:
+                return manager.windows[0]
+            case _:
+                raise RuntimeError("Blender UI window closed before pytest completed")
 
     def _next_item(index: int) -> pytest.Item | None:
         return session.items[index + 1] if index + 1 < len(session.items) else None
 
     def _reported(item: pytest.Item, call: pytest.CallInfo[object]) -> pytest.TestReport:
-        report = item.ihook.pytest_runtest_makereport(item=item, call=call)
-        if not isinstance(report, pytest.TestReport):
-            raise TypeError(f"Expected pytest.TestReport, got {type(report).__name__}")
-        item.ihook.pytest_runtest_logreport(report=report)
-        return report
+        match item.ihook.pytest_runtest_makereport(item=item, call=call):
+            case pytest.TestReport() as report:
+                item.ihook.pytest_runtest_logreport(report=report)
+                return report
+            case report:
+                raise TypeError(f"Expected pytest.TestReport, got {type(report).__name__}")
 
     def _teardown(item: pytest.Item, index: int) -> None:
         _reported(item, pytest.CallInfo.from_call(lambda: item.ihook.pytest_runtest_teardown(item=item, nextitem=_next_item(index)), when="teardown"))
@@ -89,49 +99,66 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
         _teardown(phase.item, phase.index)
 
     def _finalize(code: int) -> None:
-        try:
-            config.hook.pytest_sessionfinish(session=session, exitstatus=code)
-            config._ensure_unconfigure()
-        finally:
+        def finish() -> None:
             on_complete(code)
             bpy.ops.wm.quit_blender()
 
+        with ExitStack() as cleanup:
+            cleanup.callback(finish)
+            config.hook.pytest_sessionfinish(session=session, exitstatus=code)
+            config._ensure_unconfigure()
+
     def _start_item(index: int) -> UiPhase:
         current = session.items[index]
-        if isinstance(current, pytest.Function) and inspect.isgeneratorfunction(current.obj):
-            current.ihook.pytest_runtest_logstart(nodeid=current.nodeid, location=current.location)
-            setup = _reported(current, pytest.CallInfo.from_call(lambda: current.ihook.pytest_runtest_setup(item=current), when="setup"))
-            if not setup.passed:
-                _teardown(current, index)
-                return UiReady(index=index + 1)
-            params = inspect.signature(current.obj).parameters
-            funcargs = {name: current.funcargs[name] for name in params if name in current.funcargs}
-            return UiActive(index=index, active=current.obj(**funcargs), item=current, started=time.perf_counter())
-        if config.getoption("--blender-mode") == "viewport":
-            raise RuntimeError(f"Viewport benchmark {current.nodeid} must be a blender_ui generator yielding to Blender's event loop")
-        current.ihook.pytest_runtest_protocol(item=current, nextitem=_next_item(index))
+        match current:
+            case pytest.Function() if inspect.isgeneratorfunction(current.obj):
+                current.ihook.pytest_runtest_logstart(nodeid=current.nodeid, location=current.location)
+                setup = _reported(current, pytest.CallInfo.from_call(lambda: current.ihook.pytest_runtest_setup(item=current), when="setup"))
+                match setup.passed:
+                    case True:
+                        params = inspect.signature(current.obj).parameters
+                        funcargs = {name: current.funcargs[name] for name in params if name in current.funcargs}
+                        return UiActive(index=index, active=current.obj(**funcargs), item=current, started=time.perf_counter())
+                    case False:
+                        _teardown(current, index)
+            case _ if config.getoption("--blender-mode") == "viewport":
+                raise RuntimeError(f"Viewport benchmark {current.nodeid} must be a blender_ui generator yielding to Blender's event loop")
+            case _:
+                current.ihook.pytest_runtest_protocol(item=current, nextitem=_next_item(index))
         return UiReady(index=index + 1)
 
     def _advance(active: UiActive, /) -> tuple[UiPhase, float]:
         step_call = pytest.CallInfo.from_call(lambda: next(active.active), when="call")
-        if step_call.excinfo is None:
-            delay = step_call.result
-            return active, delay if isinstance(delay, int | float) and delay >= 0 else 0.0
-        excinfo = None if step_call.excinfo.errisinstance(StopIteration) else step_call.excinfo
-        _finish_generator(active, excinfo)
-        return UiReady(index=active.index + 1), 0.0
+        match step_call.excinfo:
+            case None:
+                delay = step_call.result
+                return active, delay if isinstance(delay, int | float) and delay >= 0 else 0.0
+            case error:
+                _finish_generator(active, None if error.errisinstance(StopIteration) else error)
+                return UiReady(index=active.index + 1), 0.0
+
+    def _failed(_kind: type[BaseException] | None, error: BaseException | None, _traceback: TracebackType | None) -> None:
+        match error:
+            case None:
+                pass
+            case _:
+                _finalize(pytest.ExitCode.INTERNAL_ERROR)
 
     def _step() -> float | None:
         nonlocal phase
-        try:
+        with ExitStack() as cleanup:
+            cleanup.push(_failed)
             match phase:
                 case None:
                     config._do_configure()
                     config.hook.pytest_sessionstart(session=session)
                     config.hook.pytest_collection(session=session)
                     phase = UiReady()
-                    if session.testsfailed:
-                        session.shouldfail = f"{session.testsfailed} errors during collection"
+                    match session.testsfailed:
+                        case 0:
+                            pass
+                        case failed:
+                            session.shouldfail = f"{failed} errors during collection"
                     return 0.0
                 case UiActive() as active:
                     with bpy.context.temp_override(window=_window()):
@@ -143,9 +170,6 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
                     with bpy.context.temp_override(window=_window()):
                         phase = _start_item(index)
                     return 0.0
-        except BaseException:
-            _finalize(pytest.ExitCode.INTERNAL_ERROR)
-            raise
         _finalize(int(code))
         return None
 
@@ -153,6 +177,14 @@ def _drive_ui_session(pytest_args: list[str], on_complete: Callable[[int], None]
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
+    match tuple(message for refused, message in checks if refused):
+        case ():
+            pass
+        case failures:
+            raise RuntimeError("\n".join(failures))
 
 
 def main() -> None:
@@ -191,8 +223,7 @@ def main() -> None:
         (measured and bool(sys.flags.hash_randomization), "Measured session hashes with a random seed, launch it with --python-use-system-env and PYTHONHASHSEED=0"),
         (measured and not sys.flags.no_user_site, "Measured session reads the user site-packages, launch it with PYTHONNOUSERSITE=1"),
     )
-    if failures := tuple(message for refused, message in pre_checks if refused):
-        raise RuntimeError("\n".join(failures))
+    _require(pre_checks)
     assert preferences is not None
     resource_root = Path(raw_resource).resolve()
     config_root = Path(bpy.utils.user_resource("CONFIG")).resolve()
@@ -203,29 +234,25 @@ def main() -> None:
         (config_root != resource_root / "config", f"Blender config resource {config_root} does not match isolated profile {resource_root / 'config'}"),
         (repo_dir != expected_dir, f"user_default repo {repo_dir} does not match isolated profile {expected_dir}"),
     )
-    if failures := tuple(message for refused, message in path_checks if refused):
-        raise RuntimeError("\n".join(failures))
+    _require(path_checks)
 
-    package: str | None = None
-    origins_dict: dict[str, object] | None = None
-
-    if archive is not None:
+    def load_archive(archive: Path, /) -> tuple[str, dict[str, object]]:
         with ZipFile(archive) as packed:
             manifest_data = tomllib.loads(packed.read("blender_manifest.toml").decode("utf-8"))
             vendored: dict[str, str] = tomllib.loads(packed.read("vendored-imports.toml").decode("utf-8")) if "vendored-imports.toml" in packed.namelist() else {}
         extension_id = str(manifest_data["id"])
         package = f"bl_ext.{repo_dir.name}.{extension_id}"
-        if parsed.test_dependencies:
-            _inject_site_paths(site_paths)
+        _inject_site_paths(site_paths if parsed.test_dependencies else ())
         _enable_extension(package)
         installed = (repo_dir / extension_id).resolve()
         library_origins = {name: Path(import_module(f"{package}.{name}").__file__ or "").resolve() for name in vendored}
-        for name, found in library_origins.items():
-            expected = installed / vendored[name]
-            if not expected.is_relative_to(installed) or found != expected:
+        mismatches = ((name, found, expected) for name, found in library_origins.items() if not (expected := installed / vendored[name]).is_relative_to(installed) or found != expected)
+        match next(mismatches, None):
+            case name, found, expected:
                 raise RuntimeError(f"{package}.{name} loaded from {found}, expected {expected}")
-        if not parsed.test_dependencies:
-            _inject_site_paths(site_paths)
+            case None:
+                pass
+        _inject_site_paths(() if parsed.test_dependencies else site_paths)
 
         import msgspec
 
@@ -235,9 +262,14 @@ def main() -> None:
         origins = settled(
             verify_installed_archive(archive, installed, package, library_origins=library_origins, blender_version=bpy.app.version_string, blender_build_hash=build, blender_binary=bpy.app.binary_path)
         )
-        origins_dict = msgspec.to_builtins(origins)
-    else:
-        _inject_site_paths(site_paths)
+        return package, msgspec.to_builtins(origins)
+
+    match archive:
+        case None:
+            _inject_site_paths(site_paths)
+            package, origins_dict = None, None
+        case path:
+            package, origins_dict = load_archive(path)
 
     import msgspec
     import pytest
@@ -296,14 +328,17 @@ def main() -> None:
         }
         verdict_path.write_bytes(msgspec.json.format(msgspec.json.encode(verdict), indent=2) + b"\n")
 
-    if bpy.app.background:
-        code = int(pytest.main(full_args))
-        _record_verdict(code)
-        if code != 0:
-            sys.exit(code)
-        return
-
-    _drive_ui_session(full_args, _record_verdict)
+    match bpy.app.background:
+        case True:
+            code = int(pytest.main(full_args))
+            _record_verdict(code)
+            match code:
+                case 0:
+                    return
+                case _:
+                    sys.exit(code)
+        case False:
+            _drive_ui_session(full_args, _record_verdict)
 
 
 if __name__ == "__main__":

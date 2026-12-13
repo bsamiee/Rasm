@@ -86,7 +86,6 @@ public sealed partial class HomogeneousGrid {
 
         static void Substitute(Span<double> line, int stride, ParameterSpan span) {
             int last = (line.Length - 1) / stride * stride;
-            // Horner multiplication by (1-t)*Start + t*End adds one Bernstein control at each step.
             for (int first = last - stride; first >= 0; first -= stride) {
                 int degree = (last - first) / stride;
                 double step = 1d / degree;
@@ -135,12 +134,14 @@ public sealed partial class BezierVolume {
         static Span<double> Bernstein(Span<double> values, double at) {
             int degree = values.Length - 1;
             bool interpolates = at is >= 0d and <= 1d;
+            bool negativeBasis = at < 0d;
             (double logAt, double logRest) = interpolates ? default : (double.Log(double.Abs(at)), double.Log(double.Abs(1d - at)));
             for (int term = 0; term <= degree; term++) {
                 int rest = degree - term;
+                int signedExponent = negativeBasis ? term : rest;
                 values[term] = interpolates
                     ? Binomial.PMF(at, degree, term)
-                    : double.CopySign(double.Exp(SpecialFunctions.BinomialLn(degree, term) + (term * logAt) + (rest * logRest)), int.IsEvenInteger(at < 0d ? term : rest) ? 1d : -1d);
+                    : double.CopySign(double.Exp(SpecialFunctions.BinomialLn(degree, term) + (term * logAt) + (rest * logRest)), 1d - (2d * (signedExponent & 1)));
             }
 
             return values;

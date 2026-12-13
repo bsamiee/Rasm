@@ -390,7 +390,9 @@ where
     let labels = ticks
         .into_iter()
         .filter_map(|(position, content)| {
-            content.map(|content| text::labelled(typesetter, style, &Label { content: content.to_string().into(), .. }, basis * Point::new(position, gap.mul_add(2.0, thickness)), direction, anchor, baseline))
+            content.map(|content| {
+                text::labelled(typesetter, style, &Label { content: content.to_string().into(), .. }, basis * Point::new(position, gap.mul_add(2.0, thickness)), direction, anchor, baseline)
+            })
         })
         .map(validated)
         .collect::<Validated<Graphics, _>>();

@@ -142,11 +142,9 @@ class OwnedNodes(msgspec.Struct, frozen=True, kw_only=True):
 
 def owned(tree: bpy.types.NodeTree, identity: Identity) -> dict[Key, bpy.types.Node]:
     """Marked nodes by key, first in tree order over later user copies."""
-    marked: dict[Key, bpy.types.Node] = {}
-    for node in tree.nodes:
-        for mark in Mark.read(identity, node).to_list():
-            marked.setdefault(mark.key, node)
-    return marked
+    marked = [(mark.key, node) for node in tree.nodes for mark in Mark.read(identity, node).to_list()]
+    first = dict(reversed(marked))
+    return {key: first[key] for key, _ in marked}
 
 
 def grouped_value(identity: Identity, tree: bpy.types.NodeTree, node: bpy.types.Node, key: Key) -> Outcome[Value]:

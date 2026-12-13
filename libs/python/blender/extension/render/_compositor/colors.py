@@ -111,17 +111,17 @@ def _logarithmic(direction: PyOpenColorIO.TransformDirection) -> Outcome[NodeGro
     log_break = tuple(side * log(slope * point + offset, base) + shift for side, shift, slope, offset, point in zip(log_slope, log_offset, lin_slope, lin_offset, lin_break))
     linear_offset = tuple(held - slope * point for held, slope, point in zip(log_break, linear_slope, lin_break))
 
-    def channel(value: Expr, at: int) -> Expr:
-        if forward:
-            logged = math("MULTIPLY_ADD", math("LOGARITHM", math("MULTIPLY_ADD", value, lin_slope[at], lin_offset[at]), base), log_slope[at], log_offset[at])
-            return where(value < lin_break[at], math("MULTIPLY_ADD", value, linear_slope[at], linear_offset[at]), logged)
+    def encoded(value: Expr, at: int) -> Expr:
+        logged = math("MULTIPLY_ADD", math("LOGARITHM", math("MULTIPLY_ADD", value, lin_slope[at], lin_offset[at]), base), log_slope[at], log_offset[at])
+        return where(value < lin_break[at], math("MULTIPLY_ADD", value, linear_slope[at], linear_offset[at]), logged)
+
+    def decoded(value: Expr, at: int) -> Expr:
         powered = math("POWER", base, math("MULTIPLY_ADD", value, 1.0 / log_slope[at], -log_offset[at] / log_slope[at]))
         linear = math("MULTIPLY_ADD", value, 1.0 / linear_slope[at], -linear_offset[at] / linear_slope[at])
         return where(value < log_break[at], linear, math("MULTIPLY_ADD", powered, 1.0 / lin_slope[at], -lin_offset[at] / lin_slope[at]))
 
-    return _converter(
-        "lin_to_log" if forward else "log_to_lin", "Lin to Log" if forward else "Log to Lin", lambda *channels: (channel(channels[0], 0), channel(channels[1], 1), channel(channels[2], 2))
-    )
+    key, title, channel = ("lin_to_log", "Lin to Log", encoded) if forward else ("log_to_lin", "Log to Lin", decoded)
+    return _converter(key, title, lambda red, green, blue: (channel(red, 0), channel(green, 1), channel(blue, 2)))
 
 
 @cache

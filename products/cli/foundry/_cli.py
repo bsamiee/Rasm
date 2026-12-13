@@ -1,5 +1,6 @@
 """Reconcile a declared font set from its originals: source, build, check, approve, run and publish each face."""
 
+from collections import deque
 from importlib import metadata
 from typing import Annotated, NoReturn
 
@@ -17,15 +18,20 @@ _METADATA = DISTRIBUTION.metadata
 
 app = App(name=_CONSOLE.name, help=_METADATA["Summary"], version=_METADATA["Version"], version_format="plaintext", default_parameter=Parameter(negative=()), error_formatter=str)
 app.meta.config = config.Env(f"{_CONSOLE.name.upper()}_", command=False)
-for _command, _help in (
-    ("source", "Write each selected face's UFO source from its originals."),
-    ("build", "Compile each selected face whose inputs changed since its last build."),
-    ("check", "Verify each selected face's current build."),
-    ("approve", "Approve each selected face's shaping."),
-    ("run", "Build and verify each selected face."),
-    ("publish", "Publish each selected face's verified build into a destination folder."),
-):
-    app.command(f"{_PACKAGE}._builds:{_command}", help=_help)
+deque(
+    (
+        app.command(f"{_PACKAGE}._builds:{command}", help=help_text)
+        for command, help_text in (
+            ("source", "Write each selected face's UFO source from its originals."),
+            ("build", "Compile each selected face whose inputs changed since its last build."),
+            ("check", "Verify each selected face's current build."),
+            ("approve", "Approve each selected face's shaping."),
+            ("run", "Build and verify each selected face."),
+            ("publish", "Publish each selected face's verified build into a destination folder."),
+        )
+    ),
+    maxlen=0,
+)
 
 
 @app.meta.default

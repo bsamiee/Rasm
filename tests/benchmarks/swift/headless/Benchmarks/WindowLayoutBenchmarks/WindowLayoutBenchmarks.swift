@@ -17,8 +17,6 @@ private let frameTimes: [Double] = (1...240).map { frame in Double(frame) / 120 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIXTURES]
-
 private func obstacles(_ count: Int) -> [CGRect] {
     (0..<count).map { index in
         let size = CGSize(width: 180 + Double(index * 97 % 460), height: 140 + Double(index * 61 % 320))

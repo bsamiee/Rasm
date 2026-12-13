@@ -1,5 +1,6 @@
 """Graph expression lowering, groups and group bodies, the Array API namespace, and stock-node evaluation over per-point columns."""
 
+from collections import deque
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
@@ -149,15 +150,6 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
     Returns:
         `Ok` of graph holding the roots and every node they read. `Error` of unsupported tree classes and key collisions.
     """
-    done: dict[Expr, None] = {}
-    pending = [(root, False) for root in reversed(roots)]
-    while pending:
-        held, expanded = pending.pop()
-        children = tuple(term for term in (*(term for _, term in held.inputs), *held.kept) if isinstance(term, Expr) and term not in done)
-        if held not in done and (expanded or not children):
-            done[held] = None
-        elif held not in done:
-            pending.extend(((held, True), *((child, False) for child in reversed(children))))
     keys: dict[Expr, Key] = {}
 
     def entry(term: Term) -> tuple[object, ...]:
@@ -173,8 +165,17 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
         parts = (expr.kind.__name__, tuple(expr.members.items()), tuple((address, entry(term)) for address, term in expr.inputs), expr.content.map(lambda content: content.digest_form).to_optional())
         return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic')).hex()}"
 
-    for expr in done:
-        keys[expr] = expr.key.default_with(partial(digest, expr))
+    pending: list[tuple[Expr, bool] | None] = [None, *((root, False) for root in reversed(roots))]
+
+    def visited(expr: Expr, *, expanded: bool) -> None:
+        children = tuple(term for term in (*(term for _, term in expr.inputs), *expr.kept) if isinstance(term, Expr) and term not in keys) if not expanded else ()
+        match children:
+            case ():
+                keys[expr] = expr.key.default_with(partial(digest, expr))
+            case _:
+                pending.extend(((expr, True), *((child, False) for child in reversed(children))))
+
+    deque((visited(expr, expanded=expanded) for expr, expanded in iter(pending.pop, None) if expr not in keys), maxlen=0)
 
     def claimed(expr: Expr) -> Outcome[Graph]:
         literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
@@ -182,11 +183,11 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
     links = tuple(
         Link(source=End(node=keys[term], socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keys[expr], socket=address))
-        for expr in done
+        for expr in keys
         for address, term in expr.inputs
         if isinstance(term, Expr | End)
     )
-    return accumulated(map(claimed, done)).bind(lambda claims: Graph.merged(tree, (*claims, Graph(kind=tree, links=links))))
+    return accumulated(map(claimed, keys)).bind(lambda claims: Graph.merged(tree, (*claims, Graph(kind=tree, links=links))))
 
 
 # --- [GROUPS]

@@ -58,8 +58,9 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates start at or before end."""
-        if self.start > self.end:
-            raise ValueError((self.start, self.end))
+        match self.start, self.end:
+            case start, end if start > end:
+                raise ValueError((start, end))
 
     @property
     def numbers(self) -> range:
@@ -142,11 +143,13 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates prerequisites as acyclic job indices."""
-        if unknown := {prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs))):
-            raise ValueError(unknown)
+        match {prerequisite for job in self.jobs for prerequisite in job.prerequisites}.difference(range(len(self.jobs))):
+            case unknown if unknown:
+                raise ValueError(unknown)
         TopologicalSorter({part: job.prerequisites for part, job in enumerate(self.jobs)}).prepare()
-        if orphaned := tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames)):
-            raise ValueError("raw sources must be producer prerequisites", orphaned)
+        match tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames)):
+            case orphaned if orphaned:
+                raise ValueError("raw sources must be producer prerequisites", orphaned)
 
     @property
     def key(self) -> ContentHash:

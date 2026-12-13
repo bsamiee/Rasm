@@ -1,6 +1,8 @@
 """End-to-end sparse temporal queue preparation, mid-run cancellation, corrupted-receipt auto-repair, and resumed scene-linear delivery."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
+from itertools import repeat, takewhile
 from pathlib import Path
 import subprocess
 from types import SimpleNamespace
@@ -81,26 +83,30 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     progress = darkroom.records.RecordFile(path=host.path(run_key, darkroom.rendering.RunFile.PROGRESS), decoder=darkroom.rendering.PROGRESS_DECODER)
     command = host.argv(darkroom.rendering.RunCommand.SUPERVISE, job)
 
-    with (blender_artifacts / "interrupted.stdout").open("wb") as output, subprocess.Popen((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT) as supervisor:
+    interrupted = blender_artifacts / "interrupted.stdout"
+    with interrupted.open("wb") as output, subprocess.Popen((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT) as supervisor, ExitStack() as cleanup:
+        cleanup.callback(darkroom.stop_process, supervisor, timeout=15)
 
         async def _stop_after_base_job() -> None:
-            with anyio.fail_after(60.0):
-                while supervisor.poll() is None:
-                    match settled(progress.found()):
-                        case Some(current) if tuple((mark.job, mark.frame) for mark in current.marks) == tuple((0, frame) for frame in scene_proof.delivery):
-                            settled(darkroom.rendering.supervision.stop(current))
-                            return
-                        case _:
-                            await anyio.sleep(0.01)
-            raise AssertionError((progress.found(), (blender_artifacts / "interrupted.stdout").read_text(encoding="utf-8")))
+            expected_marks = tuple((0, frame) for frame in scene_proof.delivery)
 
-        try:
-            anyio.run(_stop_after_base_job)
-            assert supervisor.wait(timeout=15) == 0
-        finally:
-            if supervisor.poll() is None:
-                supervisor.kill()
-                supervisor.wait(timeout=15)
+            async def observed() -> object:
+                current = settled(progress.found())
+                await anyio.sleep(0.01)
+                return current
+
+            with anyio.fail_after(60.0):
+                ready = (
+                    snapshot.value
+                    for _ in takewhile(lambda _: supervisor.poll() is None, repeat(None))
+                    if isinstance(snapshot := await observed(), Some) and tuple((mark.job, mark.frame) for mark in snapshot.value.marks) == expected_marks
+                )
+                current = await anext(ready, None)
+            assert current is not None, (progress.found(), interrupted.read_text(encoding="utf-8"))
+            settled(darkroom.rendering.supervision.stop(current))
+
+        anyio.run(_stop_after_base_job)
+        assert supervisor.wait(timeout=15) == 0
 
     cancelled = settled(progress.read())
     assert cancelled.ending is darkroom.rendering.Ending.CANCELLED

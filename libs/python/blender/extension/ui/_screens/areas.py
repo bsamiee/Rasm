@@ -7,6 +7,7 @@ from typing import Literal, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 import msgspec
 import numpy
 
@@ -124,14 +125,22 @@ class EditorState(msgspec.Struct, frozen=True, kw_only=True):
 
         with at.override:
             done = list[tuple[Native, Descriptor[bpy.types.Property], Value | Struct]]()
-            for setting, value in self.values:
-                match base.filter(lambda held: isinstance(held, setting.root)).bind(lambda held: struct_at(held, setting.owner)).map(lambda held: (held, setting.write(held, value))):
+
+            def stopped(entry: tuple[Descriptor[bpy.types.Property], Value | bytes | Struct]) -> Option[Outcome[None]]:
+                setting, value = entry
+                owner = base.filter(lambda held: isinstance(held, setting.root)).bind(lambda held: struct_at(held, setting.owner))
+                match owner.map(lambda held: (held, setting.write(held, value))):
                     case Some((held, Ok(prior))):
                         done.extend((held, setting, replaced) for replaced in prior.to_list())
+                        return NOTHING
                     case missed:
-                        stopped = missed.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None))
-                        return accumulated((stopped, *(descriptor.write(held, prior) for held, descriptor, prior in reversed(done)))).map(lambda _: NOTHING)
-            return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, prior) for _, setting, prior in reversed(done)))))
+                        return Some(missed.map(lambda pair: pair[1].map(lambda _: None)).default_value(Ok(None)))
+
+            match seq.try_pick(stopped)(self.values):
+                case Some(failure):
+                    return accumulated((failure, *(descriptor.write(held, prior) for held, descriptor, prior in reversed(done)))).map(lambda _: NOTHING)
+                case _:
+                    return Ok(Some(msgspec.structs.replace(self, values=tuple((setting, prior) for _, setting, prior in reversed(done)))))
 
 
 class NodeEditing(msgspec.Struct, frozen=True, kw_only=True):

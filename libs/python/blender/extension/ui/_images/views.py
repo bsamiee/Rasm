@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar, Final, Literal, TYPE_CHECKING
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 from expression.extra.result import catch
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -92,11 +93,19 @@ class Masks(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def drawn(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
         """Draws each coverage over the unit frame in its tint associated with its alpha, nearest filtering past full zoom."""
-        if isinstance(space := canvas.space, bpy.types.SpaceImageEditor):
-            filtered = numpy.asarray(space.zoom).min() < 1.0
-            for texture, (red, green, blue, alpha) in state:
-                texture.filter_mode(filtered)
-                canvas.picture(texture, Rect(x=0.0, y=0.0, width=1.0, height=1.0), blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
+        match canvas.space:
+            case bpy.types.SpaceImageEditor(zoom=zoom):
+                filtered = numpy.asarray(zoom).min() < 1.0
+                frame = Rect(x=0.0, y=0.0, width=1.0, height=1.0)
+
+                def pictured(entry: Texture[Color]) -> None:
+                    texture, (red, green, blue, alpha) = entry
+                    texture.filter_mode(filtered)
+                    canvas.picture(texture, frame, blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
+
+                seq.iter(pictured)(state)
+            case _:
+                return
 
 
 class _Edges(msgspec.Struct, frozen=True, kw_only=True):
@@ -218,12 +227,14 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 
     def bounded(self, fractions: NDArray[numpy.float64], *, shifted: bool) -> NDArray[numpy.float64]:
         """Keeps corners inside the bounds, a shifted quad first moving whole as far as the bounds let it before any corner is clipped."""
-        for region in self.bounds.to_list():
-            floor, ceiling = numpy.array((region.left, region.bottom)), numpy.array((region.right, region.top))
-            lower = fractions.min(axis=0)
-            offset = numpy.clip(lower, floor, numpy.maximum(ceiling - numpy.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
-            return numpy.clip(fractions + offset, floor, ceiling)
-        return fractions
+        match self.bounds:
+            case Some(region):
+                floor, ceiling = numpy.array((region.left, region.bottom)), numpy.array((region.right, region.top))
+                lower = fractions.min(axis=0)
+                offset = numpy.clip(lower, floor, numpy.maximum(ceiling - numpy.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
+                return numpy.clip(fractions + offset, floor, ceiling)
+            case _:
+                return fractions
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

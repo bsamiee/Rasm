@@ -15,9 +15,9 @@ Throwing member with a `Try` sibling, call the `Try` form.
 
 ## [02]-[REFUSES]
 
-The rule reports an unchecked lookup into a caller-supplied dictionary, a parse of caller-supplied input, or a binary read with insufficient or unverified width. It also reports calls to source methods that delegate to a matching `Try` operation and throw when it returns false.
+Diagnostics report unchecked lookups in caller-supplied dictionaries, parses of caller-supplied input, and binary reads with insufficient or unverified width. They also report source methods that call a matching `Try` operation and throw when it returns false.
 
-The replacement must be accessible and return `bool` with the same inputs and an `out` parameter for the result. Proven width, a matching key guard, and keys carried by a derived table leave the access direct.
+Use an accessible replacement returning `bool` with the same inputs and an `out` result. Keep direct accesses with proven width, a matching key guard, or keys carried by a derived table.
 
 ## [03]-[MESSAGE]
 

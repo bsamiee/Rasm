@@ -135,7 +135,10 @@ where I: IntoIterator<Item: Borrow<Band>> {
         Scaling::Density => spectrum.frequencies.get(1).map_or_default(Frequency::get::<hertz>),
         Scaling::Spectrum => 1.0,
     };
-    bands.into_iter().map(|band| iter::zip(&spectrum.frequencies, &spectrum.powers).filter(|(frequency, _)| band.borrow().contains(*frequency)).map(|(_, power)| *power).fold(0.0, f64::algebraic_add) * width).collect()
+    bands
+        .into_iter()
+        .map(|band| iter::zip(&spectrum.frequencies, &spectrum.powers).filter(|(frequency, _)| band.borrow().contains(*frequency)).map(|(_, power)| *power).fold(0.0, f64::algebraic_add) * width)
+        .collect()
 }
 
 fn frames<T, const N: usize>(rate: Rate, series: [&Samples; N], welch: Welch, value: impl Fn(&Complex<f64>) -> T + Sync) -> Result<Frames<T, N>, SpectraError>

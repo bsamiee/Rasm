@@ -22,8 +22,6 @@ _SOURCES = (
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("source", _SOURCES)
 def test_panorama_view_to_panorama(benchmark: BenchmarkFixture, positions: NDArray[numpy.float64], source: Panoramas) -> None:

@@ -272,15 +272,7 @@ fn fill_keeps_cell_kinds_when_reopened_and_preserves_date_and_duration_styles() 
     let duration = ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, false);
     let mut block = Range::new((0, 0), (0, 6));
     (0_u32..)
-        .zip([
-            Data::Int(11),
-            Data::Float(3.25),
-            Data::DateTime(date),
-            Data::DateTime(duration),
-            Data::Bool(true),
-            Data::String("concrete".to_owned()),
-            Data::Error(CellErrorType::GettingData),
-        ])
+        .zip([Data::Int(11), Data::Float(3.25), Data::DateTime(date), Data::DateTime(duration), Data::Bool(true), Data::String("concrete".to_owned()), Data::Error(CellErrorType::GettingData)])
         .for_each(|(column, data)| {
             block.set_value((0, column), data);
         });

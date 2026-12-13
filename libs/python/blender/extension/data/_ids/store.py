@@ -1,5 +1,6 @@
 """Session handles and BlendData collections."""
 
+from collections import deque
 from collections.abc import Iterable, Mapping, MutableMapping
 from functools import partial
 from types import MappingProxyType
@@ -79,8 +80,7 @@ def collection_name(kind: type[bpy.types.ID]) -> str:
 def retained[T: bpy.types.ID, V](values: MutableMapping[Handle[T], V], originals: Iterable[bpy.types.ID], /) -> dict[Handle[T], T]:
     """Removes absent entries and returns their live originals from one native ID join."""
     live = _joined(values, originals)
-    for handle in values.keys() - live.keys():
-        del values[handle]
+    deque(map(values.__delitem__, values.keys() - live.keys()), maxlen=0)
     return live
 
 

@@ -13,8 +13,6 @@ private let presets: [(label: String, parameters: SecondOrderDynamicsParameters)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIXTURES]
-
 private func overlayEvents(overlays: Int) -> [OverlayEvent] {
     let lanes: [OverlayLane] = [.toast, .banner, .popover, .hud, .dialog, .floatingPanel]
     let mount = UUID(uuid: (0x10, 0x20, 0x30, 0x40, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))

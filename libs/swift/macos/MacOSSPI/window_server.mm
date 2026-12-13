@@ -523,6 +523,7 @@ extern "C" CFArrayRef _Nullable skylight_window_spaces_copy(
                 return [[SLSBridgedCopySpacesForWindowsOperation alloc] initWithOptions:options windows:windows];
             }));
         };
-        return (__bridge_retained CFArrayRef)(is_bridged<&SLSCopySpacesForWindows>(backend) ? bridged() : (&SLSCopySpacesForWindows != nullptr ? SLSCopySpacesForWindows(connection, options, windows) : nil));
+        return (__bridge_retained CFArrayRef)(
+            is_bridged<&SLSCopySpacesForWindows>(backend) ? bridged() : (&SLSCopySpacesForWindows != nullptr ? SLSCopySpacesForWindows(connection, options, windows) : nil));
     });
 }

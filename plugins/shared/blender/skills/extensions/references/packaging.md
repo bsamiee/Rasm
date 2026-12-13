@@ -8,8 +8,10 @@
 - Permissions grant and enforce nothing, Blender listing title-cased keys without reasons and showing no permission an upgrade adds
 - `blender_version_max` excludes its own version
 - `license` entries take `SPDX:<identifier>`, validation passing a missing prefix and unknown identifiers
-- `type` takes `add-on`, `asset-library`, or `theme`, and `asset-library` requires `[asset_library] remote_url` with an optional `[asset_library.auth]` holding `required` and `auth_method = "TOKEN"`
-- `[permissions]` keys follow `type`: `add-on` takes `files`, `network`, `clipboard`, `camera`, and `microphone`, `asset-library` takes `scripts`, and `theme` takes none
+- `type` takes `add-on`, `asset-library`, or `theme`. Asset libraries require `[asset_library] remote_url`
+- Optional `[asset_library.auth]` fields are `required` and `auth_method = "TOKEN"`
+- `[permissions]` accepts `files`, `network`, `clipboard`, `camera`, and `microphone` for `add-on`
+- Asset libraries accept `scripts`, and themes accept no permissions
 
 ## [02]-[WHEELS]
 
@@ -34,8 +36,9 @@ Wheels of enabled extensions alone install into one shared `<extensions>/.local/
 `extension build` reads the manifest's `[build]` table and the `--split-platforms` flag:
 - `[build] paths_exclude_pattern` replaces the defaults (`__pycache__/`, `.*`, `/*.zip`, `*.blend[1-9]`), and declaring it beside `paths` fails
 - `--split-platforms` writes one archive per `platforms` entry, and one archive when the manifest declares none
-- Each split archive keeps the wheels whose filename platform tag maps to its platform: `any` matches every platform, `universal2` both macOS architectures, and `manylinux_*` and `musllinux_*` Linux by machine, Python and ABI tags taking no part
-- Each split archive's manifest gains a `[build.generated]` table holding its `platforms` and `wheels`, and a source manifest holding that table fails the build
+- Split archives choose wheels by platform tag, ignoring Python and ABI tags
+- `any` matches all platforms, `universal2` matches both macOS architectures, and `manylinux_*` and `musllinux_*` match Linux by machine
+- Split archives record their `platforms` and `wheels` in `[build.generated]`. Build fails when that table exists in the source manifest
 - Extensions bundling no wheel build identical archives for every platform, so they declare no `platforms`
 
 ## [04]-[SUBPACKAGES]

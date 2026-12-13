@@ -55,9 +55,11 @@ where S: BuildHasher + Sync
     pub fn incidence(&self, sensors: &[Sensor], directions: &[UnitVector3<f64>]) -> Result<Array2<f64>, SolarError> {
         refused(directions.iter().positions(|direction| !finite(direction.as_slice())).map(Input::Direction))?;
         let mut matrix = Array2::zeros((sensors.len(), directions.len()).f());
-        matrix.axis_iter_mut(Axis(1)).into_par_iter().zip(directions).try_for_each(|(mut column, &direction)| {
-            self.exposed(sensors, direction).map(|values| iter::zip(&mut column, values).for_each(|(cell, (share, cosine))| *cell = share * cosine))
-        })?;
+        matrix
+            .axis_iter_mut(Axis(1))
+            .into_par_iter()
+            .zip(directions)
+            .try_for_each(|(mut column, &direction)| self.exposed(sensors, direction).map(|values| iter::zip(&mut column, values).for_each(|(cell, (share, cosine))| *cell = share * cosine)))?;
         Ok(matrix)
     }
 
@@ -89,12 +91,7 @@ where S: BuildHasher + Sync
         Ok(received.mapv(|received| Ratio::new::<ratio>(received / horizontal)))
     }
 
-    fn accumulated(
-        &self,
-        sensors: &[Sensor],
-        weights: impl IntoIterator<Item = Result<(UnitVector3<f64>, f64), SolarError>>,
-        response: impl Fn(f64) -> f64,
-    ) -> Result<Array1<f64>, SolarError> {
+    fn accumulated(&self, sensors: &[Sensor], weights: impl IntoIterator<Item = Result<(UnitVector3<f64>, f64), SolarError>>, response: impl Fn(f64) -> f64) -> Result<Array1<f64>, SolarError> {
         weights.into_iter().filter_ok(|(direction, _)| direction.z > 0.0).try_fold(Array1::zeros(sensors.len()), |mut total, weighted| {
             let (direction, weight) = weighted?;
             iter::zip(&mut total, self.exposed(sensors, direction)?).for_each(|(sum, (share, cosine))| *sum = (response(cosine) * share).mul_add(weight, *sum));
@@ -111,7 +108,9 @@ where S: BuildHasher + Sync
         let shares = if translucent.is_empty() {
             Either::Left(occluded(assembly, rays)?.into_iter().map(|shaded| f64::from(!shaded)))
         } else {
-            Either::Right(crossings(assembly, rays)?.into_iter().map(move |hits| hits.iter().map(|hit| translucent.get(&hit.element).map_or_default(|transmittance| transmittance.get())).product::<f64>()))
+            Either::Right(
+                crossings(assembly, rays)?.into_iter().map(move |hits| hits.iter().map(|hit| translucent.get(&hit.element).map_or_default(|transmittance| transmittance.get())).product::<f64>()),
+            )
         };
         Ok(shares.zip(sensors.iter().map(move |Sensor { normal, .. }| normal.dot(&direction).max(0.0))))
     }

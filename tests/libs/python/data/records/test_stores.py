@@ -90,8 +90,7 @@ def test_record_file_refuses_malformed_nul_invalid_utf8_and_schema_violations(tm
     store = RecordFile(path=path, decoder=_DECODER)
 
     outcomes: tuple[Outcome[object], ...] = (store.read(), store.found(), store.revised(lambda _: pytest.fail("Invalid records must not be revised")))
-    for outcome in outcomes:
-        assert len(refused(outcome, Reason.INVALID, subject=str(path), cause=msgspec.DecodeError)) == 1
+    assert [len(refused(outcome, Reason.INVALID, subject=str(path), cause=msgspec.DecodeError)) for outcome in outcomes] == [1] * len(outcomes)
     assert path.read_bytes() == payload
 
 
@@ -242,17 +241,9 @@ def test_content_hash_matches_independent_framed_blake2b_oracle() -> None:
 
     assert msgspec.convert(digest, ContentHash) == digest
 
-    expected = hashlib.blake2b((1 + 1 + 2 * 1 + 1).to_bytes(4, "big"), digest_size=16)
-    for frame in (
-        cbor2.dumps(("_ScopeA", 1, 1, 1)),
-        cbor2.dumps({"a": 1, "b": 2}, canonical=True),
-        cbor2.dumps(("<i8", (2, 2))),
-        array.astype("<i8", order="C").tobytes(),
-        cbor2.dumps(("pkg", "1.2.3")),
-    ):
-        expected.update(len(frame).to_bytes(8, "big"))
-        expected.update(frame)
-    assert digest == expected.digest()
+    frames = (cbor2.dumps(("_ScopeA", 1, 1, 1)), cbor2.dumps({"a": 1, "b": 2}, canonical=True), cbor2.dumps(("<i8", (2, 2))), array.astype("<i8", order="C").tobytes(), cbor2.dumps(("pkg", "1.2.3")))
+    framed = len(frames).to_bytes(4, "big") + b"".join(len(frame).to_bytes(8, "big") + frame for frame in frames)
+    assert digest == hashlib.blake2b(framed, digest_size=16).digest()
 
 
 def test_content_hash_distinguishes_scopes_providers_framing_and_naive_vs_aware_datetimes() -> None:

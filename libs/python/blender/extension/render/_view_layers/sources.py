@@ -143,11 +143,9 @@ def _named(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[s
     roots: dict[bpy.types.Object, bpy.types.Object] = {}
 
     def root(item: bpy.types.Object) -> bpy.types.Object:
-        path = []
-        while item not in roots and (parent := item.parent) is not None:
-            path.append(item)
-            item = parent
-        top = roots.setdefault(item, item)
+        ancestors = itertools.accumulate(itertools.repeat(None), lambda current, _: current.parent if current is not None and current not in roots else None, initial=item)
+        path = tuple(ancestor for ancestor in itertools.takewhile(lambda current: current is not None, ancestors) if ancestor is not None)
+        top = roots.get(path[-1], path[-1])
         roots.update(dict.fromkeys(path, top))
         return top
 
@@ -194,14 +192,16 @@ def ids_recolor(call: Call[Recoloring]) -> Outcome[Answer]:
                 return tuple(shuffled)
 
     def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[Answer]:
-        if not (kinds := flagged(CryptomatteKind, routing.ids)):
-            return Ok(Unchanged(reason=f"{layer.name} draws no ID colors"))
-        return accumulated(
-            entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
-            for entity in kinds
-            for rows in (_named(layer, entity),)
-            for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
-        ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"{layer.name} ID colors hold chosen colors"))
+        match flagged(CryptomatteKind, routing.ids):
+            case kinds if not kinds:
+                return Ok(Unchanged(reason=f"{layer.name} draws no ID colors"))
+            case kinds:
+                return accumulated(
+                    entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
+                    for entity in kinds
+                    for rows in (_named(layer, entity),)
+                    for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
+                ).map(lambda priors: Done() if any(prior.is_some() for prior in priors) else Unchanged(reason=f"{layer.name} ID colors hold chosen colors"))
 
     return rooted(bpy.types.ViewLayer, call.context).bind(lambda layer: ROUTING.read(call.identity, layer).bind(lambda routing: painted(layer, routing)))
 

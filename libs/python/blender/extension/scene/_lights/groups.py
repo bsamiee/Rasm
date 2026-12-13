@@ -208,12 +208,14 @@ def _unsplit(view_layer: bpy.types.ViewLayer, identity: Identity) -> Outcome[Ans
     Returns:
         `Done` noting removed child count, `Unchanged` when no split light is selected, or `refused` faults.
     """
-    if not (held := _splits(view_layer, identity)):
-        return Ok(Unchanged(reason="No split light selected"))
-    shown = Snapshot.of(bpy.types.Object, {("hide_render",): False})
-    return released(tuple(chain.from_iterable(held.values()))).bind(
-        lambda count: accumulated(shown.apply(master).outcome for master in held).map(lambda _: Done(notes=(("INFO", f"Removed {count} children"),)))
-    )
+    match _splits(view_layer, identity):
+        case held if held:
+            shown = Snapshot.of(bpy.types.Object, {("hide_render",): False})
+            return released(tuple(chain.from_iterable(held.values()))).bind(
+                lambda count: accumulated(shown.apply(master).outcome for master in held).map(lambda _: Done(notes=(("INFO", f"Removed {count} children"),)))
+            )
+        case _:
+            return Ok(Unchanged(reason="No split light selected"))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

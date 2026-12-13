@@ -1,11 +1,12 @@
 """Extension log file under its settings with span export, a background command run as its own program, callback fault logging, report entries of operator faults, and the main-thread queue of requests the host applies while its interface is unlocked."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, closing, contextmanager, ExitStack
 from dataclasses import dataclass, field
 from enum import StrEnum
 import functools
-from itertools import product
+from itertools import starmap
 import logging
 import os
 from pathlib import Path
@@ -15,7 +16,8 @@ from types import MappingProxyType
 from typing import override, Protocol, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
+from expression.collections import Seq
 from expression.extra.result import catch
 from opentelemetry import trace
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
@@ -25,7 +27,7 @@ from opentelemetry.semconv._incubating.attributes.process_attributes import PROC
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records import Fault, Faults, Outcome, Reason
 from rasm.telemetry import logger, LogSettings, unhandled
 from rasm.telemetry.export import ManualSpanProcessor, provider
 from rasm.telemetry.otlp import Collector
@@ -70,9 +72,12 @@ class _Write:
         """Runs the scoped write, pushing its undo step through the first window of GUI sessions, a timer pass holding no screen."""
         applied = self.applied() if self.scope.is_set() else Ok(NOTHING)
         windows = () if bpy.app.background else tuple(window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)[:1]
-        for message, window in product(applied.default_value(NOTHING).to_list(), windows):
-            with bpy.context.temp_override(window=window):
-                bpy.ops.ed.undo_push(message=message)
+        match applied, windows:
+            case Ok(Some(message)), (window,):
+                with bpy.context.temp_override(window=window):
+                    bpy.ops.ed.undo_push(message=message)
+            case _:
+                pass
         return applied.map(lambda _: NOTHING)
 
 
@@ -127,12 +132,14 @@ class Reports(AbstractContextManager["Reports"]):
 
         def ticked() -> float | None:
             """Advances each waiting request one step outside a locked interface, the timer pass returning 0.0 while requests remain."""
-            if any(manager.is_interface_locked for manager in root_in(bpy.types.WindowManager, bpy.context).to_list()):
-                return 0.0
-            with self._lock:
-                requests, self._pending[:] = tuple(self._pending), []
-                self._pending[:0] = [later for request in requests for later in request.advanced().map_error(self.logged).default_value(NOTHING).to_list()]
-                return 0.0 if self._pending else None
+            match root_in(bpy.types.WindowManager, bpy.context):
+                case Some(manager) if manager.is_interface_locked:
+                    return 0.0
+                case _:
+                    with self._lock:
+                        requests, self._pending[:] = tuple(self._pending), []
+                        self._pending[:0] = [later for request in requests for later in request.advanced().map_error(self.logged).default_value(NOTHING).to_list()]
+                        return 0.0 if self._pending else None
 
         def loaded(*_: object) -> None:
             """Drops requests and logged faults of the file a load replaced, the host having removed the queue timer."""
@@ -142,8 +149,7 @@ class Reports(AbstractContextManager["Reports"]):
 
         def flushed(*_: object) -> None:
             """Sends ended spans while the user's export preference holds a provider, its processor keeping them while the host refuses online access."""
-            for held in self._export.to_list():
-                held.force_flush()
+            self._export.map(lambda held: held.force_flush())
 
         bpy.app.handlers.persistent(loaded)
         bpy.app.handlers.persistent(flushed)
@@ -155,14 +161,15 @@ class Reports(AbstractContextManager["Reports"]):
     def __enter__(self) -> Self:
         """Opens the log file, clears queued requests and logged faults after every file load, and flushes export after every save and render, until scope exit, a log folder refusing creation raising `OSError`."""
         self._opened(self.settings, NOTHING)
-        for handlers, body in (
-            (bpy.app.handlers.load_post, self._loaded),
-            (bpy.app.handlers.save_post, self._flushed),
-            (bpy.app.handlers.render_complete, self._flushed),
-            (bpy.app.handlers.render_cancel, self._flushed),
-        ):
-            handlers.append(body)
-            self._scope.callback(handlers.remove, body)
+
+        bpy.app.handlers.load_post.append(self._loaded)
+        self._scope.callback(bpy.app.handlers.load_post.remove, self._loaded)
+        bpy.app.handlers.save_post.append(self._flushed)
+        self._scope.callback(bpy.app.handlers.save_post.remove, self._flushed)
+        bpy.app.handlers.render_complete.append(self._flushed)
+        self._scope.callback(bpy.app.handlers.render_complete.remove, self._flushed)
+        bpy.app.handlers.render_cancel.append(self._flushed)
+        self._scope.callback(bpy.app.handlers.render_cancel.remove, self._flushed)
         return self
 
     @override
@@ -216,8 +223,7 @@ class Reports(AbstractContextManager["Reports"]):
         """
         self._telemetry.close()
         self._service = command
-        if not bpy.app.online_access:
-            os.environ[OTEL_SDK_DISABLED] = "true"
+        os.environ.update({OTEL_SDK_DISABLED: "true"} if not bpy.app.online_access else {})
         with instrumented(
             self.logs,
             service=command,
@@ -243,11 +249,14 @@ class Reports(AbstractContextManager["Reports"]):
     def spanned[T](self, name: str, operation: Callable[[], Outcome[T]], /) -> Outcome[T]:
         """Runs an operation inside one span of a constant name, failed by the operation's first fault with the fault's reason as `error.type`."""
         with self.tracer.start_as_current_span(name) as span:
-            answer = operation()
-            if isinstance(answer, Error):
-                span.set_status(Status(StatusCode.ERROR, answer.error[0].message))
-                span.set_attribute(ERROR_TYPE, answer.error[0].reason.name)
-            return answer
+
+            def failed(faults: Faults, /) -> Faults:
+                first = faults[0]
+                span.set_status(Status(StatusCode.ERROR, first.message))
+                span.set_attribute(ERROR_TYPE, first.reason.name)
+                return faults
+
+            return operation().map_error(failed)
 
     # --- [LOGGING]
 
@@ -256,12 +265,15 @@ class Reports(AbstractContextManager["Reports"]):
         with self._lock:
             fresh = {fault.message: fault for fault in faults if fault.message not in self._logged}
             self._logged.update(fresh)
-        for text, fault in fresh.items():
+
+        def log(text: str, fault: Fault, /) -> None:
             cause = fault.cause
             detail = (
                 {PROCESS_EXIT_CODE: cause.returncode, "output": cause.output} if isinstance(cause, subprocess.CalledProcessError) else {"exc_info": cause} if isinstance(cause, BaseException) else {}
             )
             self.logger.error("Callback failed", report=_level(fault), message=text, **detail)
+
+        deque(starmap(log, fresh.items()), maxlen=0)
 
     def settled[T](self, result: Outcome[T], /) -> Option[T]:
         """Returns Some(value) on success, or Nothing after logging the faults."""
@@ -269,8 +281,7 @@ class Reports(AbstractContextManager["Reports"]):
 
     def faulted[T](self, result: Outcome[T], /) -> None:
         """Logs the faults of a failed result whose value no later read takes."""
-        for faults in result.swap().to_option().to_list():
-            self.logged(faults)
+        result.map_error(self.logged)
 
     def reported[**P, T](self, callback: Callable[P, Outcome[T]], /) -> Callable[P, Option[T]]:
         """Wraps callback to return Some(value) on success, or Nothing after logging its faults."""
@@ -290,16 +301,17 @@ class Reports(AbstractContextManager["Reports"]):
 
     def waiting(self, request: Pending, /) -> None:
         """Queues request for the next unlocked pass unless an equal one waits, applying it whole in background mode, where no timer runs."""
-        if bpy.app.background:
-            pending: Option[Pending] = Some(request)
-            while (current := pending.to_optional()) is not None:
-                pending = current.advanced().map_error(self.logged).default_value(NOTHING)
-        else:
-            with self._lock:
-                if request not in self._pending:
-                    self._pending.append(request)
-                if not bpy.app.timers.is_registered(self.ticked):
-                    bpy.app.timers.register(self.ticked)
+        match bpy.app.background:
+            case True:
+                deque(Seq.unfold(lambda current: current.advanced().map_error(self.logged).default_value(NOTHING).map(lambda later: (None, later)), request), maxlen=0)
+            case False:
+                with self._lock:
+                    match request in self._pending:
+                        case False:
+                            self._pending.append(request)
+                        case True:
+                            pass
+                    Some(self.ticked).filter(lambda tick: not bpy.app.timers.is_registered(tick)).map(bpy.app.timers.register)
 
     @contextmanager
     def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /) -> Generator[Callable[P, None]]:
@@ -309,8 +321,11 @@ class Reports(AbstractContextManager["Reports"]):
 
         def called(*args: P.args, **kwargs: P.kwargs) -> None:
             """Queues the write while the scope is open."""
-            if scope.is_set():
-                self.waiting(_Write(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
+            match scope.is_set():
+                case True:
+                    self.waiting(_Write(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
+                case False:
+                    pass
 
         with ExitStack() as stack:
             stack.callback(scope.clear)
@@ -343,8 +358,7 @@ def rendered(faults: tuple[Fault, ...], /) -> tuple[tuple["rna_enums.WmReportIte
 
 def redrawn() -> Outcome[Option[str]]:
     """Tags every area of every window for redraw, pushing no undo step."""
-    for area in (area for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas):
-        area.tag_redraw()
+    deque((area.tag_redraw() for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows for area in window.screen.areas), maxlen=0)
     return Ok(NOTHING)
 
 

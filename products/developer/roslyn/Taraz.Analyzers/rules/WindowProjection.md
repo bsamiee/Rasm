@@ -17,4 +17,4 @@ int[] changes = samples.Length < width
     : samples.Window(width, static pair => pair[1] - pair[0]).ToArray();
 ```
 
-The span-selector overload allocates one buffer of the requested width even when the source has too few elements to form a window. Check the source length when the width can exceed it. Keep the consuming traversal local because enumerators created from the same buffered sequence share that buffer. Keep independent windows when they escape into the results. The rule leaves open-ended sources alone because advancing an enumerator can have side effects and the two overloads advance at different times.
+Span-selector overload allocates one buffer of the requested width even when the source is too short to form a window. Check source length when width can exceed it. Keep traversal local because enumerators from the same buffered sequence share that buffer. Keep independent windows that escape into results. The rule leaves open-ended sources alone because the overloads advance at different times and advancing can have side effects.

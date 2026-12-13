@@ -1,7 +1,7 @@
 """Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, Handler scene policy, CliCommand, Identity naming, and Reports."""
 
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -151,8 +151,16 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
     category, foreign = ForeignOperator.bl_idname.split(".")
     operators = getattr(bpy.ops, category)
 
+    def unregister_foreign() -> None:
+        match ForeignOperator.is_registered:
+            case True:
+                bpy.utils.unregister_class(ForeignOperator)
+            case _:
+                pass
+
     bpy.utils.register_class(ForeignOperator)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(unregister_foreign)
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
         with Registration(addon.__name__, (attachment, ForeignOperator)).opened() as outcome:
@@ -161,9 +169,6 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         assert getattr(operators, foreign)() == {"FINISHED"}
         assert scene["foreign_ran"] is True
         assert pointer not in bpy.types.Scene.bl_rna.properties
-    finally:
-        if ForeignOperator.is_registered:
-            bpy.utils.unregister_class(ForeignOperator)
 
 
 def test_tier_bands_acquire_in_order_and_unwind_in_exact_reverse(addon: ModuleType) -> None:
@@ -184,10 +189,9 @@ def test_tier_bands_acquire_in_order_and_unwind_in_exact_reverse(addon: ModuleTy
     @contextmanager
     def tracked_resource(_identity: Identity) -> Generator[int]:
         events.append(("acquire", "resource"))
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(events.append, ("release", "resource"))
             yield 1
-        finally:
-            events.append(("release", "resource"))
 
     with Registration(addon.__name__, (panel, operator, group, Resource[int](made=tracked_resource))).opened() as outcome:
         settled(outcome)
@@ -213,10 +217,9 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: P
 
     @contextmanager
     def make_state(_ident: Identity) -> Generator[int]:
-        try:
+        with ExitStack() as cleanup:
+            cleanup.callback(closed.append, 1)
             yield 1
-        finally:
-            closed.append(1)
 
     state = Resource[int](made=make_state, renewed=Some(lambda value: value + 10))
     with Registration(addon.__name__, (state,)).opened() as outcome:
@@ -245,13 +248,12 @@ def test_handler_skips_marked_runtime_scene_and_passes_normal_scene(registered: 
     assert seen == [scene.name]
 
     runtime_scene = bpy.data.scenes.new("RuntimeProbe")
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(bpy.data.scenes.remove, runtime_scene)
         runtime_scene.is_runtime_data = True
         runtime_scene[active.manifest.id] = {"key": "probe"}
         runtime_scene.frame_set(4)
         assert seen == [scene.name]
-    finally:
-        bpy.data.scenes.remove(runtime_scene)
 
 
 def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(registered: Registered) -> None:
@@ -297,7 +299,8 @@ def test_reports_drains_pending_synchronously_in_background_and_deduplicates_fau
     capture = Capture()
     isolated = Reports("rasm_reports_probe", tmp_path, extension="probe", version="0.1.0")
     isolated.logger.addHandler(capture)
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(isolated.logger.removeHandler, capture)
         steps: list[int] = []
         isolated.waiting(_StepQueue(3, steps))
         assert steps == [3, 2, 1]
@@ -307,5 +310,3 @@ def test_reports_drains_pending_synchronously_in_background_and_deduplicates_fau
         isolated.logged(fault)
         isolated.logged(fault)
         assert len(records) == 1
-    finally:
-        isolated.logger.removeHandler(capture)

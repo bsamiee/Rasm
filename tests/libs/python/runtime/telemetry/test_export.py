@@ -1,5 +1,6 @@
 """Spans held by `telemetry.export.ManualSpanProcessor` until a flush exports them, and the resource of `telemetry.export.provider`."""
 
+from collections import deque
 from collections.abc import Sequence
 import os
 from typing import override
@@ -55,8 +56,7 @@ def test_flush_exports_only_sampled_spans_within_capacity(capacity: int, spans: 
     """Drop unsampled spans and the oldest entries exceeding capacity."""
     exporter = InMemorySpanExporter()
     processor = ManualSpanProcessor(exporter, held=capacity)
-    for name, sampled in spans:
-        processor.on_end(_ended(name, sampled=sampled))
+    deque((processor.on_end(_ended(name, sampled=sampled)) for name, sampled in spans), maxlen=0)
     assert not _names(exporter)
     assert processor.force_flush()
     assert _names(exporter) == expected

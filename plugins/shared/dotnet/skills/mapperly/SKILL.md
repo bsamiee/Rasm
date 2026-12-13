@@ -128,7 +128,8 @@ internal static partial class ProfileMapper {
 ```
 
 - `nameof(@Item.Owner.Id)` yields the path `Owner.Id`, and a `string[]` takes path segments as written
-- Snake-case strategies try a PascalCase candidate when the target contains an underscore. An unseparated target such as `width` needs a case-insensitive strategy or an explicit map when its source spells `Width`
+- Snake-case strategies try PascalCase for targets with underscores
+- For `width` mapped from `Width`, use case-insensitive strategy or an explicit map
 - `[MapProperty]` unflattens, renames, formats (`StringFormat`, `FormatProvider`), and selects a mapping with `Use`
 - `FormatProvider` names a mapper member marked `[FormatProvider]`, and one marked `Default = true` formats every other conversion
 - `[MapNestedProperties]` brings every member under one path into scope, ranked after immediate members and automatic flattening

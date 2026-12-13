@@ -1,5 +1,6 @@
 """Soft points in depth layers covering the frame or emitting light, integrated over pixels, the iris, and the scene shutter with ordered occlusion."""
 
+from collections import deque
 from collections.abc import Callable
 from functools import cache, partial
 from math import cos, exp2, floor, pi, sin, tau
@@ -139,8 +140,9 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         Returns:
             Estimated plane with replicate error, or image, color, and node evaluation faults. The image aliases the unchanged input when the population cannot contribute.
         """
-        if not self.shown:
-            return pixels(plane).map(lambda values: Estimate.of(numpy.broadcast_to(values.astype(numpy.float64), (precision.replicates, *values.shape)), precision).holding(plane))
+        match self.shown:
+            case False:
+                return pixels(plane).map(lambda values: Estimate.of(numpy.broadcast_to(values.astype(numpy.float64), (precision.replicates, *values.shape)), precision).holding(plane))
         held = self.clock.held(frame)
         opening, closing = shutter if self.motion_blur else (0.0, 0.0)
         match (
@@ -175,8 +177,9 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
 
         def moved(selected: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             rest: NDArray[numpy.float64] = rest_centers[selected] + times[:, None] * heading * speed * scales[selected, None]
-            if self.turbulence == 0.0 or len(selected) == 0:
-                return Ok(rest - (bounds.left, bounds.bottom))
+            match self.turbulence, len(selected):
+                case (0.0, _) | (_, 0):
+                    return Ok(rest - (bounds.left, bounds.bottom))
             points, evolved = rest / scales[selected, None], self.evolution * times / rate
             wind = sampled(
                 identity,
@@ -196,8 +199,11 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             return numpy.where(channel > 0.0, profile, 0.0)
 
         def modulated(selected: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
-            if not (self.emission is not None and self.twinkle > 0.0):
-                return Ok(numpy.ones(len(times), dtype=numpy.float64))
+            match self.emission, self.twinkle:
+                case None, _:
+                    return Ok(numpy.ones(len(times), dtype=numpy.float64))
+                case _, twinkle if not twinkle > 0.0:
+                    return Ok(numpy.ones(len(times), dtype=numpy.float64))
             moments = self.scintillation.clock(frame, rate) + self.scintillation.speed / rate * (times - held)
             twinkle = textures.Noise(noise_dimensions="4D", scale=1.0, detail=0.0).node(POSITION, W)
             return sampled(identity, {"position": keys[selected].astype(numpy.float64), "w": moments}, twinkle).map(lambda fields: 1.0 - self.twinkle * fields[0].astype(numpy.float64))
@@ -221,8 +227,9 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                     positions = rest.reshape(count, samples, 2) + offsets
                     inside = (positions[..., 0] >= 0.0) & (positions[..., 0] < width * dx) & (positions[..., 1] >= 0.0) & (positions[..., 1] < height * dy)
                     active = numpy.flatnonzero(inside.any(axis=1))
-                    if len(active) == 0:
-                        return Ok(None)
+                    match len(active):
+                        case 0:
+                            return Ok(None)
                     kept = [times[index][inside[index]] for index in active]
                     sizes = [len(held_times) for held_times in kept]
                     nearer = [neighbors(index) for index in active]
@@ -234,7 +241,8 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                             occluders, twinkles = numpy.split(found[0], numpy.cumsum(pairs)[:-1]), numpy.split(found[1], numpy.cumsum(sizes)[:-1])
                         case Error(faults):
                             return Error(faults)
-                    for slot, index in enumerate(active):
+
+                    def scatter(slot: int, index: numpy.intp) -> None:
                         selected, arrived, near = inside[index], positions[index][inside[index]], nearer[slot]
                         columns = numpy.floor(arrived[:, 0] / dx).astype(numpy.intp)
                         rows = height - 1 - numpy.floor(arrived[:, 1] / dy).astype(numpy.intp)
@@ -244,16 +252,16 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
                         temporal = (1.0 - self.fade + self.fade * net[index, selected, 2]) / (1.0 - self.fade / 2.0) if opening != closing else numpy.ones(len(arrived), dtype=numpy.float64)
                         occluded = occluders[slot].reshape(len(near), len(kept[slot]), 2)
                         transmittance = transmitted(gains[near], numpy.mean(profiles(near, arrived[None] - occluded), axis=-1))
-                        contribution = numpy.zeros((len(arrived), 4), dtype=numpy.float64)
-                        if self.coverage is not None:
-                            contribution[:, :3] = opacity[:, None] * (coating[index] - pixel[:, :3])
-                            contribution[:, 3] = opacity * (1.0 - pixel[:, 3])
-                        if self.emission is not None:
-                            energy = radiance * gains[index] * pi * radii[index] ** 2
-                            area = unit_area * numpy.square(optical[index] * channel) / self.squeeze
-                            peak = numpy.divide(energy * illuminant[index], area, out=numpy.zeros(3, dtype=numpy.float64), where=channel > 0.0)
-                            contribution[:, :3] += profile * peak * twinkles[slot][:, None]
+                        contribution = numpy.zeros((len(arrived), 4), dtype=numpy.float64) if self.coverage is None else opacity[:, None] * (numpy.append(coating[index], 1.0) - pixel)
+                        match self.emission:
+                            case Emission():
+                                area = unit_area * numpy.square(optical[index] * channel) / self.squeeze
+                                energy = radiance * gains[index] * pi * radii[index] ** 2
+                                peak = numpy.divide(energy * illuminant[index], area, out=numpy.zeros(3, dtype=numpy.float64), where=channel > 0.0)
+                                contribution[:, :3] += profile * peak * twinkles[slot][:, None]
                         numpy.add.at(observation, (rows, columns), contribution * (weight[index] / samples * temporal * transmittance)[:, None])
+
+                    deque(map(scatter, range(len(active)), active), maxlen=0)
                     return Ok(None)
 
                 return moved(numpy.repeat(numpy.arange(count), samples), times.reshape(-1)).bind(placed)

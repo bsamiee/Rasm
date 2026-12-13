@@ -1,5 +1,6 @@
 """RNA channel keyframes, drivers, modifiers, and sampling."""
 
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from types import MappingProxyType
@@ -105,22 +106,25 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
         def keyed(points: NDArray[numpy.float32], curve: bpy.types.FCurve) -> Outcome[bool]:
             held = numpy.empty(len(curve.keyframe_points) * 2, numpy.float32)
             curve.keyframe_points.foreach_get(_CO.identifier, held)
-            if numpy.array_equal(held.reshape(-1, 2), points):
-                return Ok(False)
-            curve.keyframe_points.clear()
-            curve.keyframe_points.add(len(points))
-            curve.keyframe_points.foreach_set(_CO.identifier, points.ravel())
-            curve.update_autoflags(block)
-            curve.update()
-            return Ok(True)
+            match numpy.array_equal(held.reshape(-1, 2), points):
+                case True:
+                    return Ok(False)
+                case False:
+                    curve.keyframe_points.clear()
+                    curve.keyframe_points.add(len(points))
+                    curve.keyframe_points.foreach_set(_CO.identifier, points.ravel())
+                    curve.update_autoflags(block)
+                    curve.update()
+                    return Ok(True)
 
         def driven(source: Driven, curve: bpy.types.FCurve) -> Outcome[bool]:
             def variables(driver: bpy.types.Driver) -> Outcome[bool]:
-                if len(driver.variables) == len(source.variables) and not any(map(differing, driver.variables, source.variables)):
-                    return Ok(False)
-                for held in tuple(driver.variables):
-                    driver.variables.remove(held)
-                return accumulated(assigned(driver.variables.new(), row) for row in source.variables).map(lambda _: True)
+                match len(driver.variables) == len(source.variables) and not any(map(differing, driver.variables, source.variables)):
+                    case True:
+                        return Ok(False)
+                    case False:
+                        deque(map(driver.variables.remove, tuple(driver.variables)), maxlen=0)
+                        return accumulated(assigned(driver.variables.new(), row) for row in source.variables).map(lambda _: True)
 
             def drove(driver: bpy.types.Driver) -> Outcome[bool]:
                 changed = bool(differing(driver, source.values))
@@ -130,8 +134,6 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
 
         def modified(curve: bpy.types.FCurve) -> Outcome[bool]:
             held = tuple(curve.modifiers)
-            if len(held) == len(self.modifiers) and all(modifier.type == row.kind and not differing(modifier, row.values) for modifier, row in zip(held, self.modifiers)):
-                return Ok(False)
 
             def added(row: Modifier) -> Outcome[None]:
                 return (
@@ -142,7 +144,9 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
                 )
 
             return (
-                accumulated(catch(curve.modifiers.remove, exception=RuntimeError)(modifier).map_error(partial(Fault.of, Refusal.REFUSED, curve.modifiers)) for modifier in held)
+                Ok(False)
+                if len(held) == len(self.modifiers) and all(modifier.type == row.kind and not differing(modifier, row.values) for modifier, row in zip(held, self.modifiers))
+                else accumulated(catch(curve.modifiers.remove, exception=RuntimeError)(modifier).map_error(partial(Fault.of, Refusal.REFUSED, curve.modifiers)) for modifier in held)
                 .bind(lambda _: accumulated(map(added, self.modifiers)))
                 .map(lambda _: True)
             )

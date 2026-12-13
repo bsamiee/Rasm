@@ -1,5 +1,6 @@
 """Effects an extension offers together over scene compositor entries: phases ranking them, rivals sharing a rank, placement, moves, removal, holds, refresh, the pointwise read, entry commands, the add menu the stock one opens, and the handlers keeping entries current."""
 
+from collections import deque
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from enum import Enum
@@ -321,9 +322,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         held = tuple((entry, mark, row) for entry, mark in marked(identity, scene) for row in option.of_optional(self.keyed.get(mark.key)).to_list())
         personal = tuple((entry, owner, group) for entry, mark, row in held for owner in (row.ownerships[1],) if mark.key == owner.key for group in option.of_optional(entry.node_group).to_list())
-        keeper: dict[int, bpy.types.SceneCompositorEffect] = {}
-        for entry, _, group in personal:
-            keeper.setdefault(group.session_uid, entry)
+        keeper = {group.session_uid: entry for entry, _, group in reversed(personal)}
         absent = (
             (pinned, groups[0])
             for pinned in self.pinned
@@ -467,21 +466,21 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     for scene in bpy.data.scenes
                 ).map(lambda _: None)
 
-            def imaged(scene: bpy.types.Scene, images: frozenset[bpy.types.Image], trees: tuple[bpy.types.ID, ...] = ()) -> None:
+            def affected(images: frozenset[bpy.types.Image], trees: tuple[bpy.types.ID, ...] = ()) -> tuple[int, ...]:
                 users = bpy.data.user_map(subset=images, value_types={"NODETREE"}) if images else {}
-                defer(Handle.of(scene), tuple(dict.fromkeys(tree.session_uid for tree in (*trees, *(tree for held in users.values() for tree in held)))))
+                return tuple(dict.fromkeys(tree.session_uid for tree in chain(trees, chain.from_iterable(users.values()))))
 
             def edited(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-                imaged(
-                    scene,
+                groups = affected(
                     frozenset(image for update in updates if isinstance(update.id, bpy.types.Image) for image in (update.id.original,) if isinstance(image, bpy.types.Image)),
                     tuple(update.id for update in updates if isinstance(update.id, bpy.types.CompositorNodeTree)),
                 )
+                defer(Handle.of(scene), groups)
                 return Ok(None)
 
             def retagged() -> Outcome[None]:
-                for scene in bpy.data.scenes:
-                    imaged(scene, frozenset(bpy.data.images))
+                groups = affected(frozenset(bpy.data.images))
+                deque((defer(Handle.of(scene), groups) for scene in bpy.data.scenes), maxlen=0)
                 return Ok(None)
 
             spaces: frozenset[rna_enums.SpaceTypeItems] = frozenset({"NODE_EDITOR", "IMAGE_EDITOR"})

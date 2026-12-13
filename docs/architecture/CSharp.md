@@ -113,7 +113,7 @@ Analyzers, suppressors, code fixes, and source generators load into the compiler
 - Analyzers, suppressors, and generators form one assembly free of Workspaces references, as every compilation loads it
 - Libraries a component reads pack beside it under `analyzers/dotnet/cs/`, as hosts resolve no package dependencies
 - Code fixes form a sibling `<Assembly>.CodeFixes` project, as fixes need Workspaces assemblies the editor alone loads
-- Fix projects compile the analyzer's `Descriptors.cs`, as the analyzer packs the fix assembly through a build-only reference and a reference back would cycle
+- Fix projects compile the analyzer's `Descriptors.cs`. An assembly reference back would cycle through the analyzer's build-only fix reference
 - Types implementing an analyzer, generator, or fix are `internal` or `public`, as hosts refuse to load `file` types
 - Generators emit attributes consumers write as post-initialization output marked `[Embedded]` after `AddEmbeddedAttributeDefinition`
 - Use `dotnet:coding` for analyzer registration, binding, and fixes

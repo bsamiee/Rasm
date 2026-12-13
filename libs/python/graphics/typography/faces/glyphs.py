@@ -5,10 +5,11 @@ from enum import StrEnum
 from functools import cache, cached_property, partial
 from typing import Annotated, ClassVar, Self
 from urllib.parse import urlsplit
+lazy from collections import deque
 lazy from collections.abc import Callable, Mapping
 lazy import csv
 lazy import hashlib
-lazy from itertools import groupby
+lazy from itertools import chain, groupby, starmap
 lazy from pathlib import Path
 lazy import unicodedata
 
@@ -165,8 +166,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True):
     def draw(self, pen: AbstractPen, /) -> None:
         """Draws contours and component references through the native segment-pen protocol."""
         draw_points(PointToSegmentPen(pen), self.contours, closed=True)
-        for component in self.components:
-            pen.addComponent(component.name, component.transform)
+        deque((pen.addComponent(component.name, component.transform) for component in self.components), maxlen=0)
 
     def decomposed(self, glyphs: Mapping[str, Glyph], /) -> Self:
         """Resolves component geometry against a glyph set while retaining the glyph's other facts."""
@@ -297,11 +297,22 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 def draw_points(points: AbstractPointPen, outline: tuple[tuple[Point, ...], ...], /, *, closed: bool) -> None:
     """Draws contour points, each on-curve point typed by its predecessor, an open contour starting with a move."""
-    for contour in outline:
+
+    def draw(contour: tuple[Point, ...], /) -> None:
         points.beginPath()
-        for index, (before, point) in enumerate(zip((*contour[-1:], *contour[:-1]), contour, strict=False)):
-            points.addPoint((point.x, point.y), None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve")
+        deque(
+            starmap(
+                points.addPoint,
+                (
+                    ((point.x, point.y), None if not point.on else "move" if not closed and not index else "line" if before.on else "qcurve")
+                    for index, (before, point) in enumerate(zip(chain(contour[-1:], contour), contour, strict=False))
+                ),
+            ),
+            maxlen=0,
+        )
         points.endPath()
+
+    deque(map(draw, outline), maxlen=0)
 
 
 def recorded(recording: RecordingPointPen, /) -> tuple[tuple[Point, ...], ...]:

@@ -29,8 +29,9 @@ class Region(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses sides out of order."""
-        if self.left > self.right or self.bottom > self.top:
-            raise ValueError(self)
+        match self:
+            case Region(left=left, right=right, bottom=bottom, top=top) if left > right or bottom > top:
+                raise ValueError(self)
 
     @classmethod
     def bounding(cls, points: NDArray[numpy.float64]) -> Self:
@@ -63,8 +64,9 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Refuses a rectangle with no width or height."""
-        if self.bounds.left == self.bounds.right or self.bounds.bottom == self.bounds.top:
-            raise ValueError(self.bounds)
+        match self.bounds:
+            case Region(left=left, right=right, bottom=bottom, top=top) if left == right or bottom == top:
+                raise ValueError(self.bounds)
 
     @property
     def step(self) -> NDArray[numpy.float64]:
@@ -123,9 +125,9 @@ class Homography(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, quad: Quad) -> Outcome[Option[Self]]:
         """Returns map of `quad`, absent for a quad that is not strictly convex, `OUTSIDE` fault when its corners allow no projective map."""
-        if not quad.convex:
-            return Ok(NOTHING)
-        match ProjectiveTransform.from_estimate(Quad().samples[:, :2], quad.samples[:, :2]):
+        match ProjectiveTransform.from_estimate(Quad().samples[:, :2], quad.samples[:, :2]) if quad.convex else None:
+            case None:
+                return Ok(NOTHING)
             case ProjectiveTransform() as found:
                 return Ok(Some(cls(quad=quad, matrix=numpy.asarray(found.params, dtype=numpy.float64))))
             case failed:

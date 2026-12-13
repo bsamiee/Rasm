@@ -13,7 +13,7 @@ Files of the Python workspace and the change each owns:
 |  [03]   | `libs/python/blender/pyproject.toml`           | Blender uv root: members, sources, tool groups, `[tool.uv]`, `[tool.ty]`, Ruff `extend` |
 |  [04]   | `libs/python/blender/uv.lock`                  | Blender resolution, written by `uv lock` alone                                          |
 |  [05]   | `<member>/pyproject.toml`                      | Distribution metadata, dependencies, entry points, `[tool.hatch.build]` mapping         |
-|  [06]   | `.config/python/<distribution>/<import-path>` | Tracked relative link from a projection root to one distribution's folder               |
+|  [06]   | `.config/python/<distribution>/<import-path>`  | Tracked relative link from a projection root to one distribution's folder               |
 |  [07]   | `.gitattributes`                               | `symlink=dir` on every projection link                                                  |
 |  [08]   | `<extension>/blender_manifest.toml`            | Extension id, version, type, minimum Blender version, permissions, license              |
 |  [09]   | `tests/support/python/testing/`                | `rasm-testing`: `pytest11` plugin per extra, Hypothesis profiles                        |
@@ -133,7 +133,7 @@ Distribution rules:
 - Sources sit beside `pyproject.toml` with no `src/` or package folder below the project
 - `targets.wheel.sources` maps the project folder to `rasm/<leaf>`, and PEP 794 `import-names` and `import-namespaces` declare that path
 - Each distribution owns `rasm.<category>.<package>` of implicit namespace `rasm`, so its import path matches its folder path
-- `dev-mode-dirs` names a projection root holding one link at the package's import path back to the project, and the editable `.pth` lists that root alone
+- `dev-mode-dirs` names a projection root with a link from the import path to the project. The editable `.pth` lists only that root
 - Hatchling projection links are the editable form, as neither `uv_build` nor Hatchling exact editables map a folder to another import path
 - Every import package holds `py.typed`, which mypy reads on siblings it reaches through their `.pth`
 - Members take their root's `requires-python`, and distributions both roots install declare the lowest minor either root runs
@@ -268,7 +268,7 @@ Suites, support distributions, and Blender host runs:
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `rasm-blender-pytest` installs the packed archive once in an isolated offline Blender profile and runs pytest inside it with `-p rasm_blender_host`
 - `rasm-blender-pytest` passes `-c` the nearest `pyproject.toml` holding `[tool.pytest]` above the suite, the root manifest
-- `test-host` writes evidence under `BLENDER_TEST_ARTIFACTS` or the system temporary folder, and direct runs without `--artifacts` retain evidence on failure
+- `test-host` writes to `BLENDER_TEST_ARTIFACTS` or the system temp folder. Direct runs without `--artifacts` retain evidence on failure
 - Probe extension `tests/support/python/blender_host/probe_extension` hosts suites of libraries without an extension of their own
 - Use `docs/benchmarks/python.md` for Python benchmarks
 

@@ -172,9 +172,8 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                 let pieces = tail.into_iter().flat_map(|tail| tail.split('{')).map(|piece| piece.split_once('}').map(|(expression, literal)| (Some(expression), literal)).ok_or_else(|| refuse(piece)));
                 let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], pieces).try_fold(Translated::default(), |held, token| {
                     let (expression, literal) = token?;
-                    let parsed = expression.map(|expression| {
-                        expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression))
-                    });
+                    let parsed =
+                        expression.map(|expression| expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression)));
                     let (segment, named) = match (expression, parsed, held.closed) {
                         (None, _, _) => Ok((String::new(), None)),
                         (_, Some((operator @ (None | Some(Operator::Path | Operator::Label)), names)), None) if is_single(names) =>
@@ -248,4 +247,3 @@ where
         subscribe: Box::new(move |app, uri, variables| decode(uri, variables).map(|params| subscribe(app, params).boxed())),
     }
 }
-

@@ -95,8 +95,9 @@ def _looking(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLo
     with identity.reports.deferred(write) as deferred:
 
         def pick(owner: Struct, value: int) -> None:
-            for scene in id_data(bpy.types.Scene, owner).to_list():
-                deferred(Handle.of(scene), _looks(PyOpenColorIO.GetCurrentConfig())[value])
+            match id_data(bpy.types.Scene, owner):
+                case Some(scene):
+                    deferred(Handle.of(scene), _looks(PyOpenColorIO.GetCurrentConfig())[value])
 
         yield {"look": Callbacks[FormationLook](items=partial(_offered, identity), get=partial(_current, identity), set=pick)}
 

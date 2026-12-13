@@ -7705,6 +7705,7 @@ name = "rasm-telemetry-tests"
 version = "0.1.0"
 source = { virtual = "tests/libs/python/runtime/telemetry" }
 dependencies = [
+    { name = "expression" },
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },

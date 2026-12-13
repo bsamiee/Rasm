@@ -18,6 +18,7 @@ internal static class Categories {
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal static class Descriptors {
+
     // --- [CODE]
 
     internal static readonly DiagnosticDescriptor s_resultLift = new(

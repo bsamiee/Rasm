@@ -9,9 +9,8 @@ use std::error::Report;
 use std::io::{self, IsTerminal as _};
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
-use std::thread;
 use std::time::Instant;
-use std::{panic, process};
+use std::{panic, process, thread};
 
 use anstream::{AutoStream, ColorChoice};
 use clap::builder::Styles;

@@ -121,11 +121,11 @@ where
         .filter_map(|(child, parent)| layered.node_ix(&child).zip(layered.node_ix(&parent)))
         .collect::<Vec<_>>();
     layered.try_set_unparented_parents_ix(&assignments)?;
-    titled(&nodes, &parents, &titles)
-        .filter_map(|((cluster, _), (member, _))| title_ids.get(&cluster).map(|title| (title, title_ids.get(&member).cloned().unwrap_or_else(|| id(member)))))
-        .for_each(|(title, member)| {
+    titled(&nodes, &parents, &titles).filter_map(|((cluster, _), (member, _))| title_ids.get(&cluster).map(|title| (title, title_ids.get(&member).cloned().unwrap_or_else(|| id(member))))).for_each(
+        |(title, member)| {
             layered.set_edge_with_label(title.as_str(), member, EdgeLabel { weight: 1.0, ..EdgeLabel::default() });
-        });
+        },
+    );
     let edge_label = |Label { extent, labelpos, labeloffset }: Label| {
         let (Size { width, height }, edge_defaults) = (extent.into_inner(), EdgeLabel::default());
         EdgeLabel { width, height, labelpos: labelpos.unwrap_or(edge_defaults.labelpos), labeloffset: labeloffset.map_or(edge_defaults.labeloffset, f64::from), ..edge_defaults }
@@ -136,7 +136,10 @@ where
     dugong::layout_controlled(&mut layered, work)?;
     let canvas = Size::new(layered.graph().width, layered.graph().height).to_rect();
     let placed = |name: &str| layered.node(name).and_then(|label| label.x.zip(label.y).map(|center| Rect::from_center_size(center, (label.width, label.height))));
-    let frames = nodes.keys().filter_map(|&index| placed(index.index().format_into(&mut NumBuffer::new())).map(|frame| (index, (frame, title_ids.get(&index).and_then(|title| placed(title)))))).collect::<HashMap<_, _>>();
+    let frames = nodes
+        .keys()
+        .filter_map(|&index| placed(index.index().format_into(&mut NumBuffer::new())).map(|frame| (index, (frame, title_ids.get(&index).and_then(|title| placed(title))))))
+        .collect::<HashMap<_, _>>();
     let shaped = |member: NodeIndex| frames.get(&member).zip(nodes.get(&member)).map(|(&(frame, _), &Node { shape, .. })| (frame, shape));
     let beside = |rect: Rect, label: &EdgeLabel| {
         let shift = match layered.graph().rankdir {

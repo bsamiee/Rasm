@@ -158,8 +158,7 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[Non
     straight = unassociated(plane) if _straight(image) else plane
     color = numpy.repeat(straight, 3, axis=-1) if straight.shape[2] == 1 else straight
     padded = numpy.pad(color, ((0, 0), (0, 0), (0, image.channels - color.shape[2])))
-    if color.shape[2] < 4 and image.channels == 4:
-        padded[..., 3] = 1.0
+    numpy.copyto(padded[..., 3:4], 1.0, where=color.shape[2] < 4 and image.channels == 4)
     return catch(image.pixels.foreach_set, exception=TypeError)(padded[::-1].reshape(-1)).map_error(partial(Fault.of, Refusal.REFUSED, image)).map(lambda _: image.update())
 
 

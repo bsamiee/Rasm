@@ -1,5 +1,6 @@
 """Scene compositor entries as stack items: the enable flags an evaluation reads, entries created over a group at a stack index, moves to an index, the entries extension marks own, groups pinned at a stack end, and the scenes a render executes."""
 
+from collections import deque
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager, ExitStack, nullcontext
 from enum import auto, Enum, StrEnum
@@ -131,11 +132,13 @@ def capturing(
     at = tuple(scene.compositor_effects).index(before)
     interface = Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,))
     with ExitStack() as scope:
-        for active in option.of_optional(scene.compositor_effects.active).to_list():
-            scope.callback(setattr, active, "is_active", True)  # ruff: ignore[boolean-positional-value-in-call]
+        match scene.compositor_effects.active:
+            case bpy.types.SceneCompositorEffect() as active:
+                scope.callback(setattr, active, "is_active", True)  # ruff: ignore[boolean-positional-value-in-call]
+            case None:
+                pass
         suffix = tuple(scene.compositor_effects)[at:] if stop else ()
-        for entry in suffix:
-            scope.callback(setattr, entry, Enabled.RENDER, entry.enable_for_render)
+        deque((scope.callback(setattr, entry, Enabled.RENDER, entry.enable_for_render) for entry in suffix), maxlen=0)
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[bpy.types.SceneCompositorEffect]:
             scope.callback(bpy.data.node_groups.remove, tree)

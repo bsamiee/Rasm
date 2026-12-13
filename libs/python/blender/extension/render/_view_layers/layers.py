@@ -20,6 +20,7 @@ from rasm.records import accumulated, Fault, Outcome, paired, Reason
 from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
 
 from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Placement, Unchanged
+from ...data._ids.ownership import retained
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.reports import Refusal
 from ...data._rna.conditions import Scenes, ViewLayers
@@ -364,8 +365,7 @@ def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
                 rollback.callback(scene.view_layers.remove, layer)
                 return _applied(scene, layer=layer.name, collection=collection.session_uid, flag=flag, value=False, extent=_Extent.ISOLATE).map(lambda _: layer.name)
 
-            if (added := accumulated(map(made, tuple(collection for collection in scene.collection.children if collection not in isolated)))).is_ok():
-                rollback.pop_all()
+            added = retained(accumulated(map(made, tuple(collection for collection in scene.collection.children if collection not in isolated))), rollback)
         return added.map(lambda names: Done(notes=tuple(("INFO", f"Added {name}") for name in names)) if names else Unchanged(reason="Each top-level collection has a layer isolating it"))
 
     return rooted(bpy.types.Scene, call.context).bind(split)

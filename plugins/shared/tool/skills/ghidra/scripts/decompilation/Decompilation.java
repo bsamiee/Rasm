@@ -37,24 +37,6 @@ public final class Decompilation {
         }
     }
 
-    private static Result<DecompileOptions> open(Program program, DecompileOptions options)
-            throws Exception {
-        var probe = new DecompInterface();
-        try (AutoCloseable _ = probe::dispose) {
-            probe.setOptions(options);
-            return Result.cond(
-                    probe.openProgram(program),
-                    options,
-                    new Fault.Within(
-                            "Decompiler for",
-                            program.getName(),
-                            new Fault.Refused(
-                                    StringUtils.defaultIfBlank(
-                                            probe.getLastMessage(),
-                                            "refused the program without a message"))));
-        }
-    }
-
     private static Fault fault(DecompileResults results, DecompileOptions options) {
         return results.isTimedOut()
                 ? new Fault.Exceeded("Decompile", options.getDefaultTimeout(), "seconds")
@@ -73,18 +55,20 @@ public final class Decompilation {
             Limits limits,
             java.util.function.Function<DecompileResults, T> reader)
             throws Exception {
-        return switch (open(program, limits.options(program))) {
-            case Result.Success(var options) -> decompile(program, subjects, options, reader);
-            case Result.Failure(var faults) -> new Result.Parts<>(List.of(), faults);
-        };
-    }
-
-    private static <T> Result.Parts<T> decompile(
-            Program program,
-            Map<Function, String> subjects,
-            DecompileOptions options,
-            java.util.function.Function<DecompileResults, T> reader)
-            throws Exception {
+        DecompileOptions options = limits.options(program);
+        var probe = new DecompInterface();
+        try (AutoCloseable _ = probe::dispose) {
+            probe.setOptions(options);
+            if (!probe.openProgram(program)) {
+                String detail =
+                        StringUtils.defaultIfBlank(
+                                probe.getLastMessage(), "refused the program without a message");
+                var fault =
+                        new Fault.Within(
+                                "Decompiler for", program.getName(), new Fault.Refused(detail));
+                return new Result.Parts<>(List.of(), List.of(fault));
+            }
+        }
         var callback =
                 new DecompilerCallback<Decompiled<T>>(
                         program, decompiler -> decompiler.setOptions(options)) {

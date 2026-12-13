@@ -175,11 +175,9 @@ pub fn relations<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path
 }
 
 pub fn network<'model>(model: &'model Model) -> Result<DiGraphMap<&'model Path, ()>, NEVec<IfcError>> {
-    let owners = |port: &'model Composed| {
-        match model.parents(&port.path).map(|owner| &owner.path).collect::<Vec<_>>() {
-            [] => Vec::from([&port.path]),
-            owners => owners,
-        }
+    let owners = |port: &'model Composed| match model.parents(&port.path).map(|owner| &owner.path).collect::<Vec<_>>() {
+        [] => Vec::from([&port.path]),
+        owners => owners,
     };
     let oriented = |from: &'model Composed, to: &'model Composed| {
         use FlowDirection::{NotDefined, Sink, Source, SourceAndSink};

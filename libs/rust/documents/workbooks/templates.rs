@@ -76,13 +76,9 @@ pub fn fill(book: &mut Workbook, name: &str, block: &Range<Data>) -> Result<(), 
     (last_row..bottom).flat_map(|row| styles.iter().map(move |styled| (row, styled))).for_each(|(row, (column, style))| {
         sheet.cell_mut((*column, row)).set_style(style.clone());
     });
-    sheet
-        .collection_to_hashmap_mut()
-        .iter_mut()
-        .filter(|&(&(row, column), _)| (first_row..=bottom).contains(&row) && (first_column..=last_column).contains(&column))
-        .for_each(|(_, cell)| {
-            cell.set_blank();
-        });
+    sheet.collection_to_hashmap_mut().iter_mut().filter(|&(&(row, column), _)| (first_row..=bottom).contains(&row) && (first_column..=last_column).contains(&column)).for_each(|(_, cell)| {
+        cell.set_blank();
+    });
     values.into_iter().for_each(|((row, column), value)| {
         sheet.cell_mut((column, row)).set_cell_value(value);
     });

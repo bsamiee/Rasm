@@ -161,7 +161,9 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
         .filter(|(_, (_, outline))| 2.0 * outline.area().abs() > reach * outline.perimeter(reach))
         .into_group_map()
         .into_iter()
-        .filter_map(|(key, members)| members.first().map(|&(sample, _)| sample).map(|sample| (key, (sample, members.into_iter().flat_map(|(_, outline)| outline.into_elements()).collect::<BezPath>()))))
+        .filter_map(|(key, members)| {
+            members.first().map(|&(sample, _)| sample).map(|sample| (key, (sample, members.into_iter().flat_map(|(_, outline)| outline.into_elements()).collect::<BezPath>())))
+        })
         .sorted_unstable_by_key(|&(key, _)| key)
         .collect::<Vec<_>>()
         .into_par_iter()

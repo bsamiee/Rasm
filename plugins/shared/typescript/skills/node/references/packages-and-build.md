@@ -8,7 +8,7 @@ Packages run from source in the workspace and from compiled files once published
 - Importers name a module (`@scope/catalog/document`), as a package without a `.` entry evaluates only what it uses
 - `"#/*"` in `imports` resolves files of the package itself
 - `exports` is a closed one-to-one map of public modules, and no internal folder exists to close
-- A pnpmfile `beforePacking` hook rewrites each `.ts` leaf to `./dist/*.js` and sets `repository` (git `origin`) and `license` at pack
+- `pnpmfile`’s `beforePacking` hook rewrites each `.ts` leaf to `./dist/*.js` and sets `repository` from git `origin` and `license` during packing
 - `access` and `gitChecks` sit in `pnpm-workspace.yaml`, and trusted publishing (`id-token: write`) attaches provenance
 - Private packages list imports in `devDependencies` and declare no peers, apart from a harness whose peer names its host tool (`vitest`)
 
@@ -64,7 +64,7 @@ One root `tsconfig.base.json` holds every shared option, and each program extend
 Libraries compile file by file through `tsc --build`, and a bundle serves a host that loads one file:
 - Vite bundles with Rolldown, configured by `build.rolldownOptions` and `optimizeDeps.rolldownOptions`
 - Vite configs hold only erasable syntax and load with `--configLoader native`, skipping the bundled temp copy
-- A shared plugin's `config` hook places each Vite `cacheDir` under one workspace cache folder keyed by package name, keeping `node_modules/.vite` empty
+- Shared `config` hook keys Vite's workspace cache by package name. `node_modules/.vite` stays empty
 - Server and CLI bundles inline every dependency (`environments.ssr.resolve.noExternal: true`), and only `node:*` builtins stay external
 - `node --build-sea <config.json>` writes one executable, and `useVfs` with `useCodeCache` embeds V8 code cache for every archived module
 - `--build-sea` runs on a nodejs.org binary of the same version, as Nix `nodejs-slim` links `/nix/store` libz, libuv, llhttp, and abseil

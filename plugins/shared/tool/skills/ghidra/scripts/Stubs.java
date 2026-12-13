@@ -3,8 +3,8 @@ import module java.base;
 import callgraph.Functions;
 
 import headless.ReportScript;
-import headless.Result.Outcome;
 import headless.Result;
+import headless.Result.Outcome;
 
 import objc.MessageStubs;
 

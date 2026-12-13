@@ -6,6 +6,7 @@ from importlib import import_module
 from types import ModuleType, SimpleNamespace
 
 import bpy
+from expression import option
 import pytest
 
 from rasm.blender.data import Identity, Key, Value
@@ -25,8 +26,7 @@ def darkroom(addon: ModuleType, identity: Identity) -> SimpleNamespace:
     def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         entry = settled(catalog.chain.placed(identity, scene, effect, render.Entry(record=settled(effect.seeded(scene)))))
         assert isinstance(entry, bpy.types.SceneCompositorEffect)
-        if values is not None:
-            settled(render.entered(identity, entry, values))
+        option.of_optional(values).map(lambda supplied: settled(render.entered(identity, entry, supplied)))
         return entry
 
     def graded(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:

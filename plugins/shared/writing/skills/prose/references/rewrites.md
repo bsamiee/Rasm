@@ -104,14 +104,14 @@ Identifier and file renames update every reference:
 - BEFORE: `` `get_diagnostics` with `includeAnalyzers=true` once. That result is the baseline. ``
 - AFTER: `` `get_diagnostics` with `includeAnalyzers=true` once, as the baseline ``
 
-- BEFORE: `Statements, list items, and table cells open with the subject, instructions open with the verb, a subject that needs "a" or "an" is pluralized or takes "the", and a run of items with one article and noun opener restructures around the verb or the category noun` (rules in one list item)
+- BEFORE: `Statements open with subjects, instructions with verbs, and runs of generic subjects each lose their opening article`
 - AFTER: `Statements and entries open with a subject noun, plural when generic, or with an instruction verb` (one rule covers runs of one noun opener)
 - WRONG (sentence sheared into list items, each restating rule):
   - `Statements, list items, and table cells open with the noun that names their subject`
   - `Generic singular subjects become the plural`
   - `Runs of list items with one noun opener restructure around the verb`
 
-- BEFORE: `` `<rule>` raises a foreground call with a slow leaf (`<a>`, `<b>`) to `timeout: 600000` silently when the call sets none or a smaller one, and runs `<target>` with `run_in_background: true` and a context line naming its completion notification ``
+- BEFORE: `` `<rule>` silently raises `timeout` to `600000` for slow leaves and backgrounds `<target>` with a completion context line ``
 - AFTER:
   - `` `<rule>` raises a foreground call with a slow leaf (`<a>`, `<b>`) to `timeout: 600000` with no context line when call sets none or less ``
   - `` `<rule>` runs `<target>` with `run_in_background: true` and a context line naming completion notification ``

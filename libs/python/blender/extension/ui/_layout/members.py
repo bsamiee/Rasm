@@ -166,10 +166,9 @@ def bound(
 
     def drawn(held: tuple[ResolvedMember | Member[type[Struct]], ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
         """Draws over present owners, logging every refusal."""
-        for current in identity.reports.settled(accumulated(resolved_at(each, holder, context) for each in held)).to_list():
-            located = tuple(member for each in current for member in each.to_list())
-            if len(located) == len(held):
-                place(located, layout, holder, context)
+        current = identity.reports.settled(accumulated(resolved_at(each, holder, context) for each in held))
+        located = current.map(lambda found: tuple(member for each in found for member in each.to_list()))
+        located.filter(lambda found: len(found) == len(held)).map(lambda found: place(found, layout, holder, context))
 
     return accumulated(member.bound() for member in members).map(lambda held: partial(drawn, held))
 

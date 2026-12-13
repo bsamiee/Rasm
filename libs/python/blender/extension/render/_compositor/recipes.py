@@ -104,8 +104,11 @@ def applied(
                 )
 
             with ExitStack() as scope, bpy.context.temp_override(scene=scene):
-                for prior in option.of_optional(scene.compositor_effects.active).to_list():
-                    scope.callback(setattr, prior, "is_active", True)  # ruff: ignore[boolean-positional-value-in-call]
+                match scene.compositor_effects.active:
+                    case bpy.types.SceneCompositorEffect() as prior:
+                        scope.callback(setattr, prior, "is_active", True)  # ruff: ignore[boolean-positional-value-in-call]
+                    case None:
+                        pass
                 return accumulated(written_entry(name, value, row) for (name, value), row in zip(requested.items(), offered)).bind(arranged)
 
         restores, prop = accumulated(map(rows.offering, retired)), Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop

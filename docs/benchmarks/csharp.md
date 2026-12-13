@@ -58,7 +58,7 @@ Layout rules:
 - `Rasm.Benchmarking` stays free of host SDKs, so Metal and Rhino helpers sit with their host
 
 Metal projects are macOS apps and declare their settings directly:
-- `TargetFramework` is `net11.0-macos`. The workload supplies the target platform version, and `MacOSDeploymentTarget` supplies the minimum runtime version
+- `TargetFramework` is `net11.0-macos`. The workload sets the target platform, and `MacOSDeploymentTarget` sets the minimum runtime
 - `EnableDiagnostics` is true, as an optimized macOS app otherwise turns `EventSourceSupport` off and loses `JitListener` and iteration events
 - `MetricsSupport` is true for the library's meter
 

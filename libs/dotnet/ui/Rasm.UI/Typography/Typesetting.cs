@@ -368,71 +368,70 @@ internal static class Typesetting {
 
     private static Typeset.Run Shaped(Shaping shaping, Slice<int> text, Slice<int> context, int offset, TextStyle style, SKTypeface typeface, TextDirection direction, CultureInfo culture, FontRunKind kind = FontRunKind.Normal, BitArray? unsafeBreaks = null) {
         Font font = shaping.HarfBuzzFont(typeface);
-        return style.ReplacementCharacter is '\0' ? Natural() : Replacement();
+        if (style.ReplacementCharacter is not '\0') return Replacement();
 
-        Typeset.Run Natural() {
-            HarfBuzzSharp.Buffer buffer = shaping.Buffer;
-            using Language language = new(style.Language.IfNone(culture).IetfLanguageTag);
-            Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(s_variants.Find);
-            uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
-            ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
-            ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();
-            bool same = variant.IsSome && unfeatured.AsSpan().SequenceEqual(GlyphIds(infos));
-            float scale = PerUnit(typeface, style.FontSize);
-            (float em, float raised) = (from value in variant
-                                        where same
-                                        from size in Position(font, value.Size)
-                                        from rise in Position(font, value.Offset)
-                                        select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
-            using SKFont native = new(typeface, style.FontSize * em);
-            ushort[] glyphs = new ushort[infos.Length];
-            SKPoint[] positions = new SKPoint[infos.Length];
-            int[] clusters = new int[infos.Length];
-            float[] carets = new float[text.Length + 1];
-            bool rtl = direction is TextDirection.RTL;
-            float? cellWidth = style.Cell.ToNullable();
-            float pen = 0f;
-            for (int first = 0; first < infos.Length;) {
-                int end = first + 1;
-                while (end < infos.Length && infos[end].Cluster == infos[first].Cluster) end++;
-                int cluster = (int)infos[first].Cluster - offset + text.Start;
-                float opened = pen;
-                for (int index = first; index < end; index++) {
-                    glyphs[index] = (ushort)infos[index].Codepoint;
-                    clusters[index] = cluster;
-                    if (unsafeBreaks is not null && infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak)) unsafeBreaks.Set(cluster - context.Start, value: true);
-                    positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
-                    pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
-                }
-
-                float advance = pen + style.LetterSpacing - opened;
-                float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
-                float shift = (snapped - advance) / 2f;
-                for (int glyph = first; glyph < end; glyph++) {
-                    SKPoint uncentered = positions[glyph];
-                    positions[glyph] = new SKPoint(uncentered.X + shift, uncentered.Y);
-                }
-
-                pen = opened + snapped;
-                int stop = rtl ? first is 0 ? text.Start + text.Length : (int)infos[first - 1].Cluster - offset + text.Start : end == infos.Length ? text.Start + text.Length : (int)infos[end].Cluster - offset + text.Start;
-                carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
-                first = end;
+        HarfBuzzSharp.Buffer buffer = shaping.Buffer;
+        using Language language = new(style.Language.IfNone(culture).IetfLanguageTag);
+        Option<(Feature Feature, OpenTypeMetricsTag Size, OpenTypeMetricsTag Offset, float Direction)> variant = style.Variant.Bind(s_variants.Find);
+        uint[] unfeatured = variant.IsSome ? GlyphIds(Shape([.. style.Features])) : [];
+        ReadOnlySpan<GlyphInfo> infos = Shape([.. style.Features + variant.Map(static value => value.Feature).ToSeq()]);
+        ReadOnlySpan<GlyphPosition> at = buffer.GetGlyphPositionSpan();
+        bool same = variant.IsSome && unfeatured.AsSpan().SequenceEqual(GlyphIds(infos));
+        float scale = PerUnit(typeface, style.FontSize);
+        (float em, float raised) = (from value in variant
+                                    where same
+                                    from size in Position(font, value.Size)
+                                    from rise in Position(font, value.Offset)
+                                    select (Em: PerUnit(typeface, size), Rise: value.Direction * rise * scale)).IfNone((Em: 1f, Rise: 0f));
+        using SKFont native = new(typeface, style.FontSize * em);
+        ushort[] glyphs = new ushort[infos.Length];
+        SKPoint[] positions = new SKPoint[infos.Length];
+        int[] clusters = new int[infos.Length];
+        float[] carets = new float[text.Length + 1];
+        bool rtl = direction is TextDirection.RTL;
+        float? cellWidth = style.Cell.ToNullable();
+        float pen = 0f;
+        for (int first = 0; first < infos.Length;) {
+            int end = first + 1;
+            while (end < infos.Length && infos[end].Cluster == infos[first].Cluster) end++;
+            int cluster = (int)infos[first].Cluster - offset + text.Start;
+            float opened = pen;
+            for (int index = first; index < end; index++) {
+                glyphs[index] = (ushort)infos[index].Codepoint;
+                clusters[index] = cluster;
+                if (unsafeBreaks is not null && infos[index].GlyphFlags.HasFlag(GlyphFlags.UnsafeToBreak)) unsafeBreaks.Set(cluster - context.Start, value: true);
+                positions[index] = new SKPoint(pen + (at[index].XOffset * scale * em), -raised - (at[index].YOffset * scale * em));
+                pen += at[index].XAdvance is 0 && text[cluster - text.Start] is 0x2029 ? style.FontSize * 2f / 3f : at[index].XAdvance * scale * em;
             }
 
-            carets[^1] = rtl ? 0f : pen;
-            return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, native.Metrics, em, raised, kind);
-
-            ReadOnlySpan<GlyphInfo> Shape(Feature[] features) {
-                buffer.Reset();
-                buffer.Flags = (offset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
-                    | (offset + text.Length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
-                buffer.Direction = direction is TextDirection.RTL ? Direction.RightToLeft : Direction.LeftToRight;
-                buffer.Language = language;
-                buffer.AddUtf32(context.AsSpan(), offset, text.Length);
-                buffer.GuessSegmentProperties();
-                font.Shape(buffer, features);
-                return buffer.GetGlyphInfoSpan();
+            float advance = pen + style.LetterSpacing - opened;
+            float snapped = cellWidth is float cell && advance > 0f ? float.Max(1f, MathF.Round(advance / cell, MidpointRounding.ToEven)) * cell : advance;
+            float shift = (snapped - advance) / 2f;
+            for (int glyph = first; glyph < end; glyph++) {
+                SKPoint uncentered = positions[glyph];
+                positions[glyph] = new SKPoint(uncentered.X + shift, uncentered.Y);
             }
+
+            pen = opened + snapped;
+            int boundary = rtl ? first - 1 : end;
+            int stop = boundary >= 0 && boundary < infos.Length ? (int)infos[boundary].Cluster - offset + text.Start : text.Start + text.Length;
+            carets.AsSpan(cluster - text.Start, stop - cluster).Fill(rtl ? pen : opened);
+            first = end;
+        }
+
+        carets[^1] = rtl ? 0f : pen;
+        return new Typeset.Run(text, style, typeface, direction, glyphs, positions, clusters, carets, native.Metrics, em, raised, kind);
+
+        ReadOnlySpan<GlyphInfo> Shape(Feature[] features) {
+            buffer.Reset();
+            buffer.Flags = (offset is 0 ? BufferFlags.BeginningOfText : BufferFlags.Default)
+                | (offset + text.Length == context.Length ? BufferFlags.EndOfText : BufferFlags.Default);
+            buffer.Direction = direction is TextDirection.RTL ? Direction.RightToLeft : Direction.LeftToRight;
+            buffer.Language = language;
+            buffer.AddUtf32(context.AsSpan(), offset, text.Length);
+            buffer.GuessSegmentProperties();
+            font.Shape(buffer, features);
+            return buffer.GetGlyphInfoSpan();
         }
 
         Typeset.Run Replacement() {
@@ -580,9 +579,14 @@ internal static class Typesetting {
                 using SKPathEffect? dash = dashed ? SKPathEffect.CreateDash([weight, weight], weight) : null;
                 fill.PathEffect = dash;
                 halo.PathEffect = dash;
-                for (int index = 0; index <= intercepts.Length; index += 2)
-                    Stroke(index is 0 ? begin : intercepts[index - 1] + inset + weight,
-                        index == intercepts.Length ? end : intercepts[index] + inset - weight, position, weight);
+                float from = begin;
+                for (int index = 0; index < intercepts.Length - 1; index += 2) {
+                    Stroke(from, intercepts[index] + inset - weight, position, weight);
+                    from = intercepts[index + 1] + inset + weight;
+                }
+
+                float to = int.IsEvenInteger(intercepts.Length) ? end : intercepts[^1] + inset - weight;
+                Stroke(from, to, position, weight);
             }
 
             void Stroke(float from, float to, float position, float weight) {

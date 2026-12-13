@@ -6,7 +6,7 @@ from functools import cached_property, partial, update_wrapper
 from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
@@ -126,25 +126,27 @@ class _ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True
     def delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: _PendingRead, file: ImageFile) -> Outcome[Option[str]]:
         """Consumes captured pixels while the capture is the scene's pending read."""
         held, _ = self.pending[identity]
-        if held.get(handle) is not pending:
-            return Ok(NOTHING)
-        del held[handle]
-        cropped = pending.region.map(lambda region: msgspec.structs.replace(file, pixels=file.pixels[region.window(*file.pixels.shape[:2])])).default_value(file)
-        return handle.resolve().bind(
-            lambda scene: (
-                option
-                .of_optional(scene.compositor_effects.get(pending.name))
-                .map(
-                    lambda entry: (
-                        _cleared(identity, entry)
-                        .bind(lambda _: called(PyOpenColorIO.GetCurrentConfig, pending.name))
-                        .bind(lambda config: converted_image(config, bpy.data.colorspace.working_space, cropped, source=pending.encoding))
-                        .bind(lambda normalized: pending.consume(identity, scene, entry, normalized))
+
+        def consumed(current: _PendingRead) -> Outcome[Option[str]]:
+            del held[handle]
+            cropped = current.region.map(lambda region: msgspec.structs.replace(file, pixels=file.pixels[region.window(*file.pixels.shape[:2])])).default_value(file)
+            return handle.resolve().bind(
+                lambda scene: (
+                    option
+                    .of_optional(scene.compositor_effects.get(current.name))
+                    .map(
+                        lambda entry: (
+                            _cleared(identity, entry)
+                            .bind(lambda _: called(PyOpenColorIO.GetCurrentConfig, current.name))
+                            .bind(lambda config: converted_image(config, bpy.data.colorspace.working_space, cropped, source=current.encoding))
+                            .bind(lambda normalized: current.consume(identity, scene, entry, normalized))
+                        )
                     )
+                    .default_value(Ok(NOTHING))
                 )
-                .default_value(Ok(NOTHING))
             )
-        )
+
+        return option.of_optional(held.get(handle)).filter(lambda current: current is pending).map(consumed).default_value(Ok(NOTHING))
 
     def measuring(self, measure: _Measure, /, *, icon: Option["rna_enums.IconItems"] = NOTHING, condition: Option[Condition] = NOTHING) -> operators.Operator[Named]:
         """Builds the command measuring the named entry's entering frame, keyed, described, and undo-titled by the measure, available while no render runs and the condition holds."""
@@ -264,10 +266,13 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def shown(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
         """Draws the buttons viewing the entry's input and result and clearing its Viewer."""
-        for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list():
-            line = layout.row(align=True)
-            viewed = (operator_button(line, identity, operators.Placement(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), {"text": text}) for text, end in self.ends)
-            identity.reports.faulted(accumulated((*viewed, operator_button(line, identity, operators.Placement(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
+        match holder:
+            case bpy.types.SceneCompositorEffect() as entry:
+                line = layout.row(align=True)
+                viewed = (operator_button(line, identity, operators.Placement(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), {"text": text}) for text, end in self.ends)
+                identity.reports.faulted(accumulated((*viewed, operator_button(line, identity, operators.Placement(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
+            case _:
+                pass
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

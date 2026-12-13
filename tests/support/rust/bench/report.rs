@@ -58,16 +58,20 @@ where S: Serialize {
                 name: case.id.to_string(),
                 digest: format!("{:016x}", held.digest),
                 threads: case.threads,
-                series: samples.iter().map(serde_json::to_value).process_results(|records| {
-                    records.flat_map(|record| match record {
-                        Value::Object(fields) => fields,
-                        _ => Map::new(),
+                series: samples
+                    .iter()
+                    .map(serde_json::to_value)
+                    .process_results(|records| {
+                        records
+                            .flat_map(|record| match record {
+                                Value::Object(fields) => fields,
+                                _ => Map::new(),
+                            })
+                            .into_group_map()
+                            .into_iter()
+                            .collect()
                     })
-                    .into_group_map()
-                    .into_iter()
-                    .collect()
-                })
-                .map_err(io::Error::from)?,
+                    .map_err(io::Error::from)?,
             })
         })
         .process_results(|items| items.collect::<Vec<_>>())?;

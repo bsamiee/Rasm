@@ -34,8 +34,11 @@ _FLAG: Final = "log-{}".format
 
 def _bounded(_: type, settings: Settings, /) -> None:
     """Refuses log settings outside their bounds, from a flag, a variable, or the defaults alike, as a usage error naming each flag."""
-    if refused := settings.log.refused:
-        raise ValueError(f"{', '.join(f'--{_FLAG(name)}' for name in refused)} below its bound")
+    match settings.log.refused:
+        case (_, *_) as refused:
+            raise ValueError(f"{', '.join(f'--{_FLAG(name)}' for name in refused)} below its bound")
+        case _:
+            pass
 
 
 # --- [MODELS] ---------------------------------------------------------------------------

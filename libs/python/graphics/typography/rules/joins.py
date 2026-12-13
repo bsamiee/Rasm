@@ -1,5 +1,6 @@
 """Joins: one join band with its foot on the baseline, every joining edge extending the band into its neighbor, and the kashida drawn as the band."""
 
+lazy from functools import cache
 lazy from graphlib import TopologicalSorter
 lazy import math
 
@@ -33,18 +34,21 @@ class Joins(measures.Rule, frozen=True, kw_only=True):
         match measures.band(source):
             case (low, high):
                 thickness, reach, length, kashida = high - low, math.ceil(self.overlap * source.upm), self.length * source.upm, self.kashida
-                matrices: dict[str, Transform] = {}
-                for name in TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in source.named.items()}).static_order():
-                    glyph = source.named[name]
-                    match glyph:
+                named, shift = source.named, Offset(0.0, -low)
+
+                @cache
+                def translated(name: str, /) -> Transform:
+                    match named[name]:
                         case Glyph(role=Letter() | Ligature()):
-                            matrices[name] = Offset(0.0, -low)
+                            return shift
                         case Glyph(contours=(), components=(part,)):
-                            target = matrices[part.name]
-                            matrices[name] = Offset(*Transform(*part.transform).transformVector((target.dx, target.dy)))
+                            target = translated(part.name)
+                            return Offset(*Transform(*part.transform).transformVector((target.dx, target.dy)))
                         case _:
-                            matrices[name] = Identity
-                placed = measures.mapped(source, matrices)
+                            return Identity
+
+                order = TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in named.items()}).static_order()
+                placed = measures.mapped(source, {name: translated(name) for name in order})
                 moved = tuple(
                     msgspec.structs.replace(glyph, contours=paths.union(glyph.contours, *bars)) if bars else glyph
                     for glyph in placed.glyphs

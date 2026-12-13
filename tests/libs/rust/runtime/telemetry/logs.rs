@@ -54,11 +54,12 @@ pub(super) fn format(capture: &Capture) -> impl tracing_subscriber::Layer<tracin
 #[case::error(Level::ERROR, "ERROR", 17, true)]
 fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Level, #[case] text: &str, #[case] number: u8, #[case] located: bool) -> Result<(), Failure> {
     let output = Capture::default();
+    let (signed, unsigned, ratio, enabled, label) = (-3_i64, 31_u64, 0.125_f64, true, "café");
     subscriber::with_default(tracing_subscriber::registry().with(format(&output)), || {
         macro_rules! emit {
             ($($level:ident),+) => {
                 match level {
-                    $(Level::$level => tracing::event!(target: "fixture::scope", Level::$level, signed = -3_i64, unsigned = 31_u64, ratio = 0.125_f64, enabled = true, label = "café", "a line\nwith escapes"),)+
+                    $(Level::$level => tracing::event!(target: "fixture::scope", Level::$level, { signed, unsigned, ratio, enabled, label }, "a line\nwith escapes"),)+
                 }
             };
         }
@@ -73,7 +74,7 @@ fn json_has_otlp_severity_body_resource_and_typed_attributes(#[case] level: Leve
     assert_eq!(record["body"], "a line\nwith escapes");
     assert_eq!(record["resource"], json!({"service.name":"fixture", "service.version":"1.2.3", "process.pid":process::id()}));
     let attrs = &record["attributes"];
-    assert_eq!((&attrs["signed"], &attrs["unsigned"], &attrs["ratio"], &attrs["enabled"], &attrs["label"]), (&json!(-3), &json!(31), &json!(0.125), &json!(true), &json!("café")));
+    assert_eq!((&attrs["signed"], &attrs["unsigned"], &attrs["ratio"], &attrs["enabled"], &attrs["label"]), (&json!(signed), &json!(unsigned), &json!(ratio), &json!(enabled), &json!(label)));
     assert_eq!((attrs["code.file.path"].is_string(), attrs["code.line.number"].is_number()), (located, located));
     assert_eq!((record.get("trace_id"), record.get("span_id"), record.get("trace_flags")), (None, None, None));
     let timestamp = record["timestamp"].as_str().ok_or(Failure::Missing(Missing::Timestamp))?;

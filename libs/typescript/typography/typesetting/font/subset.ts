@@ -26,6 +26,7 @@ const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(Sch
 const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
 const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {

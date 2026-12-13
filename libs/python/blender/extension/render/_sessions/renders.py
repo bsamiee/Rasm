@@ -9,6 +9,7 @@ from typing import Annotated, ClassVar, Final, TYPE_CHECKING, TypeGuard
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
@@ -17,6 +18,7 @@ from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reas
 from ...commands import operators
 from ...commands.invocations import Popup
 from ...commands.operators import BoundBody, Call, called, Done, Operator, PopupKind, PopupTarget
+from ...data._ids.ownership import retained
 from ...data._lifecycle.identity import Identity
 from ...data._lifecycle.registration import Acquisitions, Declaration, Startup
 from ...data._lifecycle.reports import Refusal
@@ -135,21 +137,26 @@ def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> 
     settings = scene.render
     locked, single = settings.use_lock_interface, settings.use_single_layer
     uses = tuple((held, held.use) for held in scene.view_layers) if layer.is_some() else ()
-    try:
+
+    def reused(held: tuple[bpy.types.ViewLayer, bool]) -> None:
+        owner, active = held
+        owner.use = active
+
+    def restored() -> None:
+        seq.iter(reused)(uses)
+        settings.use_single_layer = single
+        settings.use_lock_interface = locked
+
+    with ExitStack() as rollback:
+        rollback.callback(restored)
         settings.use_lock_interface = True
         settings.use_single_layer = layer.is_some() or single
-        for chosen in layer.to_list():
-            soloed(chosen)
+        layer.map(soloed)
         with bpy.context.temp_override(scene=scene):
             active = bpy.context.view_layer
             chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
             with bpy.context.temp_override(view_layer=chosen):
                 yield
-    finally:
-        for held, use in uses:
-            held.use = use
-        settings.use_single_layer = single
-        settings.use_lock_interface = locked
 
 
 def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
@@ -297,14 +304,12 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return outcome.bind(lambda _: bound.restored(day, scene)).map(lambda _: Done())
 
             with ExitStack() as rollback:
-                if (
-                    outcome := (
-                        paired(Snapshot.capture(scene, owned=identity.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
-                        .bind(lambda values: prepared(values).bind(lambda _: slotted(rollback, values[1][0])))
-                        .bind(rendered)
-                    )
-                ).is_ok():
-                    rollback.pop_all()
+                outcome = retained(
+                    paired(Snapshot.capture(scene, owned=identity.owns), bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)))
+                    .bind(lambda values: prepared(values).bind(lambda _: slotted(rollback, values[1][0])))
+                    .bind(rendered),
+                    rollback,
+                )
             return outcome.or_else_with(lambda faults: paired(Error(faults), bound.restored(day, scene)).map(lambda _: Done()))
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
@@ -371,11 +376,15 @@ def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable
     """Runs body with every source rendering through `engine`, each source's own engine restored after on every path."""
     held = tuple((source.render, source.render.engine) for source in sources)
     member = ("engine",)
-    try:
+
+    def restore() -> Outcome[tuple[None, ...]]:
+        return accumulated(assigned(render, {member: prior}) for render, prior in held)
+
+    with ExitStack() as rollback:
+        rollback.callback(restore)
         answer = accumulated(assigned(render, {member: engine}) for render, _ in held).bind(lambda _: body())
-    finally:
-        restored = accumulated(assigned(render, {member: prior}) for render, prior in held)
-    return paired(answer, restored).map(lambda pair: pair[0])
+        rollback.pop_all()
+    return paired(answer, restore()).map(lambda pair: pair[0])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

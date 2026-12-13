@@ -19,12 +19,11 @@ public sealed class RedundantMemberMappingAnalyzer() : RuleAnalyzer(Descriptors.
         INamedTypeSymbol? obsolete = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(ObsoleteAttribute));
         ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer, bool written)
             => owner.GetMembers().Where(member => comparer.Equals(member.Name, name)).ToImmutableArray() switch {
-                [var member] when Marked(member, mappers.Ignore) is null && Marked(member, obsolete) is null && member switch {
-                    IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public } field => !written || !field.IsReadOnly,
-                    IPropertySymbol { IsStatic: false, IsIndexer: false } property =>
-                        (written ? property.SetMethod : property.GetMethod)?.DeclaredAccessibility is Accessibility.Public,
-                    _ => false,
-                } => member,
+                [var member] when Marked(member, mappers.Ignore) is null && Marked(member, obsolete) is null && (member, written) is
+                    (IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public }, false)
+                    or (IFieldSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public, IsReadOnly: false }, true)
+                    or (IPropertySymbol { IsStatic: false, IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public }, false)
+                    or (IPropertySymbol { IsStatic: false, IsIndexer: false, SetMethod.DeclaredAccessibility: Accessibility.Public }, true) => member,
                 _ => null,
             };
 

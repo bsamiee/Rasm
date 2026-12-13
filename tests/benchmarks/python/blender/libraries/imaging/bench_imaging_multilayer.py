@@ -1,5 +1,6 @@
 """Benchmarks of `rasm.imaging.files.multilayer`: Cycles view-layer passes read back from multipart and interleaved EXR files, and the content hash of every part."""
 
+from collections import deque
 from collections.abc import Callable
 from functools import partial
 import itertools
@@ -62,8 +63,6 @@ def _fingerprint(loaded: Multilayer, /) -> ContentHash:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("passes", _LAYOUTS)
 def test_multilayer_read(benchmark: BenchmarkFixture, plate: NDArray[numpy.float32], tmp_path: Path, passes: int) -> None:
@@ -72,8 +71,7 @@ def test_multilayer_read(benchmark: BenchmarkFixture, plate: NDArray[numpy.float
     run: Callable[[], tuple[NDArray[numpy.float32], ...]] = partial(_picked, _stored(tmp_path / "layers.exr", planes, passes).path, tuple(planes))
     color, *data = benchmark(run)
     numpy.testing.assert_allclose(color, plate.astype(numpy.float16).astype(numpy.float32), atol=0.03, rtol=0.05)
-    for found, expected in zip(data, (planes[_DEPTH], planes[_NORMAL], planes[_VECTOR]), strict=True):
-        numpy.testing.assert_array_equal(found, expected)
+    deque(itertools.starmap(numpy.testing.assert_array_equal, zip(data, (planes[_DEPTH], planes[_NORMAL], planes[_VECTOR]), strict=True)), maxlen=0)
     benchmark.extra_info |= {"digest": digest_array(numpy.concatenate(data, axis=-1)), **counted(run, calls=4)}
 
 

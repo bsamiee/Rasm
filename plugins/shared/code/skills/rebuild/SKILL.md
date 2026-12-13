@@ -305,7 +305,7 @@ Members get faster through fewer passes, allocations, and parses over one input,
 
 Passes close in order:
 1. Format: the repository's formatter and autofixes over `<paths>`
-2. Commit: a brief leaving edits uncommitted ends the pass at format, and a commit names each path (`git commit -- <paths>`), as a commit with no paths takes every staged path in the tree
+2. Commit with `git commit -- <paths>` to avoid taking unrelated staged work. Stop after formatting when the brief calls for uncommitted edits
 
 Rows no edit table holds:
 

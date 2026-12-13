@@ -154,7 +154,7 @@ pub enum Subject {
     Viewport { layout: Arc<str>, index: usize },
 }
 
-// --- [CONSTANTS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[cfg(feature = "drawing")]
 pub(crate) const NOISE: f64 = f64::EPSILON * 64.0;

@@ -78,8 +78,14 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
     private static ExpressionSyntax Lifted(InvocationExpressionSyntax step)
         => step.ArgumentList.Arguments[0].Expression is LambdaExpressionSyntax { ExpressionBody: { } body } ? body : step.ArgumentList.Arguments[0].Expression;
 
-    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation)
-        => Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
+    private static void Continue(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken cancellation) {
+        SimpleNameSyntax ContinuedName(SyntaxGenerator generator, string name)
+            => diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
+                ? SyntaxFactory.GenericName(SyntaxFactory.Identifier(default, name, default), SyntaxFactory.TypeArgumentList(
+                    Punctuation(SyntaxKind.LessThanToken), SyntaxFactory.SingletonSeparatedList(SyntaxFactory.ParseTypeName(type)), Punctuation(SyntaxKind.GreaterThanToken)))
+                    .WithAdditionalAnnotations(Simplifier.Annotation)
+                : Identifier(generator, name);
+        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()! switch {
             { Parent: FromClauseSyntax clause } when diagnostic.Properties.ContainsKey(nameof(LetClauseSyntax)) => clause,
             var located => located,
         }, (current, generator) => current.CopyAnnotationsTo(current switch {
@@ -93,15 +99,13 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
             InvocationExpressionSyntax { ArgumentList.Arguments: [{ Expression: LambdaExpressionSyntax { ExpressionBody: InvocationExpressionSyntax step } }, ..] } call
                 when diagnostic.Properties.TryGetValue(nameof(IMethodSymbol), out string? name) && name is not null =>
                 call.ReplaceNode(step, Kept(step, Lifted(step))) switch {
-                    { Expression: MemberAccessExpressionSyntax access } mapped => mapped.WithExpression(access.WithName(diagnostic.Properties.TryGetValue(nameof(ITypeSymbol), out string? type) && type is not null
-                        ? SyntaxFactory.GenericName(SyntaxFactory.Identifier(default, name, default), SyntaxFactory.TypeArgumentList(
-                            Punctuation(SyntaxKind.LessThanToken), SyntaxFactory.SingletonSeparatedList(SyntaxFactory.ParseTypeName(type)), Punctuation(SyntaxKind.GreaterThanToken))).WithAdditionalAnnotations(Simplifier.Annotation).WithTriviaFrom(access.Name)
-                        : Identifier(generator, name).WithTriviaFrom(access.Name))),
+                    { Expression: MemberAccessExpressionSyntax access } mapped => mapped.WithExpression(access.WithName(ContinuedName(generator, name).WithTriviaFrom(access.Name))),
                     var mapped => mapped,
                 },
             InvocationExpressionSyntax { ArgumentList.Arguments: [{ Expression: var argument }, ..] } call => call.ReplaceNode(argument, Kept(argument, Lifted(call))),
             _ => current,
         }).WithAdditionalAnnotations(Formatter.Annotation));
+    }
 
     // --- [ROUND_TRIPS]
 
@@ -141,11 +145,14 @@ public sealed class LanguageExtCodeFix() : RuleCodeFix(
                     Invoked(Access(TypeExpression(generator, method.ContainingType), SyntaxFactory.GenericName(Identifier(generator, method.Name).Identifier,
                         SyntaxFactory.TypeArgumentList(Punctuation(SyntaxKind.LessThanToken), Separated(types.Select(type => TypeExpression(generator, type))), Punctuation(SyntaxKind.GreaterThanToken)))), [])
                         .WithArgumentList(current.ArgumentList.WithArguments(SyntaxFactory.SeparatedList(
-                            current.ArgumentList.Arguments.Zip(operation.Arguments, (argument, held) => (Argument: argument, Name: Identifier(generator, method.Parameters[held.Parameter!.Ordinal].Name)))
-                                .Select(static named => named.Argument.WithNameColon(named.Argument.NameColon is { } colon
-                                    ? colon.WithName(named.Name.WithTriviaFrom(colon.Name))
-                                    : SyntaxFactory.NameColon(named.Name, Punctuation(SyntaxKind.ColonToken)))),
+                            current.ArgumentList.Arguments.Zip(operation.Arguments, (argument, held) =>
+                                NamedArgument(argument, Identifier(generator, method.Parameters[held.Parameter!.Ordinal].Name))),
                             current.ArgumentList.Arguments.GetSeparators()))))))
                     .WithAdditionalAnnotations(Simplifier.Annotation, Formatter.Annotation)
                 : rewritten);
+
+    private static ArgumentSyntax NamedArgument(ArgumentSyntax argument, IdentifierNameSyntax name)
+        => argument.WithNameColon(argument.NameColon is { } colon
+            ? colon.WithName(name.WithTriviaFrom(colon.Name))
+            : SyntaxFactory.NameColon(name, Punctuation(SyntaxKind.ColonToken)));
 }

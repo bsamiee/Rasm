@@ -3,12 +3,12 @@
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial
-from itertools import product
 from types import MappingProxyType
-from typing import Final, Literal, override, TYPE_CHECKING, TypeIs
+from typing import Final, final, Literal, override, TYPE_CHECKING, TypeIs
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 from expression.extra.result import catch
 import mathutils
 import msgspec
@@ -50,6 +50,7 @@ _TARGETS: Final[Mapping[str, str]] = MappingProxyType({
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
+@final
 class TargetHandler[V, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
     """Gizmo target read from the group's draw state and written through the live context, with its range."""
 
@@ -111,8 +112,7 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
             @override
             def modal(self, context: bpy.types.Context, event: bpy.types.Event, tweak: set[Literal["PRECISE", "SNAP"]] | None) -> set["rna_enums.OperatorReturnItems"]:
                 tweaks = tweak or frozenset[str]()
-                for drag in drags.to_list():
-                    reports.faulted(drag(self, context, self.initial, self.press.travel(event, snapped="SNAP" in tweaks, precise="PRECISE" in tweaks)))
+                drags.map(lambda drag: reports.faulted(drag(self, context, self.initial, self.press.travel(event, snapped="SNAP" in tweaks, precise="PRECISE" in tweaks))))
                 return {"RUNNING_MODAL"}
 
             @override
@@ -141,16 +141,17 @@ class Gizmo[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
 
     def bound(self, identity: Identity) -> Outcome[_Bound[S]]:
         """Resolves the binding into a member with its target name or the attach of a handler or operators, absent fault for a member or handler on a kind without target."""
-        binding = self.bind
-        if _operator_placements(binding):
-            return Ok(partial(_operated, tuple(placement.resolved(identity) for placement in binding)))
-        named = option.of_optional(next(iter(self.kind.targets), None) if isinstance(self.kind, Shape) else _TARGETS.get(self.kind)).to_result_with(
-            lambda: Fault.of(Reason.ABSENT, self.kind, member="target")
-        )
-        if isinstance(binding, Member):
-            return paired(named, binding.located(identity).bind(lambda found: found.bound()))
-        handled = binding.bound(identity)
-        return named.map(lambda key: (key, handled))
+
+        def named() -> Outcome[str]:
+            return option.of_optional(next(iter(self.kind.targets), None) if isinstance(self.kind, Shape) else _TARGETS.get(self.kind)).to_result_with(
+                lambda: Fault.of(Reason.ABSENT, self.kind, member="target")
+            )
+
+        match self.bind:
+            case Member() as member:
+                return paired(named(), member.located(identity).bind(lambda found: found.bound()))
+            case binding:
+                return Ok(partial(_operated, tuple(placement.resolved(identity) for placement in binding))) if isinstance(binding, tuple) else named().map(lambda key: (key, binding.bound(identity)))
 
 
 class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
@@ -176,7 +177,7 @@ class GizmoGroup[S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=Tru
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Icon sets, member attachments, and commands the parts hold."""
-        return tuple(held for part in self.gizmos for held in (*Icons.declarations(part.icon), *acquired_rows(part.bind if _operator_placements(part.bind) else (part.bind,))))
+        return tuple(held for part in self.gizmos for held in (*Icons.declarations(part.icon), *acquired_rows(part.bind if isinstance(part.bind, tuple) else (part.bind,))))
 
     def acquisitions(self, identity: Identity) -> Outcome[Acquisitions]:
         """Returns each custom shape, then the group class built when the interface tier opens and its icons resolve."""
@@ -233,8 +234,8 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
         )
 
     def invoke_prepare(owner: bpy.types.GizmoGroup, context: bpy.types.Context, gizmo: bpy.types.Gizmo) -> None:
-        for prepare in (prepare for held, part in zip(owner.gizmos, parts) if held == gizmo for prepare in part.prepare.to_list()):
-            reports.faulted(prepare(context, gizmo))
+        callbacks = (prepare for held, part in zip(owner.gizmos, parts) if held == gizmo for prepare in part.prepare.to_list())
+        seq.iter(lambda prepare: reports.faulted(prepare(context, gizmo)))(callbacks)
 
     def classed(icons: tuple[Option[IconValue], ...]) -> tuple[type[bpy.types.GizmoGroup]]:
         def setup(owner: bpy.types.GizmoGroup, context: bpy.types.Context) -> None:
@@ -251,21 +252,28 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
         def draw_prepare(owner: bpy.types.GizmoGroup, context: bpy.types.Context) -> None:
             preferences = Metrics.read().preferences
             ui, theme = preferences.themes[0].user_interface, Theme(space=group.space, region=group.region, preferences=preferences)
-            if (state := reports.settled(group.read(context)).default_value(NOTHING)).is_none():
-                for gizmo in owner.gizmos:
-                    gizmo.hide = True
-            for snapshot, (at, (gizmo, part, binding, icon)) in product(state.to_list(), enumerate(zip(owner.gizmos, parts, bound, icons))):
+
+            def refreshed(snapshot: S, entry: tuple[int, tuple[bpy.types.Gizmo, Gizmo[S], _Bound[S], Option[IconValue]]]) -> None:
+                at, (gizmo, part, binding, icon) = entry
                 (red, green, blue, alpha), (lit_red, lit_green, lit_blue, lit_alpha) = map(display_color, part.role(ui))
                 gizmo.color, gizmo.alpha = (red, green, blue), alpha
                 gizmo.color_highlight, gizmo.alpha_highlight = (lit_red, lit_green, lit_blue), lit_alpha
                 placed = reports.settled(part.place(snapshot)).default_value(NOTHING)
                 gizmo.hide = placed.is_none()
-                if placed.is_some() and not isinstance(binding, partial) and not _property_target(binding):
-                    binding[1](binding[0], snapshot, gizmo)
-                for matrix in placed.to_list():
-                    gizmo.matrix_basis = matrix
-                for value in icon.to_list():
-                    value((name, at), theme.text_hi if gizmo.is_highlight else theme.text)
+                match binding:
+                    case tuple() as target if placed.is_some() and not _property_target(target):
+                        target[1](target[0], snapshot, gizmo)
+                    case _:
+                        pass
+                placed.map(lambda matrix: setattr(gizmo, "matrix_basis", matrix))
+                icon.map(lambda value: value((name, at), theme.text_hi if gizmo.is_highlight else theme.text))
+
+            match reports.settled(group.read(context)).default_value(NOTHING):
+                case Some(snapshot):
+                    entries = tuple(zip(owner.gizmos, parts, bound, icons))
+                    seq.iter(partial(refreshed, snapshot))(enumerate(entries))
+                case _:
+                    seq.iter(lambda gizmo: setattr(gizmo, "hide", True))(owner.gizmos)
 
         native = {
             "bl_idname": name,
@@ -290,10 +298,6 @@ def _grouped[S](group: GizmoGroup[S], identity: Identity, bound: tuple[_Bound[S]
 
 def _property_target[S](binding: _Bound[S], /) -> TypeIs[tuple[str, Member[type[Struct]] | ResolvedMember]]:
     return isinstance(binding, tuple) and isinstance(binding[1], Member | ResolvedMember)
-
-
-def _operator_placements[S](binding: Member | TargetHandler[float, S] | TargetHandler[tuple[float, ...], S] | tuple[Placement, ...], /) -> TypeIs[tuple[Placement, ...]]:
-    return isinstance(binding, tuple)
 
 
 def _operated(placed: tuple[tuple[str, Pairs], ...], gizmo: bpy.types.Gizmo, _context: bpy.types.Context) -> Outcome[None]:

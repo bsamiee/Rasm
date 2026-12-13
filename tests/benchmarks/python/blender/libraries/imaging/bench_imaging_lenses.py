@@ -13,8 +13,6 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_radial_to_rectilinear(benchmark: BenchmarkFixture, positions: NDArray[numpy.float64]) -> None:
     """Measures pincushion distortion removed from every frame position, checked against its inverse."""

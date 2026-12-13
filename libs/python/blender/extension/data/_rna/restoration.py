@@ -1,6 +1,6 @@
 """Restoration: native value captures, operation before and after values stored by ID, decoded against current IDs, and restored where live values still match."""
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import groupby
@@ -82,8 +82,7 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
                     for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
                 )
             )
-            for curve in dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)):
-                curve.update()
+            deque((curve.update() for curve in dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile))), maxlen=0)
             return accumulated((*missing, *(capture.map(lambda _: None) for _, _, capture in captures), *(outcome for _, outcome in writes))).map(lambda _: None)
 
         return _decoded(self.before).bind(lambda before: option.of_optional(self.after).map(_decoded).default_with(lambda: live(before)).bind(partial(reverted, before)))
@@ -186,8 +185,7 @@ def _decoded(tree: _StoredTree) -> Outcome[NativeTree]:
 
     def rekeyed(rows: tuple[tuple[RnaPath, tuple[tuple[bpy.types.ID, RnaPath], Value | Struct | NativeTree]], ...]) -> NativeTree:
         owners: defaultdict[RnaPath, dict[RnaPath, NativeValue]] = defaultdict(dict)
-        for name, ((block, path), value) in rows:
-            owners[block.session_uid, *path][name] = ((block, path), value)
+        deque((owners[block.session_uid, *path].__setitem__(name, value) for name, value in rows for block, path in (value[0],)), maxlen=0)
         return Tree(roots=tuple(owners), rows=tuple((key, Owner[NativeValue, RnaPath, RnaPath](rows=tuple(values.items()))) for key, values in owners.items()))
 
     return accumulated(

@@ -16,8 +16,6 @@ _SIZES = (pytest.param(256, id="size=256"), pytest.param(2048, id="size=2048"))
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("size", _SIZES)
 @pytest.mark.parametrize("distribution", _DISTRIBUTIONS)

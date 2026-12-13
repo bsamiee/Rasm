@@ -378,7 +378,16 @@ impl Aligned {
     fn new(queries: u32) -> Self {
         const HORIZONTAL: &str = "bsi::ifc::alignmenthorizontalsegment";
         const LAYOUT: &str = "bsi::ifc::alignment";
-        let segment = |start: f64, end_radius: f64, length: f64, kind: &str| json!({ "StartPoint": [start, 0.0], "StartDirection": 0.0, "StartRadiusOfCurvature": 0.0, "EndRadiusOfCurvature": end_radius, "SegmentLength": length, "GeometryType": kind });
+        let segment = |start: f64, end_radius: f64, length: f64, kind: &str| {
+            json!({
+                "StartPoint": [start, 0.0],
+                "StartDirection": 0.0,
+                "StartRadiusOfCurvature": 0.0,
+                "EndRadiusOfCurvature": end_radius,
+                "SegmentLength": length,
+                "GeometryType": kind,
+            })
+        };
         let data = vec![
             json!({ "path": ALIGNMENT, "children": { "H": "H" } }),
             json!({ "path": "H", "attributes": { (LAYOUT): { "segments": [{ "ref": "H_0" }, { "ref": "H_1" }] } } }),

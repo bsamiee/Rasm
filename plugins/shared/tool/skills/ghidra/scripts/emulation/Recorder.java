@@ -3,6 +3,7 @@ package emulation;
 import module java.base;
 
 import com.google.common.collect.ImmutableMultiset;
+import com.google.common.collect.Maps;
 import com.google.common.collect.Multiset;
 import com.google.common.collect.TreeMultiset;
 
@@ -19,7 +20,6 @@ import ghidra.pcode.exec.PcodeStateCallbacks;
 import ghidra.pcode.exec.PcodeUseropLibrary;
 import ghidra.pcode.exec.SleighProgramCompiler;
 import ghidra.program.model.address.Address;
-import ghidra.program.model.address.AddressRange;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
 import ghidra.program.model.address.AddressSpace;
@@ -37,6 +37,14 @@ import org.apache.commons.lang3.function.Failable;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
+    static final ScopedValue<Run> RUN = ScopedValue.newInstance();
+
+    private final Memory memory;
+    private final AddressSetView loaded;
+    private final Map<Address, Stub> stubs;
+    private final PcodeExpression target;
+    private final InstructionCache cache;
+
     public record Call(long step, String stub, Address from) {}
 
     public record Activity(
@@ -45,8 +53,6 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             AddressSetView executed,
             AddressSetView uninitialized,
             Multiset<String> userops) {}
-
-    static final ScopedValue<Run> RUN = ScopedValue.newInstance();
 
     static final class Run {
         private final long budget;
@@ -71,7 +77,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     }
 
     static final class InstructionCache {
-        private final Map<Key, InstructionBlock> blocks = new HashMap<>();
+        private final Map<Key, InstructionBlock> blocks = Maps.newHashMap();
         private final AddressSet decoded = new AddressSet();
 
         private record Key(Address address, RegisterValue context) {}
@@ -93,12 +99,6 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
             }
         }
     }
-
-    private final Memory memory;
-    private final AddressSetView loaded;
-    private final Map<Address, Stub> stubs;
-    private final PcodeExpression target;
-    private final InstructionCache cache;
 
     Recorder(
             Program program,
@@ -138,7 +138,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
     private <A> AddressSetView load(
             PcodeExecutorStatePiece<A, byte[]> piece, AddressSetView set, Reason reason) {
         AddressSetView image = set.intersect(loaded);
-        for (AddressRange range : image) {
+        image.forEach(range -> {
             byte[] buffer = new byte[(int) range.getLength()];
             Failable.run(() -> memory.getBytes(range.getMinAddress(), buffer));
             piece.setVarInternal(
@@ -146,7 +146,7 @@ public final class Recorder implements PcodeEmulationCallbacks<byte[]> {
                     range.getMinAddress().getOffset(),
                     buffer.length,
                     buffer);
-        }
+        });
         AddressSetView missing = set.subtract(image);
         if (reason == Reason.EXECUTE_READ) {
             RUN.get().uninitialized.add(missing);

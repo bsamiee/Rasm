@@ -33,7 +33,7 @@ Files of the .NET workspace and the change each owns:
 |  [23]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`          | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
 |  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
 |  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
-|  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`        | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
+|  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`     | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
 |  [27]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                   | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`   |
 |  [28]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
 |  [29]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
@@ -55,18 +55,18 @@ Placement rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                                         |
-| :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | Forge `pkgs.local.dotnet-sdk`      | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`              |
-|  [02]   | Flake slice `dotnet`               | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools           |
-|  [03]   | Flake slice `dotnet-crash`         | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                           |
-|  [04]   | Forge `dotnet` row                 | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_HOME`                       |
-|  [05]   | Flake slice `cpp-llvm`             | `clang++` binding targets probe                                                                    |
-|  [06]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                       |
-|  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release                 |
-|  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY`        |
-|  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell            |
-|  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                                   |
+| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                                  |
+| :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | Forge `pkgs.local.dotnet-sdk`      | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`       |
+|  [02]   | Flake slice `dotnet`               | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools    |
+|  [03]   | Flake slice `dotnet-crash`         | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                    |
+|  [04]   | Forge `dotnet` row                 | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_HOME`                |
+|  [05]   | Flake slice `cpp-llvm`             | `clang++` binding targets probe                                                             |
+|  [06]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                |
+|  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
+|  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
+|  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
+|  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                            |
 
 Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. On macOS, `dev-setup workloads` installs the macOS workload pinned in `.config/dotnet/workloads.json`. Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`. The first build restores each project from its lock.
 
@@ -76,9 +76,10 @@ Nix and NuGet ownership:
 - Forge's `modules/packages/pins.json` row `dotnet-sdk` pins the daily SDK build, and `flake.lock` pins the Forge revision
 - SDK moves are a Forge input update in `flake.lock`, and `global.json` names no SDK, as the shell's `DOTNET_ROOT` decides on every machine
 - `RepoTargetFramework` code runs on its own release runtime, the major Rhino loads, in place of roll-forward to a major no Rhino user runs
-- Tools on `BundledNETCoreAppTargetFramework` (`MsbuildAnalyzer`, its suite, debugger fixtures) run on the newest SDK's runtime
+- `ToolTargetFramework` pins `MsbuildAnalyzer`, its test suite, and debugger fixtures to .NET 11 across the released and daily SDKs
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
-- The .NET 12 preview SDK imports `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` for macOS. Its `wasm-tools-net11` workload supplies the shared build targets from Microsoft's daily feed. Both Metal apps run on CoreCLR.
+- Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
+- Metal apps run on CoreCLR
 - `flake.lock` is an input of the ClangSharp toolchain probe, and a Forge update regenerates bindings
 
 ## [03]-[MANIFESTS]
@@ -108,13 +109,13 @@ Library project file:
 
 Projects inherit `TargetFramework` and state one only where it departs from `RepoTargetFramework`:
 
-| [INDEX] | [PROJECT]                             | [TARGET_FRAMEWORK]                                                                |
-| :-----: | :------------------------------------ | :-------------------------------------------------------------------------------- |
-|  [01]   | Library or plug-in Rhino loads        | `$(RepoTargetFramework)` from root props                                          |
-|  [02]   | Tool running on SDK's own runtime     | `$(BundledNETCoreAppTargetFramework)`                                             |
-|  [03]   | Roslyn component                      | `netstandard2.0` from `products/developer/roslyn`                                 |
-|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` where `NETCoreSdkRuntimeIdentifier` is `osx-arm64` |
-|  [05]   | In-process Rhino suite or benchmark   | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props`           |
+| [INDEX] | [PROJECT]                             | [TARGET_FRAMEWORK]                                                      |
+| :-----: | :------------------------------------ | :---------------------------------------------------------------------- |
+|  [01]   | Library or plug-in Rhino loads        | `$(RepoTargetFramework)` from root props                                |
+|  [02]   | Tool running on SDK's own runtime     | `$(BundledNETCoreAppTargetFramework)`                                   |
+|  [03]   | Roslyn component                      | `netstandard2.0` from `products/developer/roslyn`                       |
+|  [04]   | Metal suite or benchmark, a macOS app | `net11.0-macos` where `NETCoreSdkRuntimeIdentifier` is `osx-arm64`      |
+|  [05]   | In-process Rhino suite or benchmark   | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost.props` |
 
 Project file rules:
 - `PackageReference` rows carry no `Version` or `VersionOverride`, and group under the label their package holds in the catalog
@@ -275,9 +276,9 @@ Rhino host harness:
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
 - Installed Rhino matches the major and build of the `RhinoSdkLine` lower bound, and projects compile against SDK packages alone
-- Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them.
-- The host waits up to 2 minutes for license readiness unless a debugger is attached.
-- Headless and Interface test runs collect a hang dump when a native call stops responding.
+- Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them
+- Rhino waits up to 2 minutes for license readiness unless a debugger is attached
+- Headless and Interface test runs collect a hang dump when a native call stops responding
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and builds a self-contained macOS app on `osx-arm64` SDK hosts, elsewhere a library with no lock file
@@ -289,7 +290,8 @@ Other hosts and benchmarks:
 ## [07]-[PUBLISHING]
 
 Release projects state `Version` in their project file and are packable or publishable:
-- `libs/dotnet/` makes every library packable, `Taraz.Analyzers` packs itself and its code fixes, `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`, and `products/apps/rhino/` makes plug-ins publishable
+- Libraries under `libs/dotnet/` are packable. App plug-ins under `products/apps/rhino/` are publishable
+- `Taraz.Analyzers` packs its code fixes, and `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
@@ -303,9 +305,10 @@ Rhino plug-ins:
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
 Taraz.Analyzers:
-- Workspace projects load `Taraz.Analyzers` and its code fixes from source through root `Directory.Build.targets` until its first nuget.org release, then as a `GlobalPackageReference` (README Delivery)
+- Workspace projects import `Taraz.Analyzers` and its fixes through `Directory.Build.targets` until the first nuget.org release
+- After release, reference `Taraz.Analyzers` with `GlobalPackageReference`. Follow the README delivery steps
 - Condition `IsRoslynComponent` keeps the analyzer off Roslyn components, and its suite, referencing it as a library, loads no copy into its compiler
-- Help links and the project URL name `rules/<rule>.md` at tag `Taraz.Analyzers@<version>`, so the GitHub release and tag of each consumed version stay
+- Retain GitHub releases and tags for consumed analyzer versions. Help and project links resolve `rules/<rule>.md` at `Taraz.Analyzers@<version>`
 
 ## [08]-[CHANGES]
 

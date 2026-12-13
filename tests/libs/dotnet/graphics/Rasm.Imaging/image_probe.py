@@ -2,10 +2,13 @@
 
 from argparse import ArgumentParser
 import base64
+from collections import deque
 from collections.abc import Mapping
+from contextlib import closing, ExitStack
 from importlib import import_module
 import io
 import sys
+from types import TracebackType
 
 import msgspec
 import numpy
@@ -70,13 +73,7 @@ type _ProbeRequest = _ReadExrRequest | _WriteExrRequest | _ReadImageRequest | _R
 
 
 def _scalar_attributes(header: dict[str, object], /) -> dict[str, object]:
-    kept: dict[str, object] = {}
-    for key, value in header.items():
-        if isinstance(value, (str, bool, int, float)):
-            kept[key] = value
-        elif isinstance(value, bytes):
-            kept[key] = value.decode("utf-8", errors="replace")
-    return kept
+    return {key: value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value for key, value in header.items() if isinstance(value, (str, bool, int, float, bytes))}
 
 
 def _window_pairs(window: object, /) -> list[list[int]]:
@@ -86,39 +83,41 @@ def _window_pairs(window: object, /) -> list[list[int]]:
 
 def _read_exr(request: _ReadExrRequest, /) -> dict[str, object]:
     openexr = import_module("OpenEXR")
-    parts_out: list[dict[str, object]] = []
     with openexr.File(request.path, separate_channels=True) as image:
-        for part in image.parts:
-            header = dict(part.header)
-            compression = header.get("compression")
-            compression_code = int(getattr(compression, "value", compression)) if compression is not None else 0
-            channels_out: dict[str, dict[str, object]] = {}
-            for name, channel in part.channels.items():
-                pixels = numpy.asarray(channel.pixels)
-                channels_out[str(name)] = {"dtype": str(pixels.dtype), "height": int(pixels.shape[0]), "width": int(pixels.shape[1]), "values": pixels.astype(numpy.float64).ravel().tolist()}
-            parts_out.append({
-                "name": header.get("name"),
-                "compression": compression_code,
-                "dataWindow": _window_pairs(header["dataWindow"]),
-                "displayWindow": _window_pairs(header["displayWindow"]),
-                "attributes": _scalar_attributes(header),
-                "channels": channels_out,
-            })
-    return {"parts": parts_out}
+        return {
+            "parts": [
+                {
+                    "name": header.get("name"),
+                    "compression": int(getattr(compression, "value", compression)) if compression is not None else 0,
+                    "dataWindow": _window_pairs(header["dataWindow"]),
+                    "displayWindow": _window_pairs(header["displayWindow"]),
+                    "attributes": _scalar_attributes(header),
+                    "channels": {
+                        str(name): {"dtype": str(pixels.dtype), "height": int(pixels.shape[0]), "width": int(pixels.shape[1]), "values": pixels.astype(numpy.float64).ravel().tolist()}
+                        for name, channel in part.channels.items()
+                        for pixels in (numpy.asarray(channel.pixels),)
+                    },
+                }
+                for part in image.parts
+                for header in (dict(part.header),)
+                for compression in (header.get("compression"),)
+            ]
+        }
 
 
 def _build_exr_header(openexr: object, raw: Mapping[str, object], /) -> dict[str, object]:
-    header: dict[str, object] = {}
-    for key, value in raw.items():
-        if key in {"dataWindow", "displayWindow"} and isinstance(value, list):
-            pair0, pair1 = value[0], value[1]
-            if isinstance(pair0, list) and isinstance(pair1, list):
-                header[key] = ((int(pair0[0]), int(pair0[1])), (int(pair1[0]), int(pair1[1])))
-        elif key == "compression" and isinstance(value, str):
-            header[key] = getattr(openexr, _EXR_COMPRESSIONS[value])
-        else:
-            header[key] = value
-    return header
+    def entries(key: str, value: object, /) -> tuple[tuple[str, object], ...]:
+        match key, value:
+            case (("dataWindow" | "displayWindow"), [[int(x0), int(y0)], [int(x1), int(y1)]]):
+                return ((key, ((x0, y0), (x1, y1))),)
+            case (("dataWindow" | "displayWindow"), list()):
+                return ()
+            case "compression", str():
+                return ((key, getattr(openexr, _EXR_COMPRESSIONS[value])),)
+            case _:
+                return ((key, value),)
+
+    return dict(entry for key, value in raw.items() for entry in entries(key, value))
 
 
 def _build_exr_channels(raw: Mapping[str, _WriteChannel], /) -> dict[str, numpy.ndarray[tuple[int, int], numpy.dtype[numpy.generic]]]:
@@ -127,36 +126,38 @@ def _build_exr_channels(raw: Mapping[str, _WriteChannel], /) -> dict[str, numpy.
 
 def _write_exr(request: _WriteExrRequest, /) -> dict[str, object]:
     openexr = import_module("OpenEXR")
-    if request.parts is not None:
-        parts = [openexr.Part(_build_exr_header(openexr, part.header), _build_exr_channels(part.channels)) for part in request.parts]
-        with openexr.File(parts) as image:
-            image.write(request.path)
-    elif request.header is not None and request.channels is not None:
-        with openexr.File(_build_exr_header(openexr, request.header), _build_exr_channels(request.channels)) as image:
-            image.write(request.path)
-    else:
-        raise ValueError("write-exr requires either parts or header+channels")
+    match request:
+        case _WriteExrRequest(parts=parts) if parts is not None:
+            image = openexr.File([openexr.Part(_build_exr_header(openexr, part.header), _build_exr_channels(part.channels)) for part in parts])
+        case _WriteExrRequest(header=header, channels=channels) if header is not None and channels is not None:
+            image = openexr.File(_build_exr_header(openexr, header), _build_exr_channels(channels))
+        case _:
+            raise ValueError("write-exr requires either parts or header+channels")
+    with image:
+        image.write(request.path)
     return {"ok": True}
 
 
 def _read_image(request: _ReadImageRequest, /) -> dict[str, object]:
     config = OpenImageIO.ImageSpec()
-    if request.unassociated_alpha:
-        config.attribute("oiio:UnassociatedAlpha", 1)
-    image = OpenImageIO.ImageInput.open(request.path, config)
-    if image is None:
-        raise RuntimeError(OpenImageIO.geterror())
-    try:
+    match request.unassociated_alpha:
+        case True:
+            config.attribute("oiio:UnassociatedAlpha", 1)
+        case False:
+            pass
+    match OpenImageIO.ImageInput.open(request.path, config):
+        case None:
+            raise RuntimeError(OpenImageIO.geterror())
+        case image:
+            pass
+    with closing(image):
         spec = image.spec()
-        pixels = image.read_image(OpenImageIO.UNKNOWN)
-        if pixels is None:
-            raise RuntimeError(image.geterror())
-        arr = numpy.asarray(pixels)
-        attrs: dict[str, object] = {}
-        for param in spec.extra_attribs:
-            val = param.value
-            if isinstance(val, (str, bool, int, float)):
-                attrs[param.name] = val
+        match image.read_image(OpenImageIO.UNKNOWN):
+            case None:
+                raise RuntimeError(image.geterror())
+            case pixels:
+                arr = numpy.asarray(pixels)
+        attrs = {param.name: value for param in spec.extra_attribs for value in (param.value,) if isinstance(value, (str, bool, int, float))}
         return {
             "format": image.format_name(),
             "width": int(spec.width),
@@ -168,8 +169,6 @@ def _read_image(request: _ReadImageRequest, /) -> dict[str, object]:
             "pixels": arr.astype(numpy.float64).ravel().tolist(),
             "attributes": attrs,
         }
-    finally:
-        image.close()
 
 
 def _read_icc(request: _ReadIccRequest, /) -> dict[str, object]:
@@ -210,21 +209,32 @@ def _main() -> None:
     parser.add_argument("--serve", action="store_true")
     args = parser.parse_args()
     decoder = msgspec.json.Decoder(_ProbeRequest)
-    if args.serve:
-        for line in sys.stdin:
-            text = line.strip()
-            if not text:
-                continue
-            try:
-                response: dict[str, object] = {"ok": True, "result": _dispatch(decoder.decode(text))}
-            except (RuntimeError, ValueError, OSError, KeyError, msgspec.ValidationError) as exc:
-                response = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-            sys.stdout.write(msgspec.json.encode(response).decode("utf-8") + "\n")
-            sys.stdout.flush()
-        return
-    response = {"ok": True, "result": _dispatch(decoder.decode(sys.stdin.read()))}
-    sys.stdout.write(msgspec.json.encode(response).decode("utf-8") + "\n")
-    sys.stdout.flush()
+
+    def write(response: dict[str, object], /) -> None:
+        sys.stdout.write(msgspec.json.encode(response).decode("utf-8") + "\n")
+        sys.stdout.flush()
+
+    def serve(text: str, /) -> None:
+        response: dict[str, object] = {}
+
+        def refusal(_kind: type[BaseException] | None, error: BaseException | None, _trace: TracebackType | None, /) -> bool:
+            match error:
+                case RuntimeError() | ValueError() | OSError() | KeyError() | msgspec.ValidationError():
+                    response.update(ok=False, error=f"{type(error).__name__}: {error}")
+                    return True
+                case _:
+                    return False
+
+        with ExitStack() as repair:
+            repair.push(refusal)
+            response.update(ok=True, result=_dispatch(decoder.decode(text)))
+        write(response)
+
+    match bool(args.serve):
+        case True:
+            deque(map(serve, filter(None, map(str.strip, sys.stdin))), maxlen=0)
+        case False:
+            write({"ok": True, "result": _dispatch(decoder.decode(sys.stdin.read()))})
 
 
 if __name__ == "__main__":

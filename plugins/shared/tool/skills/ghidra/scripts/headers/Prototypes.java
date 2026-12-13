@@ -35,10 +35,9 @@ public final class Prototypes {
                         .map(program.getDataTypeManager()::getCategory)
                         .filter(Objects::nonNull)
                         .toList();
-        for (Category category : categories) {
-            new ApplyFunctionDataTypesCmd(category, null, SourceType.USER_DEFINED, true, false)
-                    .applyTo(program, Script.MONITOR.get());
-        }
+        categories.forEach(category ->
+                new ApplyFunctionDataTypesCmd(category, null, SourceType.USER_DEFINED, true, false)
+                        .applyTo(program, Script.MONITOR.get()));
     }
 
     public static Result.Parts<String> compare(
@@ -66,7 +65,7 @@ public final class Prototypes {
 
     private static Stream<Function> functions(Program program, String name) {
         List<String> names =
-                program.getExecutableFormat().equals(MachoLoader.MACH_O_NAME)
+                Objects.equals(program.getExecutableFormat(), MachoLoader.MACH_O_NAME)
                         ? List.of(name, "_" + name)
                         : List.of(name);
         return names.stream()

@@ -315,7 +315,15 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
             |_| ChaCha8Rng::seed_from_u64(SEED),
             |(sample, _, confidence), mut rng| {
-                bootstrap(&sample.as_nonempty_slice(), |resampled: &mut [f64]| resampled.iter().sum::<f64>() / resampled.len() as f64, NonZero::<usize>::MIN, RESAMPLES, Interval::Percentile, *confidence, &mut rng)
+                bootstrap(
+                    &sample.as_nonempty_slice(),
+                    |resampled: &mut [f64]| resampled.iter().sum::<f64>() / resampled.len() as f64,
+                    NonZero::<usize>::MIN,
+                    RESAMPLES,
+                    Interval::Percentile,
+                    *confidence,
+                    &mut rng,
+                )
             },
             |(_, [start, last], _), interval| {
                 let interval = interval.as_ref().or_refuse("bootstrap resamples the mean")?;

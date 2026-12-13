@@ -1,5 +1,6 @@
 """Ornament sets: template text removed, copies of one drawing merged, art keeps its Private Use code point or takes the next from the first at even bearings, overlapping tiles keep theirs, and the word space is set."""
 
+lazy from itertools import accumulate, groupby, islice
 lazy import unicodedata
 
 import msgspec
@@ -27,7 +28,7 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
     def applied(self, source: Source, /, **_: object) -> Outcome[Source]:
         """Keeps the art of an ornament face on its own Private Use code points or the next ones from the first, tiles at their drawn advance and the rest at even bearings, with the word space set."""
 
-        def even(group: list[tuple[Glyph, paths.Box, tuple[tuple[Point, ...], ...]]], spare: float, /) -> float:
+        def even(group: tuple[tuple[Glyph, paths.Box, tuple[tuple[Point, ...], ...]], ...], spare: float, /) -> float:
             slots = tuple((abs(box.xmin - (glyph.advance - box.xmax)), glyph.advance) for glyph, box, _ in group if box.xmin >= 0 and glyph.advance >= box.xmax)
             return min(slots)[1] if slots else group[0][1].width + 2 * spare
 
@@ -40,17 +41,19 @@ class Ornaments(measures.Rule, frozen=True, kw_only=True):
             for glyph in (source.drawn(own.name.text),)
             if glyph.advance > 1 and glyph.name.text not in text and (box := paths.bounds(glyph.contours))
         )
-        groups: list[list[tuple[Glyph, paths.Box, tuple[tuple[Point, ...], ...]]]] = []
-        for prepared in art:
-            box, shape = prepared[1:]
-            match next(
-                (group for group in groups for _, head, model in group[:1] if abs(head.width - box.width) <= 1 and abs(head.height - box.height) <= 1 and paths.iou(model, shape) >= self.same), None
-            ):
-                case None:
-                    groups.append([prepared])
-                case group:
-                    group.append(prepared)
-        heads = tuple((group[0], group) for group in groups)
+
+        def classified(prior: tuple[tuple[int, ...], int], index: int, /) -> tuple[tuple[int, ...], int]:
+            representatives, _ = prior
+            _, box, shape = art[index]
+            owner = next(
+                (at for at in representatives for _, head, model in (art[at],) if abs(head.width - box.width) <= 1 and abs(head.height - box.height) <= 1 and paths.iou(model, shape) >= self.same),
+                index,
+            )
+            return ((*representatives, index), index) if owner == index else (representatives, owner)
+
+        labels = islice(accumulate(range(len(art)), classified, initial=((), 0)), 1, None)
+        owners = sorted(((owner, index) for index, (_, owner) in enumerate(labels)), key=lambda row: row[0])
+        heads = tuple((art[head], tuple(art[index] for _, index in group)) for head, group in groupby(owners, key=lambda row: row[0]))
         owned = {head.name.text: own for (head, _, _), group in heads if (own := tuple(sorted({code for glyph, _, _ in group for code in glyph.codes if unicodedata.category(chr(code)) == "Co"})))}
         reserved = frozenset(*values for values in owned.values())
         fresh = (code for code in range(self.first, 0x110000) if code not in reserved and unicodedata.category(chr(code)) == "Co")

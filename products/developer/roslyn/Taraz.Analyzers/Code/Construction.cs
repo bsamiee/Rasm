@@ -388,27 +388,30 @@ public sealed class AdvancedBufferViewAnalyzer() : RuleAnalyzer(Descriptors.s_ad
                                     },
                 analysis.CancellationToken).DefaultIfEmpty(defaultValue: false).All(static invalid => invalid);
 
+        IEnumerable<Diagnostic> InvalidViews(IOperation body, OperationAnalysisContext analysis)
+            => body.DescendantsAndSelf().Select(operation => (operation switch {
+                IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
+                IReturnOperation { ReturnedValue: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } indexer }
+                    when Same(instance.Type, span) && analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (instance, indexer),
+                IReturnOperation { ReturnedValue: ILocalReferenceOperation { Local.RefKind: RefKind.Ref } local }
+                    when analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (local, local),
+                IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
+                    when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
+                ILocalReferenceOperation { Local.RefKind: RefKind.Ref, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } local
+                    when Written(local) && local.Parent is not ISimpleAssignmentOperation { IsRef: true } => (local, local.Parent),
+                IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<>.Clear) or nameof(Span<>.Fill) } call
+                    when Same(call.TargetMethod.ContainingType, span) => (target, call),
+                IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<>.CopyTo) or nameof(Span<>.TryCopyTo) } call
+                    when Among(call.TargetMethod.ContainingType, readable) => (destination, call),
+                _ => default,
+            }) is ({ } view, { } use) && Extent(use) == body && Advanced(view, use, analysis)
+                ? Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax)
+                : null).OfType<Diagnostic>();
+
         return writer is null ? [] : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (advance, analysis) =>
             Advances(advance) && Extent(advance) is var body
             && body.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault(candidate => Advances(candidate) && Extent(candidate) == body) == advance
-                ? body.DescendantsAndSelf().Select(operation => (operation switch {
-                      IReturnOperation { ReturnedValue: { } result } when Same(result.Type, span) || Same(result.Type, memory) => (result, result),
-                      IReturnOperation { ReturnedValue: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } indexer }
-                          when Same(instance.Type, span) && analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (instance, indexer),
-                      IReturnOperation { ReturnedValue: ILocalReferenceOperation { Local.RefKind: RefKind.Ref } local }
-                          when analysis.ContainingSymbol is IMethodSymbol { ReturnsByRef: true } => (local, local),
-                      IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } indexer
-                          when Same(instance.Type, span) && Written(indexer) => (instance, indexer.Parent),
-                      ILocalReferenceOperation { Local.RefKind: RefKind.Ref, Parent: IAssignmentOperation or IIncrementOrDecrementOperation } local
-                          when Written(local) && local.Parent is not ISimpleAssignmentOperation { IsRef: true } => (local, local.Parent),
-                      IInvocationOperation { Instance: { } target, TargetMethod.Name: nameof(Span<>.Clear) or nameof(Span<>.Fill) } call
-                          when Same(call.TargetMethod.ContainingType, span) => (target, call),
-                      IInvocationOperation { Arguments: [{ Value: var destination }], TargetMethod.Name: nameof(Span<>.CopyTo) or nameof(Span<>.TryCopyTo) } call
-                          when Among(call.TargetMethod.ContainingType, readable) => (destination, call),
-                      _ => default,
-                  }) is ({ } view, { } use) && Extent(use) == body && Advanced(view, use, analysis)
-                      ? Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax)
-                      : null).OfType<Diagnostic>()
+                ? InvalidViews(body, analysis)
                 : [])];
     }
 }
@@ -472,13 +475,11 @@ public sealed class KdTreeCosineAnalyzer() : RuleAnalyzer(Descriptors.s_kdTreeCo
         bool UsesCosine(IOperation value, CancellationToken token)
             => flow.Origins(ControlFlow.At(value), token) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
                 IMethodReferenceOperation method => Among(method.Method, distances),
-                IAnonymousFunctionOperation { Symbol.Parameters: [var first, var second], Body: var body }
+                IAnonymousFunctionOperation { Symbol.Parameters.Length: 2, Body: var body } function
                     when Sole(body) is IInvocationOperation { Arguments.Length: 2 } call =>
-                    Among(call.TargetMethod, distances) && call.Arguments.All(argument => argument.Parameter?.Ordinal switch {
-                        0 => Same(Variable(Stripped(argument.Value)), first),
-                        1 => Same(Variable(Stripped(argument.Value)), second),
-                        _ => false,
-                    }),
+                    Among(call.TargetMethod, distances) && call.Arguments.All(argument =>
+                        argument.Parameter?.Ordinal is int ordinal && ordinal >= 0 && ordinal < function.Symbol.Parameters.Length
+                        && Same(Variable(Stripped(argument.Value)), function.Symbol.Parameters[ordinal])),
                 _ => false,
             });
 

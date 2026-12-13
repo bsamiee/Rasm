@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, TYPE_CHECKING
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from expression import NOTHING, Ok, Option, option
-from expression.collections import Block
+from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
@@ -73,9 +73,7 @@ class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
         names = _parameters(self.call.func)
 
         def painted(popup: bpy.types.UIPopupMenu | bpy.types.UIPieMenu | bpy.types.UIPopover, context: bpy.types.Context) -> None:
-            for layout in option.of_optional(popup.layout).to_list():
-                for draw in self.draw.to_list():
-                    draw(layout, context, body.identity)
+            option.of_optional(popup.layout).map(lambda layout: self.draw.map(lambda draw: draw(layout, context, body.identity)))
 
         def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             return (
@@ -117,18 +115,17 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
             return body.finished(operator, body.performed(operator, context).bind(lambda answer: cleared(operator, context).map(lambda _: answer)))
 
         def listed(layout: bpy.types.UILayout, _context: bpy.types.Context, properties: T, _identity: object) -> None:
-            for prop in rna_definition(properties).properties:
-                if prop.identifier in form and not prop.is_hidden:
-                    layout.prop(properties, prop.identifier)
+            seq.iter(lambda name: layout.prop(properties, name))(prop.identifier for prop in rna_definition(properties).properties if prop.identifier in form and not prop.is_hidden)
 
         def draw(operator: _Suppressing, context: bpy.types.Context) -> None:
-            for layout in option.of_optional(operator.layout).to_list():
-                layout.use_property_split = True
-                for text in body.identity.reports.settled(self.message(context, body.properties(operator))).to_list():
-                    layout.label_multiline(text=text, icon=self.icon)
-                body.command.draw.default_value(listed)(layout, context, body.properties(operator), body.identity)
-                for _ in declared().to_list():
-                    layout.prop(operator.properties, "suppress")
+            match operator.layout:
+                case None:
+                    pass
+                case layout:
+                    layout.use_property_split = True
+                    body.identity.reports.settled(self.message(context, body.properties(operator))).map(lambda text: layout.label_multiline(text=text, icon=self.icon))
+                    body.command.draw.default_value(listed)(layout, context, body.properties(operator), body.identity)
+                    declared().map(lambda _: layout.prop(operator.properties, "suppress"))
 
         def asked(operator: _Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             asking = declared().map(lambda held: bool(getattr(held, flag))).default_value(value=True)

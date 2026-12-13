@@ -146,39 +146,38 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
         def formed() -> NDArray[numpy.float32]:
             @numpy.errstate(over="ignore", under="ignore")
             def glow(x: float, y: float, sharpness: float) -> NDArray[numpy.float64]:
-                if sharpness == 0.0:
-                    return numpy.ones_like(reach)
-                distance = numpy.hypot(across - x, along - y)
-                numpy.multiply(distance, math.sqrt(sharpness), out=distance)
-                numpy.square(distance, out=distance)
-                numpy.multiply(distance, -4.0, out=distance)
-                numpy.exp(distance, out=distance)
-                return distance
+                match sharpness:
+                    case 0.0:
+                        return numpy.ones_like(reach)
+                    case _:
+                        distance = numpy.hypot(across - x, along - y)
+                        numpy.multiply(distance, math.sqrt(sharpness), out=distance)
+                        numpy.square(distance, out=distance)
+                        numpy.multiply(distance, -4.0, out=distance)
+                        return numpy.exp(distance, out=distance)
 
             centers = (numpy.arange(size, dtype=numpy.float64) + 0.5 - size / 2.0) / (size / 2.0)
             xs, ys = numpy.meshgrid(centers, -centers, sparse=True)
             across, along = (xs + 1.0) / 2.0, (ys + 1.0) / 2.0
             reach, tint = numpy.hypot(xs, ys), numpy.array(self.tint)
             lit = self.level * tint + numpy.maximum(self.gradient[0] * across + self.gradient[1] * along, 0.0)[..., None] * tint
-            for spot in self.highlights:
-                envelope = glow(*spot.position, spot.sharpness)[..., None]
-                numpy.multiply(envelope, spot.intensity, out=envelope)
-                numpy.add(lit, envelope * spot.color, out=lit)
-            if (dapple := self.dapple) is not None:
-                for x, y, sharpness, intensity in rng(content_hash(Dapple), dapple.seed).random((dapple.count, 4)):
-                    envelope = glow(x, y, dapple.sharpness)[..., None]
-                    numpy.multiply(envelope, glow(x, y, float(sharpness * dapple.sharpness_spread))[..., None], out=envelope)
-                    numpy.add(lit, dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint, out=lit)
-            if (blinds := self.blinds) is not None:
-                rows = size - 2.0 * numpy.arange(size) - 1.0
-                phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
-                numpy.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
-            if (rim := self.rim) is not None and rim.amount != 0.0:
-                radial = reach - rim.radius
-                numpy.maximum(radial, 0.0, out=radial)
-                numpy.power(radial, rim.falloff, out=radial)
-                numpy.multiply(radial, rim.amount, out=radial)
-                numpy.add(lit, radial[..., None] * rim.color, out=lit)
+            highlights = (glow(*spot.position, spot.sharpness)[..., None] * spot.intensity * spot.color for spot in self.highlights)
+            dapples = (
+                dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint
+                for dapple in (self.dapple,)
+                if dapple is not None
+                for x, y, sharpness, intensity in rng(content_hash(Dapple), dapple.seed).random((dapple.count, 4))
+                for envelope in ((glow(x, y, dapple.sharpness) * glow(x, y, float(sharpness * dapple.sharpness_spread)))[..., None],)
+            )
+            lit = sum(dapples, start=sum(highlights, start=lit))
+            match self.blinds:
+                case Blinds() as blinds:
+                    rows = size - 2.0 * numpy.arange(size) - 1.0
+                    phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
+                    numpy.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
+            match self.rim:
+                case Rim(radius=radius, falloff=falloff, amount=amount, color=color) if amount != 0.0:
+                    numpy.add(lit, (numpy.maximum(reach - radius, 0.0) ** falloff * amount)[..., None] * color, out=lit)
             numpy.square(reach, out=reach)
             numpy.minimum(reach, 1.0, out=reach)
             numpy.multiply(reach, self.vignette, out=reach)

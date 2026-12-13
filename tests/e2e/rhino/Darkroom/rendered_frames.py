@@ -1,7 +1,10 @@
 """Compare Darkroom's installed renders at RGB8 and HALF storage precision."""
 
 from argparse import ArgumentParser
+from collections import deque
+from functools import partial
 from importlib import import_module
+from itertools import starmap
 from pathlib import Path
 from shutil import copyfile
 from sys import stdout
@@ -49,9 +52,12 @@ def _native_half(path: Path, /) -> NDArray[numpy.float16]:
     rgba = numpy.frombuffer(data, dtype=_NATIVE_SAMPLE).reshape(_HEIGHT, _WIDTH, 4)
     rgb, alpha = rgba[..., :3], rgba[..., 3:]
     invalid = ~numpy.isfinite(alpha) | (alpha < 0) | (alpha > 1)
-    if invalid.any():
-        y, x, _ = numpy.argwhere(invalid)[0]
-        raise AssertionError(f"{path} alpha at ({x}, {y}) expected [0, 1], actual {alpha[y, x, 0]:.9g}")
+    match bool(invalid.any()):
+        case True:
+            y, x, _ = numpy.argwhere(invalid)[0]
+            raise AssertionError(f"{path} alpha at ({x}, {y}) expected [0, 1], actual {alpha[y, x, 0]:.9g}")
+        case False:
+            pass
     straight = numpy.divide(rgb, numpy.where(alpha > 0, alpha, 1))
     return numpy.asarray(straight, dtype=numpy.float16)
 
@@ -74,17 +80,16 @@ def _linear(path: Path, /) -> NDArray[numpy.float16]:
         numpy.testing.assert_equal(len(image.parts), 1, err_msg=f"{path} part count")
         header = image.header()
         window = ((0, 0), (_WIDTH - 1, _HEIGHT - 1))
-        for name in ("dataWindow", "displayWindow"):
-            numpy.testing.assert_array_equal(header[name], window, err_msg=f"{path} {name}")
+        names = ("dataWindow", "displayWindow")
+        numpy.testing.assert_array_equal([header[name] for name in names], [window, window], err_msg=f"{path} data/display windows")
         numpy.testing.assert_equal(header["compression"], _OPENEXR.ZIP_COMPRESSION, err_msg=f"{path} compression")
         numpy.testing.assert_equal(header.get("colorInteropID"), "lin_rec709_scene", err_msg=f"{path} color space")
         channels = image.channels()
         numpy.testing.assert_equal(sorted(channels), sorted(_RGB), err_msg=f"{path} channels")
-        for name in _RGB:
-            channel = channels[name]
-            numpy.testing.assert_equal((channel.xSampling, channel.ySampling), (1, 1), err_msg=f"{path} {name} channel sampling")
-            numpy.testing.assert_equal(channel.pixels.dtype, numpy.dtype(numpy.float16), err_msg=f"{path} {name} channel storage")
-        pixels = tuple(numpy.asarray(channels[name].pixels, dtype=numpy.float16) for name in _RGB)
+        ordered = tuple(channels[name] for name in _RGB)
+        numpy.testing.assert_equal(tuple((channel.xSampling, channel.ySampling) for channel in ordered), ((1, 1),) * len(ordered), err_msg=f"{path} RGB sampling")
+        numpy.testing.assert_equal(tuple(channel.pixels.dtype for channel in ordered), (numpy.dtype(numpy.float16),) * len(ordered), err_msg=f"{path} RGB storage")
+        pixels = tuple(numpy.asarray(channel.pixels, dtype=numpy.float16) for channel in ordered)
     return numpy.stack(pixels, axis=-1)
 
 
@@ -95,14 +100,19 @@ def _failure_images(path: Path, artifacts: Path, expected: StoredPixels, differe
     artifacts.mkdir(parents=True, exist_ok=True)
     folder = Path(mkdtemp(prefix=f"{path.stem}-", dir=artifacts))
     copyfile(path, folder / f"actual{path.suffix}")
-    if expected.dtype == numpy.dtype(numpy.uint8):
-        Image.fromarray(expected).save(folder / "expected.png")
-        Image.fromarray(difference.astype(numpy.uint8)).save(folder / "difference.png")
-    else:
-        header = {"compression": _OPENEXR.ZIP_COMPRESSION}
-        for name, pixels in (("expected", expected), ("difference", difference)):
-            with _OPENEXR.File(header, {_RGB: numpy.ascontiguousarray(pixels)}) as image:
-                image.write(str(folder / f"{name}.exr"))
+    match expected.dtype.type:
+        case numpy.uint8:
+            Image.fromarray(expected).save(folder / "expected.png")
+            Image.fromarray(difference.astype(numpy.uint8)).save(folder / "difference.png")
+        case _:
+            header = {"compression": _OPENEXR.ZIP_COMPRESSION}
+
+            def write(name: str, pixels: NDArray[numpy.float16 | numpy.float32], /) -> None:
+                with _OPENEXR.File(header, {_RGB: numpy.ascontiguousarray(pixels)}) as image:
+                    image.write(str(folder / f"{name}.exr"))
+
+            write("expected", numpy.asarray(expected, dtype=numpy.float16))
+            write("difference", difference)
     return folder
 
 
@@ -110,18 +120,31 @@ def _verify(path: Path, artifacts: Path, expected: StoredPixels, actual: StoredP
     valid = numpy.isfinite(actual) & numpy.isfinite(expected)
     failed = ~valid | (actual != expected)
     changed = int(numpy.count_nonzero(numpy.any(failed, axis=2)))
-    if changed:
-        difference = numpy.abs(numpy.subtract(actual, expected, dtype=numpy.float32, where=valid, out=numpy.full(actual.shape, numpy.inf, dtype=numpy.float32)))
-        y, x, channel = numpy.unravel_index(difference.argmax(), difference.shape)
-        folder = _failure_images(path, artifacts, expected, difference)
-        raise AssertionError(
-            f"{path} {context}, changed pixels {changed}/{actual.shape[0] * actual.shape[1]} (allowed 0). "
-            f"Worst ({x}, {y}) {_RGB[channel]}, expected {expected[y, x, channel]:.9g}, actual {actual[y, x, channel]:.9g}, "
-            f"difference {difference[y, x, channel]:.9g} (allowed 0). Expected, actual and absolute difference in {folder}"
-        )
+    match changed:
+        case 0:
+            return
+        case _:
+            pass
+    difference = numpy.abs(numpy.subtract(actual, expected, dtype=numpy.float32, where=valid, out=numpy.full(actual.shape, numpy.inf, dtype=numpy.float32)))
+    y, x, channel = numpy.unravel_index(difference.argmax(), difference.shape)
+    folder = _failure_images(path, artifacts, expected, difference)
+    raise AssertionError(
+        f"{path} {context}, changed pixels {changed}/{actual.shape[0] * actual.shape[1]} (allowed 0). "
+        f"Worst ({x}, {y}) {_RGB[channel]}, expected {expected[y, x, channel]:.9g}, actual {actual[y, x, channel]:.9g}, "
+        f"difference {difference[y, x, channel]:.9g} (allowed 0). Expected, actual and absolute difference in {folder}"
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def _verify_frame(artifacts: Path, png: str, exr: str, reference: str, phase: str, /) -> None:
+    png_path, exr_path, native_path = Path(png), Path(exr), Path(reference)
+    _verify(png_path, artifacts, _stripes(float(phase)), _formed(png_path), f"RGB8 stripe at phase {phase} cycles")
+    expected = _native_half(native_path)
+    _verify(exr_path, artifacts, expected, _linear(exr_path), f"HALF beauty from {native_path.name}")
+    assert numpy.any(expected != expected[:, :1, :]), f"{native_path} scene-linear beauty has no horizontal contrast across the sphere"
+    stdout.write(f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n")
 
 
 def _main() -> None:
@@ -129,13 +152,7 @@ def _main() -> None:
     parser.add_argument("--frame", action="append", nargs=4, required=True, metavar=("PNG", "EXR", "RHINO_RGBA", "PHASE"))
     parser.add_argument("--artifacts", type=Path, required=True)
     args = parser.parse_args()
-    for png, exr, reference, phase in args.frame:
-        png_path, exr_path, native_path = Path(png), Path(exr), Path(reference)
-        _verify(png_path, args.artifacts, _stripes(float(phase)), _formed(png_path), f"RGB8 stripe at phase {phase} cycles")
-        expected = _native_half(native_path)
-        _verify(exr_path, args.artifacts, expected, _linear(exr_path), f"HALF beauty from {native_path.name}")
-        assert numpy.any(expected != expected[:, :1, :]), f"{native_path} scene-linear beauty has no horizontal contrast across the sphere"
-        stdout.write(f"{png_path.name} phase {phase} cycles, exact RGB8. {exr_path.name} exact HALF RGB ZIP against {native_path.name}.\n")
+    deque(starmap(partial(_verify_frame, args.artifacts), args.frame), maxlen=0)
 
 
 if __name__ == "__main__":

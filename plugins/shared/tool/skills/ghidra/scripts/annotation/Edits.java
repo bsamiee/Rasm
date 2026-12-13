@@ -31,8 +31,8 @@ import ghidra.util.exception.InvalidInputException;
 import ghidra.util.exception.UsrException;
 
 import headless.Fault;
-import headless.Result.Outcome;
 import headless.Result;
+import headless.Result.Outcome;
 import headless.Script;
 
 // --- [SERVICES] ------------------------------------------------------------------------

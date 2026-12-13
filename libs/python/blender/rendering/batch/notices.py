@@ -31,14 +31,14 @@ class Endpoint(msgspec.Struct, frozen=True, kw_only=True):
 
     def __post_init__(self) -> None:
         """Validates an HTTP or HTTPS URL with a host and positive durations."""
-        try:
-            address = httpx2.URL(self.url)
-        except httpx2.InvalidURL as error:
-            raise ValueError(self.url) from error
-        if address.scheme not in {"http", "https"} or not address.host:
-            raise ValueError(self.url)
-        if min(self.timeout, self.deadline) <= datetime.timedelta():
-            raise ValueError(self.timeout, self.deadline)
+        match catch(httpx2.URL, exception=httpx2.InvalidURL)(self.url):
+            case Error(error):
+                raise ValueError(self.url) from error
+            case Ok(address) if address.scheme not in {"http", "https"} or not address.host:
+                raise ValueError(self.url)
+        match min(self.timeout, self.deadline):
+            case duration if duration <= datetime.timedelta():
+                raise ValueError(self.timeout, self.deadline)
 
 
 class Listener(msgspec.Struct, frozen=True, kw_only=True):
@@ -148,9 +148,11 @@ def _awaited(state: RetryCallState, /) -> float:
 
 def published(listener: Listener, notice: Notice) -> Outcome[None]:
     """Posts a notice when the listener holds a topic and retries server replies of 429 or 503."""
-    if listener.topic is None:
-        return Ok(None)
-    publication = _Publication(topic=listener.topic, title=f"Render {type(notice).__name__}", message=notice.message, priority=notice.priority, tags=notice.tags)
+    match listener.topic:
+        case None:
+            return Ok(None)
+        case topic:
+            publication = _Publication(topic=topic, title=f"Render {type(notice).__name__}", message=notice.message, priority=notice.priority, tags=notice.tags)
     payload = msgspec.structs.asdict(publication)
     server = listener.server
     attempted = Retrying(

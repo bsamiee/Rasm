@@ -1,5 +1,6 @@
 """Owned workspaces and their deferred activation."""
 
+from collections import deque
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
@@ -38,10 +39,12 @@ class _Activation(msgspec.Struct, frozen=True, kw_only=True):
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Returns switch while pending, Nothing after a user switch or once the switch applied and its reorder and tool ran."""
-        if (shown := self.window.workspace.session_uid) != self.target.uid:
-            return Ok(Some(self) if shown == self.prior.uid else NOTHING)
-        calls = (*((order, {}) for order in self.setup.order.to_list()), *((bpy.ops.wm.tool_set_by_id, {"name": name, "space_type": space}) for name, space in self.setup.tool.to_list()))
-        return accumulated(called(operator, values, override=Some(bpy.context.temp_override(window=self.window))) for operator, values in calls).map(lambda _: NOTHING)
+        match self.window.workspace.session_uid:
+            case shown if shown == self.target.uid:
+                calls = (*((order, {}) for order in self.setup.order.to_list()), *((bpy.ops.wm.tool_set_by_id, {"name": name, "space_type": space}) for name, space in self.setup.tool.to_list()))
+                return accumulated(called(operator, values, override=Some(bpy.context.temp_override(window=self.window))) for operator, values in calls).map(lambda _: NOTHING)
+            case shown:
+                return Ok(Some(self) if shown == self.prior.uid else NOTHING)
 
     def reverted(self) -> Outcome[None]:
         """Requests prior workspace, applied next pass, fault once it no longer resolves."""
@@ -78,17 +81,19 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
 
     def _configured(self, identity: Identity, workspace: bpy.types.WorkSpace) -> bpy.types.WorkSpace:
         """Enables add-on filter with declared owners, keeping user owners."""
-        for extra in self.owners.to_list():
-            present = {entry.name for entry in workspace.owner_ids}
-            for owner in (owner for owner in dict.fromkeys((identity.package, *extra)) if owner not in present):
-                workspace.owner_ids.new(owner)
-            workspace.use_filter_by_owner = True
+        match self.owners:
+            case Some(extra):
+                present = {entry.name for entry in workspace.owner_ids}
+                missing = (owner for owner in dict.fromkeys((identity.package, *extra)) if owner not in present)
+                deque(map(workspace.owner_ids.new, missing), maxlen=0)
+                workspace.use_filter_by_owner = True
+            case _:
+                pass
         return workspace
 
     def filtered(self, identity: Identity) -> Outcome[None]:
         """Applies add-on filter to owned workspaces."""
-        for workspace, _ in self.ownership.held(identity):
-            self._configured(identity, workspace)
+        deque((self._configured(identity, workspace) for workspace, _ in self.ownership.held(identity)), maxlen=0)
         return Ok(None)
 
     # --- [CREATION]
@@ -127,9 +132,12 @@ class WorkspaceSetup(msgspec.Struct, frozen=True, kw_only=True):
                     .bind(copied)
                 )
 
-            if (answer := self.ownership.made(identity, built).map(partial(self._configured, identity))).is_ok():
+            def configured(workspace: bpy.types.WorkSpace) -> bpy.types.WorkSpace:
+                result = self._configured(identity, workspace)
                 screens.pop_all()
-            return answer
+                return result
+
+            return self.ownership.made(identity, built).map(configured)
 
     def activated(self, identity: Identity, window: bpy.types.Window) -> Outcome[_Activation]:
         """Requests switch to owned workspace."""

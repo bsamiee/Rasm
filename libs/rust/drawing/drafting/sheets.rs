@@ -160,10 +160,9 @@ pub fn raster(bytes: Arc<[u8]>, fit: Fit, unit: PositiveLength, opacity: Normali
 pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec<DraftingError>> {
     let Set { layers: table, sheets, targets } = set;
     let visible_for = |usage| EnumMap::from_fn(|channel| if channel == usage { Visibility::Visible } else { Visibility::Hidden });
-    let usage_names = Iterator::try_collect::<HashMap<_, _>>(&mut table
-        .iter()
-        .filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible))
-        .scan(table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>(), |occupied, (name, _)| {
+    let usage_names = Iterator::try_collect::<HashMap<_, _>>(&mut table.iter().filter(|(_, states)| states.values().all(|&state| state == Visibility::Visible)).scan(
+        table.keys().map(|name| name.to_lowercase()).collect::<HashSet<_>>(),
+        |occupied, (name, _)| {
             Some(
                 EnumMap::from_fn(|usage| {
                     let base = format!("{name} ({usage})");
@@ -176,7 +175,8 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                 .try_map(|_, derived| derived)
                 .map(|derived| (name, derived)),
             )
-        }))?;
+        },
+    ))?;
     let order = table
         .iter()
         .flat_map(|(name, states)| iter::once((name, *states)).chain(usage_names.get(name).into_iter().flat_map(|names| names.iter().map(|(usage, channel_name)| (channel_name, visible_for(usage))))))
@@ -303,9 +303,9 @@ pub fn compose(typesetter: &mut Typesetter, set: Set) -> Result<Vec<Page>, NEVec
                         .into_group_map()
                         .into_iter()
                         .filter_map(|(name, groups)| {
-                            order.get(&name).map(|&(index, states)| {
-                                (index, pages::Layer { name, print: states[Usage::Print], view: states[Usage::View], elements: groups.into_iter().flatten().collect() })
-                            })
+                            order
+                                .get(&name)
+                                .map(|&(index, states)| (index, pages::Layer { name, print: states[Usage::Print], view: states[Usage::View], elements: groups.into_iter().flatten().collect() }))
                         })
                         .sorted_by_key(|&(index, _)| index)
                         .map(|(_, layer)| layer)

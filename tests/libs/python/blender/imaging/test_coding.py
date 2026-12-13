@@ -1,5 +1,6 @@
 """Integer coding, spatial diffusion, alpha association, and OpenImageIO buffer operations."""
 
+from collections import deque
 from fractions import Fraction
 import itertools
 import math
@@ -53,12 +54,12 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
     values[numpy.isnan(values)] = 0.0
     height, width, channels = values.shape
     expected = numpy.zeros_like(values, dtype=integer)
-    if channels > 3:
-        expected[..., 3:] = numpy.rint(numpy.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
+    expected[..., 3:] = numpy.rint(numpy.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
     color_channels = min(3, channels)
     headroom = 0.5 / levels
     work = numpy.pad(numpy.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
-    for row, col in itertools.product(range(height), range(width)):
+
+    def diffuse(row: int, col: int) -> None:
         clamped = numpy.clip(work[row, col + 1], 0.0, levels)
         quantized = numpy.rint(clamped)
         expected[row, col, :color_channels] = quantized.astype(integer)
@@ -67,6 +68,8 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col] += err * (3.0 / 16.0)
         work[row + 1, col + 1] += err * (5.0 / 16.0)
         work[row + 1, col + 2] += err * (1.0 / 16.0)
+
+    deque(itertools.starmap(diffuse, itertools.product(range(height), range(width))), maxlen=0)
     actual = settled(depth.coded(plane, Coding.DIFFUSED))
     numpy.testing.assert_array_equal(actual, expected)
 

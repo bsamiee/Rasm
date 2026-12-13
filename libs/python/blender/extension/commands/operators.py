@@ -12,6 +12,7 @@ from typing import ClassVar, override, Protocol, Self, TYPE_CHECKING, TypedDict,
 
 import bpy
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
+from expression.collections import seq
 import msgspec
 
 from rasm.records import accumulated, Fault, Outcome, Reason
@@ -330,8 +331,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     @staticmethod
     def noted(operator: bpy.types.Operator, entries: Iterable[tuple["rna_enums.WmReportItems", str]], outcome: "rna_enums.OperatorReturnItems", /) -> set["rna_enums.OperatorReturnItems"]:
         """Reports entries, returning outcome."""
-        for severity, text in entries:
-            operator.report({severity}, text)
+        seq.iter(lambda entry: operator.report({entry[0]}, entry[1]))(entries)
         return {outcome}
 
     @staticmethod
@@ -381,9 +381,7 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         """Class `draw` laying out the command's draw over the operator properties."""
 
         def draw(operator: bpy.types.Operator, context: bpy.types.Context) -> None:
-            for layout in option.of_optional(operator.layout).to_list():
-                for drawn in self.command.draw.to_list():
-                    drawn(layout, context, self.properties(operator), self.identity)
+            option.of_optional(operator.layout).map(lambda layout: self.command.draw.map(lambda drawn: drawn(layout, context, self.properties(operator), self.identity)))
 
         return draw
 
@@ -529,10 +527,8 @@ def confirmed[S, T: bpy.types.PropertyGroup](
     /,
 ) -> None:
     """Draws a confirmation dialog's message lines over what the identity binds, logging their faults, then the form fields it names."""
-    for line in identity.reports.settled(binding(identity).bind(lambda bound: message(bound, context, properties))).default_value(()):
-        layout.label(text=line, translate=False)
-    for name in fields:
-        layout.prop(properties, name)
+    seq.iter(lambda line: layout.label(text=line, translate=False))(identity.reports.settled(binding(identity).bind(lambda bound: message(bound, context, properties))).default_value(()))
+    seq.iter(lambda name: layout.prop(properties, name))(fields)
 
 
 # --- [BODIES]
