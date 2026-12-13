@@ -1,276 +1,141 @@
-"""Record codecs, atomic files, and keyed owner queries."""
+"""`rasm.records` stores: atomic record file writes and validated reads, and framed content hashes of records across key orders and of image planes across element widths and layouts."""
 
-from collections.abc import Callable
 from datetime import datetime, timedelta, UTC
-from decimal import Decimal
-from enum import auto, StrEnum
+from functools import partial
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
-from expression import Error
-from expression.extra.result import catch
 import msgspec
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+import numpy as np
 import pytest
 
 from rasm.records import content_hash, Count, Name, RecordFile
 from rasm.testing import settled
-from rasm.testing.bench import BenchmarkFixture, digest_bytes, fixture_cache_filter, fixture_word, memory_footprint, memory_footprint_budget
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class ChannelName(StrEnum):
-    """Render channels in corpus order."""
-
-    ALBEDO = auto()
-    ROUGHNESS = auto()
-    NORMAL = auto()
-    EMISSION = auto()
-    DEPTH = auto()
-
+from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, fixture_word, traced, written
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
-_CHANNELS: tuple[ChannelName, ...] = tuple(ChannelName)
-_ESCAPE_TOKENS: tuple[str, ...] = (
-    '"south" \\ level\t2 \u0646\u0645\u0627\u06cc \u062c\u0646\u0648\u0628\u06cc',
-    "\u06a9\u0627\u0634\u06cc\n\u0641\u06cc\u0631\u0648\u0632\u0647\u200c\u0627\u06cc",
-    "\u0637\u0627\u0642\u0650 \u06a9\u0633\u0631\u06cc / \u0633\u062a\u0648\u0646\\\u0627\u0635\u0644\u06cc",
-    '"east" \u0628\u0631\u0634 \u0634\u0631\u0642\u06cc — 3.5m',
-)
-
-_CASES = (
-    pytest.param(64, False, False, id="easy-64-ordered"),
-    pytest.param(1000, False, False, id="hard-1000-ordered"),
-    pytest.param(1000, True, False, id="hard-1000-shuffled-keys"),
-    pytest.param(1000, False, True, id="hard-1000-unicode-escapes"),
+_RECORDS = (pytest.param(100, id="records=100"), pytest.param(10_000, id="records=10000"))
+_KEYS = (pytest.param(False, id="keys=ordered"), pytest.param(True, id="keys=shuffled"))
+_SIZES = (pytest.param((256, 256), id="size=256x256"), pytest.param((2160, 3840), id="size=3840x2160"))
+_WIDTHS = (pytest.param(np.float16, id="dtype=float16"), pytest.param(np.float32, id="dtype=float32"))
+_MEMORY = (
+    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
+    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
 )
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _CaseBase(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.lower, forbid_unknown_fields=True):
-    """Tagged base for North Star discriminated union variants."""
-
-
-class RenderVariant(_CaseBase, frozen=True, kw_only=True):
-    """Discriminated render-pass payload variant."""
-
-    channel: ChannelName
-    samples: Count
-    exposure: Decimal
-
-
-class AssetVariant(_CaseBase, frozen=True, kw_only=True):
-    """Discriminated asset-reference payload variant."""
-
-    uri: Name
-    checksum: Annotated[str, msgspec.Meta(min_length=8, max_length=64)]
-    weights: tuple[float, ...]
-
-
-type PayloadVariant = RenderVariant | AssetVariant
-
-
-class NorthStarItem(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """Realistic nested msgspec record mirroring production document/queue entries."""
+class Entry(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """Queue entry shaped like a render job: identity, name, submission time, sample count, channel weights, and tags."""
 
     id: UUID
     name: Name
-    created_at: Annotated[datetime, msgspec.Meta(tz=True)]
-    variant: PayloadVariant
-    tags: frozendict[str, int]
-    notes: str
-
-
-class _PydanticRenderVariant(BaseModel):
-    """Pydantic twin for `RenderVariant`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
-    kind: Literal["rendervariant"]
-    channel: ChannelName
-    samples: int = Field(ge=1)
-    exposure: Decimal
-
-
-class _PydanticAssetVariant(BaseModel):
-    """Pydantic twin for `AssetVariant`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
-    kind: Literal["assetvariant"]
-    uri: str = Field(min_length=1)
-    checksum: str = Field(min_length=8, max_length=64)
+    submitted: Annotated[datetime, msgspec.Meta(tz=True)]
+    samples: Count
     weights: tuple[float, ...]
+    tags: frozendict[str, int]
 
 
-class NorthStarModel(BaseModel):
-    """Pydantic v2 twin for `NorthStarItem` used for head-to-head codec benchmarking."""
+class Batch(msgspec.Struct, frozen=True, kw_only=True):
+    """Record a store file holds: a revision counter and its entries."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
-
-    id: UUID
-    name: str = Field(min_length=1)
-    created_at: AwareDatetime
-    variant: Annotated[_PydanticRenderVariant | _PydanticAssetVariant, Field(discriminator="kind")]
-    tags: dict[str, int]
-    notes: str
-
-
-class _Batch(msgspec.Struct, frozen=True, kw_only=True):
-    items: tuple[NorthStarItem, ...]
+    revision: int
+    entries: tuple[Entry, ...]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-DECODER_BATCH: msgspec.json.Decoder[tuple[NorthStarItem, ...]] = msgspec.json.Decoder(tuple[NorthStarItem, ...])
-ADAPTER_BATCH: TypeAdapter[tuple[NorthStarModel, ...]] = TypeAdapter(tuple[NorthStarModel, ...])
-
-
-def _record_dict(index: int, seed: int, *, shuffled_keys: bool, unicode_escapes: bool) -> dict[str, object]:
-    hi = (fixture_word(seed, index * 4) << 32) | fixture_word(seed, index * 4 + 1)
-    lo = (fixture_word(seed, index * 4 + 2) << 32) | fixture_word(seed, index * 4 + 3)
-    variant: dict[str, object] = (
-        {"kind": "rendervariant", "channel": _CHANNELS[index % len(_CHANNELS)], "samples": (index % 64) + 1, "exposure": f"{((index % 40) - 20) / 4:.2f}"}
-        if index % 2 == 0
-        else {
-            "kind": "assetvariant",
-            "uri": f"asset://scene/{index:05d}.exr",
-            "checksum": f"{index:016x}deadbeef",
-            "weights": [round((fixture_word(seed + slot, index) % 10_000) / 10_000.0, 4) for slot in range(6)],
-        }
+def entry(index: int, /, *, shuffled: bool, seed: int) -> Entry:
+    """Returns one seeded entry, its tags inserted in rotated order where `shuffled` holds."""
+    tags = tuple((f"k{slot}", (index + slot) % 97) for slot in range(6))
+    turn = index % len(tags) if shuffled else 0
+    return Entry(
+        id=UUID(int=fixture_word(seed, index * 4) << 96 | fixture_word(seed, index * 4 + 1) << 64 | fixture_word(seed, index * 4 + 2) << 32 | fixture_word(seed, index * 4 + 3)),
+        name=f"entry-{index:05d}",
+        submitted=_EPOCH + timedelta(seconds=index * 17),
+        samples=index % 64 + 1,
+        weights=tuple(fixture_word(seed + slot, index) % 10_000 / 10_000.0 for slot in range(6)),
+        tags=frozendict((*tags[turn:], *tags[:turn])),
     )
-    raw: dict[str, object] = {
-        "id": str(UUID(int=(hi << 64) | lo)),
-        "name": f"entry-{index:05d}",
-        "created_at": (_EPOCH + timedelta(seconds=index * 17)).isoformat(),
-        "variant": variant,
-        "tags": {f"k{slot}": (index + slot) % 97 for slot in range(4)},
-        "notes": _ESCAPE_TOKENS[index % len(_ESCAPE_TOKENS)] if unicode_escapes else f"record-{index}-plain-ascii-payload",
-    }
-    keys = tuple(raw)
-    offset = (index % (len(keys) - 1)) + 1 if shuffled_keys else 0
-    return {key: raw[key] for key in (*keys[offset:], *keys[:offset])}
 
 
-def _payload_batch(count: int, *, shuffled_keys: bool = False, unicode_escapes: bool = False, seed: int = 42) -> bytes:
-    """Encodes `count` deterministic North Star records to JSON bytes."""
-    items = tuple(_record_dict(index, seed, shuffled_keys=shuffled_keys, unicode_escapes=unicode_escapes) for index in range(count))
-    return TypeAdapter(tuple[dict[str, object], ...]).dump_json(items, ensure_ascii=True) if unicode_escapes else msgspec.json.encode(items)
+def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch:
+    """Returns a batch of seeded entries at revision zero."""
+    return Batch(revision=0, entries=tuple(entry(index, shuffled=shuffled, seed=seed) for index in range(records)))
 
 
-def _canonical(decoded: tuple[NorthStarModel, ...], /) -> tuple[NorthStarItem, ...]:
-    return tuple(msgspec.convert(row.model_dump(mode="json"), NorthStarItem) for row in decoded)
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def _verify(benchmark: BenchmarkFixture, raw: bytes, decoded: tuple[NorthStarItem, ...], count: int, /) -> None:
-    assert len(decoded) == count
-    assert decoded == DECODER_BATCH.decode(raw)
-    assert decoded == _canonical(ADAPTER_BATCH.validate_json(raw))
-    assert tuple(row.name for row in decoded) == tuple(f"entry-{index:05d}" for index in range(count))
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(decoded, order="deterministic"))
+@pytest.fixture
+def stored(tmp_path: Path) -> tuple[RecordFile[Batch], Batch]:
+    """Returns a store holding a 1,000-entry batch and that batch, read once so its decoder and file reads are warm before memray traces."""
+    store, batch = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch)), record_batch(1000, seed=42)
+    settled(store.written(batch))
+    settled(store.read())
+    return store, batch
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-
-@pytest.mark.parametrize("count,shuffled_keys,unicode_escapes", _CASES)
-def test_bench_msgspec_north_star_decode(benchmark: BenchmarkFixture, count: int, *, shuffled_keys: bool, unicode_escapes: bool) -> None:
-    """Measures msgspec decode of every North Star payload regime."""
-    raw = _payload_batch(count, shuffled_keys=shuffled_keys, unicode_escapes=unicode_escapes)
-    decoded = benchmark(DECODER_BATCH.decode, raw)
-    _verify(benchmark, raw, decoded, count)
+# --- [TIMING]
 
 
-@pytest.mark.parametrize("count,shuffled_keys,unicode_escapes", _CASES)
-def test_bench_pydantic_north_star_decode(benchmark: BenchmarkFixture, count: int, *, shuffled_keys: bool, unicode_escapes: bool) -> None:
-    """Measures the identical North Star payload through Pydantic."""
-    raw = _payload_batch(count, shuffled_keys=shuffled_keys, unicode_escapes=unicode_escapes)
-    decoded = benchmark(ADAPTER_BATCH.validate_json, raw)
-    _verify(benchmark, raw, _canonical(decoded), count)
+@pytest.mark.parametrize("records", _RECORDS)
+def test_record_file_written(benchmark: BenchmarkFixture, tmp_path: Path, records: int) -> None:
+    """Atomic write of a batch over its held file: deterministic encode, a staged file synced past the drive cache, `os.replace`, and the folder synced."""
+    batch = record_batch(records, seed=42)
+    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch))
+    write = partial(store.written, batch)
+    assert settled(benchmark.pedantic(write, rounds=30, warmup_rounds=3)) == store.path
+    assert settled(store.read()) == batch
+    benchmark.extra_info |= {"digest": digest_bytes(store.path.read_bytes()), **written(write, calls=4), **traced(write)}
 
 
-@pytest.mark.parametrize("count,shuffled_keys,unicode_escapes", _CASES)
-@pytest.mark.parametrize("codec", ["msgspec", "pydantic"])
-def test_bench_north_star_encode(benchmark: BenchmarkFixture, count: int, *, shuffled_keys: bool, unicode_escapes: bool, codec: str) -> None:
-    """Measures encoding independently for equivalent decoded records."""
-    raw = _payload_batch(count, shuffled_keys=shuffled_keys, unicode_escapes=unicode_escapes)
-    match codec:
-        case "msgspec":
-            encoded = benchmark(msgspec.json.Encoder().encode, DECODER_BATCH.decode(raw))
-        case "pydantic":
-            encoded = benchmark(ADAPTER_BATCH.dump_json, ADAPTER_BATCH.validate_json(raw))
-        case _:
-            pytest.fail(codec)
-    _verify(benchmark, raw, DECODER_BATCH.decode(encoded), count)
+@pytest.mark.parametrize("records", _RECORDS)
+def test_record_file_read(benchmark: BenchmarkFixture, tmp_path: Path, records: int) -> None:
+    """Read and validated decode of a stored batch."""
+    batch = record_batch(records, seed=42)
+    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(Batch))
+    settled(store.written(batch))
+    read = settled(benchmark(store.read))
+    assert read == batch
+    benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(read, order="deterministic")), **counted(store.read, calls=16), **traced(store.read), **allocated(store.read, calls=4)}
 
 
-@pytest.mark.parametrize("count", [pytest.param(64, id="easy-64"), pytest.param(1000, id="hard-1000")])
-@pytest.mark.parametrize(
-    "decode", [pytest.param(catch(DECODER_BATCH.decode, exception=msgspec.DecodeError), id="msgspec"), pytest.param(catch(ADAPTER_BATCH.validate_json, exception=ValidationError), id="pydantic")]
-)
-def test_bench_invalid_payload_rejection(benchmark: BenchmarkFixture, count: int, decode: Callable[[bytes], object]) -> None:
-    """Measures each codec's rejection latency independently."""
-    items = tuple(_record_dict(index, 42, shuffled_keys=False, unicode_escapes=False) for index in range(count))
-    invalid = {**items[-1], "name": "", "variant": {"kind": "rendervariant", "channel": ChannelName.ALBEDO, "samples": 0, "exposure": "0.00"}}
-    result = benchmark(decode, msgspec.json.encode((*items[:-1], invalid)))
-    assert isinstance(result, Error)
-    assert f"{count - 1}" in str(result.error)
-    assert "name" in str(result.error)
+@pytest.mark.parametrize("records", _RECORDS)
+@pytest.mark.parametrize("shuffled", _KEYS)
+def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bool) -> None:
+    """Framed BLAKE2b hash of a batch's entries, one digest whatever order their tags were inserted in."""
+    entries = record_batch(records, shuffled=shuffled, seed=42).entries
+    hashed = benchmark(content_hash, Entry, *entries)
+    assert hashed == content_hash(Entry, *record_batch(records, seed=42).entries)
+    assert hashed != content_hash(Entry, *entries[:-1])
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, Entry, *entries), calls=16), **traced(partial(content_hash, Entry, *entries))}
 
 
-@pytest.mark.parametrize("count", [pytest.param(100, id="easy-100"), pytest.param(10_000, id="hard-10000")])
-def test_bench_record_file_roundtrip(benchmark: BenchmarkFixture, tmp_path: Path, count: int) -> None:
-    """Measures atomic record file writes and schema-validated reads."""
-    batch = _Batch(items=DECODER_BATCH.decode(_payload_batch(count)))
-    store = RecordFile(path=tmp_path / "batch.json", decoder=msgspec.json.Decoder(_Batch))
-
-    def run() -> _Batch:
-        settled(store.written(batch))
-        return settled(store.read())
-
-    loaded = benchmark(run)
-    assert loaded == batch
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(loaded, order="deterministic"))
+@pytest.mark.parametrize("size", _SIZES)
+@pytest.mark.parametrize("width", _WIDTHS)
+def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[np.floating]) -> None:
+    """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
+    held = np.random.default_rng(seed=42).random(size, dtype=np.float32).astype(width)
+    hashed = benchmark(content_hash, np.ndarray, arrays=(held,))
+    assert hashed == content_hash(np.ndarray, arrays=(held.astype(np.float64),)) == content_hash(np.ndarray, arrays=(np.asfortranarray(held),))
+    assert hashed != content_hash(np.ndarray, arrays=(np.roll(held, 1),))
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, np.ndarray, arrays=(held,)), calls=4), **traced(partial(content_hash, np.ndarray, arrays=(held,)))}
 
 
-@pytest.mark.parametrize("count", [pytest.param(100, id="easy-100"), pytest.param(10_000, id="hard-10000")])
-def test_bench_record_content_hash(benchmark: BenchmarkFixture, count: int) -> None:
-    """Measures the production deterministic content hash independently of disk I/O."""
-    batch = DECODER_BATCH.decode(_payload_batch(count))
-    digest = benchmark(content_hash, NorthStarItem, *batch)
-    assert digest == content_hash(NorthStarItem, *DECODER_BATCH.decode(_payload_batch(count, shuffled_keys=True)))
-    assert digest != content_hash(NorthStarItem, *batch[:-1])
-    benchmark.extra_info["digest"] = digest.hex()
+# --- [MEMORY]
 
 
-# --- [MEMORY_GATES] ---------------------------------------------------------------------
-
-
-@pytest.fixture
-def north_star_batch() -> tuple[bytes, tuple[NorthStarItem, ...]]:
-    """Builds and warms the batch before the native-memory trace begins."""
-    memory_footprint()
-    raw = _payload_batch(1000, unicode_escapes=True)
-    return raw, DECODER_BATCH.decode(raw)
-
-
-@pytest.mark.parametrize(
-    "budget",
-    [
-        pytest.param(12 * 1024**2, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-        pytest.param(12 * 1024**2, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter(memory_footprint))),
-    ],
-)
-def test_mem_north_star_decode_bounded_and_leak_free(north_star_batch: tuple[bytes, tuple[NorthStarItem, ...]], budget: int) -> None:
-    """50 repeated decodes of 1,000 nested records must release transient allocations."""
-    raw, expected = north_star_batch
-    with memory_footprint_budget(budget):
-        for _ in range(50):
-            assert DECODER_BATCH.decode(raw) == expected
+@pytest.mark.parametrize("repeats", _MEMORY)
+def test_record_file_read_memory(stored: tuple[RecordFile[Batch], Batch], repeats: int) -> None:
+    """Bounds the peak of repeated reads of a stored batch, and refuses native or Python allocations and objects they keep."""
+    store, expected = stored
+    assert all(settled(store.read()) == expected for _ in range(repeats))

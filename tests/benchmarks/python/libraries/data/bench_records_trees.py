@@ -1,168 +1,184 @@
-"""Benchmarks for `rasm.records` keyed owner trees: multi-regime diff/merge, transfer/revert, and DAG reachability."""
+"""`rasm.records` keyed owner trees: diff against an edit, merge of those edits, value transfer and its revert, and reachability over graphs sharing children."""
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
+from functools import partial
 
+from expression import Option
 import msgspec
 import pytest
 
 from rasm.records import diff, merge, Owner, reached, revert, transfer, Tree
-from rasm.testing.bench import BenchmarkFixture, clear_type_lookup_cache, digest_bytes, fixture_cache_filter, fixture_word, memory_footprint, memory_footprint_budget
+from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_cache_filter, fixture_word, traced
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [CONSTANTS] ------------------------------------------------------------------------
 
-type _Canonical[V, K, N] = tuple[tuple[K, ...], dict[K, tuple[dict[N, V], tuple[K, ...]]]]
+_OWNERS = (pytest.param(100, id="owners=100"), pytest.param(10_000, id="owners=10000"))
+_EDITED = (pytest.param(0.01, id="edited=1%"), pytest.param(0.25, id="edited=25%"))
+_NODES = (pytest.param(1000, id="nodes=1000"), pytest.param(100_000, id="nodes=100000"))
+_SHAPES = (pytest.param(1, id="shape=chain"), pytest.param(4, id="shape=lattice"))
+_MEMORY = (
+    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
+    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
+    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
+)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _owner_tree(node_count: int, branching: int, seed: int = 137) -> Tree[int, str, str]:
-    """Builds a deterministic keyed `Tree` with `node_count` owners and `branching` fan-out."""
-    fanout = max(1, branching)
-    rows = tuple(
-        (
-            f"n{index:05d}",
-            Owner(
-                rows=(
-                    ("x", (fixture_word(seed, index * 3) % 20_001) - 10_000),
-                    ("y", (fixture_word(seed, index * 3 + 1) % 20_001) - 10_000),
-                    ("z", fixture_word(seed, index * 3 + 2) % 4096),
-                    ("rank", index),
+def owner_tree(owners: int, /, *, seed: int) -> Tree[int, str, str]:
+    """Returns a keyed tree of `owners` owners, each holding four seeded values and up to four children in breadth-first key order."""
+    return Tree(
+        roots=("n00000",) if owners else (),
+        rows=tuple(
+            (
+                f"n{index:05d}",
+                Owner(
+                    rows=(
+                        ("x", fixture_word(seed, index * 3) % 20_001 - 10_000),
+                        ("y", fixture_word(seed, index * 3 + 1) % 20_001 - 10_000),
+                        ("z", fixture_word(seed, index * 3 + 2) % 4096),
+                        ("rank", index),
+                    ),
+                    children=tuple(f"n{child:05d}" for child in range(index * 4 + 1, min(owners, (index + 1) * 4 + 1))),
                 ),
-                children=tuple(f"n{child:05d}" for child in range(index * fanout + 1, min(node_count, (index + 1) * fanout + 1))),
-            ),
-        )
-        for index in range(node_count)
+            )
+            for index in range(owners)
+        ),
     )
-    return Tree(roots=("n00000",) if node_count else (), rows=rows)
 
 
-def _mutated_tree(base: Tree[int, str, str], mutation_ratio: float, seed: int = 137) -> Tree[int, str, str]:
-    """Mutates a deterministic fraction of owner values, sibling orders, deletions, and insertions."""
-    node_count = len(base.rows)
-    step = max(1, round(1.0 / mutation_ratio))
-    owners = base.owners
-    deleted = frozenset(f"n{index:05d}" for index in range(step, node_count, step * 5) if not owners[f"n{index:05d}"].children)
+def edited_tree(before: Tree[int, str, str], /, *, share: float, seed: int) -> Tree[int, str, str]:
+    """Returns the tree with a `share` of its owners changed in value and sibling order, a fifth of that share's leaves deleted, and a quarter of it gaining an inserted child."""
+    step = max(1, round(1.0 / share))
+    owners = before.owners
+    deleted = frozenset(key for key in (f"n{index:05d}" for index in range(step, len(before.rows), step * 5)) if not owners[key].children)
+    kept = tuple((index, key, owner) for index, (key, owner) in enumerate(before.rows) if key not in deleted)
 
-    def changed(index: int, owner: Owner[int, str, str], /) -> Owner[int, str, str]:
+    def edited(index: int, owner: Owner[int, str, str], /) -> Owner[int, str, str]:
         children = tuple(child for child in owner.children if child not in deleted)
-        rotated = (children[-1], *children[:-1]) if len(children) >= 2 and index % step == 0 else children
-        values = tuple((name, val + (index % 7) + 1 if name == "x" and index % step == 0 else val) for name, val in owner.rows)
-        return Owner(rows=values, children=(*rotated, *((f"ins{index:05d}",) if index % (step * 4) == 0 else ())))
+        ordered = (children[-1], *children[:-1]) if len(children) >= 2 and index % step == 0 else children
+        values = tuple((name, value + index % 7 + 1 if name == "x" and index % step == 0 else value) for name, value in owner.rows)
+        return Owner(rows=values, children=(*ordered, *((f"ins{index:05d}",) if index % (step * 4) == 0 else ())))
 
-    updated_rows = tuple((key, changed(index, owner)) for index, (key, owner) in enumerate(base.rows) if key not in deleted)
-    extra_rows = tuple(
-        (f"ins{index:05d}", Owner(rows=(("x", (fixture_word(seed + 997, slot) % 500) + 1), ("y", 0), ("z", 1), ("rank", -1))))
-        for slot, index in enumerate(index for index, (key, _) in enumerate(base.rows) if key not in deleted and index % (step * 4) == 0)
+    return Tree(
+        roots=tuple(root for root in before.roots if root not in deleted),
+        rows=(
+            *((key, edited(index, owner)) for index, key, owner in kept),
+            *(
+                (f"ins{index:05d}", Owner(rows=(("x", fixture_word(seed, slot) % 500 + 1), ("y", 0), ("z", 1), ("rank", -1))))
+                for slot, index in enumerate(index for index, _, _ in kept if index % (step * 4) == 0)
+            ),
+        ),
     )
-    return Tree(roots=tuple(root for root in base.roots if root not in deleted), rows=(*updated_rows, *extra_rows))
 
 
-def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> _Canonical[V, K, N]:
-    return (tree.roots, {key: (dict(owner.values), owner.children) for key, owner in tree.owners.items()})
+def canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> tuple[tuple[K, ...], dict[K, tuple[dict[N, V], tuple[K, ...]]]]:
+    """Returns a tree's roots and each owner's values and children, free of row order."""
+    return tree.roots, {key: (dict(owner.rows), owner.children) for key, owner in tree.rows}
+
+
+def _builtin(value: object, /) -> object:
+    """Encodes an edit's optional parent and read-only value mappings."""
+    match value:
+        case Option():
+            return value.to_optional()
+        case Mapping():
+            return dict(value)
+        case _:
+            raise NotImplementedError(type(value))
+
+
+def digest(value: object, /) -> str:
+    """Returns the digest of a deterministic encoding of edits or a canonical tree, each edit named by its kind."""
+    return digest_bytes(msgspec.json.encode(value, order="deterministic", enc_hook=_builtin))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def owner_pair() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
+    """Returns a 1,000-owner tree and its 25% edit, diffed once so every codec and type cache is warm before memray traces."""
+    before = owner_tree(1000, seed=137)
+    after = edited_tree(before, share=0.25, seed=139)
+    merge(before, diff(before, after))
+    return before, after
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-
-@pytest.mark.parametrize(
-    "node_count,branching,mutation_ratio", [pytest.param(100, 4, 0.05, id="easy-100-5pct"), pytest.param(2500, 4, 0.35, id="hard-2500-35pct"), pytest.param(1500, 1, 0.10, id="deep-chain-1500")]
-)
-def test_bench_tree_diff_and_merge(benchmark: BenchmarkFixture, node_count: int, branching: int, mutation_ratio: float) -> None:
-    """Measures `diff(before, after)` + `merge(before, edits)` across balanced, dense-edit, and deep-chain regimes."""
-    before = _owner_tree(node_count, branching)
-    after = _mutated_tree(before, mutation_ratio)
-
-    def run() -> Tree[int, str, str]:
-        return merge(before, diff(before, after))
-
-    rebuilt = benchmark(run)
-    assert _canonical(rebuilt) == _canonical(after)
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(_canonical(rebuilt), order="deterministic"))
+# --- [TIMING]
 
 
-@pytest.mark.parametrize("node_count,branching", [pytest.param(100, 4, id="easy-100"), pytest.param(2500, 4, id="hard-2500")])
-def test_bench_tree_transfer_and_revert(benchmark: BenchmarkFixture, node_count: int, branching: int) -> None:
-    """Measures value-only `transfer` -> `merge` -> `revert` round-trip across Easy and Hard owner trees."""
-    target = _owner_tree(node_count, branching)
-    source = _mutated_tree(target, 0.30)
-
-    def run() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
-        applied = transfer(target, source)
-        updated = merge(target, applied)
-        return updated, merge(updated, revert(updated, applied))
-
-    updated, restored = benchmark(run)
-    assert _canonical(restored) == _canonical(target)
-    new = source.owners
-    expected = {
-        key: (dict(owner.values) | {name: value for name, value in new[key].values.items() if name in owner.values}, owner.children) if key in new else (dict(owner.values), owner.children)
-        for key, owner in target.rows
-    }
-    assert _canonical(updated) == (target.roots, expected)
-    assert _canonical(updated) != _canonical(target)
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(_canonical(updated), order="deterministic"))
+@pytest.mark.parametrize("owners", _OWNERS)
+@pytest.mark.parametrize("edited", _EDITED)
+def test_tree_diff(benchmark: BenchmarkFixture, owners: int, edited: float) -> None:
+    """`diff` of an owner tree against its edit: deletions, value changes, reordered siblings, and inserted children."""
+    before = owner_tree(owners, seed=137)
+    after = edited_tree(before, share=edited, seed=139)
+    drawn = partial(diff, before, after)
+    edits = benchmark(drawn)
+    assert canonical(merge(before, edits)) == canonical(after)
+    benchmark.extra_info |= {"digest": digest(tuple((type(edit).__name__, edit) for edit in edits)), **counted(drawn, calls=16), **traced(drawn)}
 
 
-@pytest.mark.parametrize("node_count,branching", [pytest.param(100, 4, id="easy-100"), pytest.param(2500, 4, id="hard-2500")])
-def test_bench_tree_reachability(benchmark: BenchmarkFixture, node_count: int, branching: int) -> None:
-    """Measures iterative graph reachability (`reached`) over keyed owner adjacency."""
-    tree = _owner_tree(node_count, branching)
-    adjacency = {key: owner.children for key, owner in tree.owners.items()}
-
-    visited = benchmark(lambda: reached(tree.roots, lambda node: adjacency.get(node, ())))
-    assert len(visited) == node_count
-    assert frozenset(visited) == frozenset(tree.owners)
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(tuple(sorted(visited))))
-
-
-@pytest.mark.parametrize("count", [pytest.param(100, id="easy-100"), pytest.param(10_000, id="hard-10000")])
-def test_bench_indexed_owner_upsert_diff_query(benchmark: BenchmarkFixture, count: int) -> None:
-    """Measures production tree upsert, minimal edits, and queries by stable owner key."""
-    before = _owner_tree(count, 4)
-    changed = _mutated_tree(before, 0.10)
-    keys = tuple(key for key, _ in changed.rows[::10])
-    old = before.owners
-    changes = Tree(roots=(), rows=tuple((key, owner) for key, owner in changed.rows if key not in old or owner != old[key]))
-    wanted = changed.owners
-    retained = Tree(roots=before.roots, rows=tuple((key, owner) for key, owner in before.rows if key in wanted))
-
-    def run() -> tuple[Tree[int, str, str], tuple[int, ...]]:
-        upserted = retained.merged(changes)
-        rebuilt = merge(before, diff(before, upserted))
-        index = rebuilt.owners
-        return rebuilt, tuple(index[key].values["x"] for key in keys)
-
-    rebuilt, values = benchmark(run)
-    assert _canonical(rebuilt) == _canonical(changed)
-    expected = changed.owners
-    assert values == tuple(expected[key].values["x"] for key in keys)
-    assert rebuilt.owners["n00000"].values["x"] != before.owners["n00000"].values["x"]
-    benchmark.extra_info["digest"] = digest_bytes(msgspec.json.encode(values))
+@pytest.mark.parametrize("owners", _OWNERS)
+@pytest.mark.parametrize("edited", _EDITED)
+def test_tree_merge(benchmark: BenchmarkFixture, owners: int, edited: float) -> None:
+    """`merge` of the edits `diff` draws, which rebuilds the edited tree."""
+    before = owner_tree(owners, seed=137)
+    after = edited_tree(before, share=edited, seed=139)
+    applied = partial(merge, before, diff(before, after))
+    merged = benchmark(applied)
+    assert canonical(merged) == canonical(after)
+    benchmark.extra_info |= {"digest": digest(canonical(merged)), **counted(applied, calls=16), **traced(applied)}
 
 
-# --- [MEMORY_GATES] ---------------------------------------------------------------------
+@pytest.mark.parametrize("owners", _OWNERS)
+def test_tree_transfer(benchmark: BenchmarkFixture, owners: int) -> None:
+    """`transfer` of a source tree's values onto the owners and names a target shares with it."""
+    target = owner_tree(owners, seed=137)
+    source = edited_tree(target, share=0.30, seed=139)
+    shared = source.owners
+    transferred = partial(transfer, target, source)
+    applied = benchmark(transferred)
+    assert canonical(merge(target, applied)) == (
+        target.roots,
+        {key: (dict(owner.rows) | {name: value for name, value in shared.get(key, Owner()).rows if name in owner.values}, owner.children) for key, owner in target.rows},
+    )
+    benchmark.extra_info |= {"digest": digest(applied), **counted(transferred, calls=16), **traced(transferred)}
 
 
-@pytest.fixture
-def owner_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], _Canonical[int, str, str]]:
-    """Warms tree edits before the native-memory trace begins."""
-    memory_footprint()
-    before = _owner_tree(1000, 4)
-    after = _mutated_tree(before, 0.25)
-    merge(before, diff(before, after))
-    return before, after, _canonical(after)
+@pytest.mark.parametrize("owners", _OWNERS)
+def test_tree_revert(benchmark: BenchmarkFixture, owners: int) -> None:
+    """`revert` of a transfer, whose merge restores the target tree."""
+    target = owner_tree(owners, seed=137)
+    applied = transfer(target, edited_tree(target, share=0.30, seed=139))
+    updated = merge(target, applied)
+    reverted = partial(revert, updated, applied)
+    undone = benchmark(reverted)
+    assert canonical(updated) != canonical(target)
+    assert canonical(merge(updated, undone)) == canonical(target)
+    benchmark.extra_info |= {"digest": digest(undone), **counted(reverted, calls=16), **traced(reverted)}
 
 
-@pytest.mark.parametrize(
-    "budget",
-    [
-        pytest.param(12 * 1024**2, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-        pytest.param(12 * 1024**2, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter(memory_footprint, clear_type_lookup_cache))),
-    ],
-)
-def test_mem_tree_diff_merge_bounded_and_leak_free(owner_trees: tuple[Tree[int, str, str], Tree[int, str, str], _Canonical[int, str, str]], budget: int) -> None:
-    """Repeated diff/merge preserves values and order while releasing transient allocations."""
-    before, after, expected = owner_trees
-    with memory_footprint_budget(budget, settle=clear_type_lookup_cache):
-        for _ in range(50):
-            assert _canonical(merge(before, diff(before, after))) == expected
+@pytest.mark.parametrize("nodes", _NODES)
+@pytest.mark.parametrize("fanout", _SHAPES)
+def test_reached(benchmark: BenchmarkFixture, nodes: int, fanout: int) -> None:
+    """`reached` over a chain and over a lattice whose nodes each link their next four, every later node reached again from up to three others, each node once in depth-first child order."""
+    links = {node: tuple(range(node + 1, min(nodes, node + 1 + fanout))) for node in range(nodes)}
+    walked = partial(reached, (0,), links.__getitem__)
+    visited = benchmark(walked)
+    assert tuple(visited) == tuple(range(nodes))
+    benchmark.extra_info |= {"digest": digest(tuple(visited)), **counted(walked, calls=16), **traced(walked)}
+
+
+# --- [MEMORY]
+
+
+@pytest.mark.parametrize("repeats", _MEMORY)
+def test_tree_diff_memory(owner_pair: tuple[Tree[int, str, str], Tree[int, str, str]], repeats: int) -> None:
+    """Bounds the peak of repeated diff and merge cycles, and refuses native or Python allocations and objects they keep."""
+    before, after = owner_pair
+    expected = canonical(after)
+    assert all(canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))
