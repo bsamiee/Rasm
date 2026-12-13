@@ -117,7 +117,7 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     dof.aperture_blades = 7
 
     defocus_entry = darkroom.place(camera_scene, lens_mod.defocus)
-    assert dof.use_dof is False
+    assert not dof.use_dof
 
     match_iris = lens_mod.defocus.registers[0].key
     assert settled(call_op(darkroom.identity, match_iris, {"name": defocus_entry.name})) == {"FINISHED"}
