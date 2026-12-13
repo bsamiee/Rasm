@@ -5,10 +5,12 @@ import PackageDescription
 
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
-    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .strictMemorySafety(),
-    .unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error),
-    .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
+    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableExperimentalFeature("CoroutineAccessors"),
+    .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
+    .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error),
+    .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
+let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
 let benchmark: Target.Dependency = .product(name: "Benchmark", package: "benchmark")
 
@@ -21,11 +23,9 @@ let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
 // --- [MODELS] --------------------------------------------------------------------------
 
 let suiteTargets: [Target] = suites.map { suite, packages in
-    let products: [Target.Dependency] = packages.flatMap { package, names in names.map { name in .product(name: name, package: package) } }
-    let importsTesting = packages.contains { _, names in names.contains("TestSupport") }
-    return .executableTarget(
-        name: suite, dependencies: ["BenchmarkSupport", benchmark] + products, path: "Benchmarks/\(suite)", swiftSettings: swiftSettings,
-        linkerSettings: importsTesting ? [.unsafeFlags(["-Xlinker", "-weak_framework", "-Xlinker", "Testing"])] : [], plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
+    .executableTarget(
+        name: suite, dependencies: ["BenchmarkSupport", benchmark] + packages.flatMap { package, names in names.map { name in Target.Dependency.product(name: name, package: package) } },
+        path: "Benchmarks/\(suite)", swiftSettings: swiftSettings, linkerSettings: linkerSettings, plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

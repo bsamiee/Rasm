@@ -111,7 +111,7 @@
                             "Encoding"
                         ]
                     },
-                    "{workspaceRoot}/libs/swift/macos/DarwinExports/include/**/*",
+                    "{workspaceRoot}/libs/swift/macos/DarwinExportsABI/**/*",
                     "{workspaceRoot}/Package.swift",
                     "{workspaceRoot}/Package.resolved",
                     {

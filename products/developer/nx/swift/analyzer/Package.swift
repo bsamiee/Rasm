@@ -5,9 +5,10 @@ import PackageDescription
 
 let swiftSettings: [SwiftSetting] = [
     .enableUpcomingFeature("ExistentialAny"), .enableUpcomingFeature("ImmutableWeakCaptures"), .enableUpcomingFeature("InferIsolatedConformances"), .enableUpcomingFeature("InternalImportsByDefault"),
-    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .strictMemorySafety(), .treatAllWarnings(as: .error),
-    .treatWarning("ExplicitSendable", as: .error), .treatWarning("StrictLanguageFeatures", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
-    .unsafeFlags(["-warn-soft-deprecated"])
+    .enableUpcomingFeature("MemberImportVisibility"), .enableUpcomingFeature("NonisolatedNonsendingByDefault"), .enableExperimentalFeature("CoroutineAccessors"),
+    .enableExperimentalFeature("Lifetimes"), .enableExperimentalFeature("LiteralExpressions"), .strictMemorySafety(),
+    .unsafeFlags(["-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]), .treatAllWarnings(as: .error),
+    .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 
@@ -19,7 +20,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "nx-swift-analyzer", dependencies: [.product(name: "ArgumentParser", package: "swift-argument-parser"), .product(name: "XcodeProjectFormat", package: "xcode-project-format")],
-            swiftSettings: swiftSettings + [.unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])], linkerSettings: linkerSettings),
+            swiftSettings: swiftSettings, linkerSettings: linkerSettings),
         .testTarget(
             name: "AnalyzerTests", dependencies: ["nx-swift-analyzer", .product(name: "XcodeProjectFormat", package: "xcode-project-format")], swiftSettings: swiftSettings,
             linkerSettings: linkerSettings)

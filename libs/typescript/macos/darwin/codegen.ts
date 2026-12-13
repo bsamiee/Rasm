@@ -63,7 +63,7 @@ runMain(
         const products = path.join(swiftpm, 'out', 'Products', 'Release');
         yield* run('swift', ['build', '--package-path', workspace, '--scratch-path', swiftpm, '--configuration', 'release', '--product', PRODUCT, '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store']);
         const [clangxx, sdkPath] = yield* Effect.all([capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(Effect.map(([compiler, sysroot]) => [compiler.trim(), sysroot.trim()] as const));
-        const headers = path.join(workspace, 'libs/swift/macos/DarwinExports/include');
+        const headers = path.join(workspace, 'libs/swift/macos/DarwinExportsABI');
         const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
         yield* run(clangxx, [...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp']);
