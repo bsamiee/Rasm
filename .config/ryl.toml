@@ -8,7 +8,7 @@ lint.strict = true
 
 [files]
 markdown = ["**/SKILL.md", "plugins/**/agents/*.md", "plugins/**/commands/*.md"]
-yaml     = ["*.yaml", "*.yml", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
+yaml     = ["*.yaml", "*.yml", "*.apinotes", ".clang-format", ".clang-tidy", ".clangd"] # A set list replaces ryl's default globs, so it restates them
 
 [markdown]
 fenced-blocks = false # Fenced YAML in guides holds excerpts with placeholders

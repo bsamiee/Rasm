@@ -7,546 +7,669 @@ import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
-local class DependencyCheck extends Step {
-  dependency_sources: List<String>
+local class Dependent extends Step {
+  recheck_on: List<String>? // hk.patch: a selected input widens the run to every file of the step
+  dependency_sources: List<String>? // hk.patch: related_files_list in the template context
 }
 
-local class RecheckStep extends Step {
-  recheck_on: List<String>
+// pklr drops amendments on objects built by spread, so every Step member is carried by name
+local function rechecked(step: Step, inputs: List<String>): Dependent = new Dependent {
+  required = step.required
+  glob = step.glob
+  types = step.types
+  match_any = step.match_any
+  allow_binary = step.allow_binary
+  allow_symlinks = step.allow_symlinks
+  cache = step.cache
+  cache_inputs = step.cache_inputs
+  check = step.check
+  check_list_files = step.check_list_files
+  check_diff = step.check_diff
+  apply_check_diff = step.apply_check_diff
+  check_after_diff = step.check_after_diff
+  check_failed_files = step.check_failed_files
+  fix = step.fix
+  check_first = step.check_first
+  batch = step.batch
+  batch_min_files = step.batch_min_files
+  stomp = step.stomp
+  workspace_indicator = step.workspace_indicator
+  prefix = step.prefix
+  dir = step.dir
+  profiles = step.profiles
+  depends = step.depends
+  allow_failure = step.allow_failure
+  shell = step.shell
+  stage = step.stage
+  exclusive = step.exclusive
+  exclude = step.exclude
+  interactive = step.interactive
+  clean_git_env = step.clean_git_env
+  stdin = step.stdin
+  condition = step.condition
+  step_condition = step.step_condition
+  requires_ref_range = step.requires_ref_range
+  hide = step.hide
+  output_summary = step.output_summary
+  diagnostic_format = step.diagnostic_format
+  diagnostic_tool = step.diagnostic_tool
+  diagnostic_severity = step.diagnostic_severity
+  env = step.env
+  tests = step.tests
+  recheck_on = inputs
 }
+
+// Builtin tests run in an empty directory, so a step naming a repository config gets that file in every case
+local function configuredTests(
+  tests: Mapping<String, StepTest>,
+  configs: Mapping<String, String>,
+): Mapping<String, StepTest> = new Mapping<String, StepTest> {
+  for (name, test in tests) {
+    [name] = (test) { write { for (path, text in configs) { [path] = text } } }
+  }
+}
+
+local function refusedPath(message: String): Step = new Step {
+  check = new CommandSpec {
+    command = "printf '%s:1:1: error: \(message)\\n' {{files}}; exit 1"
+    effect = "read"
+  }
+  diagnostic_format = "gcc"
+}
+
+// String arrays of the TOML keys `keys` matches, as Pkl ships no TOML parser
+local function tomlStrings(text: String, keys: String): List<String> =
+  Regex(#"(?ms)^(?:\#(keys))\s*=\s*\[(.*?)\]"#)
+    .findMatchesIn(text)
+    .flatMap((row) ->
+      Regex(#""([^"]+)""#).findMatchesIn(row.groups[1].value).map((item) -> item.groups[1].value)
+    )
+
+// Ignore-file patterns as hk globs: a pattern holding no slash matches at any depth
+local function anyDepth(patterns: List<String>): List<String> =
+  patterns.map((pattern) -> if (pattern.contains("/")) pattern else "**/\(pattern)")
+
+local macOS = platform.current.operatingSystem.name == "macOS"
+local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
+local typescript =
+  nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
+local clangFormatConfig = "**/{.clang-format,_clang-format}"
 
 fail_fast = false
 recheck_after_fix = true
+display_skip_reasons = List() // Each CI lane skips every other lane's steps by profile
 
-// --- [STEPS] ---------------------------------------------------------------------------
+// --- [LANES] ---------------------------------------------------------------------------
 
-steps {
-  local nativeExtensions = "c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp"
+local lanes: Mapping<String, Mapping<String, Step>> = new {
+  // --- [LINT]
 
-  // --- [CROSS_PLATFORM]
-
-  ["ast-grep"] = new RecheckStep {
-    glob =
-      "**/*.{cs,swift,swiftinterface,\(nativeExtensions),ts,tsx,mts,cts,js,jsx,mjs,cjs,py,py3,pyi,yml,yaml,json,bash,bats,cgi,command,env,fcgi,ksh,sh,tmux,tool,zsh,java}"
-    recheck_on =
-      List(
-        "sgconfig.yml",
-        "tools/ast-grep/{rules,utils}/**/*.{yml,yaml}",
-        "tools/ast-grep/grammars/**/*.js",
-      )
-    check = new CommandSpec {
-      command = new Command {
-        argv = List("ast-grep", "scan", "--report-style", "short", "{{files}}")
+  ["lint"] {
+    // sgconfig.yml languages and ast-grep's extension table select files, as ast-grep skips the rest
+    ["ast-grep"] = new Dependent {
+      recheck_on =
+        List(
+          "sgconfig.yml",
+          "tools/ast-grep/{rules,utils}/**/*.{yml,yaml}",
+          "tools/ast-grep/grammars/**/*.js",
+        )
+      check = new CommandSpec {
+        command = new Command {
+          argv = List("ast-grep", "scan", "--format", "sarif", "{{files}}")
+        }
+        effect = "read"
       }
-      effect = "read"
+      diagnostic_format = "sarif"
     }
-    diagnostic_format = "gcc"
-  }
-  ["check-symlinks"] = Builtins.check_symlinks
-  local clangFormatConfig = "**/{.clang-format,_clang-format}"
-  ["clang-format"] = new RecheckStep {
-    glob = "**/*.{\(nativeExtensions)}"
-    recheck_on = List(clangFormatConfig)
-    batch = true
-    check = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "clang-format",
-            "--dry-run",
-            "-Werror",
-            "--fail-on-incomplete-format",
-            "{{files}}",
-          )
-      }
-      effect = "read"
+    ["check-case-conflict"] = Builtins.check_case_conflict
+    ["check-executables-have-shebangs"] = Builtins.check_executables_have_shebangs
+    ["check-merge-conflict"] = Builtins.check_merge_conflict
+    ["check-shebang-scripts-are-executable"] = Builtins.check_shebang_scripts_are_executable
+    ["check-symlinks"] = Builtins.check_symlinks
+    ["destroyed-symlinks"] = Builtins.destroyed_symlinks
+    ["editorconfig-checker"] = (rechecked(Builtins.editorconfig_checker, List(".editorconfig"))) {
+      glob =
+        "**/*.{config,csproj,fsproj,vbproj,props,targets,slnx,xml,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
+      local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
+      check { command { argv = checker + List("{{files}}") } }
+      fix { command { argv = checker + List("-fix", "{{files}}") } }
+      diagnostic_format = "gcc"
     }
-    check_diff = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "hk",
-            "util",
-            "format-diff",
-            "{{files}}",
-            "--",
-            "clang-format",
-            "--fail-on-incomplete-format",
-            "--assume-filename={}",
-          )
-      }
-      effect = "read"
-    }
-    check_failed_files = true
-    fix = new CommandSpec {
-      command = new Command {
-        argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}")
-      }
-      effect = "write"
-    }
-    diagnostic_format = Builtins.clang_format.diagnostic_format
-    tests = Builtins.clang_format.tests
-  }
-  ["clang-tidy-config"] {
-    glob = "**/.clang-tidy"
-    workspace_indicator = ".clang-tidy"
-    check = new CommandSpec {
-      // `--verify-config` parses no `CustomChecks` query, so a run over an empty unit parses each one
-      command =
-        #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
-      effect = "read"
-    }
-  }
-  ["cmake-presets"] {
-    glob = "**/CMakePresets.json"
-    workspace_indicator = "CMakePresets.json"
-    check = new CommandSpec {
-      command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
-      effect = "read"
-    }
-  }
-  local fileApps =
-    #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -n 1"#
-  ["dotnet-file-apps"] {
-    glob = "**/*.cs"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command = "\(fileApps) dotnet build --tl:off"
-      effect = "write"
-    }
-  }
-  ["dotnet-file-app-style"] {
-    glob = "**/*.cs"
-    depends = "dotnet-file-apps"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command = "\(fileApps) dotnet format style --verify-no-changes"
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = "\(fileApps) dotnet format style"
-      effect = "write"
-    }
-  }
-  ["dotnet-format"] {
-    glob = "**/*.cs"
-    check = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "dotnet",
-            "format",
-            "whitespace",
-            "--folder",
-            "--verify-no-changes",
-            "--include",
-            "{{files}}",
-          )
-      }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command {
-        argv = List("dotnet", "format", "whitespace", "--folder", "--include", "{{files}}")
-      }
-      effect = "write"
-    }
-  }
-  ["editorconfig-checker"] = (Builtins.editorconfig_checker) {
-    glob =
-      "**/*.{config,csproj,fsproj,vbproj,props,targets,slnx,xml,pkl,plist,entitlements,globalconfig,modulemap,xcconfig}"
-    local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
-    check { command { argv = checker + List("{{files}}") } }
-    fix { command { argv = checker + List("-fix", "{{files}}") } }
-    diagnostic_format = "gcc"
-  }
-  ["file-names"] {
-    glob = "**/*.cs"
-    check = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "jq",
-            "-nr",
-            "--args",
-            #"[$ARGS.positional[] | select(split("/")[-2:] | "\(.[0]).cs" == .[1])] | (.[] | "\(.):1:1: error: file name matches folder name, rename it for its contents"), if length > 0 then "" | halt_error(1) else empty end"#,
-            "{{files}}",
-          )
-      }
-      effect = "read"
-    }
-    diagnostic_format = "gcc"
-  }
-  local function refusedPath(message: String): Step = new Step {
-    check = new CommandSpec {
-      command = "printf '%s:1:1: error: \(message)\\n' {{files}}; exit 1"
-      effect = "read"
-    }
-    diagnostic_format = "gcc"
-  }
-  ["lib-folders"] = (refusedPath("catch-all folder, rename it for its domain concept")) {
-    glob = "libs/**/{utils,helpers,common,misc,drivers,types,testing}/**/*"
-  }
-  ["typescript-paths"] = (
-    refusedPath("path states no concept, rename the file or folder (errors.ts for errors)")
-  ) {
-    glob = List("**/{src,internal}/**/*.{ts,tsx,js}", "**/{index,error,failure,failures}.ts")
-  }
-  ["gersemi"] = new RecheckStep {
-    local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
-    local definitions = List(".config/cmake", "tests/support/cpp")
-    glob = "**/\(cmakeFiles)"
-    recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
-    local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
-        + " "
-        + definitions.join(" ")
-    check = new CommandSpec {
-      command = "\(gersemi) --check --diff {{files}}"
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = "\(gersemi) --in-place {{files}}"
-      effect = "write"
-    }
-  }
-  ["google-java-format"] = (Builtins.google_java_format) {
-    local formatter = List("google-java-format", "--aosp")
-    check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
-    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
-    fix { command { argv = formatter + List("--replace", "{{files}}") } }
-  }
-  ["hk"] = Builtins.hk_validate
-  ["jactionlint"] = new RecheckStep {
-    glob = Builtins.jactionlint.glob
-    recheck_on = List(".github/jactionlint.yaml")
-    batch = true
-    local jactionlint = List("jactionlint", "--strict-exit")
-    check = new CommandSpec {
-      command = new Command { argv = jactionlint + List("--format", "gcc", "{{files}}") }
-      effect = "read"
-    }
-    check_diff = new CommandSpec {
-      command = new Command {
-        argv =
-          List("hk", "util", "sarif-diff", "--")
-            + jactionlint
-            + List("--format", "sarif", "{{files}}")
-      }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = jactionlint + List("--fix", "{{files}}") }
-      effect = "write"
-    }
-    diagnostic_format = "gcc"
-    tests = Builtins.jactionlint.tests
-  }
-  local ghidraClasspath =
-    "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv allow)}/Ghidra\" | paste -sd: -)"
-  ["javac"] {
-    glob = "**/*.java"
-    local off =
-      List(
-        "AddNullMarkedToClass", // Both null-marking fixes import JSpecify, absent from Ghidra's script classpath
-        "DefaultPackage", // Ghidra loads scripts in the default package from script folders
-        "ImmutableMemberCollection", // Fix uses Guava collections that Ghidra's Gson cannot decode
-        "Java8ApiChecker", // Java 8 API restrictions conflict with scripts targeting Ghidra's JDK
-        "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
-        "RequireExplicitNullMarking",
-        "UnnecessaryLambda", // Rejects functions held in fields, the form a function value takes
-        "Var" // AGENTS.md disallows checks that require `@Var` on reassigned locals
-      )
-    local lint = "-path" // Ghidra's release omits JARs its manifests list in `Class-Path`
-    check = new CommandSpec {
-      command =
-        "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv allow)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath)\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
-      effect = "write"
-    }
-    diagnostic_format = "gcc"
-  }
-  ["pmd"] {
-    glob = "**/*.java"
-    depends = "javac"
-    check = new CommandSpec {
-      command =
-        "pmd check --rulesets .config/pmd.xml --no-cache --no-progress --aux-classpath \"${ARTIFACTS_DIR:?}/javac:${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
-      effect = "read"
-    }
-    diagnostic_format = "gcc"
-  }
-  local clangConfigs = List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
-  ["oxfmt"] = (Builtins.oxfmt) {
-    glob = (super.glob as List<String>) + clangConfigs
-    depends = List("ryl")
-  }
-  local nxPlugins = (new json.Parser {}.parse(read("../nx.json").text) as Dynamic).plugins.toList()
-  local typescript =
-    nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-typescript").options
-  local swift =
-    nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
-  ["oxlint"] = new RecheckStep {
-    glob = Builtins.ox_lint.glob
-    recheck_on = List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts")
-    local oxlint = List("oxlint", "--config", typescript.oxlintConfig, "--format", "unix")
-    check = new CommandSpec {
-      command = new Command { argv = oxlint + List("{{files}}") }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = oxlint + List("--fix", "{{files}}") }
-      effect = "write"
-    }
-    output_summary = "combined"
-    diagnostic_format = "gcc"
-    tests = Builtins.ox_lint.tests
-  }
-  ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
-  ["prose"] {
-    local prose =
-      List(
-        "uv",
-        "run",
-        "--locked",
-        "--script",
-        "plugins/shared/writing/skills/prose/scripts/prose.py",
-      )
-    exclude = "docs/research/**"
-    depends = "oxfmt"
-    check = new CommandSpec {
-      command = new Command { argv = prose + List("{{files}}") }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = prose + List("--fix", "{{files}}") }
-      effect = "write"
-    }
-  }
-  ["psscriptanalyzer"] = new RecheckStep {
-    local settings = ".config/PSScriptAnalyzerSettings.psd1"
-    glob = "**/*.{ps1,psm1,psd1}"
-    recheck_on = List(settings)
-    local analyze = #"$args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings '\#(settings)'"#
-    local pwsh = List("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-CommandWithArgs")
-    check = new CommandSpec {
-      command = new Command {
-        argv =
-          pwsh
-            + List(
-              #"\#(analyze) } | Tee-Object -Variable found | ForEach-Object { '{0}:{1}:{2}: error: {3} [{4}]' -f [IO.Path]::GetRelativePath($PWD, $_.ScriptPath), $_.Line, $_.Column, $_.Message, $_.RuleName }; exit [int][bool]$found"#,
-              "{{files}}",
-            )
-      }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command {
-        argv =
-          pwsh
-            + List(
-              #"$args | ForEach-Object { Set-Content -LiteralPath $_ -NoNewline -Value (Invoke-Formatter -ScriptDefinition (Get-Content -LiteralPath $_ -Raw) -Settings '\#(settings)') }"#,
-              "{{files}}",
-            )
-      }
-      effect = "write"
-    }
-    diagnostic_format = "gcc"
-  }
-  ["ruff"] = (Builtins.ruff)
-  ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
-  ["rustfmt"] = (Builtins.rustfmt) {
-    local rustfmt =
-      List("rustfmt", "--config-path", ".config/rustfmt.toml", "--config", "skip_children=true")
-    batch = true
-    check { command { argv = rustfmt + List("--check", "{{files}}") } }
-    check_list_files {
-      command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
-    }
-    fix { command { argv = rustfmt + List("{{files}}") } }
-  }
-  ["ryl"] = (Builtins.ryl) {
-    local ryl = List("ryl", "check", "--no-progress")
-    types = null
-    match_any =
-      List(new FileSelector { types = List("yaml") }, new FileSelector { glob = clangConfigs })
-    depends = "jactionlint"
-    check { command { argv = ryl + List("--output-format", "standard", "{{files}}") } }
-    check_list_files { command { argv = ryl + List("--list-files", "{{files}}") } }
-    check_diff { command { argv = ryl + List("--diff", "{{files}}") } }
-    fix { command { argv = ryl + List("--fix", "{{files}}") } }
-    diagnostic_format = "stylish"
-  }
-  ["shellcheck"] = (Builtins.shellcheck)
-  ["shfmt"] = (Builtins.shfmt) { depends = "shellcheck" }
-  ["stylelint"] = new RecheckStep {
-    glob = Builtins.stylelint.glob
-    recheck_on = List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts")
-    local stylelint =
-      List(
-        "stylelint",
-        "--config",
-        typescript.stylelintConfig,
-        "--formatter",
-        "unix",
-      )
-    env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check = new CommandSpec {
-      command = new Command { argv = stylelint + List("{{files}}") }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = stylelint + List("--fix", "{{files}}") }
-      effect = "write"
-    }
-    diagnostic_format = "gcc"
-    tests = Builtins.stylelint.tests
-  }
-  ["tombi"] = (Builtins.tombi) {
-    check {
-      command { argv = List("tombi", "lint", "--quiet", "--error-on-warnings", "{{files}}") }
-    }
-  }
-  ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
-  ["tsc"] {
-    glob = "**/*.{ts,tsx,mts,cts}"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
-        #"for d in {{files}}; do d="./$d"; until [ -f "$d/tsconfig.json" ]; do d="${d%/*}"; done; echo "$d"; done | sort -u | xargs tsc --build"#
-      effect = "write"
-    }
-    diagnostic_format = "tsc"
-  }
-  ["vcpkg"] {
-    glob = "**/vcpkg.json"
-    local formatted =
-      #"dir="$(mktemp -d)" && trap 'rm -rf "$dir"' EXIT && cp "$1" "$dir/vcpkg.json" && vcpkg format-manifest "$dir/vcpkg.json" >&2 && cat "$dir/vcpkg.json""#
-    check_diff = new CommandSpec {
-      command = new Command {
-        argv =
-          List(
-            "hk",
-            "util",
-            "format-diff",
-            "--no-stdin",
-            "{{files}}",
-            "--",
-            "sh",
-            "-c",
-            formatted,
-            "sh",
-            "{}",
-          )
-      }
-      effect = "read"
-    }
-    fix = new CommandSpec {
-      command = new Command { argv = List("vcpkg", "format-manifest", "{{files}}") }
-      effect = "write"
-    }
-  }
-  ["ty-scripts"] {
-    glob = List("**/*.py", "**/*.py.lock")
-    depends = "ruff-format"
-    shell = "bash -o errexit -o pipefail -c"
-    check = new CommandSpec {
-      command =
-        #"""
-        {
-          rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
-          printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
-        } | sort -zu | xargs -0 -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --error-on-warning --output-format concise "$0"'
-        """#
-      effect = "read"
-    }
-  }
-  ["vulture"] {
-    glob = "**/*.py"
-    workspace_indicator = "pyproject.toml"
-    depends = "ruff-format"
-    check = new CommandSpec {
-      command = #"{% if workspace == "." %}vulture {{files}}{% else %}true{% endif %}"#
-      effect = "read"
-    }
-  }
-
-  // --- [MACOS]
-
-  when (platform.current.operatingSystem.name == "macOS") {
-    ["metal"] = new DependencyCheck {
-      local tool = "products/developer/nx/swift/metal.ts"
-      local manifest = "Package.swift"
-      local triggers = List(".config/hk.pkl", "nx.json")
-      dependency_sources = swift.metalChecks.toList()
-      local headers = swift.metalHeaders.toList()
-      // A quoted compiler input may have any filename. Each Metal group filters these paths.
-      glob = "**/*"
-      stdin =
-        "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
+    ["file-names"] {
+      glob = "**/*.cs"
       check = new CommandSpec {
         command = new Command {
           argv =
             List(
-              "node",
-              tool,
-              "--config=\(swift.metalConfig)",
-              "--manifest=\(manifest)",
+              "jq",
+              "-nr",
+              "--args",
+              #"[$ARGS.positional[] | select(split("/")[-2:] | "\(.[0]).cs" == .[1])] | (.[] | "\(.):1:1: error: file name matches folder name, rename it for its contents"), if length > 0 then "" | halt_error(1) else empty end"#,
+              "{{files}}",
             )
-              + triggers.map((path) -> "--trigger=\(path)")
-              + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")
-              + headers.map((pattern) -> "--header=\(pattern)")
         }
         effect = "read"
       }
       diagnostic_format = "gcc"
     }
-    ["plutil"] {
-      glob = "**/*.{plist,entitlements}"
-      check = new CommandSpec {
-        command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
-        effect = "read"
+    ["lib-folders"] = (refusedPath("catch-all folder, rename it for its domain concept")) {
+      glob = "libs/**/{utils,helpers,common,misc,drivers,types,testing}/**/*"
+    }
+    ["typescript-paths"] = (
+      refusedPath("path states no concept, rename the file or folder (errors.ts for errors)")
+    ) {
+      glob = List("**/{src,internal}/**/*.{ts,tsx,js}", "**/{index,error,failure,failures}.ts")
+    }
+    ["hk"] = Builtins.hk_validate
+    ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
+      local jactionlint = List("jactionlint", "--strict-exit")
+      check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
+      check_diff {
+        command {
+          argv =
+            List("hk", "util", "sarif-diff", "--")
+              + jactionlint
+              + List("--format", "sarif", "{{files}}")
+        }
+      }
+      fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
+    }
+    ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json", ".editorconfig"))) {
+      // oxfmt formats clang configs as YAML
+      glob = (super.glob as List<String>) + List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
+      // `check_diff` formats through stdin, where the config's `ignorePatterns` never apply
+      exclude =
+        (super.exclude as List<String>)
+          + anyDepth(
+            (new json.Parser {}.parse(read("../.oxfmtrc.json").text) as Dynamic)
+              .ignorePatterns
+              .toList()
+          )
+      depends = "ryl"
+    }
+    // pkl exits 0 once `--write` formats a file (apple/pkl#1340), so the builtin's exit 11 wrapper goes
+    ["pkl-format"] = (Builtins.pkl_format) {
+      depends = "editorconfig-checker"
+      shell = null
+      fix = new CommandSpec {
+        command = new Command { argv = List("pkl", "format", "--write", "{{files}}") }
+        effect = "write"
       }
     }
-    ["swiftlint"] = new RecheckStep {
-      glob = Builtins.swiftlint.glob
-      local config = ".config/swiftlint.yml"
-      recheck_on = List(config, ".config/xcode/xcode.xcconfig")
-      local swiftlint = List("swiftlint", "lint", "--quiet", "--config", config)
+    ["prose"] {
+      local prose =
+        List(
+          "uv",
+          "run",
+          "--locked",
+          "--script",
+          "plugins/shared/writing/skills/prose/scripts/prose.py",
+        )
+      exclude = "docs/research/**"
+      depends = "oxfmt"
       check = new CommandSpec {
-        command = new Command { argv = swiftlint + List("{{files}}") }
+        command = new Command { argv = prose + List("{{files}}") }
         effect = "read"
       }
       fix = new CommandSpec {
-        command = new Command { argv = swiftlint + List("--fix", "{{files}}") }
+        command = new Command { argv = prose + List("--fix", "{{files}}") }
         effect = "write"
       }
-      diagnostic_format = "gcc-paren"
     }
-    ["swift-format"] = new RecheckStep {
-      local config = ".config/swift-format.json"
-      glob = "**/*.swift"
-      recheck_on = List(config)
-      local configured = List("--configuration", config, "--parallel", "{{files}}")
-      depends = "swiftlint"
+    ["psscriptanalyzer"] = new Dependent {
+      local settings = ".config/PSScriptAnalyzerSettings.psd1"
+      glob = "**/*.{ps1,psm1,psd1}"
+      recheck_on = List(settings)
+      local pwsh = List("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-CommandWithArgs")
       check = new CommandSpec {
-        command = new Command { argv = List("swift", "format", "lint", "--strict") + configured }
+        command = new Command {
+          argv =
+            pwsh
+              + List(
+                #"$args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings '\#(settings)' } | Tee-Object -Variable found | ForEach-Object { '{0}:{1}:{2}: error: {3} [{4}]' -f [IO.Path]::GetRelativePath($PWD, $_.ScriptPath), $_.Line, $_.Column, $_.Message, $_.RuleName }; exit [int][bool]$found"#,
+                "{{files}}",
+              )
+        }
         effect = "read"
       }
+      // Writes a file only when Invoke-Formatter changes its text
       fix = new CommandSpec {
         command = new Command {
-          argv = List("swift", "format", "format", "--in-place") + configured
+          argv =
+            pwsh
+              + List(
+                #"$args | Select-Object @{ Name = 'Path'; Expression = { $_ } }, @{ Name = 'Source'; Expression = { Get-Content -LiteralPath $_ -Raw } } | Select-Object Path, Source, @{ Name = 'Formatted'; Expression = { Invoke-Formatter -ScriptDefinition $_.Source -Settings '\#(settings)' } } | Where-Object { $_.Formatted -cne $_.Source } | ForEach-Object { Set-Content -LiteralPath $_.Path -NoNewline -Value $_.Formatted }"#,
+                "{{files}}",
+              )
         }
         effect = "write"
       }
       diagnostic_format = "gcc"
     }
-    ["xcprojformatter"] {
-      glob = "**/project.xcproj"
+    // ryl.toml states the files ryl lints and skips, so hk selects the same set
+    ["ryl"] = (rechecked(Builtins.ryl, List(".config/ryl.toml"))) {
+      local config = read("ryl.toml").text
+      local ryl = List("ryl", "check", "--no-progress")
+      types = null // The builtin's YAML type would drop the Markdown and clang configs `[files]` lists
+      glob = anyDepth(tomlStrings(config, "yaml|markdown"))
+      exclude = anyDepth(tomlStrings(config, "exclude"))
+      depends = "jactionlint"
+      check { command { argv = ryl + List("--output-format", "standard", "{{files}}") } }
+      check_list_files { command { argv = ryl + List("--list-files", "{{files}}") } }
+      check_diff { command { argv = ryl + List("--diff", "{{files}}") } }
+      fix { command { argv = ryl + List("--fix", "{{files}}") } }
+      diagnostic_format = "stylish"
+    }
+    ["shellcheck"] = Builtins.shellcheck
+    ["shfmt"] = (rechecked(Builtins.shfmt, List(".editorconfig"))) { depends = "shellcheck" }
+    ["tombi"] = (rechecked(Builtins.tombi, List("pyproject.toml"))) {
+      check {
+        command { argv = List("tombi", "lint", "--quiet", "--error-on-warnings", "{{files}}") }
+      }
+    }
+    ["tombi-format"] = (rechecked(Builtins.tombi_format, List("pyproject.toml"))) {
+      depends = "tombi"
+    }
+  }
+
+  // --- [TYPESCRIPT]
+
+  ["typescript"] {
+    ["stylelint"] = (
+      rechecked(
+        Builtins.stylelint,
+        List(typescript.stylelintConfig, "products/developer/stylelint/**/*.ts"),
+      )
+    ) {
+      local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
+      env { ["NODE_OPTIONS"] = "--throw-deprecation" }
+      check { command { argv = stylelint + List("{{files}}") } }
+      fix { command { argv = stylelint + List("--fix", "{{files}}") } }
+      tests =
+        configuredTests(
+          super.tests,
+          new Mapping<String, String> {
+            [typescript.stylelintConfig] =
+              Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
+          },
+        )
+    }
+  }
+
+  // --- [JAVA]
+
+  ["java"] {
+    local ghidraClasspath =
+      "$(fd --type f --full-path --glob '**/lib/*.jar' --absolute-path \"${GHIDRA_INSTALL_DIR:?Ghidra missing, enter nix devShell (flakenv allow)}/Ghidra\" | paste -sd: -)"
+    ["google-java-format"] = (Builtins.google_java_format) {
+      local formatter = List("google-java-format", "--aosp")
+      // The builtin cases expect Google style, and AOSP indents by four
+      local aosp =
+        """
+        public class Test {
+            public static void main(String[] args) {
+                System.out.println("Hello");
+            }
+        }
+
+        """
+      check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
+      check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
+      fix { command { argv = formatter + List("--replace", "{{files}}") } }
+      tests {
+        ["check good file"] {
+          write { ["Test.java"] = aosp }
+          expect { files { ["Test.java"] = aosp } }
+        }
+        ["fix bad file"] { expect { files { ["Test.java"] = aosp } } }
+        ["fix good file"] {
+          write { ["Test.java"] = aosp }
+          expect { files { ["Test.java"] = aosp } }
+        }
+      }
+    }
+    ["javac"] {
+      glob = "**/*.java"
+      local off =
+        List(
+          "AddNullMarkedToClass", // Both null-marking fixes import JSpecify, absent from Ghidra's script classpath
+          "DefaultPackage", // Ghidra loads scripts in the default package from script folders
+          "ImmutableMemberCollection", // Fix uses Guava collections that Ghidra's Gson cannot decode
+          "Java8ApiChecker", // Java 8 API restrictions conflict with scripts targeting Ghidra's JDK
+          "MissingJavadoc", // Ghidra scripts use section dividers and need no Javadoc
+          "RequireExplicitNullMarking",
+          "UnnecessaryLambda", // Rejects functions held in fields, the form a function value takes
+          "Var" // AGENTS.md disallows checks that require `@Var` on reassigned locals
+        )
+      local lint = "-path" // Ghidra's release omits JARs its manifests list in `Class-Path`
+      check = new CommandSpec {
+        command =
+          "javac -J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED -J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED -J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED -XDcompilePolicy=simple --should-stop=ifError=FLOW -processorpath \"${JAVAC_PLUGINS:?javac plugin classpath missing, enter nix devShell (flakenv allow)}\" \"-Xplugin:ErrorProne -XepAllDisabledChecksAsWarnings -XepAllSuggestionsAsWarnings \(off.map((check) -> "-Xep:\(check):OFF").join(" ")) -XepOpt:NullAway:AnnotatedPackages=[^.]+$,headless\" -Xlint:all,\(lint) -Werror -d \"${ARTIFACTS_DIR:?}/javac\" -cp \"\(ghidraClasspath)\" -sourcepath plugins/shared/tool/skills/ghidra/scripts {{files}}"
+        effect = "write"
+      }
+      diagnostic_format = "gcc"
+    }
+    // PMD's incremental cache keys each file to the ruleset and classpath it last saw
+    ["pmd"] = new Dependent {
+      local ruleset = ".config/pmd.xml"
+      glob = "**/*.java"
+      recheck_on = List(ruleset)
+      depends = "javac"
+      check = new CommandSpec {
+        command =
+          "mkdir -p \"${CACHE_DIR:?}/pmd\" && pmd check --rulesets \(ruleset) --format sarif --cache \"${CACHE_DIR:?}/pmd/analysis.bin\" --no-progress --aux-classpath \"${ARTIFACTS_DIR:?}/javac:${JAVA_HOME:?}/lib/jrt-fs.jar:\(ghidraClasspath)\" {{files}}"
+        effect = "read"
+      }
+      diagnostic_format = "sarif"
+    }
+  }
+
+  // --- [PYTHON]
+
+  ["python"] {
+    ["ruff"] = rechecked(Builtins.ruff, List("pyproject.toml"))
+    ["ruff-format"] = (rechecked(Builtins.ruff_format, List("pyproject.toml"))) { depends = "ruff" }
+    ["ty-scripts"] {
+      glob = List("**/*.py", "**/*.py.lock")
+      depends = "ruff-format"
+      shell = "bash -o errexit -o pipefail -c"
+      check = new CommandSpec {
+        command =
+          #"""
+          {
+            rg --files-with-matches --null '^# /// script$' -- {{files}} || [ "$?" -eq 1 ]
+            printf '%s\0' {{files}} | rg --null-data --only-matching --replace '$1' '^(.+\.py)\.lock$' || [ "$?" -eq 1 ]
+          } | sort -zu | xargs -0 -r -n 1 sh -c 'uv lock --quiet --check --script "$0" && ty check --error-on-warning "$0"'
+          """#
+        effect = "read"
+      }
+      diagnostic_format = Builtins.ty.diagnostic_format
+    }
+    ["vulture"] = new Dependent {
+      glob = "**/*.py"
+      workspace_indicator = "pyproject.toml"
+      recheck_on = List("pyproject.toml")
+      depends = "ruff-format"
+      check = new CommandSpec {
+        command = #"{% if workspace == "." %}vulture {{files}}{% else %}true{% endif %}"#
+        effect = "read"
+      }
+      diagnostic_format = "gcc" // `path:line: message (confidence)`, which the column-less form reads
+    }
+  }
+
+  // --- [DOTNET]
+
+  ["dotnet"] {
+    local fileApps =
+      #"{ rg --files-with-matches --null '^#!.*\bdotnet\b|^#:' -- {{files}} || [ "$?" -eq 1 ]; } | xargs -0 -r -n 1"#
+    ["dotnet-file-apps"] {
+      glob = "**/*.cs"
+      shell = "bash -o errexit -o pipefail -c"
+      check = new CommandSpec {
+        command = "\(fileApps) dotnet build --tl:off"
+        effect = "write"
+      }
+    }
+    ["dotnet-file-app-style"] = new Dependent {
+      glob = "**/*.cs"
+      recheck_on = List(".editorconfig", ".config/dotnet/.globalconfig")
+      depends = "dotnet-file-apps"
+      shell = "bash -o errexit -o pipefail -c"
+      check = new CommandSpec {
+        command = "\(fileApps) dotnet format style --verify-no-changes"
+        effect = "read"
+      }
+      fix = new CommandSpec {
+        command = "\(fileApps) dotnet format style"
+        effect = "write"
+      }
+    }
+    ["dotnet-format"] = new Dependent {
+      local whitespace = List("dotnet", "format", "whitespace", "--folder")
+      glob = "**/*.cs"
+      recheck_on = List(".editorconfig")
+      check = new CommandSpec {
+        command = new Command {
+          argv = whitespace + List("--verify-no-changes", "--include", "{{files}}")
+        }
+        effect = "read"
+      }
+      fix = new CommandSpec {
+        command = new Command { argv = whitespace + List("--include", "{{files}}") }
+        effect = "write"
+      }
+    }
+  }
+
+  // --- [CPP]
+
+  ["cpp"] {
+    // Checks run `check` alone, as a check-first pass would format each failing file twice
+    ["clang-format"] = (rechecked(Builtins.clang_format, List(clangFormatConfig))) {
+      local clangFormat = List("clang-format", "--fail-on-incomplete-format")
+      glob = "**/*.{c,cc,cpp,cppm,cxx,h,hh,hpp,hxx,inl,ipp,ixx,m,mm,metal,tpp}"
+      batch = true
+      check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
       check_diff = new CommandSpec {
         command = new Command {
-          argv = List("hk", "util", "format-diff", "{{files}}", "--", "xcrun", "xcprojformatter")
+          argv =
+            List("hk", "util", "format-diff", "{{files}}", "--")
+              + clangFormat
+              + List("--assume-filename={}")
         }
         effect = "read"
+      }
+      fix { command { argv = clangFormat + List("-i", "{{files}}") } }
+    }
+    ["clang-tidy-config"] {
+      glob = "**/.clang-tidy"
+      workspace_indicator = ".clang-tidy"
+      check = new CommandSpec {
+        // `--verify-config` parses no `CustomChecks` query, so a run over an empty unit parses each one
+        command =
+          #"clang-tidy --verify-config --config-file={{workspace_indicator}} && clang-tidy --experimental-custom-checks --config-file={{workspace_indicator}} --checks='-*,custom-*' --warnings-as-errors='*' --quiet /dev/null -- -xc++"#
+        effect = "read"
+      }
+    }
+    ["cmake-presets"] {
+      glob = "**/CMakePresets.json"
+      workspace_indicator = "CMakePresets.json"
+      check = new CommandSpec {
+        command = new Command { argv = List("cmake", "-S", "{{workspace}}", "--list-presets=all") }
+        effect = "read"
+      }
+    }
+    ["gersemi"] = new Dependent {
+      local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
+      local definitions = List(".config/cmake", "tests/support/cpp")
+      glob = "**/\(cmakeFiles)"
+      recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
+      local gersemi =
+        #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
+          + " "
+          + definitions.join(" ")
+      check = new CommandSpec {
+        command = "\(gersemi) --check --diff {{files}}"
+        effect = "read"
+      }
+      fix = new CommandSpec {
+        command = "\(gersemi) --in-place {{files}}"
+        effect = "write"
+      }
+    }
+    ["vcpkg"] {
+      glob = "**/vcpkg.json"
+      // vcpkg formats a manifest in place alone, so a scratch copy prints the formatted text
+      check_diff = new CommandSpec {
+        command = new Command {
+          argv =
+            List(
+              "hk",
+              "util",
+              "format-diff",
+              "--no-stdin",
+              "{{files}}",
+              "--",
+              "sh",
+              "-c",
+              #"dir="$(mktemp -d)" && trap 'rm -rf "$dir"' EXIT && cp "$1" "$dir/vcpkg.json" && vcpkg format-manifest "$dir/vcpkg.json" >&2 && cat "$dir/vcpkg.json""#,
+              "sh",
+              "{}",
+            )
+        }
+        effect = "read"
+      }
+      fix = new CommandSpec {
+        command = new Command { argv = List("vcpkg", "format-manifest", "{{files}}") }
+        effect = "write"
+      }
+    }
+  }
+
+  // --- [RUST]
+
+  ["rust"] {
+    local config = ".config/rustfmt.toml"
+    ["rustfmt"] = (rechecked(Builtins.rustfmt, List(config))) {
+      local rustfmt = List("rustfmt", "--config-path", config, "--config", "skip_children=true")
+      batch = true
+      check { command { argv = rustfmt + List("--check", "{{files}}") } }
+      check_list_files {
+        command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
+      }
+      fix { command { argv = rustfmt + List("{{files}}") } }
+      tests =
+        configuredTests(
+          super.tests,
+          new Mapping<String, String> { [config] = read("rustfmt.toml").text },
+        )
+    }
+  }
+
+  // --- [SWIFT]
+
+  ["swift"] {
+    local swiftlintConfig = ".config/swiftlint.yml"
+    when (macOS) {
+      ["plutil"] {
+        glob = "**/*.{plist,entitlements}"
+        check = new CommandSpec {
+          command = new Command { argv = List("plutil", "-lint", "-s", "{{files}}") }
+          effect = "read"
+        }
+      }
+      ["swiftlint"] = (
+        rechecked(Builtins.swiftlint, List(swiftlintConfig, ".config/xcode/xcode.xcconfig"))
+      ) {
+        // `--force-exclude` keeps the config's `excluded` folders out of explicit paths
+        local swiftlint =
+          List("swiftlint", "lint", "--quiet", "--force-exclude", "--config", swiftlintConfig)
+        check { command { argv = swiftlint + List("{{files}}") } }
+        fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
+        diagnostic_format = "gcc-paren"
+      }
+      ["swift-format"] = new Dependent {
+        local config = ".config/swift-format.json"
+        glob = "**/*.swift"
+        recheck_on = List(config)
+        local configured = List("--configuration", config, "--parallel", "{{files}}")
+        depends = "swiftlint"
+        check = new CommandSpec {
+          command = new Command { argv = List("swift", "format", "lint", "--strict") + configured }
+          effect = "read"
+        }
+        fix = new CommandSpec {
+          command = new Command {
+            argv = List("swift", "format", "format", "--in-place") + configured
+          }
+          effect = "write"
+        }
+        diagnostic_format = "gcc"
+      }
+      ["xcprojformatter"] {
+        glob = "**/project.xcproj"
+        check_diff = new CommandSpec {
+          command = new Command {
+            argv = List("hk", "util", "format-diff", "{{files}}", "--", "xcrun", "xcprojformatter")
+          }
+          effect = "read"
+        }
+      }
+    }
+  }
+
+  // --- [LOCAL]
+
+  ["local"] {
+    // The config's `options.denyWarnings` fails a run on any finding, so no `--deny-warnings`
+    ["oxlint"] = (
+      rechecked(
+        Builtins.ox_lint,
+        List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts"),
+      )
+    ) {
+      local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
+      check { command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
+      fix { command { argv = oxlint + List("--fix", "{{files}}") } }
+      tests =
+        configuredTests(
+          super.tests,
+          new Mapping<String, String> {
+            [typescript.oxlintConfig] = "export default { options: { denyWarnings: true } };\n"
+          },
+        )
+    }
+    // One build over each file's nearest tsconfig, the root solution's files going to tsconfig.node.json
+    ["tsc"] {
+      glob = "**/*.{ts,tsx,mts,cts}"
+      shell = "bash -o errexit -o pipefail -c"
+      check = new CommandSpec {
+        command =
+          #"git ls-files -z -- ':(glob)**/tsconfig.json' | jq -Rrs --args 'split("\u0000") | map(select(length > 0) | rtrimstr("tsconfig.json")) as $dirs | [$ARGS.positional[] as $file | $dirs | map(select(. as $dir | $file | startswith($dir))) | max_by(length) | if . == "" then "tsconfig.node.json" else . + "tsconfig.json" end] | unique[]' {{files}} | xargs tsc --build"#
+        effect = "write"
+      }
+      diagnostic_format = "tsc"
+    }
+    when (macOS) {
+      ["metal"] = new Dependent {
+        local swift =
+          nxPlugins.find((plugin) -> plugin is Dynamic && plugin.plugin == "@rasm/nx-swift").options
+        dependency_sources = swift.metalChecks.toList()
+        // A quoted compiler input may have any filename. Each Metal group filters these paths.
+        glob = "**/*"
+        stdin =
+          "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
+        check = new CommandSpec {
+          command = new Command {
+            argv =
+              List(
+                "node",
+                "products/developer/nx/swift/metal.ts",
+                "--config=\(swift.metalConfig)",
+                "--manifest=Package.swift",
+              )
+                + List(".config/hk.pkl", "nx.json").map((path) -> "--trigger=\(path)")
+                + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")
+                + swift.metalHeaders.toList().map((pattern) -> "--header=\(pattern)")
+          }
+          effect = "read"
+        }
+        diagnostic_format = "gcc"
+      }
+    }
+  }
+}
+
+// --- [STEPS] ---------------------------------------------------------------------------
+
+// Local runs enable no profile, CI enables `ci` and one lane, and Nx `check` owns `local` in CI
+steps {
+  for (lane, members in lanes) {
+    for (name, step in members) {
+      [name] = (step) {
+        profile_condition =
+          if (lane == "local") "not profile('ci')" else "not profile('ci') or profile('\(lane)')"
       }
     }
   }
@@ -560,7 +683,7 @@ hooks {
       ["conventional-commit"] {
         check = new CommandSpec {
           command =
-            #"scopes="$(jq -r '.nodes | keys | join(",")' "${NX_WORKSPACE_DATA_DIRECTORY:-.nx/workspace-data}/project-graph.json" 2>/dev/null || nx show projects --json | jq -r 'join(",")')"; [ -n "$scopes" ] || { printf 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints\n' >&2; exit 1; }; hk util check-conventional-commit --allowed-scopes="$scopes" "{{commit_msg_file}}""#
+            #"scopes="$(node -e 'process.stdout.write(Object.keys(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).nodes).join())' "${NX_WORKSPACE_DATA_DIRECTORY:-.nx/workspace-data}/project-graph.json" 2>/dev/null || nx show projects --json | jq -r 'join(",")')"; [ -n "$scopes" ] || { printf 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints\n' >&2; exit 1; }; hk util check-conventional-commit --allowed-scopes="$scopes" "{{commit_msg_file}}""#
           effect = "read"
         }
       }
