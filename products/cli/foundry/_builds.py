@@ -427,6 +427,12 @@ def _digest(value: object, /) -> bytes:
     return hashlib.sha256(msgspec.json.encode(msgspec.to_builtins(value, str_keys=True, order="deterministic"))).digest()
 
 
+@cache
+def _installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
+    distribution = DISTRIBUTION if name == canonicalize_name(DISTRIBUTION.name) else metadata.distribution(name)
+    return distribution.version, tuple(map(Requirement, distribution.requires or ()))
+
+
 # --- [ACTIONS]
 
 
@@ -459,14 +465,9 @@ async def performed(
     """
     package = canonicalize_name(DISTRIBUTION.name)
 
-    @cache
-    def installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
-        distribution = DISTRIBUTION if name == package else metadata.distribution(name)
-        return distribution.version, tuple(map(Requirement, distribution.requires or ()))
-
     def dependencies(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
         distribution, extras = held
-        _, requirements = installed(distribution)
+        _, requirements = _installed(distribution)
         environment = prepare_environment({"extra": extras})
         return (
             (canonicalize_name(requirement.name), frozenset(requirement.extras))
@@ -477,7 +478,7 @@ async def performed(
     @catch(exception=metadata.PackageNotFoundError)
     def versions() -> frozendict[str, str]:
         names = {name for name, _ in reached(((package, frozenset[str]()),), dependencies)}
-        return frozendict({name: installed(name)[0] for name in names})
+        return frozendict({name: _installed(name)[0] for name in names})
 
     closure = versions().map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure"))
     selected = (
