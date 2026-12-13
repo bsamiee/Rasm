@@ -119,10 +119,9 @@ public sealed class PassEncoder : IDisposable {
             try {
                 using NSAutoreleasePool pool = new();
                 using IMTLCommandBuffer? first = Queue.CommandBuffer();
-                if (first is null)
-                    return Fault.Of(MetalReason.Refused, Device.Name);
-                stream = new(first, new TextureLease(Textures), ReleaseStream);
-                return stream;
+                return first is null
+                    ? Fault.Of(MetalReason.Refused, Device.Name)
+                    : stream = new(first, new TextureLease(Textures), ReleaseStream);
             } catch {
                 stream?.Dispose();
                 throw;
@@ -188,26 +187,28 @@ public sealed class PassEncoder : IDisposable {
         };
 
     private unsafe Fin<Seq<UInt128>> Digested(IMTLComputePipelineState pipeline, Seq<IMTLTexture> textures, IMTLBuffer sums) {
-        if (textures.Find(texture => !texture.Supports(Device, MTLTextureUsage.ShaderRead)).Case is IMTLTexture invalid)
-            return Fault.Of(ImagingReason.Unsupported, (invalid.Label, invalid.TextureType, invalid.StorageMode, invalid.Usage));
+        return textures.Find(texture => !texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match<Fin<Seq<UInt128>>>(
+            Some: static invalid => Fault.Of(ImagingReason.Unsupported, (invalid.Label, invalid.TextureType, invalid.StorageMode, invalid.Usage)),
+            None: () => {
         using NSAutoreleasePool pool = new();
         using IMTLCommandBuffer? buffer = Queue.CommandBuffer();
         using IMTLComputeCommandEncoder? pass = buffer?.ComputeCommandEncoderDispatch(MTLDispatchType.Concurrent);
-        if (buffer is null || pass is null)
-            return Fault.Of(MetalReason.Refused, Device.Name);
+        return Optional(pass).ToFin(Fault.Of(MetalReason.Refused, Device.Name)).Bind(encoder => {
         new Span<UInt128>((void*)sums.Contents, textures.Count).Clear();
-        pass.SetComputePipelineState(pipeline);
+        encoder.SetComputePipelineState(pipeline);
         MTLSize group = new((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth), 1);
         textures.AsIterable().Iter((texture, at) => {
-            pass.SetTexture(texture, 0);
-            pass.SetBuffer(sums, (nuint)(at * sizeof(UInt128)), 0);
-            pass.DispatchThreads(new MTLSize((nint)texture.Width, (nint)texture.Height, 1), group);
+            encoder.SetTexture(texture, 0);
+            encoder.SetBuffer(sums, (nuint)(at * sizeof(UInt128)), 0);
+            encoder.DispatchThreads(new MTLSize((nint)texture.Width, (nint)texture.Height, 1), group);
         });
 
-        pass.EndEncoding();
+        encoder.EndEncoding();
         buffer.Commit();
         buffer.WaitUntilCompleted();
         return buffer.Status is MTLCommandBufferStatus.Completed ? toSeq(new ReadOnlySpan<UInt128>((void*)sums.Contents, textures.Count).ToArray()) : CommandStream.Refused(buffer);
+        });
+        });
     }
 
     // --- [READ_BACKS]
@@ -376,6 +377,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
                         blit.EndEncoding();
                     });
                     AddCompletedHandler(completed);
+                    _handlerAttached = true;
+                    ignore(Lease.Began());
                 };
                 return unit;
             });
@@ -384,12 +387,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     internal void ReleaseOnce() => Interlocked.Exchange(ref _onRelease, value: null)?.Invoke();
 
     public override void Commit() {
-        if (Interlocked.Exchange(ref _onCommit, value: null) is { } publish) {
-            publish();
-            _handlerAttached = true;
-            ignore(Lease.Began());
-        }
-
+        Interlocked.Exchange(ref _onCommit, value: null)?.Invoke();
         base.Commit();
     }
 
@@ -671,15 +669,13 @@ internal sealed class CommandScope {
     }
 
     private void Signal(int stage) {
-        if (_signal is not { } shared || _progress.Case is not IProgress<double> reporter)
-            return;
-        ulong value = (ulong)(stage + 1);
-        double fraction = (double)(stage + 1) / _stages;
-        shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) => {
-            if (Volatile.Read(ref _abandoned) is 0)
-                reporter.Report(fraction);
+        Optional(_signal).Iter(shared => {
+            ulong value = (ulong)(stage + 1);
+            double fraction = (double)value / _stages;
+            shared.NotifyListener(MTLSharedEventListener.SharedListener, value, (_, _) =>
+                _progress.Filter(_ => Volatile.Read(ref _abandoned) is 0).Iter(reporter => reporter.Report(fraction)));
+            Buffer.EncodeSignal(shared, value);
         });
-        Buffer.EncodeSignal(shared, value);
     }
 
     // --- [READ_COUNTS]
@@ -696,11 +692,10 @@ internal sealed class CommandScope {
         return counts.Iter(static entry => entry.Image.ReadCount = entry.Count - 1);
     }
 
-    private Unit Read(MPSImage image) {
-        if (image is MPSTemporaryImage temporary && !_held.Exists(pinned => ReferenceEquals(pinned, temporary)) && temporary.ReadCount is > 0 and var reads)
-            temporary.ReadCount = reads - 1;
-        return unit;
-    }
+    private Unit Read(MPSImage image)
+        => image is MPSTemporaryImage temporary && !_held.Exists(pinned => ReferenceEquals(pinned, temporary)) && temporary.ReadCount is > 0 and var reads
+            ? ignore(temporary.ReadCount = reads - 1)
+            : unit;
 
     // --- [DESTINATIONS]
 
@@ -856,8 +851,7 @@ internal sealed class CommandScope {
             return (inlineWeights.IsEmpty, byteLength <= 4096L) switch {
                 (true, _) => EncodePieces(name, pipeline, pieces, textures, handles, pass => {
                     bindParameters(pass);
-                    if (inputBuffer.Case is IMTLBuffer input)
-                        pass.SetBuffer(input, 0, 2);
+                    inputBuffer.Iter(input => pass.SetBuffer(input, 0, 2));
                 }),
                 (false, true) => EncodePieces(name, pipeline, pieces, textures, handles, pass => {
                     bindParameters(pass);

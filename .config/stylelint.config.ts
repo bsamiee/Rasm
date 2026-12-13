@@ -144,6 +144,7 @@ const stylelintConfig: Config = {
         'keyframe-selector-notation': 'percentage',
         'media-feature-name-disallowed-list': ['/^(min-|max-)?device-(width|height|aspect-ratio)$/i', VENDOR_PREFIX],
         'media-feature-name-no-vendor-prefix': null,
+        'no-descending-specificity': null, // Compares selectors without establishing a conflicting declaration.
         'no-unknown-animations': true,
         'order/properties-order': [recess, { unspecified: 'bottomAlphabetical' }],
         'plugin/declaration-block-no-ignored-properties': true,

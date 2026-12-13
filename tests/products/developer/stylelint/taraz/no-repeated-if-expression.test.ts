@@ -36,14 +36,14 @@ testRule({
         {
             description: 'escaped and case-varied condition function names share an identity',
             code: String.raw`.card { padding: IF(MeDiA(width < 40rem): 8px); gap: if(m\65 dia(width < 40rem): 4px); margin: \69 f(media(width < 40rem): 0); }`,
-            message: `Repeated if(media(width < 40rem): ...) across 3 declarations in the same rule; consolidate into a single @media block or toggled custom property (${RULE_NAME})`,
+            message: `Repeated if(media(width < 40rem): ...) across 3 properties in one block. Reuse one custom property for the test and retain branch order and fallbacks (${RULE_NAME})`,
             line: 1,
             column: 9,
         },
         {
             description: 'whitespace between tokens keeps the same condition',
             code: '.card { padding: if(media(width  <  40rem): 8px); gap: if(media(width < 40rem): 4px); margin: if(media(width < 40rem): 0); }',
-            message: `Repeated if(media(width < 40rem): ...) across 3 declarations in the same rule; consolidate into a single @media block or toggled custom property (${RULE_NAME})`,
+            message: `Repeated if(media(width < 40rem): ...) across 3 properties in one block. Reuse one custom property for the test and retain branch order and fallbacks (${RULE_NAME})`,
             line: 1,
             column: 9,
             endLine: 1,
@@ -52,7 +52,7 @@ testRule({
         {
             description: '3 declarations with identical if(media(...)) condition in same rule',
             code: '.card { padding: if(media(width < 40rem): 8px; else: 16px); gap: if(media(width < 40rem): 4px; else: 12px); margin: if(media(width < 40rem): 0; else: 8px); }',
-            message: `Repeated if(media(width < 40rem): ...) across 3 declarations in the same rule; consolidate into a single @media block or toggled custom property (${RULE_NAME})`,
+            message: `Repeated if(media(width < 40rem): ...) across 3 properties in one block. Reuse one custom property for the test and retain branch order and fallbacks (${RULE_NAME})`,
             line: 1,
             column: 9,
             endLine: 1,
@@ -68,7 +68,7 @@ testRule({
         {
             description: '2 declarations with same if(media(...)) condition flagged at threshold 2',
             code: '.card { padding: if(media(width < 40rem): 8px; else: 16px); gap: if(media(width < 40rem): 4px; else: 12px); }',
-            message: `Repeated if(media(width < 40rem): ...) across 2 declarations in the same rule; consolidate into a single @media block or toggled custom property (${RULE_NAME})`,
+            message: `Repeated if(media(width < 40rem): ...) across 2 properties in one block. Reuse one custom property for the test and retain branch order and fallbacks (${RULE_NAME})`,
             line: 1,
             column: 9,
             endLine: 1,

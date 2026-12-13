@@ -6,15 +6,15 @@
 
 Attribute and BEM variants report when distinct values repeat the same sequence of standard properties and priorities. Property order preserves shorthand precedence. Variants with different display modes or interactive pseudo-classes can represent distinct layouts. Parameterize repeated declarations with custom properties, `if()`, typed `attr()`, or relative colors.
 
-Index variants report when `minRun` distinct indices assign different numeric values to one property. Use `sibling-index()` when the selector counts every sibling of the styled element and one linear formula fits the values. Preserve the matched indices, including gaps. Type-specific indices and other sequences share declarations through custom properties while preserving their selectors.
+Index variants report when `minRun` distinct positive positions assign different numeric values to one property at the same cascade priority. A linear progression over `:nth-child()` can use `sibling-index()`. Use `calc(sibling-count() - sibling-index() + 1)` for `:nth-last-child()`. Preserve matched indices, including gaps. Type-specific indices, positions on ancestors, and other sequences can share declarations through custom properties.
 
 ## [02]-[OPTIONS]
 
-| [INDEX] | [OPTION]           | [VALUE]                             | [DEFAULT]    |
-| :-----: | :----------------- | :---------------------------------- | :----------- |
-|  [01]   | `minRun`           | Distinct indices from 2             | `3`          |
-|  [02]   | `includeNthOfType` | Boolean, adds `:nth-of-type()` runs | `false`      |
-|  [03]   | `tokenLayers`      | Layer names                         | `['tokens']` |
+| [INDEX] | [OPTION]           | [VALUE]                                        | [DEFAULT]    |
+| :-----: | :----------------- | :--------------------------------------------- | :----------- |
+|  [01]   | `minRun`           | Distinct indices from 2                        | `3`          |
+|  [02]   | `includeNthOfType` | Boolean, adds forward and reverse type indices | `false`      |
+|  [03]   | `tokenLayers`      | Layer names                                    | `['tokens']` |
 
 ## [03]-[EXAMPLES]
 

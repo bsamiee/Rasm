@@ -1,7 +1,7 @@
 import { type FunctionNode, isTokenNode, type TokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenDimension, isTokenIdent, isTokenNumeric } from '@csstools/css-tokenizer';
 import { Array, Filter, Option, Record } from 'effect';
-import { type Declaration, Rule } from 'postcss';
+import { Rule } from 'postcss';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
@@ -24,20 +24,16 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
     check: ({ result, sheet, resolved, options }) => {
         const lexer = Value.lexer(result);
         const isTyped = (name: string): boolean => options.registeredProperties(name) || resolved.registered.get(name) === true;
-        const untyped =
-            (node: Declaration, context: string) =>
-            ({ name, span }: Parameters<Parameters<typeof Value.reads>[1]['property']>[0]) =>
-                isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, context] as const, span: Value.at(node, span) }];
         return [
             ...sheet.atRules
                 .values()
                 .filter(Sheet.at('property'))
                 .flatMap((property) =>
-                    Option.toArray(Sheet.registration(property)).flatMap(({ names: [name], initialValue, syntax: descriptor }) => {
-                        const type = descriptor?.text ?? '*';
+                    Option.toArray(Sheet.registration(property)).flatMap(({ names: [name], initialValue, syntax }) => {
+                        const type = syntax?.text ?? '*';
                         const invalid =
                             name !== undefined &&
-                            descriptor?.node !== undefined &&
+                            syntax?.node !== undefined &&
                             Option.exists(
                                 lexer,
                                 (grammar) =>
@@ -47,7 +43,7 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                                         return KEYWORD.test(ident) && (grammar.matchType('custom-ident', ident).error?.name === 'SyntaxMatchError' || grammar.matchProperty('all', ident).error === null);
                                     }),
                             )
-                                ? [{ node: descriptor.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.at(descriptor.node, { start: 0, end: descriptor.node.value.length }) }]
+                                ? [{ node: syntax.node, message: 'invalidSyntax' as const, args: [name, type] as const, span: Value.at(syntax.node, { start: 0, end: syntax.node.value.length }) }]
                                 : [];
                         return [
                             ...invalid,
@@ -70,7 +66,9 @@ const requireTypedProperty = LintRule.make(import.meta.url, {
                         ];
                     }),
                 ),
-            ...sheet.containers.flatMap((container) => Sheet.transitions(Sheet.declarations(container))).flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(untyped(node, node.prop)))),
+            ...sheet.containers
+                .flatMap((container) => Sheet.transitions(Sheet.declarations(container)))
+                .flatMap(({ node, tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.dashed)).flatMap(({ name, span }) => (isTyped(name) ? [] : [{ node, message: 'untyped' as const, args: [name, node.prop] as const, span: Value.at(node, span) }])))),
             ...sheet.atRules
                 .filter(Sheet.isKeyframes)
                 .flatMap((atRule) =>

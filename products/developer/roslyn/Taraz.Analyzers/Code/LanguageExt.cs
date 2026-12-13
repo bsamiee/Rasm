@@ -514,7 +514,7 @@ public sealed class AtomUnderLockAnalyzer() : RuleAnalyzer(Descriptors.s_atomUnd
                     ILocalFunctionOperation or IAnonymousFunctionOperation => ([], []),
                     IInvocationOperation call when mutations.Mutated(call) is not null => ([], [call]),
                     _ => (step.ChildOperations, []),
-                }, depthFirst: true, analysis.CancellationToken).FirstOrDefault() is { } call
+                }, depthFirst: false, analysis.CancellationToken).FirstOrDefault() is { } call
                     ? [Diagnostic.Create(Descriptors.s_atomUnderLock, call.Syntax.GetLocation(), [operation.Syntax.GetLocation()], call.Syntax)]
                     : [])];
     }
@@ -739,10 +739,11 @@ public sealed class ReadThenSwapAnalyzer() : RuleAnalyzer(Descriptors.s_readThen
             => (first, second) switch {
                 (null, null) => true,
                 ( { } before, { } after) => (Stripped(before.Operation), Stripped(after.Operation)) switch {
-                    (IFieldReferenceOperation { Field.IsReadOnly: true } left, IFieldReferenceOperation right) when Same(left.Field, right.Field) =>
-                        SameCell(left.Instance is { } owner ? before.With(owner) : null, right.Instance is { } target ? after.With(target) : null, token),
-                    (IPropertyReferenceOperation { Property.IsReadOnly: true } left, IPropertyReferenceOperation right)
-                        when Same(left.Property, right.Property) && left.Property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, left.Property)) =>
+                    (IMemberReferenceOperation left, IMemberReferenceOperation right) when Same(left.Member, right.Member) && left.Member switch {
+                        IFieldSymbol { IsReadOnly: true } => true,
+                        IPropertySymbol { IsReadOnly: true } property => property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)),
+                        _ => false,
+                    } =>
                         SameCell(left.Instance is { } owner ? before.With(owner) : null, right.Instance is { } target ? after.With(target) : null, token),
                     (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var left },
                         IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => Same(left, right),

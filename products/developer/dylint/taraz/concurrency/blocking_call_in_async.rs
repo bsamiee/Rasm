@@ -1,8 +1,9 @@
 use core::iter;
 
+use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::paths::{PathNS, find_crates};
 use clippy_utils::res::MaybeDef as _;
-use clippy_utils::{fn_def_id, sym};
+use clippy_utils::{expr_or_init, fn_def_id, peel_hir_expr_while, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def_id::DefId;
@@ -21,6 +22,8 @@ pub(crate) struct Pass {
     transfers: FxHashSet<DefId>,
     lookup: Option<DefId>,
     streams: FxHashSet<DefId>,
+    consumers: FxHashSet<DefId>,
+    take: Option<DefId>,
     handles: FxHashSet<DefId>,
     forwarders: FxHashSet<DefId>,
     reported: FxHashSet<Span>,
@@ -111,6 +114,12 @@ impl Pass {
             transfers: paths(tcx, PathNS::Value, &["std::io::read_to_string", "std::io::copy"]),
             lookup: path(tcx, PathNS::Value, "std::net::ToSocketAddrs::to_socket_addrs"),
             streams: [sym::IoRead, sym::IoWrite, sym::IoBufRead, sym::IoSeek].into_iter().filter_map(|blocking| tcx.get_diagnostic_item(blocking)).collect(),
+            consumers: paths(
+                tcx,
+                PathNS::Value,
+                &["core::iter::Iterator::next", "core::iter::Iterator::count", "core::iter::Iterator::collect", "core::iter::Iterator::fold", "core::iter::Iterator::for_each"],
+            ),
+            take: path(tcx, PathNS::Value, "core::iter::Iterator::take"),
             handles: paths(
                 tcx,
                 PathNS::Type,
@@ -124,7 +133,11 @@ impl Pass {
                     "std::io::StderrLock",
                     "std::net::TcpStream",
                     "std::net::TcpListener",
+                    "std::net::Incoming",
+                    "std::net::IntoIncoming",
                     "std::net::UdpSocket",
+                    "std::sync::mpsc::Iter",
+                    "std::sync::mpsc::IntoIter",
                     "std::process::ChildStdin",
                     "std::process::ChildStdout",
                     "std::process::ChildStderr",
@@ -133,7 +146,11 @@ impl Pass {
             .into_iter()
             .chain(tcx.get_diagnostic_item(sym::File))
             .collect(),
-            forwarders: paths(tcx, PathNS::Type, &["std::io::BufReader", "std::io::BufWriter", "std::io::LineWriter", "std::io::Take", "std::io::Chain"]),
+            forwarders: paths(
+                tcx,
+                PathNS::Type,
+                &["std::io::BufReader", "std::io::BufWriter", "std::io::LineWriter", "std::io::Take", "std::io::Chain", "std::io::Bytes", "std::io::Lines", "std::io::Split"],
+            ),
             reported: FxHashSet::default(),
         }
     }
@@ -176,6 +193,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     || matches!(address.kind(), ty::Tuple(items) if matches!(items.as_slice(), [host, _] if host.peel_refs().is_str() || host.is_lang_item(cx, LangItem::String)))
             }
             ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..]) if self.streams.contains(&parent) && result_parts(cx, typeck.expr_ty(expr)).is_some() => blocking_handle(operand),
+            ExprKind::MethodCall(_, operand, ..) | ExprKind::Call(_, [operand, ..])
+                if parent.is_lang_item(cx, LangItem::Iterator) && self.consumers.contains(&cx.tcx.opt_associated_item(callee).and_then(|item| item.trait_item_or_self().ok()).unwrap_or(callee)) =>
+                blocking_handle(peel_hir_expr_while(operand, |part| {
+                    let taken = expr_or_init(cx, part);
+                    match taken.kind {
+                        ExprKind::MethodCall(_, source, [limit], _) | ExprKind::Call(_, [source, limit])
+                            if fn_def_id(cx, taken).is_some_and(|called| self.take == Some(called))
+                                && matches!(ConstEvalCtxt::new(cx).eval_simple(limit), Some(Constant::Int(count)) if count != 0) =>
+                            Some(source),
+                        _ => None,
+                    }
+                })),
             _ => false,
         };
         let span = expr.span.source_callsite();

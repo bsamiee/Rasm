@@ -280,14 +280,14 @@ pub async fn lines<R>(reader: R, limit: u64, mut each: impl FnMut(&str))
 where R: AsyncRead + Unpin {
     let budget = limit.saturating_cast::<usize>();
     let kept = budget.checked_sub(1).map_or(0, |last| last.saturating_add(char::MAX_LEN_UTF8));
-    let emit = move |bytes: &[u8]| {
+    let deliver = move |bytes: &[u8]| {
         let bounded = &bytes[..bytes.len().min(kept)];
         (!bounded.is_empty()).then(|| {
             let text = String::from_utf8_lossy(bounded.strip_suffix(b"\n").map_or(bounded, |text| text.strip_suffix(b"\r").unwrap_or(text)));
             each(text.split_at(text.floor_char_boundary(budget)).0);
         });
     };
-    stream::try_unfold((BufReader::new(reader), Vec::new(), emit), async |(mut buffered, mut line, mut emit)| {
+    stream::try_unfold((BufReader::new(reader), Vec::new(), deliver), async |(mut buffered, mut line, mut emit)| {
         let chunk = buffered.fill_buf().await?;
         let consumed = chunk.len();
         match chunk {
@@ -295,7 +295,7 @@ where R: AsyncRead + Unpin {
                 emit(&line);
                 Ok::<_, io::Error>(None)
             }
-            _ => {
+            [_, ..] => {
                 iter::chain([0], memchr_iter(b'\n', chunk).map(|newline| newline + 1))
                     .chain([consumed])
                     .map_windows(|&[start, end]| &chunk[start..end])

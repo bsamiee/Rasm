@@ -155,6 +155,10 @@ describe('workspace Stylelint configuration', () => {
         ['a vendor-like substring in ordinary content', `@layer components {
             .warning::before { content: 'Build -release-candidate-4'; }
         }`],
+        ['selectors of different specificity that set independent properties', `@layer components {
+            .theme .title { display: block; }
+            .title { opacity: 1; }
+        }`],
     ])('accepts %s', async (_, code) => {
         const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG });
 
@@ -197,6 +201,26 @@ describe('workspace Stylelint configuration', () => {
 
         expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([
             { rule: 'projectwallace/no-unused-custom-properties', text: 'Unexpected unused custom property "--unused" (projectwallace/no-unused-custom-properties)' },
+        ]);
+    });
+
+    it('reads the generated theme through the owning package reference files', async () => {
+        const result = await stylelint.lint({
+            code: `@layer components {
+                @media (--columns-2) {
+                    .known { display: block; }
+                }
+
+                @media (--missing-cols) {
+                    .unknown { display: block; }
+                }
+            }`,
+            codeFilename: fileURLToPath(new URL('../../../../../products/web/portfolio/site/theme.css', import.meta.url)),
+            configFile: WORKSPACE_CONFIG,
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule, line }) => ({ rule, line }))).toStrictEqual([
+            { rule: 'taraz/no-unknown-references', line: 6 },
         ]);
     });
 

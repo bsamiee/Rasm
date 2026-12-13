@@ -28,6 +28,12 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnaly
             internal static void Inline(Atom<int> state) =>
                 {|#1:state.Swap(_ => state.Value + 1)|};
 
+            internal static void Aliased(Cell cell) {
+                Cell alias = cell;
+                int observed = alias.State.Value;
+                {|#2:cell.State.Swap(_ => observed + 1)|};
+            }
+
             internal static void Copy(Cell source, Cell target) {
                 int observed = source.State.Value;
                 target.State.Swap(_ => observed);
@@ -52,5 +58,6 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnaly
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("cell.State", "cell.State.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
-        Diagnostic().WithLocation(1).WithArguments("state", "state.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations));
+        Diagnostic().WithLocation(1).WithArguments("state", "state.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
+        Diagnostic().WithLocation(2).WithArguments("cell.State", "alias.State.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations));
 }

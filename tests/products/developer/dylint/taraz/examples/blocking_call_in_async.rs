@@ -84,9 +84,11 @@ async fn addresses(host: (&str, u16), fixed: std::net::SocketAddr) -> io::Result
 
 fn size(path: &Path) -> io::Result<u64> { Ok(fs_err::metadata(path)?.len()) }
 
-async fn drained(received: std::sync::mpsc::Receiver<u8>) -> usize { received.iter().count() }
+async fn drained(received: std::sync::mpsc::Receiver<u8>) -> usize { received.iter().count() } //~ blocking_call_in_async
 
-async fn served(listener: std::net::TcpListener) -> usize { listener.incoming().take(1).count() }
+async fn polled(received: &std::sync::mpsc::Receiver<u8>) -> (usize, usize) { (received.try_iter().count(), received.iter().take(0).count()) }
+
+async fn served(listener: std::net::TcpListener) -> usize { listener.incoming().take(1).count() } //~ blocking_call_in_async
 
 async fn qualified_read(file: &mut File) -> io::Result<usize> { File::read(file, &mut [0; 1]) } //~ blocking_call_in_async
 
@@ -154,6 +156,7 @@ async fn main() {
         addresses(("localhost", 80), std::net::SocketAddr::from(([127, 0, 0, 1], 80))).await,
         metadata_file(&mut memory).await,
         prepared(&received).await,
+        polled(&received).await,
         timed_received(&received).await,
         timed_connect(&std::net::SocketAddr::from(([127, 0, 0, 1], 0))).await,
         deferred_callback().await,

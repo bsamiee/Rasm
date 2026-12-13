@@ -15,12 +15,12 @@ Atom read before a separate write, read inside one transition.
 
 ## [02]-[REFUSES]
 
-Updates based on a separate read of the same atom can overwrite changes made between the operations. A read must still reach an update of the same atom instance.
+`Swap` can overwrite concurrent changes when it builds a replacement from a separate read. A read must still reach an update of its own atom.
 
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:
 
 ```text
-`{1}` is read outside `{2}` on `{0}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction
+`{2}` on `{0}` depends on the separate read `{1}`, derive the update inside one `Swap`, `SwapKey`, or `atomicIO` transaction
 ```

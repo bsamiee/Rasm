@@ -43,7 +43,7 @@ const conditions = (nodes: readonly ComponentValue[]): readonly string[] =>
 
 const noRepeatedIfExpression = LintRule.make(import.meta.url, {
     messages: {
-        rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} declarations in the same rule; consolidate into a single @media block or toggled custom property`,
+        rejected: (count: number, condition: string) => `Repeated if(${condition}: ...) across ${count} properties in one block. Reuse one custom property for the test and retain branch order and fallbacks`,
     },
     options: {
         threshold: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(3))),
@@ -57,7 +57,7 @@ const noRepeatedIfExpression = LintRule.make(import.meta.url, {
             .filter((block) => block.length >= options.threshold)
             .flatMap((block) =>
                 Map.groupBy(
-                    block.values().flatMap((decl) => new Set(conditions(Value.of(decl))).values().map((condition) => ({ condition, decl }))),
+                    block.values().flatMap((decl) => conditions(Value.of(decl)).map((condition) => ({ condition, decl }))),
                     ({ condition }) => condition,
                 ).entries(),
             )

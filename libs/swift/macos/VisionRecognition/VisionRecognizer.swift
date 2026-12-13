@@ -1,7 +1,7 @@
 public import CoreGraphics
 internal import Encoding
 public import Foundation
-public import ImageIO
+internal import ImageIO
 public import Vision
 
 // --- [TYPES] ---------------------------------------------------------------------------

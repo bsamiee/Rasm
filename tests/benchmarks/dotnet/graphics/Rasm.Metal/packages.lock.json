@@ -92,11 +92,11 @@
       },
       "System.Security.Permissions": {
         "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "bAQLt/Rsl5KJuIxHgEipYvG9EKN+g756IOn8qEOnQ40+uhnRBf3dlwQH4nZtgjCqt8i4j20ihmyWO1KAAexLDg==",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "aBmkamBk6CWhu/REmMfzULBTqWTztA9/qWaTkqnyupkHw5UuIHJ1d+g9jDM0CE6DFUkrcuYBptbNHrxx2Qyi/A==",
         "dependencies": {
-          "System.Windows.Extensions": "11.0.1"
+          "System.Windows.Extensions": "10.0.15"
         }
       },
       "TinyEXR.NET": {
@@ -223,8 +223,8 @@
       },
       "System.Windows.Extensions": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "oA59gp+3iIxmn7ShG8W0AuyG9iQ3FHL/Tzm5MPwuNJrCZboIuGlCD/8M2MV7xA4uL1fzhDxvsm7QGOQ0GBJKTA=="
+        "resolved": "10.0.15",
+        "contentHash": "eqPKkG8zVLp/gUW4lO1f4i0MnYRxQ1rmk2+3/VoPoqwwfCWUT5Be1aPFIkbP9p2LuWUGmSsqM1ub98l6jPpAvA=="
       },
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
@@ -548,8 +548,8 @@
       },
       "System.Windows.Extensions": {
         "type": "Transitive",
-        "resolved": "11.0.1",
-        "contentHash": "oA59gp+3iIxmn7ShG8W0AuyG9iQ3FHL/Tzm5MPwuNJrCZboIuGlCD/8M2MV7xA4uL1fzhDxvsm7QGOQ0GBJKTA=="
+        "resolved": "10.0.15",
+        "contentHash": "eqPKkG8zVLp/gUW4lO1f4i0MnYRxQ1rmk2+3/VoPoqwwfCWUT5Be1aPFIkbP9p2LuWUGmSsqM1ub98l6jPpAvA=="
       },
       "Microsoft.Win32.SystemEvents": {
         "type": "CentralTransitive",

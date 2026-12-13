@@ -40,6 +40,10 @@ public static partial class Scene {
         string home = Environment.GetEnvironmentVariable("HOME") ?? throw new InvalidOperationException("Missing desktop scratch home");
         string support = Path.Combine(home, "Library", "Application Support");
         string mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE") ?? throw new InvalidOperationException("Missing desktop test mode");
+        string first = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_FIRST_SHELL") ?? throw new InvalidOperationException("Missing first Yak plug-in path");
+        string second = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_SECOND_SHELL") ?? throw new InvalidOperationException("Missing second Yak plug-in path");
+        string firstLibrary = Canonical(Path.Join(Path.GetDirectoryName(first.AsSpan()), "lib", NativeRhino));
+        string secondLibrary = Path.Join(Path.GetDirectoryName(second.AsSpan()), "lib", NativeRhino);
         string scene = Path.Combine(root, mode + ".3dm");
         string report = Path.Combine(root, mode + ".report");
         Lock reports = new();
@@ -92,26 +96,20 @@ public static partial class Scene {
                 Require(RhinoApp.CanSave, $"Rhino has no saving license ({RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated})");
                 string applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 Require(string.Equals(applicationData, support, StringComparison.Ordinal), "Rhino application data resolved to " + applicationData);
-                string first = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_FIRST_SHELL") ?? throw new InvalidOperationException("Missing first Yak plug-in path");
-                string second = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_SECOND_SHELL") ?? throw new InvalidOperationException("Missing second Yak plug-in path");
                 string deferred = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_DEFERRED") ?? throw new InvalidOperationException("Missing deferred Yak package directory");
                 Guid firstId = PlugIn.IdFromFileName(Path.GetFileName(first));
                 _ = Installed(firstId, first);
                 Guid deferredId = PlugIn.IdFromFileName(Path.GetFileName(second));
                 Require(deferredId == Guid.Empty || PlugIn.Find(deferredId) is null, $"Rhino loaded {second} before its Yak installation became visible.");
                 string[] before = LoadedRhinoLibraries();
-                string firstDirectory = Path.GetDirectoryName(first) ?? throw new InvalidOperationException("First Yak has no parent directory");
                 string secondDirectory = Path.GetDirectoryName(second) ?? throw new InvalidOperationException("Second Yak has no parent directory");
-                string firstLibrary = Canonical(Path.Combine(firstDirectory, "lib", NativeRhino));
-                Require(before.SequenceEqual([firstLibrary], StringComparer.Ordinal), $"Expected only {firstLibrary} mapped before loading the second Yak. Actual: {string.Join(", ", before)}");
+                Require(before is [] || before.SequenceEqual([firstLibrary], StringComparer.Ordinal),
+                    $"Expected any native mapping before loading the second Yak to come from {firstLibrary}. Actual: {string.Join(", ", before)}");
 
                 Directory.Move(deferred, secondDirectory);
                 LoadPlugInResult loaded = PlugIn.LoadPlugIn(second, out _);
                 Require(loaded is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded, $"Rhino returned {loaded} loading {second}.");
                 _ = Installed(PlugIn.IdFromFileName(Path.GetFileName(second)), second);
-                string secondLibrary = Canonical(Path.Combine(secondDirectory, "lib", NativeRhino));
-                string[] mapped = LoadedRhinoLibraries();
-                Require(mapped.SequenceEqual([firstLibrary, secondLibrary], StringComparer.Ordinal), $"Expected {firstLibrary}, then {secondLibrary}. Actual: {string.Join(", ", mapped)}");
                 byte[] firstBytes = File.ReadAllBytes(firstLibrary);
                 byte[] secondBytes = File.ReadAllBytes(secondLibrary);
                 byte[] digest = SHA256.HashData(firstBytes);
@@ -123,7 +121,7 @@ public static partial class Scene {
                 string settingsDirectory = product.SettingsDirectory;
                 Require(DirectoryUnder(support, settingsDirectory), "Darkroom settings directory escaped the scratch profile at " + settingsDirectory);
                 string renderer = PlugIn.GetPlugInInfo(rhinoRender)?.Name ?? rhinoRender.ToString("D", CultureInfo.InvariantCulture);
-                string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, application data {applicationData}\nYak load order {first}, then {second}\nMapped {firstLibrary}, then {secondLibrary}\nShared SHA-256 {Convert.ToHexString(digest)}";
+                string outcome = $"Rhino {hostBuild}, renderer {renderer}, saving license {RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated}, application data {applicationData}\nYak load order {first}, then {second}\nShared SHA-256 {Convert.ToHexString(digest)}";
                 Publish(Path.Combine(root, mode + ".host"), string.Create(CultureInfo.InvariantCulture, $"{Environment.ProcessId}\n{Path.Combine(settingsDirectory, "QueueProgress.json")}\n{outcome}"));
                 if (profiled is null) {
                     Render();
@@ -335,7 +333,13 @@ public static partial class Scene {
                 return;
             Command.EndCommand -= Completed;
             string history = string.Join(Environment.NewLine, RhinoApp.CapturedCommandWindowStrings(clearBuffer: true));
-            Published(accepted ? SuccessReceipt + history : $"{args.CommandEnglishName} returned {args.CommandResult} while waiting for {expected[commandIndex]}\n{history}");
+            string[] mapped = LoadedRhinoLibraries();
+            Published(accepted switch {
+                false => $"{args.CommandEnglishName} returned {args.CommandResult} while waiting for {expected[commandIndex]}\n{history}",
+                true when mapped is [var library] && (string.Equals(library, firstLibrary, StringComparison.Ordinal)
+                    || string.Equals(library, Canonical(secondLibrary), StringComparison.Ordinal)) => $"{SuccessReceipt}Shared native mapping {library}\n{history}",
+                _ => $"Expected one shared native mapping from {firstLibrary} or {secondLibrary}. Actual: {string.Join(", ", mapped)}\n{history}",
+            });
         }
 
         void ReportHostFault(string source, Exception error) => Published($"{source}: {error}");

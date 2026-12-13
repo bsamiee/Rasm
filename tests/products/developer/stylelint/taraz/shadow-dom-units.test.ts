@@ -17,7 +17,7 @@ testRuleConfig({
 
 testRule({
     description: 'switches unit policy on Shadow DOM selectors and checks @media/@container preludes',
-    config: [{ '/^(font|font-size|line-height)$/i': ['px'] }, { isolated: { '/.*/': ['rem', 'rlh'] }, ignoreProperties: ['--host-gap'] }],
+    config: [{ '/^(font|font-size|line-height)$/i': ['px'] }, { ignoreProperties: ['--host-gap'] }],
     accept: [
         { description: 'rem font-size in Light DOM', code: '@layer components { .title { font-size: 1rem; } }' },
         { description: 'rem and rlh inside ::part Light DOM selector', code: 'x-card::part(title) { font-size: 1rem; line-height: 1.5rlh; }' },
@@ -33,6 +33,16 @@ testRule({
             column: 21,
             endLine: 1,
             endColumn: 25,
+        },
+        {
+            description: 'cap and ideograph metrics still depend on the root',
+            code: ':host { padding: 1rcap; gap: 2ric; margin: 3rch 4rex; }',
+            warnings: [
+                { message: `Unexpected unit "rcap" for property "padding" (${RULE_NAME})`, line: 1, column: 18, endLine: 1, endColumn: 23 },
+                { message: `Unexpected unit "ric" for property "gap" (${RULE_NAME})`, line: 1, column: 30, endLine: 1, endColumn: 34 },
+                { message: `Unexpected unit "rch" for property "margin" (${RULE_NAME})`, line: 1, column: 44, endLine: 1, endColumn: 48 },
+                { message: `Unexpected unit "rex" for property "margin" (${RULE_NAME})`, line: 1, column: 49, endLine: 1, endColumn: 53 },
+            ],
         },
         {
             description: 'rem inside :host Shadow DOM',
@@ -55,7 +65,7 @@ testRule({
         {
             description: 'rem in @media query inside Shadow DOM sheet',
             code: ':host { display: block; } @media (width >= 40rem) { .box { padding: 8px; } }',
-            message: `Unexpected root-relative unit "rem" in @media inside Shadow DOM stylesheet (${RULE_NAME})`,
+            message: `Unexpected unit "rem" in @media inside Shadow DOM stylesheet (${RULE_NAME})`,
             line: 1,
             column: 44,
             endLine: 1,

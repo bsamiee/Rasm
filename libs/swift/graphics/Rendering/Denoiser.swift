@@ -136,32 +136,16 @@ public struct Denoiser: Sendable {
             case let queue?: queue
             case nil: throw .init(.unavailable(.commandQueue))
             }
-        let native = try runtime.create(commandQueue: queue)
         self.device = device
         self.configuration = configuration
-        self.handle = DenoiserHandle(runtime: runtime, queue: queue, pointer: native)
+        self.handle = try DenoiserHandle(runtime: runtime, queue: queue)
     }
 
     // --- [OPERATIONS]
 
     @concurrent public func denoise(_ job: Job) async throws(RenderingError) {
         try RenderingError.checkCancellation()
-        let (albedo, normal) = job.target.guides
-        let buffers = [job.image, job.output, albedo, normal].compactMap(\.self)
-        try RenderingError.require(buffers.allSatisfy { $0.device === device }, .sameDevice)
-        let (width, height): (UInt32, UInt32) =
-            switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
-            case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
-            default: throw .init(.unmet(.parameters))
-            }
-        let quality = (job.quality ?? configuration.defaultQuality).native
-        let request = unsafe withExtendedLifetime(buffers) {
-            unsafe DenoiseRequest(
-                imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(), outputBuffer: job.output.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
-                albedoBuffer: albedo.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, normalBuffer: normal.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, width: width,
-                height: height, inputScale: job.target.inputScale, format: job.format.native, kind: job.target.kind, quality: quality, flags: job.target.flags, reserved: 0)
-        }
-        try handle.run(request: request, retaining: buffers)
+        try handle.run(job, quality: job.quality ?? configuration.defaultQuality)
     }
 
     @concurrent public func denoise(
@@ -171,6 +155,7 @@ public struct Denoiser: Sendable {
         let inputs = [image, albedo, normal].compactMap(\.self)
         try ImageGPU.requireMatchingExtent(inputs, output)
         try RenderingError.require(output.device === device && renderer.device === device, .sameDevice)
+        try RenderingError.require(([output] + inputs).allSatisfy { !$0.isFramebufferOnly && $0.storageMode != .memoryless }, .framebufferAccess)
         let format: PixelFormat =
             switch PixelFormat(metal: image.pixelFormat) {
             case let matched? where output.pixelFormat == image.pixelFormat && inputs.allSatisfy { $0.pixelFormat == image.pixelFormat }: matched
@@ -178,33 +163,32 @@ public struct Denoiser: Sendable {
             }
         let bytesPerRow = image.width * format.bytesPerPixel
         let byteCount = bytesPerRow * image.height
-        let makeBuffer: () throws(RenderingError) -> any MTLBuffer = { () throws(RenderingError) in
+        func makeBuffer() throws(RenderingError) -> any MTLBuffer {
             switch device.makeBuffer(length: byteCount, options: .storageModePrivate) {
             case let buffer?: buffer
             case nil: throw .init(.unavailable(.buffer(bytes: byteCount)))
             }
         }
         let imageBuffer = try makeBuffer()
-        let outputBuffer = try makeBuffer()
-        let albedoBuffer = try albedo.map { _ throws(RenderingError) in try makeBuffer() }
-        let normalBuffer = try normal.map { _ throws(RenderingError) in try makeBuffer() }
+        let albedoPair = try albedo.map { texture throws(RenderingError) in (texture, try makeBuffer()) }
+        let normalPair = try normal.map { texture throws(RenderingError) in (texture, try makeBuffer()) }
         let region = MTLRegionMake2D(0, 0, image.width, image.height)
-        let copyPairs = [(image, imageBuffer)] + [albedo.flatMap { tex in albedoBuffer.map { (tex, $0) } }, normal.flatMap { tex in normalBuffer.map { (tex, $0) } }].compactMap(\.self)
+        let copyPairs = [(image, imageBuffer)] + [albedoPair, normalPair].compactMap(\.self)
         let upload = Pass.encode(label: "Denoiser.Upload", reads: copyPairs.map(\.0), writes: copyPairs.map(\.1), stages: .blit) { scope in
             copyPairs.forEach { texture, buffer in
                 scope.encoder.copy(
-                    sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: region.origin, sourceSize: region.size, to: buffer, destinationOffset: 0, destinationBytesPerRow: bytesPerRow,
-                    destinationBytesPerImage: byteCount)
+                    sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: region.origin, sourceSize: region.size, destinationBuffer: buffer, destinationOffset: 0,
+                    destinationBytesPerRow: bytesPerRow, destinationBytesPerImage: 0)
             }
         }
         _ = try await renderer.run([upload])
         let job = Job(
-            image: imageBuffer, output: outputBuffer, width: image.width, height: image.height, format: format,
-            target: .beauty(albedo: albedoBuffer, normal: normalBuffer, cleanAuxiliary: cleanAuxiliary, ldrSRGB: ldrSRGB, inputScale: inputScale), quality: quality)
+            image: imageBuffer, width: image.width, height: image.height, format: format,
+            target: .beauty(albedo: albedoPair?.1, normal: normalPair?.1, cleanAuxiliary: cleanAuxiliary, ldrSRGB: ldrSRGB, inputScale: inputScale), quality: quality)
         try await denoise(job)
-        let download = Pass.encode(label: "Denoiser.Download", reads: [outputBuffer], writes: [output], stages: .blit) { scope in
+        let download = Pass.encode(label: "Denoiser.Download", reads: [imageBuffer], writes: [output], stages: .blit) { scope in
             scope.encoder.copy(
-                sourceBuffer: outputBuffer, sourceOffset: 0, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: byteCount, sourceSize: region.size, to: output, destinationSlice: 0,
+                sourceBuffer: imageBuffer, sourceOffset: 0, sourceBytesPerRow: bytesPerRow, sourceBytesPerImage: 0, sourceSize: region.size, destinationTexture: output, destinationSlice: 0,
                 destinationLevel: 0, destinationOrigin: region.origin)
         }
         _ = try await renderer.run([download])
@@ -213,31 +197,42 @@ public struct Denoiser: Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-private final class DenoiserHandle: @unchecked Sendable {
+@safe private final class DenoiserHandle: @unchecked Sendable {
     private let runtime: DenoiserRuntime
     private let queue: any MTLCommandQueue
     private let lock = Mutex<Void>(())
-    private let pointer: OpaquePointer
+    @unsafe private let pointer: OpaquePointer
 
-    init(runtime: DenoiserRuntime, queue: any MTLCommandQueue, pointer: OpaquePointer) {
+    init(runtime: DenoiserRuntime, queue: any MTLCommandQueue) throws(RenderingError) {
+        self.pointer = try unsafe runtime.create(commandQueue: queue)
         self.runtime = runtime
         self.queue = queue
-        self.pointer = pointer
     }
 
-    deinit { runtime.destroy(pointer) }
+    deinit { unsafe runtime.destroy(pointer) }
 
-    func run(request: DenoiseRequest, retaining buffers: [any MTLBuffer]) throws(RenderingError) {
-        try withExtendedLifetime((queue, buffers)) { () throws(RenderingError) in
+    func run(_ job: Denoiser.Job, quality: Denoiser.Quality) throws(RenderingError) {
+        let (albedo, normal) = job.target.guides
+        try RenderingError.require([job.image, job.output, albedo, normal].allSatisfy { $0.map { $0.device === queue.device } ?? true }, .sameDevice)
+        let (width, height): (UInt32, UInt32) =
+            switch (UInt32(exactly: job.width), UInt32(exactly: job.height)) {
+            case (let wide?, let high?) where wide > 0 && high > 0: (wide, high)
+            default: throw .init(.unmet(.parameters))
+            }
+        try withExtendedLifetime(job) { () throws(RenderingError) in
+            let request = unsafe DenoiseRequest(
+                imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(), outputBuffer: job.output.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
+                albedoBuffer: albedo.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, normalBuffer: normal.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
+                width: width, height: height, inputScale: job.target.inputScale, format: job.format.native, kind: job.target.kind, quality: quality.native, flags: job.target.flags, reserved: 0)
             try lock.withLock { _ throws(RenderingError) in
-                try runtime.execute(pointer, request: request)
-                try runtime.sync(pointer)
+                try unsafe runtime.execute(pointer, request: request)
+                try unsafe runtime.sync(pointer)
             }
         }
     }
 }
 
-private final class DenoiserRuntime: @unchecked Sendable {
+@safe private final class DenoiserRuntime: @unchecked Sendable {
     private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
     private static let libraryName = "librasm-denoising.dylib"
 
@@ -260,12 +255,12 @@ private final class DenoiserRuntime: @unchecked Sendable {
     ) {
         unsafe self.ownedHandle = ownedHandle
         self.digestFn = digestFn
-        self.errorMessageFn = errorMessageFn
-        self.errorDestroyFn = errorDestroyFn
-        self.createFn = createFn
-        self.destroyFn = destroyFn
-        self.executeFn = executeFn
-        self.syncFn = syncFn
+        unsafe self.errorMessageFn = errorMessageFn
+        unsafe self.errorDestroyFn = errorDestroyFn
+        unsafe self.createFn = createFn
+        unsafe self.destroyFn = destroyFn
+        unsafe self.executeFn = executeFn
+        unsafe self.syncFn = syncFn
     }
 
     deinit {
@@ -301,14 +296,14 @@ private final class DenoiserRuntime: @unchecked Sendable {
         let resolved: DenoiserRuntime? = candidates.lazy.compactMap { path in
             let opened: (handle: UnsafeMutableRawPointer, owned: Bool)? =
                 switch path {
-                case nil: unsafe UnsafeMutableRawPointer(bitPattern: -2).map { ($0, false) }
-                case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL).map { ($0, true) }
+                case nil: unsafe UnsafeMutableRawPointer(bitPattern: -2).map { unsafe ($0, false) }
+                case let path?: unsafe dlopen(path, RTLD_LAZY | RTLD_LOCAL).map { unsafe ($0, true) }
                 }
             return unsafe opened.flatMap { image in
                 switch unsafe resolveSymbols(in: image.handle, owned: image.owned) {
                 case let runtime?: return runtime
                 case nil:
-                    _ = image.owned ? unsafe dlclose(image.handle) : 0
+                    _ = unsafe image.owned ? dlclose(image.handle) : 0
                     return nil
                 }
             }
@@ -341,43 +336,43 @@ private final class DenoiserRuntime: @unchecked Sendable {
         }
     }
 
-    func create(commandQueue: any MTLCommandQueue) throws(RenderingError) -> OpaquePointer {
+    @unsafe func create(commandQueue: any MTLCommandQueue) throws(RenderingError) -> OpaquePointer {
         var denoiser: OpaquePointer?
         var error: OpaquePointer?
         let queuePointer = unsafe Unmanaged.passUnretained(commandQueue as AnyObject).toOpaque()
         let status = unsafe createFn(digestFn(), queuePointer, &denoiser, &error)
-        try check(status, error: error)
-        return switch denoiser {
-        case let handle?: handle
+        try unsafe check(status, error: error)
+        return switch unsafe denoiser {
+        case let handle?: unsafe handle
         case nil: throw .init(.unavailable(.denoiser))
         }
     }
 
-    func destroy(_ denoiser: OpaquePointer) { destroyFn(denoiser) }
+    @unsafe func destroy(_ denoiser: OpaquePointer) { unsafe destroyFn(denoiser) }
 
-    func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
+    @unsafe func execute(_ denoiser: OpaquePointer, request: DenoiseRequest) throws(RenderingError) {
         var error: OpaquePointer?
-        let status = withUnsafePointer(to: request) { pointer in unsafe executeFn(denoiser, pointer, &error) }
-        try check(status, error: error)
+        let status = unsafe withUnsafePointer(to: request) { pointer in unsafe executeFn(denoiser, pointer, &error) }
+        try unsafe check(status, error: error)
     }
 
-    func sync(_ denoiser: OpaquePointer) throws(RenderingError) {
+    @unsafe func sync(_ denoiser: OpaquePointer) throws(RenderingError) {
         var error: OpaquePointer?
         let status = unsafe syncFn(denoiser, &error)
-        try check(status, error: error)
+        try unsafe check(status, error: error)
     }
 
-    private func check(_ status: DenoiseStatus, error: OpaquePointer?) throws(RenderingError) {
+    @unsafe private func check(_ status: DenoiseStatus, error: OpaquePointer?) throws(RenderingError) {
         defer {
-            switch error {
-            case let error?: errorDestroyFn(error)
+            switch unsafe error {
+            case let error?: unsafe errorDestroyFn(error)
             case nil: ()
             }
         }
         switch status {
         case .done: ()
         default:
-            let message = error.map { unsafe String(cString: errorMessageFn($0)) }.flatMap { $0.isEmpty ? nil : $0 }
+            let message = unsafe error.map { unsafe String(cString: errorMessageFn($0)) }.flatMap { $0.isEmpty ? nil : $0 }
             let underlying = message.map { NSError(domain: "Denoising", code: Int(status.rawValue), userInfo: [NSLocalizedDescriptionKey: $0]) }
             let failure: RenderingError.DenoiseFailure =
                 switch status {

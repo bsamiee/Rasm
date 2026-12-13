@@ -1,10 +1,10 @@
 # [NO_REPEATED_IF_EXPRESSION]
 
-`taraz/no-repeated-if-expression` reports one `if()` condition repeated across declarations of one rule, which one `@media` block or toggled custom property states once. Reference: [if()](https://developer.mozilla.org/en-US/docs/Web/CSS/if).
+`taraz/no-repeated-if-expression` reports an `if()` condition repeated across properties of one block.
 
 ## [01]-[REPORTS]
 
-Conditions other than `else` count once per declaration, and a condition reaching `threshold` declarations in one rule reports at its first declaration.
+A condition reaching `threshold` distinct properties reports at its first declaration. Conditions after `else` never run. Reuse an element's custom property to store the test result and keep branch order and fallbacks. Complete media alternatives can share an `@media` block where both outcomes and their cascade stay equivalent.
 
 ## [02]-[OPTIONS]
 
