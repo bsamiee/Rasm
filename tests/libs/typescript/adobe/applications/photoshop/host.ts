@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { Deferred, Effect, Option, Schema } from 'effect';
+import { type Cause, Deferred, Effect, Option, Schema } from 'effect';
 import type { ActionDescriptor, HistoryStateInfo, HistorySuspension } from 'photoshop/dom/CoreModules';
 import { vi } from 'vitest';
 
@@ -72,7 +72,7 @@ const forward = (name: string) =>
 const Host = {
     hosted: Effect.fnUntraced(function* () {
         const ready = yield* Deferred.make<void>();
-        const cancelled = yield* Deferred.make<() => void>();
+        const cancelled = yield* Deferred.make<() => void, Cause.NoSuchElementError>();
         const listeners = new Set<Listener>();
         const doc = new Document(41);
         const app = { Document, Layer, SubPathInfo, PathPointInfo, documents: [doc], activeDocument: Option.getOrNull(Option.some(doc)), fonts: new Array<unknown>(), displayDialogs: 'display' };
@@ -83,9 +83,7 @@ const Host = {
             },
             set onCancel(callback: (() => void) | undefined) {
                 cancellation.callback = callback;
-                if (callback !== undefined) {
-                    Deferred.doneUnsafe(cancelled, Effect.succeed(callback));
-                }
+                Deferred.doneUnsafe(cancelled, Effect.fromNullishOr(callback));
             },
             hostControl: {
                 suspendHistory: vi.fn(({ documentID }: HistoryStateInfo) => Promise.resolve({ historySuspensionID: documentID + 1000 })),
