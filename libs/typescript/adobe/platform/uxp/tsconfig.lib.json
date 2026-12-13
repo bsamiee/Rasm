@@ -15,6 +15,9 @@
             "path": "../object-model/tsconfig.lib.json"
         },
         {
+            "path": "../../../ai/mcp/tsconfig.lib.json"
+        },
+        {
             "path": "../../../graphics/iconography/tsconfig.lib.json"
         },
         {

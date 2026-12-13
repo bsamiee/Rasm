@@ -9,9 +9,6 @@
         },
         {
             "path": "../../../../../libs/typescript/adobe/applications/mediaencoder"
-        },
-        {
-            "path": "../../../../../libs/typescript/ai/mcp"
         }
     ]
 }

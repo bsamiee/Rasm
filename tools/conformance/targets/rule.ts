@@ -94,11 +94,7 @@ const rule = createConformanceRule({
                 .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !(configuration.defaultConfiguration in (configuration.configurations ?? {})))
                 .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
             ...dependsOnEntries
-                .filter(
-                    ({ name, stated }) =>
-                        stated.projects !== undefined &&
-                        !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))),
-                )
+                .filter(({ name, stated }) => stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))

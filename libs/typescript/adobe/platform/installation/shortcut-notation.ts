@@ -39,7 +39,10 @@ const ShortcutNotation = Schema.String.pipe(
             const { modifiers = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};
             return {
                 key: Option.getOrElse(Record.get(KEYS, key), () => key.toLowerCase()),
-                modifiers: Array.filterMap(modifiers.split('+'), Filter.fromPredicateOption((name: string) => Record.get(MODIFIERS, name))),
+                modifiers: Array.filterMap(
+                    modifiers.split('+'),
+                    Filter.fromPredicateOption((name: string) => Record.get(MODIFIERS, name)),
+                ),
             };
         }),
         encode: SchemaGetter.forbiddenEncoding,

@@ -55,7 +55,13 @@ const textAt = (node: Node, ...path: readonly string[]) =>
 const readTyped = (node: Node) => ({
     name: node.attributes.name ?? '',
     description: textAt(node, 'shortdesc'),
-    type: Option.liftPredicate(Array.filterMap(elementsAt(node, 'datatype'), Filter.fromPredicateOption((datatype: Node) => Option.map(textAt(datatype, 'type'), (base) => (elementsAt(datatype, 'array').some(Function.constTrue) ? `${base}[]` : base)))).join(' | '), String.isNonEmpty),
+    type: Option.liftPredicate(
+        Array.filterMap(
+            elementsAt(node, 'datatype'),
+            Filter.fromPredicateOption((datatype: Node) => Option.map(textAt(datatype, 'type'), (base) => (elementsAt(datatype, 'array').some(Function.constTrue) ? `${base}[]` : base))),
+        ).join(' | '),
+        String.isNonEmpty,
+    ),
     minimum: Option.flatMap(textAt(node, 'datatype', 'min'), Schema.decodeOption(Schema.FiniteFromString)),
     maximum: Option.flatMap(textAt(node, 'datatype', 'max'), Schema.decodeOption(Schema.FiniteFromString)),
     optional: node.attributes.optional,

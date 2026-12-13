@@ -95,7 +95,12 @@ const Intersection = Object.assign(IntersectionUnion, {
     within: (path: Path): readonly Intersection[] => {
         const all = curves(path);
         const index = SpatialIndex.of(all.map(Struct.get('box')));
-        return all.flatMap((a, i) => Array.filterMap(index.search(a.box, (j) => j >= i), (j) => Result.fromOption(Array.get(all, j), Function.constVoid)).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
+        return all.flatMap((a, i) =>
+            Array.filterMap(
+                index.search(a.box, (j) => j >= i),
+                (j) => Result.fromOption(Array.get(all, j), Function.constVoid),
+            ).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))),
+        );
     },
 } as const);
 

@@ -12,9 +12,6 @@
         },
         {
             "path": "../../../../../libs/typescript/adobe/applications/illustrator"
-        },
-        {
-            "path": "../../../../../libs/typescript/ai/mcp"
         }
     ]
 }

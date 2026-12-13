@@ -173,7 +173,12 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
         const candidates = this.#candidates.get(index) ?? [];
         const faced = Array.filterMap(candidates, ({ facing }) => Result.fromOption(facing, Function.constVoid));
         return Effect.forEach(faced, (facing) => this.kern(facing, style.size)).pipe(
-            Effect.map((kerned) => ({ span, rows: Array.filterMap(kerned, ({ row }) => Result.fromOption(row, Function.constVoid)), across: candidates.length - faced.length + kerned.filter(Struct.get('across')).length, calibrated: Array.filterMap(kerned, ({ calibrated }) => Result.fromOption(calibrated, Function.constVoid)) })),
+            Effect.map((kerned) => ({
+                span,
+                rows: Array.filterMap(kerned, ({ row }) => Result.fromOption(row, Function.constVoid)),
+                across: candidates.length - faced.length + kerned.filter(Struct.get('across')).length,
+                calibrated: Array.filterMap(kerned, ({ calibrated }) => Result.fromOption(calibrated, Function.constVoid)),
+            })),
         );
     }
     calibration({ rule, unit, script }: Chosen) {

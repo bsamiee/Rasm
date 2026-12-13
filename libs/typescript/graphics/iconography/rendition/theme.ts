@@ -66,7 +66,11 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
             ),
             ...rules(schemes, painted),
-            ...media('color-gamut', 'p3', rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss())))),
+            ...media(
+                'color-gamut',
+                'p3',
+                rules(schemes, (value) => (Predicate.isNumber(value) || value.inGamut(Color.gamuts.sRGB.space) ? Option.none() : Option.some(value.to(Color.gamuts.P3.space).toCss()))),
+            ),
         ]);
 
     toCss(): string {
@@ -116,10 +120,7 @@ const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `$
 const shade = (serialize: Serialize, light: Color | undefined, dark: Color | undefined): Option.Option<string> =>
     dark === undefined || light?.equals(dark) === true
         ? Option.flatMap(Option.fromUndefinedOr(light ?? dark), serialize)
-        : Option.as(
-              Option.firstSomeOf([light, dark].flatMap((side) => (side === undefined ? [] : [serialize(side)]))),
-              `light-dark(${[light, dark].map((side) => (side === undefined ? 'currentColor' : Option.getOrElse(serialize(side), () => Theme.paint(side)))).join(', ')})`,
-          );
+        : Option.as(Option.firstSomeOf([light, dark].flatMap((side) => (side === undefined ? [] : [serialize(side)]))), `light-dark(${[light, dark].map((side) => (side === undefined ? 'currentColor' : Option.getOrElse(serialize(side), () => Theme.paint(side)))).join(', ')})`);
 
 const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
     Array.match(declarations, {
@@ -134,7 +135,9 @@ const rule = (selector: readonly CssNodePlain[], declarations: readonly { readon
     });
 
 const paints = (light: Part, dark: Part, serialize: Serialize) =>
-    [...Struct.keys(PAINTS).map((key) => [key, shade(serialize, light[key], dark[key])] as const), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) => Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })));
+    [...Struct.keys(PAINTS).map((key) => [key, shade(serialize, light[key], dark[key])] as const), ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const)].flatMap(([key, value]) =>
+        Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })),
+    );
 
 const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNodePlain[] => [
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),

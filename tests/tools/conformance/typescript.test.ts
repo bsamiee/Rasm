@@ -158,7 +158,7 @@ describe('typescript', () => {
                 root: { root: '.', projectFiles: [] },
                 'bad-web': { root: 'libs/typescript/web/routing', projectFiles: [] },
                 'misplaced-pkg': { projectFiles: [] },
-                'undescribed': { projectFiles: [] },
+                undescribed: { projectFiles: [] },
                 'string-exports': { projectFiles: [] },
                 good: { root: 'libs/typescript/web/hosting', projectFiles: [] },
                 plugin: { projectFiles: [] },

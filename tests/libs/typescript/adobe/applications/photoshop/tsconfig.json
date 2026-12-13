@@ -6,19 +6,22 @@
     },
     "references": [
         {
-            "path": "../../../../../../libs/typescript/adobe/applications/photoshop"
+            "path": "../../../../../../libs/typescript/adobe/platform/uxp"
         },
         {
-            "path": "../../../../../../libs/typescript/adobe/platform/installation"
-        },
-        {
-            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
+            "path": "../../../../../support/typescript"
         },
         {
             "path": "../../../../../../libs/typescript/data/search"
         },
         {
-            "path": "../../../../../support/typescript"
+            "path": "../../../../../../libs/typescript/adobe/applications/photoshop"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/object-model"
+        },
+        {
+            "path": "../../../../../../libs/typescript/adobe/platform/installation"
         }
     ]
 }

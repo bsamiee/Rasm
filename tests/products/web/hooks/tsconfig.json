@@ -6,10 +6,13 @@
     },
     "references": [
         {
+            "path": "../../../../libs/typescript/web/hosting"
+        },
+        {
             "path": "../../../support/typescript"
         },
         {
-            "path": "../../../../libs/typescript/web/hosting"
+            "path": "../../../../libs/typescript/data/database"
         }
     ]
 }

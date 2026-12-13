@@ -61,7 +61,7 @@ describe(Theme, () => {
         }),
     );
 
-    it('emits parseable CSS for Theme.toCss and dark + wide-gamut P3 media queries in Theme.adaptiveCss', () => {
+    it('emits parseable CSS for Theme.toCss and light-dark paints with wide-gamut P3 media in Theme.adaptiveCss', () => {
         const p3Red = Color.of(Color.gamuts.P3.space, [1, 0, 0]);
         const light = Theme.make({ color: BLACK, parts: { accent: { fill: p3Red } } });
         const dark = Theme.make({ color: WHITE, parts: { accent: { fill: Color.of(Color.gamuts.P3.space, [0, 1, 0]) } } });
@@ -72,7 +72,8 @@ describe(Theme, () => {
 
         const adaptiveCss = inspectCss(Theme.adaptiveCss({ light, dark }));
         assert.isTrue(adaptiveCss.mediaParams.some((params) => params.includes('p3')));
-        assert.isTrue(adaptiveCss.mediaParams.some((params) => params.includes('dark')));
+        assert.include(adaptiveCss.declarations, 'color-scheme:light dark');
+        assert.isTrue(adaptiveCss.declarations.some((decl) => decl.includes('light-dark(')));
         assert.isTrue(adaptiveCss.declarations.some((decl) => decl.includes('display-p3')));
     });
 
