@@ -48,19 +48,17 @@ const plugin = Plugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, configFiles, isProject, input, targetName, readJson, readProjectName, readDeclaredTargets, glob } = context;
+        const fs = yield* FileSystem.FileSystem;
         const manifests = yield* Effect.forEach(
             configFiles
                 .toSorted(Order.String)
-                .map((file) => ({ file, root: posix.dirname(file) }))
+                .map((file) => ({ file, root: posix.dirname(file), project: join(workspaceRoot, posix.dirname(file), PulumiProject.file) }))
                 .filter(({ root }) => isProject(root)),
-            ({ file, root }) =>
-                Effect.gen(function* () {
-                    const fs = yield* FileSystem.FileSystem;
-                    const project = join(workspaceRoot, root, PulumiProject.file);
-                    const manifest = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(PackageManifest));
-                    const pulumi = yield* Effect.flatMap(fs.exists(project), (exists) => (exists ? fs.readFileString(project).pipe(Effect.flatMap(Schema.decodeEffect(PulumiProject.Document)), Effect.asSome) : Effect.succeedNone));
-                    return { ...manifest, file, root, pulumi };
-                }).pipe(Effect.mapError((cause) => new Cause.UnknownError(cause, `${root} package.json or ${PulumiProject.file} does not decode`))),
+            ({ file, root, project }) =>
+                Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), Schema.decodeEffect(PackageManifest)).pipe(
+                    Effect.zip(fs.readFileString(project).pipe(Effect.flatMap(Schema.decodeEffect(PulumiProject.Document)), Effect.when(fs.exists(project)))),
+                    Effect.mapBoth({ onFailure: (cause) => new Cause.UnknownError(cause, `${root} package.json or ${PulumiProject.file} does not decode`), onSuccess: ([manifest, pulumi]) => ({ ...manifest, file, root, pulumi }) }),
+                ),
             { concurrency: 'unbounded' },
         );
         const workspacePackages = Record.fromEntries(manifests.flatMap(({ name, root }) => Array.fromNullishOr(name).map((held) => [held, join(workspaceRoot, root)] as const)));
