@@ -25,8 +25,7 @@ actor ForegroundGrant {
         init(_ path: FilePath, options: FileDescriptor.OpenOptions = []) throws(AutomationError) {
             self.path = path
             owner = OwnedFileDescriptor(
-                try AutomationError.system { try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite) }
-            )
+                try AutomationError.system { try FileDescriptor.open(path, .readWrite, options: options.union([.create, .append, .closeOnExec]), permissions: .ownerReadWrite) })
         }
 
         consuming func close() -> Result<Void, AutomationError> { Result(catching: owner.intoRaw().closeTyped).mapError { error in AutomationError(.system(error)) } }
@@ -43,7 +42,9 @@ actor ForegroundGrant {
         }
 
         func clear() throws(AutomationError) {
-            let journaled = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try owner.descriptor.readData(fromAbsoluteOffset: 0, length: Int(owner.descriptor.stat().size)) }
+            let journaled = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in
+                try owner.descriptor.readData(fromAbsoluteOffset: 0, length: Int(owner.descriptor.stat().size))
+            }
             let bytes = journaled.bytes
             let width = MemoryLayout<UInt64>.stride
             let recorded = OrderedSet((0..<(journaled.count / width)).reversed().map { index in ProcessSerial(number: bytes.load(fromByteOffset: index * width, as: UInt64.self, .littleEndian)) })
@@ -70,7 +71,9 @@ actor ForegroundGrant {
 
         mutating func sync() throws(AutomationError) {
             let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
-            let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) } }
+            let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
+                try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) }
+            }
             let wanted = OrderedSet(holders + running.compactMap { application in ProcessSerial.of(application.process.pid) })
             let added = journal.add(wanted.subtracting(listed))
             let removed = ForegroundGrant.change(listed.subtracting(wanted), by: ProcessSerial.removeFromPermittedFront)
@@ -120,8 +123,8 @@ actor ForegroundGrant {
     nonisolated func holding<Value, Failure: Error>(
         excluding target: @escaping @Sendable (NSRunningApplication) -> Bool, _ body: () async throws(Failure) -> Value
     ) async throws(AutomationError) -> (value: Result<Value, Failure>, released: AutomationError?) {
-        let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try [ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()] }.compactMap { pid in
-            pid.flatMap(NSRunningApplication.init(processIdentifier:))
+        let holders = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try [ProcessSerial.frontProcess(), ProcessSerial.keyFocusProcess()] }.compactMap {
+            pid in pid.flatMap(NSRunningApplication.init(processIdentifier:))
         }
         let hold: UUID? =
             switch holders.first(where: target) {
@@ -161,9 +164,7 @@ actor ForegroundGrant {
         let journal = try Journal(path)
         let refusal: AutomationError? =
             switch await Result(catching: { () async throws(AutomationError) -> Int in
-                try await AutomationError.catching(as: { error in error == .canceled ? .cancelled : .system(error) }) { () async throws(Errno) in
-                    try await journal.owner.descriptor.lock(.exclusive)
-                }
+                try await AutomationError.catching(as: { error in error == .canceled ? .cancelled : .system(error) }) { () async throws(Errno) in try await journal.owner.descriptor.lock(.exclusive) }
                 try AutomationError.checkCancellation()
                 try journal.clear()
                 return try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.permittedFrontCount)

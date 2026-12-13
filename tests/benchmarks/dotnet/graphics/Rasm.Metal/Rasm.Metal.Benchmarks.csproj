@@ -37,7 +37,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Benchmark Runtime" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="Microsoft.Bcl.HashCode;System.Security.Permissions" IncludeAssets="runtime" />
+        <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Security.Permissions" IncludeAssets="runtime" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">

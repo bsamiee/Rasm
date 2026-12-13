@@ -1,6 +1,6 @@
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePaths
 internal import CasePathsCore
 internal import Concurrency
@@ -286,7 +286,8 @@ extension ApplicationSession {
                 let lines: [Data] = try AutomationError.foundation { try url.ifPresent { try Data(contentsOf: url) } }?.split(separator: UInt8(ascii: "\n")) ?? []
                 let seed = OrderedSet(
                     try lines.map { line throws(AutomationError) -> Locator in
-                        Locator(steps: try AutomationError.catching(as: AutomationError.Reason.coding) { () throws(CodingError) in try JSONLines.decode([Locator.Step].self, from: line, using: decoder) })
+                        Locator(
+                            steps: try AutomationError.catching(as: AutomationError.Reason.coding) { () throws(CodingError) in try JSONLines.decode([Locator.Step].self, from: line, using: decoder) })
                     })
                 try AutomationError.foundation { try FileManager.default.createDirectory(at: tables, withIntermediateDirectories: true) }
                 return (

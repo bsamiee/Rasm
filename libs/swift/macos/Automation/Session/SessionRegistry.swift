@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -227,8 +227,10 @@ public actor SessionRegistry {
                     (name: "lineage limit", invalid: policy.lineageLimit < 0, value: Double(policy.lineageLimit)),
                     (name: "max projected attributes", invalid: policy.maxProjectedAttributes < 0, value: Double(policy.maxProjectedAttributes)),
                     (name: "menu walk depth", invalid: policy.menuWalkDepth < 0, value: Double(policy.menuWalkDepth)),
-                    (name: "window frame match tolerance", invalid: !policy.windowFrameMatchTolerance.isFinite || policy.windowFrameMatchTolerance < 0, value: Double(policy.windowFrameMatchTolerance)),
-                    (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
+                    (
+                        name: "window frame match tolerance", invalid: !policy.windowFrameMatchTolerance.isFinite || policy.windowFrameMatchTolerance < 0,
+                        value: Double(policy.windowFrameMatchTolerance)
+                    ), (name: "geometry debounce", invalid: policy.geometryDebounce < .zero, value: policy.geometryDebounce / .seconds(1)),
                     (name: "AX messaging timeout", invalid: policy.messagingTimeout <= .zero, value: policy.messagingTimeout / .seconds(1)),
                     (name: "recording timeout", invalid: policy.recordingTimeout <= .zero, value: policy.recordingTimeout / .seconds(1))
                 ]
@@ -360,7 +362,8 @@ public actor SessionRegistry {
         let app: RunningApplication =
             switch target {
             case .instance(let identity): try instance(identity.process, matching: { NSPredicate(value: true) })
-            case .processIdentifier(let pid): try instance(AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: pid) }, matching: { NSPredicate(value: true) })
+            case .processIdentifier(let pid):
+                try instance(AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: pid) }, matching: { NSPredicate(value: true) })
             case .bundleIdentifier(let identifier):
                 switch try matchingBundle(identifier) {
                 case let app?: app
@@ -379,8 +382,7 @@ public actor SessionRegistry {
         }
         return switch matches.count {
         case 0...1: matches.first
-        default:
-            throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted())))
+        default: throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted())))
         }
     }
 
@@ -459,9 +461,7 @@ public actor SessionRegistry {
     private nonisolated func detach(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {
         await withTaskCancellationShield {
             switch await Result(catching: { () async throws(CancellationError) in
-                try await admissions.perform(for: process, cancelled: CancellationError(), cancellation: .shield) {
-                    await self.drop(process, owner: owner, matching: session)
-                }
+                try await admissions.perform(for: process, cancelled: CancellationError(), cancellation: .shield) { await self.drop(process, owner: owner, matching: session) }
             }) {
             case .success, .failure: ()
             }
@@ -534,9 +534,8 @@ public actor SessionRegistry {
             case (let running?, _): ({ report in report.isWritten(by: running.process) }, .success(.process(running.process)))
             case (nil, let application?):
                 switch Bundle(url: try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try Installation(at: application.url, matching: matching()).url })
-                    .flatMap({ bundle in
-                    bundle.executableURL.map { executable in (bundle: bundle, executable: executable) }
-                }) {
+                    .flatMap({ bundle in bundle.executableURL.map { executable in (bundle: bundle, executable: executable) } })
+                {
                 case let installed?: ({ report in report.isWritten(by: installed.bundle) }, .success(.executable(installed.executable)))
                 case nil: ({ _ in false }, .failure(AutomationError(.absent)))
                 }

@@ -460,8 +460,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
             }
         case (nil, .clear):
             let ticket = try tick.clear(
-                on: frameRing, validate: { () throws(RenderingError) in try validate(tick, generation: generation) },
-                observePresentation: { active.observePresentation?(active.state, tick.drawable) })
+                on: frameRing, validate: { () throws(RenderingError) in try validate(tick, generation: generation) }, observePresentation: { active.observePresentation?(active.state, tick.drawable) })
             commit(ticket, clock: clock, generation: generation, revision: revision, tick: tick)
             finishPreparation(generation)
         case (.some, _):
@@ -503,9 +502,7 @@ private final class BackgroundRenderDelegate<State: Equatable & Sendable>: NSObj
     }
 
     private func validate(_ tick: SurfaceTick, generation: UInt64) throws(RenderingError) {
-        let validTick: SurfaceTick? = lifecycle.withLock { current in
-            current.generation == generation && requests.needsFrame(for: current.snapshot.configuration.presentation) ? tick : nil
-        }
+        let validTick: SurfaceTick? = lifecycle.withLock { current in current.generation == generation && requests.needsFrame(for: current.snapshot.configuration.presentation) ? tick : nil }
         switch validTick {
         case let tick?: try tick.validate()
         case nil: throw .init(.cancelled)
@@ -1356,8 +1353,7 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
     public func makeNSView(context: Context) -> MetalSurfaceView<State> {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(
-            for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
+        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
         let surface = MetalSurfaceView(scheduling: scheduling, configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, pipelines: pipelines)
         surface.onPresentation = onPresentation
         return surface
@@ -1366,8 +1362,7 @@ public struct MetalSurface<State: Equatable & Sendable>: NSViewRepresentable {
     public func updateNSView(_ nsView: MetalSurfaceView<State>, context: Context) {
         let environment = context.environment
         let effectContext = EffectContext(environment: environment, authoredColors: authoredColors)
-        let budget = EffectPowerState.shared.budget(
-            for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
+        let budget = EffectPowerState.shared.budget(for: environment.renderActivity, motion: environment.motionPolicy, reducedResourceUsage: environment.systemPrefersReducedResourceUsage)
         nsView.onPresentation = onPresentation
         nsView.update(configuration: configuration, context: effectContext, budget: budget, renderActivity: environment.renderActivity, scheduling: scheduling, pipelines: pipelines)
     }

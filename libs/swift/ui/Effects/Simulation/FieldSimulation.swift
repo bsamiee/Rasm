@@ -68,7 +68,8 @@ public enum FieldSimulation: Sendable {
     ) throws(RenderingError) {
         try destination.validateField(inputs: [force, injection], device: graph.commandQueue.device)
         try RenderingError.require(
-            deltaTime.isFinite && deltaTime >= 0 && fluid.damping.isFinite && fluid.dissipation.isFinite && fluid.buoyancy.isFinite && fluid.swirl.isFinite && fluid.pressureIterations > 0, .parameters)
+            deltaTime.isFinite && deltaTime >= 0 && fluid.damping.isFinite && fluid.dissipation.isFinite && fluid.buoyancy.isFinite && fluid.swirl.isFinite && fluid.pressureIterations > 0, .parameters
+        )
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
         let advected = field.textures[1]
@@ -79,9 +80,7 @@ public enum FieldSimulation: Sendable {
         let nextDye = field.textures[7]
         let forces = SIMD2(fluid.buoyancy, fluid.swirl)
         let initialization = [velocity, pressure[0], dye].map { texture in EffectLibrary.pass("field_zero", textures: [texture], buffers: [.buffer(field.initialized)]) }
-        let solved = (0..<fluid.pressureIterations).map { iteration in
-            EffectLibrary.pass("field_fluid_pressure", textures: [pressure[(iteration + 1) % 2], pressure[iteration % 2], divergence])
-        }
+        let solved = (0..<fluid.pressureIterations).map { iteration in EffectLibrary.pass("field_fluid_pressure", textures: [pressure[(iteration + 1) % 2], pressure[iteration % 2], divergence]) }
         let pressureUsed = pressure[fluid.pressureIterations % 2]
         let holdPressure = fluid.pressureIterations.isMultiple(of: 2) ? [] : [(pressureUsed, pressure[0])]
         let passes =

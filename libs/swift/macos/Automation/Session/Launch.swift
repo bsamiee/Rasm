@@ -49,8 +49,7 @@ extension SessionRegistry {
                 try AutomationError.checkCancellation()
                 let running = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in try RunningApplication.all(matching: installation.runs) }
                 switch (newInstance, running.count) {
-                case (false, 2...):
-                    throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
+                case (false, 2...): throw .init(.unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
                 case (_, _): ()
                 }
                 let before = Set(running.map(\.process))
@@ -75,9 +74,7 @@ extension SessionRegistry {
                         _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
                         return failure
                     }.get()
-                    let replacedOnDisk: Bool =
-                        !created
-                        && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
+                    let replacedOnDisk: Bool = !created && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
                     emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                     let attached = await Result { () async throws(AutomationError) in try await self.session(for: instance) }
                     let session: ApplicationSession
