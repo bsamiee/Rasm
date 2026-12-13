@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { homedir, userInfo } from 'node:os';
 import process from 'node:process';
-import { Array, Cause, Config, Duration, Effect, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Duration, Effect, Equal, FileSystem, flow, HashSet, Match, Option, Path, pipe, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { CommandLine } from 'effect/process';
 import { LineType, SSHConfig } from 'ssh-config';
@@ -314,10 +314,7 @@ const resolveHops = (lookup: Lookup, jumps: string, seen: HashSet.HashSet<string
                 Effect.transposeOption,
                 Effect.mapError(SshError.from({ _tag: 'Protocol', detail: `invalid port in ProxyJump ${spec}` }, spec)),
             );
-            if (HashSet.has(state.seen, alias.toLowerCase())) {
-                return yield* SshError.of({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias);
-            }
-            const visited = HashSet.add(state.seen, alias.toLowerCase());
+            const visited = yield* state.seen.pipe(HashSet.add(alias.toLowerCase()), Result.liftPredicate(Predicate.not(Equal.equals(state.seen)), SshError.from({ _tag: 'Protocol', detail: `ProxyJump cycle at ${alias}` }, alias)), Effect.fromResult);
             const hop = yield* resolveEndpoint(lookup, { alias, user: groups['user'], port: Option.getOrUndefined(port) });
             const nested = yield* Array.head(hop.directive('proxyjump')).pipe(
                 Option.filter(() => index === 0),

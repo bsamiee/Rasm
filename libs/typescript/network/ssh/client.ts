@@ -53,12 +53,9 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
             function* (host: Destination) {
                 yield* annotateHost(host);
                 const config = host.configPath(path, folder);
-                const changed = Option.exists(yield* TxHashMap.get(active, host.name), (running) => !Equal.equals(running, host));
-                if (changed) {
-                    yield* mux(host, shutdownTimeout)
-                        .terminate()
-                        .pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)));
-                }
+                yield* mux(host, shutdownTimeout)
+                    .terminate()
+                    .pipe(Effect.ignore, Effect.andThen(TxHashMap.remove(active, host.name)), Effect.when(TxHashMap.get(active, host.name).pipe(Effect.map(Option.exists((running) => !Equal.equals(running, host))))));
                 yield* writeConfigUnlocked(host);
                 const dials = Array.append(
                     Array.map(host.route._tag === 'Direct' ? host.route.preferred : [], (candidate) => ({
@@ -138,9 +135,8 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     Effect.mapError((error) => badArg(error.message, error)),
                 );
                 const pid = yield* ensureMaster(host).pipe(Effect.mapError(mapSpawnerError(command)));
-                const customKill = options.killSignal !== undefined || options.forceKillAfter !== undefined;
                 const session = yield* mux(host)
-                    .exec(words, { env: options.env, stdin: input, format: host.shell, closeSignal: !customKill })
+                    .exec(words, { env: options.env, stdin: input, format: host.shell, closeSignal: false })
                     .pipe(Effect.mapError(mapSpawnerError(command)));
                 const exitFiber = yield* session.exit.pipe(Effect.catchTag('SshError', mapHandleError('exitStatus')), Effect.forkScoped);
                 const exitStatus = Fiber.join(exitFiber);
@@ -156,9 +152,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                         Effect.when(Effect.sync(() => exitFiber.pollUnsafe() === undefined)),
                         Effect.asVoid,
                     );
-                if (customKill) {
-                    yield* Effect.addFinalizer(() => Effect.ignore(kill({ killSignal: options.killSignal, forceKillAfter: options.forceKillAfter })));
-                }
+                yield* Effect.addFinalizer(() => Effect.ignore(kill({ killSignal: options.killSignal, forceKillAfter: options.forceKillAfter })));
                 const output = { stdout: yield* stdout(Stream.mapError(session.stdout, mapHandleError('stdout'))), stderr: yield* stderr(Stream.mapError(session.stderr, mapHandleError('stderr'))) };
                 return ChildProcessSpawner.makeHandle({
                     pid: ChildProcessSpawner.ProcessId(pid),
@@ -252,10 +246,13 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                     }).pipe(Effect.scoped, Effect.timeoutOrElse({ duration: options?.timeout ?? Duration.infinity, orElse: SshError.from({ _tag: 'Unreachable' }, host.name) })),
             ),
             spawn: Effect.fn('SshClient.spawn')(function* (host: Destination, words: Array.NonEmptyReadonlyArray<CommandLine.Word>, options?: ChildProcess.CommandOptions) {
-                const sendEnv = Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined));
-                if (/[\0\s=]/u.test(sendEnv.join(''))) {
-                    return yield* new Cause.IllegalArgumentError('environment variable name contains invalid characters');
-                }
+                const sendEnv = yield* Effect.fromResult(
+                    Result.liftPredicate(
+                        Record.keys(Record.filter(options?.env ?? {}, Predicate.isNotUndefined)),
+                        (names) => !/[\0\s=]/u.test(names.join('')),
+                        () => new Cause.IllegalArgumentError('environment variable name contains invalid characters'),
+                    ),
+                );
                 const line = yield* Effect.fromResult(CommandLine.join(words, { format: host.shell }));
                 yield* Array.isReadonlyArrayNonEmpty(sendEnv) ? configure(host) : ensureMaster(host);
                 return yield* Effect.provideService(

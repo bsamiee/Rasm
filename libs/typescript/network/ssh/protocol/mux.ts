@@ -100,10 +100,7 @@ class Mux extends Data.Class<{ readonly control: string; readonly subject: strin
     private readonly frames = <E>(pull: Effect.Effect<Array.NonEmptyReadonlyArray<Uint8Array>, E>, { minimum = 0, maximum = 256 * 1024, label = 'frame' } = {}) =>
         Effect.fnUntraced({ self: this }, function* (this: Mux, buffer: Uint8Array) {
             const header = yield* gather(pull, 4, buffer);
-            const length = new SshReader(header).readUint32();
-            if (!Number.between({ minimum, maximum })(length)) {
-                return yield* SshError.of({ _tag: 'Protocol', detail: `${label} length ${length}` }, this.subject, length);
-            }
+            const length = yield* Effect.fromResult(Result.liftPredicate(new SshReader(header).readUint32(), Number.between({ minimum, maximum }), (refused) => SshError.of({ _tag: 'Protocol', detail: `${label} length ${refused}` }, this.subject, refused)));
             const packet = yield* gather(pull, 4 + length, header);
             return [packet.subarray(4, 4 + length), 4 + length === packet.length ? new Uint8Array() : packet.subarray(4 + length)] as const;
         });

@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { layerPosix } from '@effect/platform-node/NodePath';
 import { ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import { SshReader, SshWriter } from '@peculiar/ssh';
-import { Array, ByteSize, Bytes, Context, DateTime, Deferred, Effect, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Order, Path, PlatformError, Predicate, Record, Result, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef, TxRef } from 'effect';
+import { Array, ByteSize, Bytes, Context, DateTime, Deferred, Effect, Equal, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Order, Path, PlatformError, Predicate, Record, Result, type Scope, Semaphore, Sink, Stream, Struct, SynchronizedRef, TxRef } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { SshError } from '#/errors';
 import { Mux } from '#/protocol/mux';
@@ -166,13 +166,10 @@ class Sftp {
             const frame = yield* channel.nextFrame;
             const reader = new SshReader(frame.subarray(1));
             const malformed = SshError.from({ _tag: 'Protocol', detail: 'malformed sftp version' }, mux.subject);
-            const [type, version, extensions] = yield* Effect.try({
-                try: () => [frame[0], reader.readUint32(), Record.fromEntries(Array.unfold(reader, (rest) => (rest.remaining() > 0 ? Option.some([[rest.readString(), rest.readString()] as const, rest] as const) : Option.none())))] as const,
+            const { extensions } = yield* Effect.try({
+                try: () => ({ type: frame[0], version: reader.readUint32(), extensions: Record.fromEntries(Array.unfold(reader, (rest) => (rest.remaining() > 0 ? Option.some([[rest.readString(), rest.readString()] as const, rest] as const) : Option.none()))) }),
                 catch: malformed,
-            });
-            if (type !== packet.version || version !== 3) {
-                return yield* malformed();
-            }
+            }).pipe(Effect.filterOrFail(({ type, version }) => type === packet.version && version === 3, malformed));
             const fields = { subject: mux.subject, path: Context.get(posix, Path.Path), extensions };
             const draft = new Sftp({ ...fields, link, limits: defaultLimits });
             yield* Effect.addFinalizer(() => draft.failAll(draft.closed()));
@@ -237,10 +234,7 @@ class Sftp {
         { self: this },
         function* (this: Sftp, remotePath: string) {
             const handle = yield* this.open(remotePath, 'r');
-            const { size } = yield* handle.stat;
-            if (ByteSize.isGreaterThan(size, ByteSize.gibibytes(2))) {
-                return yield* SshError.of({ _tag: 'Protocol', detail: `file size ${ByteSize.format(size)} exceeds readFile limit` }, this.subject);
-            }
+            const { size } = yield* Effect.filterOrFail(handle.stat, Function.flow(Struct.get('size'), Predicate.not(ByteSize.isGreaterThan(ByteSize.gibibytes(2)))), ({ size: held }) => SshError.of({ _tag: 'Protocol', detail: `file size ${ByteSize.format(held)} exceeds readFile limit` }, this.subject));
             const chunkSize = this.limits.maxReadLength;
             const total = ByteSize.toNumberUnsafe(size);
             const offsets = total === 0 ? [] : Array.makeBy(Math.ceil(total / chunkSize), (index) => ({ offset: BigInt(index) * BigInt(chunkSize), length: Math.min(chunkSize, total - index * chunkSize) }));
@@ -270,10 +264,9 @@ class Sftp {
         function* (this: Sftp, remotePath: string, options?: { readonly offset?: bigint | undefined; readonly bytesToRead?: bigint | undefined; readonly chunkSize?: number | undefined }) {
             const startOffset = options?.offset ?? 0n;
             const remaining = options?.bytesToRead;
-            const requestedChunk = options?.chunkSize ?? this.limits.maxReadLength;
-            if (startOffset < 0n || (remaining !== undefined && remaining < 0n) || !Number.isInteger(requestedChunk) || requestedChunk <= 0) {
-                return yield* SshError.of({ _tag: 'Protocol', detail: 'invalid readStream bounds' }, this.subject);
-            }
+            const requestedChunk = yield* Effect.fromResult(
+                Result.liftPredicate(options?.chunkSize ?? this.limits.maxReadLength, (chunk) => startOffset >= 0n && (remaining === undefined || remaining >= 0n) && Number.isInteger(chunk) && chunk > 0, SshError.from({ _tag: 'Protocol', detail: 'invalid readStream bounds' }, this.subject)),
+            );
             const handle = yield* this.open(remotePath, 'r');
             const chunkSize = Math.min(requestedChunk, this.limits.maxReadLength);
             return Stream.unfold({ offset: startOffset, left: remaining }, ({ offset, left }) => {
@@ -349,31 +342,30 @@ class Sftp {
         const gate = Semaphore.makeUnsafe(this.handleBudget(8));
         const walk = Effect.fnUntraced({ self: this }, function* (this: Sftp, target: string): Effect.fn.Return<void, SshError> {
             const info = yield* tolerated(this.lstat(target));
-            const directory = Option.exists(info, ({ type }) => type === 'Directory');
-            if (recursive && directory) {
-                yield* gate.withPermit(this.readDirectory(target)).pipe(tolerated, Effect.map(Option.getOrElse(() => [])), Effect.flatMap(Effect.forEach(({ name }: { readonly name: string }) => walk(this.path.join(target, name)), { concurrency: 'unbounded', discard: true })));
-            }
-            const removal = directory
-                ? tolerated(this.ok(packet.rmdir, target)).pipe(
-                      Effect.catchReason('SshError', 'Sftp', (reason, error) =>
-                          (recursive || reason.code !== sftpStatuses.failure.code ? error : Effect.void).pipe(
-                              Effect.andThen(
-                                  Effect.when(
-                                      error,
-                                      this.readDirectory(target).pipe(
-                                          absentWhen(Function.constTrue),
-                                          Effect.map((listing) => !Option.exists(listing, Array.isReadonlyArrayNonEmpty)),
+            yield* info.pipe(
+                Option.map(({ type }) =>
+                    type === 'Directory'
+                        ? (recursive ? gate.withPermit(this.readDirectory(target)).pipe(tolerated, Effect.map(Option.getOrElse(() => [])), Effect.flatMap(Effect.forEach(({ name }: { readonly name: string }) => walk(this.path.join(target, name)), { concurrency: 'unbounded', discard: true }))) : Effect.void).pipe(
+                              Effect.andThen(tolerated(this.ok(packet.rmdir, target))),
+                              Effect.catchReason('SshError', 'Sftp', (reason, error) =>
+                                  (recursive || reason.code !== sftpStatuses.failure.code ? error : Effect.void).pipe(
+                                      Effect.andThen(
+                                          Effect.when(
+                                              error,
+                                              this.readDirectory(target).pipe(
+                                                  absentWhen(Function.constTrue),
+                                                  Effect.map((listing) => !Option.exists(listing, Array.isReadonlyArrayNonEmpty)),
+                                              ),
+                                          ),
                                       ),
+                                      Effect.andThen(SshError.of({ _tag: 'Sftp', code: sftpStatuses.dirNotEmpty.code, detail: `directory not empty: ${target}` }, this.subject)),
                                   ),
                               ),
-                              Effect.andThen(SshError.of({ _tag: 'Sftp', code: sftpStatuses.dirNotEmpty.code, detail: `directory not empty: ${target}` }, this.subject)),
-                          ),
-                      ),
-                  )
-                : tolerated(this.ok(packet.remove, target));
-            if (Option.isSome(info)) {
-                yield* removal;
-            }
+                          )
+                        : tolerated(this.ok(packet.remove, target)),
+                ),
+                Effect.transposeOption,
+            );
         });
         return walk(remotePath);
     };
@@ -385,16 +377,15 @@ class Sftp {
     readonly copyRemote = Effect.fnUntraced(
         { self: this },
         function* (this: Sftp, fromPath: string, toPath: string): Effect.fn.Return<void, SshError, Scope.Scope> {
-            const info = yield* this.stat(fromPath);
-            if (info.type !== 'File') {
-                return yield* SshError.of({ _tag: 'Sftp', code: info.type === 'Directory' ? sftpStatuses.fileIsDirectory.code : sftpStatuses.opUnsupported.code, detail: `cannot copy ${info.type}: ${fromPath}` }, this.subject);
-            }
-            const [canonicalFrom, canonicalTo] = yield* Effect.all([this.realPath(fromPath), absentWhen(isMissingCode)(this.realPath(toPath))], { concurrency: 'unbounded' });
+            const info = yield* Effect.filterOrFail(this.stat(fromPath), Function.flow(Struct.get('type'), Equal.equals('File')), ({ type }) =>
+                SshError.of({ _tag: 'Sftp', code: type === 'Directory' ? sftpStatuses.fileIsDirectory.code : sftpStatuses.opUnsupported.code, detail: `cannot copy ${type}: ${fromPath}` }, this.subject),
+            );
             const mode = Option.getOrUndefined(permissions(info));
-            const copyViaExt = Effect.all([this.openRaw(fromPath, flags.read), this.openRaw(toPath, openFlags.w, { mode })]).pipe(Effect.flatMap(([source, target]) => this.ok(packet.extended, ext.copyData, source, 0n, 0n, target, 0n)));
-            if (!Option.contains(canonicalTo, canonicalFrom)) {
-                yield* this.hasExt(ext.copyData) ? copyViaExt : Stream.run(this.readStream(fromPath), this.writeSink(toPath, { mode }));
-            }
+            yield* (
+                this.hasExt(ext.copyData)
+                    ? Effect.all([this.openRaw(fromPath, flags.read), this.openRaw(toPath, openFlags.w, { mode })]).pipe(Effect.flatMap(([source, target]) => this.ok(packet.extended, ext.copyData, source, 0n, 0n, target, 0n)))
+                    : Stream.run(this.readStream(fromPath), this.writeSink(toPath, { mode }))
+            ).pipe(Effect.when(Effect.map(Effect.all([this.realPath(fromPath), absentWhen(isMissingCode)(this.realPath(toPath))], { concurrency: 'unbounded' }), ([canonicalFrom, canonicalTo]) => !Option.contains(canonicalTo, canonicalFrom))));
         },
         Effect.scoped,
     );
@@ -434,14 +425,11 @@ class Sftp {
                         Effect.andThen(wantWrite && info.mode !== 0 && (info.mode & 0o222) === 0 ? SshError.of({ _tag: 'Sftp', code: sftpStatuses.permissionDenied.code, detail: `directory not writable: ${remotePath}` }, this.subject) : Effect.void),
                         Effect.asVoid,
                     );
-                    const checkFile = Effect.scoped(this.openRaw(remotePath, (wantRead ? flags.read : 0) | (wantWrite ? flags.write : 0))).pipe(Effect.asVoid);
-                    if (wantRead || wantWrite) {
-                        yield* info.type === 'Directory' ? checkDirectory : checkFile;
-                    }
+                    const checkFile = wantRead || wantWrite ? Effect.scoped(this.openRaw(remotePath, (wantRead ? flags.read : 0) | (wantWrite ? flags.write : 0))).pipe(Effect.asVoid) : Effect.void;
+                    yield* info.type === 'Directory' ? checkDirectory : checkFile;
                 }).pipe(mapFsError('access', remotePath)),
             copy: (fromPath, toPath, options) =>
                 Effect.gen({ self: this }, function* () {
-                    const info = yield* this.lstat(fromPath).pipe(mapFsError('copy', fromPath));
                     const guardSelfCopy = Effect.gen({ self: this }, function* () {
                         const source = yield* this.realPath(fromPath).pipe(mapFsError('copy', fromPath));
                         const start = this.path.isAbsolute(toPath) ? this.path.normalize(toPath) : this.path.resolve(yield* this.realPath('.').pipe(mapFsError('copy', toPath)), toPath);
@@ -459,9 +447,13 @@ class Sftp {
                         const target = yield* resolve(start, []).pipe(mapFsError('copy', toPath));
                         yield* Effect.when(PlatformError.badArgument({ module: 'FileSystem', method: 'copy', description: `cannot copy directory into itself: ${fromPath} -> ${toPath}` }), this.path.resolveWithin(source, this.path.relative(source, target)).pipe(Option.isSome, Effect.succeed));
                     });
-                    if (info.type === 'Directory') {
-                        yield* guardSelfCopy;
-                    }
+                    const info = yield* this.lstat(fromPath).pipe(
+                        mapFsError('copy', fromPath),
+                        Effect.filterOrElse(
+                            ({ type }) => type !== 'Directory',
+                            (found) => Effect.as(guardSelfCopy, found),
+                        ),
+                    );
                     const gate = Semaphore.makeUnsafe(Math.max(1, Math.floor(this.handleBudget(8) / 2)));
                     const remote = {
                         stat: (path: string) => this.lstat(path).pipe(mapFsError('copy', path)),
@@ -498,12 +490,15 @@ class Sftp {
             makeTempFileScoped: (options) => Effect.acquireRelease(makeTempFile(options), (file) => Effect.ignore(this.remove(file, { force: true }))),
             open: (remotePath, options) =>
                 Effect.gen({ self: this }, function* () {
-                    if (options?.noFollow === true) {
-                        return yield* PlatformError.badArgument({ module: 'FileSystem', method: 'open', description: 'SFTP does not support noFollow' });
-                    }
-                    const flag = options?.flag ?? 'r';
+                    const { flag = 'r', mode } = yield* Effect.fromResult(
+                        Result.liftPredicate(
+                            options ?? {},
+                            ({ noFollow }) => noFollow !== true,
+                            () => PlatformError.badArgument({ module: 'FileSystem', method: 'open', description: 'SFTP does not support noFollow' }),
+                        ),
+                    );
                     const isAppend = (openFlags[flag] & flags.append) !== 0;
-                    const handle = yield* this.open(remotePath, flag, { mode: options?.mode }).pipe(mapFsError('open', remotePath));
+                    const handle = yield* this.open(remotePath, flag, { mode }).pipe(mapFsError('open', remotePath));
                     const cursor = SynchronizedRef.makeUnsafe(0n);
                     const readRange = (size: number, position: bigint | undefined, method: 'read' | 'readAlloc'): Effect.Effect<Option.Option<Uint8Array>, PlatformError.PlatformError> =>
                         Match.value(position).pipe(
@@ -600,12 +595,13 @@ class Sftp {
         );
 
     private readonly dispatch = Effect.gen({ self: this }, function* () {
-        const frame = yield* this.#link.channel.nextFrame;
+        const frame = yield* Effect.filterOrFail(
+            this.#link.channel.nextFrame,
+            (held) => held.length >= 5,
+            (held) => SshError.of({ _tag: 'Protocol', detail: `sftp packet ${held[0] ?? 0} missing id` }, this.subject),
+        );
         const type = frame[0] ?? 0;
         const payload = frame.subarray(1);
-        if (payload.length < 4) {
-            return yield* SshError.of({ _tag: 'Protocol', detail: `sftp packet ${type} missing id` }, this.subject);
-        }
         const id = new SshReader(payload).readUint32();
         const waiter = yield* Effect.tx(TxRef.modify(this.#link.state, (state): [Option.Option<Deferred.Deferred<Packet, SshError>>, SessionState] => [HashMap.get(state.pending, id), { ...state, pending: HashMap.remove(state.pending, id) }]));
         yield* waiter.pipe(
@@ -621,11 +617,13 @@ class Sftp {
                 const deferred = Deferred.makeUnsafe<Packet, SshError>();
                 const id = yield* Effect.tx(
                     Effect.gen({ self: this }, function* () {
-                        const state = yield* TxRef.get(this.#link.state);
-                        yield* state.closed.pipe(Option.map(Effect.fail), Effect.transposeOption);
-                        if (HashMap.size(state.pending) >= maxUint32) {
-                            return yield* SshError.of({ _tag: 'Protocol', detail: 'sftp request id space exhausted' }, this.subject);
-                        }
+                        const state = yield* TxRef.get(this.#link.state).pipe(
+                            Effect.tap(({ closed }) => closed.pipe(Option.map(Effect.fail), Effect.transposeOption)),
+                            Effect.filterOrFail(
+                                ({ pending }) => HashMap.size(pending) < maxUint32,
+                                () => SshError.of({ _tag: 'Protocol', detail: 'sftp request id space exhausted' }, this.subject),
+                            ),
+                        );
                         const free = nextFreeRequestId(state.pending, state.nextId);
                         yield* TxRef.set(this.#link.state, { ...state, nextId: (free + 1) >>> 0 || 1, pending: HashMap.set(state.pending, free, deferred) });
                         return free;
@@ -772,7 +770,7 @@ const absentWhen =
     <A, R>(effect: Effect.Effect<A, SshError, R>) =>
         effect.pipe(
             Effect.asSome,
-            Effect.catchReason('SshError', 'Sftp', (reason, error) => (accept(reason.code) ? Effect.succeedNone : error)),
+            Effect.catchReason('SshError', 'Sftp', (reason, error) => (accept(reason.code) ? Effect.succeed(Option.none<A>()) : error)),
         );
 
 const permissions = ({ mode }: FileSystem.File.Info) => (mode === 0 ? Option.none() : Option.some(mode & 0o777));

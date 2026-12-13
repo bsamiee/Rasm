@@ -1,6 +1,6 @@
 import { AlgorithmRegistry, getCrypto, parsePublicKey, SSH, SshCertificate, type SshCertificateType, type SshDigestAlgorithm, SshPrivateKey, SshPublicKey, SshReader } from '@peculiar/ssh';
 import { run } from '@rasm/process/child/run';
-import { Array, DateTime, Duration, Effect, flow, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String, UndefinedOr } from 'effect';
+import { Array, DateTime, Duration, Effect, flow, Function, Match, Option, Order, pipe, Predicate, Record, Redacted, Result, Schema, String, UndefinedOr } from 'effect';
 import { Digest, Mac, SecureRandom } from 'effect/crypto';
 import { Host } from 'effect/net';
 import { SshError } from '#/errors';
@@ -102,23 +102,21 @@ const SshKey = {
         const certType = options.type ?? 'user';
         const criticalOptions = options.criticalOptions ?? {};
         const extensions = options.extensions ?? (certType === 'user' ? defaultUserExtensions : {});
-        if (!printableToken.test(options.keyId)) {
-            return yield* keyError('invalid keyId')();
-        }
-        if (!options.principals.every((principal) => printableToken.test(principal))) {
-            return yield* keyError('invalid principal')();
-        }
-        if (!Record.every(criticalOptions, validOption) || !Record.every(extensions, validOption)) {
-            return yield* keyError('invalid certificate option')();
-        }
-        if (options.validBefore !== undefined && options.validFor !== undefined) {
-            return yield* keyError('validBefore and validFor are mutually exclusive')();
-        }
-        const afterInstant = options.validAfter === undefined ? yield* DateTime.now : yield* Effect.fromOption(DateTime.make(options.validAfter), keyError('invalid validAfter'));
+        yield* Record.findFirst(
+            {
+                'invalid keyId': !printableToken.test(options.keyId),
+                'invalid principal': !options.principals.every((principal) => printableToken.test(principal)),
+                'invalid certificate option': !Record.every(criticalOptions, validOption) || !Record.every(extensions, validOption),
+                'validBefore and validFor are mutually exclusive': options.validBefore !== undefined && options.validFor !== undefined,
+                'serial out of uint64 range': options.serial !== undefined && (options.serial < 0n || options.serial > maxUint64),
+            },
+            Function.identity,
+        ).pipe(
+            Option.map(([detail]) => keyError(detail)()),
+            Effect.transposeOption,
+        );
+        const afterInstant = yield* Effect.filterOrFail(options.validAfter === undefined ? DateTime.now : Effect.fromOption(DateTime.make(options.validAfter), keyError('invalid validAfter')), (instant) => DateTime.toEpochSeconds(instant) >= 0, keyError('validAfter out of uint64 range'));
         const afterSec = BigInt(DateTime.toEpochSeconds(afterInstant));
-        if (afterSec < 0n) {
-            return yield* keyError('validAfter out of uint64 range')();
-        }
         const beforeSec = yield* UndefinedOr.match(options.validBefore, {
             onDefined: (input) =>
                 Effect.fromOption(DateTime.make(input), keyError('invalid validBefore')).pipe(
@@ -143,9 +141,6 @@ const SshKey = {
                 ),
         });
         const serial = options.serial ?? new SshReader(yield* Option.match(yield* Effect.serviceOption(SecureRandom.SecureRandom), { onNone: () => Effect.sync(() => SecureRandom.randomBytesUnsafe(8)), onSome: (service) => service.randomBytes(8) })).readUint64();
-        if (serial < 0n || serial > maxUint64) {
-            return yield* keyError('serial out of uint64 range')();
-        }
         const [subjectPub, caPrivate] = yield* Effect.all([tryKey('invalid subject public key', () => SshPublicKey.fromSSH(options.publicKey)), tryKey('invalid CA private key', () => SshPrivateKey.fromSSH(Redacted.value(options.caPrivateKey)))], { concurrency: 'unbounded' });
         const caPublic = yield* tryKey('CA public key derivation', () => caPrivate.getPublicKey());
         const builder = SSH.createCertificate(subjectPub)
