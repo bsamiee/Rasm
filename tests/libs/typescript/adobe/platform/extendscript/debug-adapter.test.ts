@@ -168,11 +168,10 @@ const makeSession = Effect.fnUntraced(function* () {
                             Queue.offerUnsafe(events, wire);
                         },
                         onSome: (reply) => {
-                            const pending = responses.get(reply.request_seq);
-                            if (pending !== undefined) {
+                            Array.fromNullishOr(responses.get(reply.request_seq)).forEach((pending) => {
                                 Deferred.doneUnsafe(pending, Effect.succeed(reply));
-                                responses.delete(reply.request_seq);
-                            }
+                            });
+                            responses.delete(reply.request_seq);
                         },
                     }),
                 );
