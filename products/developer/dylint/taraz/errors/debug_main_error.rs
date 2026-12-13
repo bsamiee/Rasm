@@ -1,5 +1,6 @@
 use clippy_utils::paths::PathNS;
 use clippy_utils::sym;
+use rustc_attr_ir::RustcVersion;
 use rustc_hir::FnRetTy;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
@@ -17,7 +18,7 @@ pub(crate) struct Pass {
 lint!(Pass; DEBUG_MAIN_ERROR: "`main` functions returning a `Result` error that `Termination` prints through a derived `Debug`");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self { Self { report: Gate::item(tcx, stable, path(tcx, PathNS::Type, "std::error::Report")) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { report: Gate::item(tcx, msrv, path(tcx, PathNS::Type, "std::error::Report")) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -611,7 +611,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&duplication::duplicate_type::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(duplication::duplicate_type::Pass::new(tcx))));
     store.register_lints(&errors::debug_main_error::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::debug_main_error::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::debug_main_error::Pass::new(tcx, msrv))));
     store.register_lints(&errors::decode_without_path::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::decode_without_path::Pass::new(tcx))));
     store.register_lints(&errors::discarded_error::Pass::lint_vec());
@@ -619,7 +619,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&errors::discarded_error_source::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::discarded_error_source::Pass::new(tcx))));
     store.register_lints(&errors::error_field_without_sources::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::error_field_without_sources::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::error_field_without_sources::Pass::new(tcx, msrv))));
     store.register_lints(&errors::manual_error_impl::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::manual_error_impl::Pass::new(tcx))));
     store.register_lints(&errors::partition_by_result::Pass::lint_vec());
@@ -670,13 +670,13 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
         move |tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx, format_args.clone()))
     }));
     store.register_lints(&manual::manual_anonymous_impl::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_anonymous_impl::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_anonymous_impl::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_bool_toggle::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_bool_toggle::Pass::new(tcx))));
     store.register_lints(&manual::manual_default_field_values::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_default_field_values::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_default_field_values::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_drop_guard::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_drop_guard::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_drop_guard::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_from_utf8_lossy_owned::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_from_utf8_lossy_owned::Pass::new(tcx))));
     store.register_lints(&manual::manual_partition::Pass::lint_vec());
@@ -690,13 +690,13 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&manual::manual_slice_as_array::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_slice_as_array::Pass::new(tcx))));
     store.register_lints(&manual::manual_type_changing_struct_update::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_type_changing_struct_update::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_type_changing_struct_update::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_upcast::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_upcast::Pass::new(tcx))));
     store.register_lints(&manual::manual_vec_from_fn::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_vec_from_fn::Pass::new(tcx))));
     store.register_lints(&patterns::manual_deref_pattern::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(patterns::manual_deref_pattern::Pass::new(tcx, stable))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(patterns::manual_deref_pattern::Pass::new(tcx, msrv))));
     store.register_lints(&patterns::matching::Pass::lint_vec());
     store.register_late_lint_pass(Box::new({
         let format_args = format_args.clone();

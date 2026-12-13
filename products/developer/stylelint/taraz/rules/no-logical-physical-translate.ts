@@ -80,12 +80,12 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                 .flatMap((rule) => {
                     const ancestors = Sheet.ancestors(rule);
                     const parent = ancestors.find((node) => node instanceof Rule);
-                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && part.value.toLowerCase() === ':dir')));
+                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && Selector.pseudoName(part) === ':dir')));
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
                     const families =
                         refinesDirection && parent !== undefined
                             ? [Selector.canonical(parent)]
-                            : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && node.value.toLowerCase() === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
+                            : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
                     const scope = ancestors.flatMap((node) => (node instanceof AtRule && node.name.toLowerCase() !== 'layer' ? [node] : []));
                     return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
                 }),

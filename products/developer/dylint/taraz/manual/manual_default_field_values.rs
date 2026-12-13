@@ -6,6 +6,7 @@ use clippy_utils::source::snippet;
 use clippy_utils::visitors::{Descend, for_each_expr_without_closures, is_const_evaluatable};
 use clippy_utils::{fn_def_id, fn_def_id_with_node_args, is_default_equivalent, is_default_equivalent_call, peel_blocks, sym};
 use itertools::{Either, Itertools as _};
+use rustc_attr_ir::RustcVersion;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::FnKind;
@@ -29,10 +30,10 @@ pub(crate) struct Pass {
 lint!(Pass; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building each field of a local struct from a constant, directly or through a constructor");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
         Self {
-            fields: Gate::new(stable, (!tcx.features().default_field_values()).then_some(sym::default_field_values)),
-            derive: Gate::item(tcx, stable, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
+            fields: Gate::language(tcx, msrv, sym::default_field_values),
+            derive: Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
         }
     }
 }

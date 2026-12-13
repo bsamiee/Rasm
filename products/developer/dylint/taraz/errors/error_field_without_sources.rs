@@ -1,5 +1,6 @@
 use clippy_utils::paths::PathNS;
 use clippy_utils::source::walk_span_to_context;
+use rustc_attr_ir::RustcVersion;
 use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
@@ -16,7 +17,7 @@ pub(crate) struct Pass {
 lint!(Pass; ERROR_FIELD_WITHOUT_SOURCES: "tracing fields recording an error outside `std::error::Report`");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, stable: bool) -> Self { Self { recorded: Recorded::new(tcx), report: Gate::item(tcx, stable, path(tcx, PathNS::Type, "std::error::Report")) } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { recorded: Recorded::new(tcx), report: Gate::item(tcx, msrv, path(tcx, PathNS::Type, "std::error::Report")) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
