@@ -29,7 +29,10 @@ internal sealed class WidgetSliders : Responses, IResponsive {
 
     public Responses Responder => this;
 
-    public float Height => Session.Run(Numbered, []).Count * StandardLayout.ParameterMinHeight;
+    public (SizeF Minimum, SizeF Maximum) Limits() {
+        float height = Session.Run(Numbered, []).Count * StandardLayout.ParameterMinHeight;
+        return (new SizeF(StandardLayout.ParameterMinWidth, height), new SizeF(StandardLayout.LargeObjectWidth, height));
+    }
 
     private IO<Seq<(Knob Knob, UiNumber Number)>> Numbered
         => _knobs.Map(static found => found.Choose(static knob => knob.Number(knob.Value).Map(number => (knob, number))));

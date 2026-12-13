@@ -263,7 +263,7 @@ extension InputRoute {
         var delivery = DeliveryState(start: clock.now)
         do throws(AutomationError) {
             for (index, sample) in timeline.indexed() {
-                try await AutomationError.catching(as: { (_: any Error) in .cancelled }) { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) }
+                try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) })
                 try AutomationError.checkCancellation()
                 switch target {
                 case nil where receiving.hasExited: throw failure(.system(.noSuchProcess))

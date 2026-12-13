@@ -230,8 +230,8 @@ C, C++, Objective-C++, and Metal checkers:
 ### [04.8]-[CROSS_LANGUAGE]
 
 Checkers reading every language own facts no one file shows:
-- `.config/jscpd.json` compares syntax trees of every source language, so renamed copies count and repeated literals do not
-- `jscpd` takes the lowest node floor at which every reported pair is a true clone, and embedding similarity stays out of the gate
+- `jscpd` matches token runs across source, tests, and CSS, skipping comments and pinned benchmark inputs
+- Outside tests, structural comparison preserves calls and operators while normalizing local names and literals
 - `nx conformance:check` owns dependency direction, targets, test layout, and tsconfig and export maps over the project graph
 
 ### [04.9]-[DATA_AND_TEXT]
@@ -280,7 +280,7 @@ Placement:
 
 Checker products extend one host each (oxlint, Stylelint, Roslyn, Dylint, refurb) and meet the bar of any published plugin:
 - Products sit under `products/developer/<host>/<product>`, the host folder a category holding any number of products
-- Products share one family name (`taraz`), from which each registry ID, rule namespace, and diagnostic ID prefix derives (`oxlint-plugin-taraz`, `taraz/<rule>`, `TRZ####`)
+- Registry IDs, rule namespaces, and diagnostic prefixes derive from one family name
 - Rules with documentation URLs point to `rules/<rule>.md` at their release tag. Refurb serves rule docstrings through `refurb --explain`
 - Products ship no README or CHANGELOG. Release notes go to GitHub releases
 - Releases publish to the registry their host resolves, and repository configs consume each by a root catalog version, as any third-party plugin
@@ -347,7 +347,7 @@ Oxlint runs JavaScript rules under its own costs and limits:
 |  [01]   | Entering JavaScript for a node costs more than a rule's own code | Visit `Program` and read an index, or one uncommon node type |
 |  [02]   | Wildcard and field selectors visit every node                    | Selectors ending in a node type                              |
 |  [03]   | Scope analysis runs once per file, at first read                 | Scopes read after a syntax test passes                       |
-|  [04]   | `createOnce` reuses visitors across files                       | Read file-bound context in visitor callbacks                 |
+|  [04]   | `createOnce` reuses visitors across files                        | Read file-bound context in visitor callbacks                 |
 |  [05]   | Plugin modules load in every run, and editors lint file by file  | No `effect` import, whose load outweighs most rules          |
 
 ### [06.7]-[EVIDENCE]

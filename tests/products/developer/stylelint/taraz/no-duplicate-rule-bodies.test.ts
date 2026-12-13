@@ -46,8 +46,8 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
     ],
     reject: [
         {
-            code: '@function --scale(--x) { --base: var(--x); @media (width > 30em) { --base: calc(2 * var(--x)); } result: var(--base); }\n@function --space(--y) { --step: var(--y); @media (width > 30em) { --step: calc(2 * var(--y)); } result: var(--step); }',
-            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            code: '@function --scale(--x) { --base: var(--x); @media (width > 30em) { @supports (display: grid) { --base: calc(2 * var(--x)); } } result: var(--base); }\n@function --space(--y) { --step: var(--y); @media (width > 30em) { @supports (display: grid) { --step: calc(2 * var(--y)); } } result: var(--step); }',
+            message: 'This function repeats the implementation of "--scale". Share the computation while preserving argument bindings (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,
         },
@@ -77,20 +77,20 @@ harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
         },
         {
             code: '@function --scale(--factor <number>) returns <length> { result: calc(var(--factor) * 2rem); }\n@function --space(--amount <number>) returns <length> { result: calc(var(--amount) * 2rem); }',
-            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            message: 'This function repeats the implementation of "--scale". Share the computation while preserving argument bindings (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,
         },
         {
             code: '@function --scale(--x: var(--y), --y: 1) { --base: calc(var(--x) + var(--y)); result: var(--base); }\n@function --space(--a: var(--b), --b: 1) { --step: calc(var(--a) + var(--b)); result: var(--step); }',
-            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            message: 'This function repeats the implementation of "--scale". Share the computation while preserving argument bindings (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,
         },
         {
             code: String.raw`@function --scale(--factor <number>: 2) { result: calc(var(--f\61 ctor) * 2rem); }
 @function --space(--amount <number>: 2) { result: calc(var(--amount) * 2rem); }`,
-            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            message: 'This function repeats the implementation of "--scale". Share the computation while preserving argument bindings (taraz/no-duplicate-rule-bodies)',
             line: 2,
             column: 1,
         },

@@ -43,21 +43,17 @@ Maps list what each file of the target declares and exports and who reads it, on
 3. Constants: exported constants, each traced to its readers and to the source owning its value
 4. Importers: files importing each unit module and members each reads, by symbol identity through compiler tools
 5. Text: sites spelling a member, key, path, or message a declaration holds, and mentions across docs, skills, and manifests
-6. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
+6. Like work: compare the target with sibling implementations across `<roots>`
 7. Nesting: block depth per site past one level, deepest first
 
 ```bash
 <command per step>
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format <format> --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 <nesting command>
 ```
 
 Command outputs read by their own rules:
 - <Step>: <exit code, output shape, or limit a reader needs>
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: <levels the checker counts, its exit code on a reported site>
 
 ## [04]-[MECHANISMS]

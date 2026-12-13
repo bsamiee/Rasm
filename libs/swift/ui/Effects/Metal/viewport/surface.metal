@@ -95,7 +95,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const Plane grid = plane(settings + 10);
     const float4 style = settings[13];
     const float4 surface = positions.read(p);
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const auto ray_at = [&](const float2 offset) { return view_ray(view, size, sample_position(p) + offset); };
     const Ray center = ray_at(0.0F);
     const float distance = plane_hit(grid, center);
@@ -154,7 +154,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const uint2 p [[thread_position_in_grid]]) {
     constexpr sampler smooth_sample(coord::normalized, address::clamp_to_edge, filter::linear);
     const Camera view = camera(settings);
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const float4 world = positions.read(p);
     const float3 gaze = -view_ray(view, size, sample_position(p)).direction;
     const float3 right = unit(unproject(view, size, float3(float(size.x), 0.0F, 0.0F)) - unproject(view, size, float3(0.0F)));
@@ -173,7 +173,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const constant float4* settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const float4 world = positions.read(p);
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const float4 style = settings[1];
     const float3 axis = settings[0].xyz;
     const float3 north = settings[2].xyz;
@@ -222,7 +222,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const uint2 p [[thread_position_in_grid]]) {
     const float4 world = positions.read(p);
     const Camera view = camera(settings);
-    const float3 incoming = -view_ray(view, extent(positions), sample_position(p)).direction;
+    const float3 incoming = -view_ray(view, texture_extent(positions), sample_position(p)).direction;
     const float3 normal = unit(normals.read(p).xyz);
     const float3 light = settings[10].xyz;
     const float4 material = unpremultiply(object.read(p));
@@ -240,7 +240,7 @@ static inline auto paper_sample(const texture2d<float, access::read> positions, 
     const constant float4* settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const Camera view = camera(settings);
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const float4 world = positions.read(p);
     const auto stripe = [&]() {
         const auto phase = [&](const int2 pixel) {

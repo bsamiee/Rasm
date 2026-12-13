@@ -1,3 +1,4 @@
+using System.Globalization;
 using CsCheck;
 using Rasm.Geometry;
 using Rhino;
@@ -21,7 +22,7 @@ public sealed class FramesAndMorphsTests {
         Assert.All(keys.OrderBy(static key => key.At).Zip(keys.OrderBy(static key => key.At).Skip(1)), pair => {
             double[] values = [.. Enumerable.Range(0, 101).Select(step => sign * law.At(double.Lerp(pair.First.At, pair.Second.At, step / 100d)))];
             Assert.All(values, value => Assert.InRange(value, (sign * pair.First.Value) - RhinoMath.SqrtEpsilon, (sign * pair.Second.Value) + RhinoMath.SqrtEpsilon));
-            Assert.All(values.Zip(values.Skip(1)), static adjacent => Assert.True(adjacent.Second >= adjacent.First - RhinoMath.SqrtEpsilon, string.Create(System.Globalization.CultureInfo.InvariantCulture, $"non-monotone values {adjacent.First} and {adjacent.Second}")));
+            Assert.All(values.Zip(values.Skip(1)), static adjacent => Assert.True(adjacent.Second >= adjacent.First - RhinoMath.SqrtEpsilon, string.Create(CultureInfo.InvariantCulture, $"non-monotone values {adjacent.First} and {adjacent.Second}")));
         });
     }
 

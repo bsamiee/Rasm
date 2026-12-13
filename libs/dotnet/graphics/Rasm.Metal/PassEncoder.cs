@@ -12,6 +12,7 @@ using CoreImage;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -463,7 +464,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
             segments.Iter(static segment => segment.Dispose());
             _ = Interlocked.Exchange(ref _onCommit, value: null);
-            if (Handle != ObjCRuntime.NativeHandle.Zero) {
+            if (Handle != NativeHandle.Zero) {
                 using IMTLCommandBuffer root = RootCommandBuffer;
                 if (root.Status is MTLCommandBufferStatus.NotEnqueued or MTLCommandBufferStatus.Enqueued) {
                     root.Commit();

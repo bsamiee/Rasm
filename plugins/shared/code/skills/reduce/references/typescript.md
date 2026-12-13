@@ -51,7 +51,7 @@ Maps list what each file declares and exports, who imports each symbol, and wher
 3. Constants: exported constants traced to every reader and to the declaration owning each value
 4. Importers: files importing each module and members read, verified by compiler symbol resolution
 5. Text: sites spelling a key, path, literal, or error tag across code, docs, skills, and manifests
-6. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
+6. Like work: compare the target with sibling implementations across `<roots>`
 7. Nesting: control-flow depth past one level, deepest first
 
 ```bash
@@ -60,15 +60,12 @@ rg -n '^export (const|function|class|type|interface)\s+\w+' <paths> | sort
 rg -n '^export const [A-Z0-9_]+\b' <paths>
 rg -n "from ['\"].*<module>['\"]" <roots>
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format typescript --reporters json --output <dir>/jscpd <roots>
-jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[] | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 rg -n '\b(if|switch|for|while|catch)\s*\(|\b(else|try|do)\s*\{' <paths>
 ```
 
 Command outputs read by their own rules:
 - Outline: run once over all target paths together to load rule catalogs once
 - Importers: confirm text matches with compiler symbol resolution (`tsc --noEmit` after trial edits or language-service references)
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: the branch regex finds statement levels alone, and callback and expression depth read from the outline
 
 ## [04]-[MECHANISMS]

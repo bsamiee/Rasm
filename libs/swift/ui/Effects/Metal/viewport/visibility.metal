@@ -33,7 +33,7 @@ static inline auto sectors(const float2 endpoints) -> uint {
     const float4 style,
     const float jitter,
     const uint steps) -> float {
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const float3 unprojected_axis = unproject(view, size, float3(pixel + screen_axis, 0.5F)) - middle;
     const float3 slice_axis = unit(unprojected_axis - dot(unprojected_axis, facing) * facing);
     const float radius_pixels = max(1.0F, fast::length(project(view, size, center + slice_axis * style.x).xy - pixel));
@@ -78,7 +78,7 @@ static inline auto depth_crease(const texture2d<float, access::read> positions, 
 // --- [REFLECTION]
 
 static inline auto trace_reflection(const texture2d<float, access::read> pyramid, const Camera view, const Ray ray, const float4 trace) -> float4 {
-    const uint2 size = extent(pyramid);
+    const uint2 size = texture_extent(pyramid);
     const uint max_mip = min(pyramid.get_num_mip_levels() - 1U, 5U);
     const float min_step = trace.x / trace.z;
     const auto march = [&](const auto& self, const float2 range, const uint mip, const uint remaining) -> float4 {
@@ -120,7 +120,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
         const float2 jitter = random_pixel(p, as_type<uint>(settings[11].x));
         const uint slices = uint(style.w);
         const uint steps = uint(settings[11].y);
-        const uint2 size = extent(positions);
+        const uint2 size = texture_extent(positions);
         const float2 pixel = sample_position(p);
         const float3 middle = unproject(view, size, float3(pixel, 0.5F));
         const float3 facing = unit(unproject(view, size, float3(pixel, 0.0F)) - middle);
@@ -220,7 +220,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const float3 light = settings[10].xyz;
     const float3 normal = unit(normals.read(p).xyz);
     const float4 style = settings[11];
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const auto visibility = [&]() {
         const uint steps = uint(style.w);
         const float dither = random_pixel(p, as_type<uint>(settings[12].x)).x;
@@ -272,7 +272,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const constant float4* settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const float4 present = current.read(p);
-    const uint2 size = extent(current);
+    const uint2 size = texture_extent(current);
     const auto restore = [&]() {
         const float4 position = world.read(p);
         const float4 clip = load_matrix(settings + 10) * float4(position.xyz, 1.0F);
@@ -320,8 +320,8 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
 
 [[kernel]] void viewport_depth_reduction(
     const texture2d<float, access::write> output [[texture(0)]], const texture2d<float, access::read> previous [[texture(1)]], const uint2 p [[thread_position_in_grid]]) {
-    const uint2 source_size = extent(previous);
-    const uint2 target_size = extent(output);
+    const uint2 source_size = texture_extent(previous);
+    const uint2 target_size = texture_extent(output);
     const uint2 first = p * source_size / target_size;
     const uint2 last = (p + 1U) * source_size / target_size - 1U;
     const auto tap = [&](const int x, const int y) { return previous.read(min(first + uint2(uint(x), uint(y)), last)).r; };
@@ -342,7 +342,7 @@ static inline auto trace_reflection(const texture2d<float, access::read> pyramid
     const float4 surface = positions.read(p);
     const float4 trace = settings[13];
     const float4 appearance = settings[14];
-    const uint2 size = extent(positions);
+    const uint2 size = texture_extent(positions);
     const float3 orientation = cross(ground.across, ground.up);
     const float3 normal = unit(normals.read(p).xyz);
     const bool floor = surface.w > 0.0F && abs(dot(surface.xyz - ground.origin, orientation)) < appearance.x && abs(dot(normal, orientation)) > 0.75F;

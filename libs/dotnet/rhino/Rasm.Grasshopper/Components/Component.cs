@@ -8,9 +8,9 @@ using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
-using Grasshopper2.Doc.Attributes;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Linguistic;
@@ -26,7 +26,6 @@ using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
 using Rasm.RhinoCommon.Widgets;
-using Rhino;
 using static UnitsNet.Length;
 
 namespace Rasm.Grasshopper.Components;
@@ -227,7 +226,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     public Func<IDataAccess, Fin<UnitsNet.Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
         Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
-        Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
+        Func<IDataAccess, double> scale = Units(Rhino.UnitSystem.Meters);
         return access => read(access).Map(value => FromMeters(Quantities.Exact(value / scale(access))));
     }
 
@@ -256,7 +255,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     public Func<IDataAccess, UnitsNet.Length, Unit> OutputLength(Parameter<double> parameter, Option<Modularity> modularity = default) {
         Func<IDataAccess, double, Unit> write = Output(parameter, modularity);
-        Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
+        Func<IDataAccess, double> scale = Units(Rhino.UnitSystem.Meters);
         return (access, length) => write(access, length.Meters.ToDouble() * scale(access));
     }
 
@@ -298,19 +297,15 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
         return instances.Read;
     }
 
-    public Unit Sliders()
-        => new WidgetSliders(IO.lift(() => Widgets).Bind(static widgets => Knob.All(widgets))) switch {
-            var sliders => Body(
-                () => new SizeF(StandardLayout.ParameterMinWidth, sliders.Height),
-                () => new SizeF(StandardLayout.LargeObjectWidth, sliders.Height),
-                (context, skin, _, box) => sliders.Paint(context, skin, box),
-                Some<IResponsive>(sliders)),
-        };
+    public Unit Sliders() {
+        WidgetSliders sliders = new(IO.lift(() => Widgets).Bind(Knob.All));
+        return Body(sliders.Limits, (context, skin, _, box) => sliders.Paint(context, skin, box), Some<IResponsive>(sliders));
+    }
 
     // --- [CONTEXT]
 
-    public Func<IDataAccess, double> Units(UnitSystem basis) {
-        SupportedPins += HashSet(Grasshopper2.Parameters.Standard.UnitSystemPin.Id);
+    public Func<IDataAccess, double> Units(Rhino.UnitSystem basis) {
+        SupportedPins += HashSet(UnitSystemPin.Id);
         return access => {
             access.GetUnitScaling(basis, out double scale);
             return scale;
@@ -318,8 +313,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     public Func<IDataAccess, (double Absolute, double Relative, Angle Angular)> Tolerance() {
-        SupportedPins += HashSet(
-            Grasshopper2.Parameters.Standard.AbsoluteTolerancePin.Id, Grasshopper2.Parameters.Standard.RelativeTolerancePin.Id, Grasshopper2.Parameters.Standard.AngularTolerancePin.Id);
+        SupportedPins += HashSet(AbsoluteTolerancePin.Id, RelativeTolerancePin.Id, AngularTolerancePin.Id);
         return static access => {
             access.GetTolerance(out double absolute, out double relative);
             access.GetTolerance(out Angle angular);
@@ -328,7 +322,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     }
 
     public Func<IDataAccess, Language> Language() {
-        SupportedPins += HashSet(Grasshopper2.Parameters.Standard.LinguisticCulturePin.Id);
+        SupportedPins += HashSet(LinguisticCulturePin.Id);
         return static access => {
             access.GetLanguage(out Language language);
             return language;
@@ -373,8 +367,11 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
 
     // --- [ATTRIBUTES]
 
-    public Unit Body(Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget = default) {
-        Owner.OverrideAttributes(new BodyAttributes(Owner, minimum, maximum, paint, widget));
+    public Unit Body(Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget = default)
+        => Body(() => (minimum(), maximum()), paint, widget);
+
+    private Unit Body(Func<(SizeF Minimum, SizeF Maximum)> limits, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) {
+        Owner.OverrideAttributes(new BodyAttributes(Owner, limits, paint, widget));
         return unit;
     }
 

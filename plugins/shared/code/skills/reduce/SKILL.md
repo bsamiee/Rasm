@@ -51,7 +51,7 @@ Sessions run one loop of small passes, notes kept in one session scratch folder:
 3. Pick: earliest category in list order holding a finding (or `$concern`), then its easiest form, every target file holding that form in one pass
 4. Map: declarations of picked form alone, with readers, like work, and sources, as whole-target maps go stale at their first commit
 5. Rebuild: each declaration with every reader, like-work site, and upstream cause in one change, no adapter, alias, old path, or mention left
-6. Commit: pass paths alone staged, subject `refactor(<project>): <form and category>`, and a brief leaving edits uncommitted ends the pass at its last edit
+6. Commit only pass paths with subject `refactor(<project>): <form and category>` unless the brief requests uncommitted edits
 7. Re-rank: finished findings struck, exposed findings added, then step 3 from the first category
 8. Stop: no finding of `$concern` left in `$target` or in the manifests, entries, and readers its causes reach, or next decision belongs to user
 
@@ -111,6 +111,16 @@ Like work is code doing another declaration's job without reading it, found by b
 - External host or validator rule -> rule named from its source, forms it permits kept
 - Type relation lost in merge -> declaration holding it kept, reason recorded
 - Copy written without search -> copy deleted, its readers rebuilt on the original
+
+Rank clone pairs touching the target by lines times similarity. Read the report even when `jscpd` exits on a match. Exact and consistently renamed token runs have full weight. Check bindings, evaluation order, and host contracts before sharing behavior.
+
+```bash
+jscpd --config <config>/jscpd.json --absolute --kind exact,renamed,gap,ast --ignore-identifiers=consistent --max-gap-lines 2 --similarity=0.6 --min-nodes 60 --min-tokens 60 --reporters json --output <dir>/jscpd <roots>
+jq -r --arg t "$(realpath '<target>')" '
+    [.duplicates[] | select(any(.firstFile.name, .secondFile.name; . == $t or startswith($t + "/")))]
+    | sort_by(-(.lines * (.similarity // 1)))[]
+    | [.kind, .lines, (.similarity // 1), (.firstFile, .secondFile | "\(.name):\(.start)")] | @tsv' <dir>/jscpd/jscpd-report.json
+```
 
 Constraints divide by their source:
 - External validator, store checker, host loader, or compiler error -> its rule read from its source or documentation, rebuilds kept inside rule

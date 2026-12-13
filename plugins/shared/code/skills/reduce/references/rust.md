@@ -82,7 +82,7 @@ Maps list what each file of the target declares at each visibility level and who
 5. Dependents: workspace packages declaring `<package>`, each built to rustdoc JSON with private and hidden items
 6. Importers: `use` items of `<package>` and each dependent resolving into `<crate_name>`, by the item id rustc resolved
 7. Text: sites spelling a name in a full path, macro, string, or message, and mentions across docs, skills, and manifests
-8. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
+8. Like work: compare the target with sibling implementations across `<roots>`
 9. Nesting: blocks past one level, from Clippy's block count
 10. Manifest rows: dependency rows no code of their package reads, and files no module tree reaches
 
@@ -107,9 +107,6 @@ jq -r --arg c <crate_name> '.paths as $p | first((select(.index[.root | tostring
     | .index[] | select(.crate_id == 0 and .inner.use.id != null) | ($p[.inner.use.id | tostring] // empty) as $t | select($t.crate_id == $k)
     | "\(.span.filename):\(.span.begin[0])\t\($t.path[-1])\t\(.inner.use.name)"' <dir>/cargo/doc/<dependent_crate_name>.json | sort
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format rust --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 mkdir -p <dir>/clippy && cp <config>/clippy.toml <dir>/clippy/ && printf 'excessive-nesting-threshold = 1\n' >> <dir>/clippy/clippy.toml
 CLIPPY_CONF_DIR=<dir>/clippy cargo clippy --locked -p <package> --no-deps --all-targets --all-features --message-format json -- -D clippy::excessive_nesting |
     jq -r 'select(.message.code.code == "clippy::excessive_nesting") | .message.spans[0] | "\(.file_name):\(.line_start)"' | sort -u
@@ -124,7 +121,6 @@ Commands read by their own rules:
 - Narrowing: `cargo check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
 - Derive readers: derive dropped from its type makes `cargo check` over the package and its dependents name each reader (E0599, E0369, E0277)
 - Importers: full paths at call sites (`<crate>::<item>(..)`) and macro bodies hold no `use` item, and `rg -nw` reads them
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting levels: each `{}` block and each `impl`, `trait`, and inline `mod` item, and methods hold one nested block fewer than free functions
 - Nesting gaps: `match` arms and closures without braces and combinator chains count none, and the map reads them per member
 - Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies past the threshold stop compilation

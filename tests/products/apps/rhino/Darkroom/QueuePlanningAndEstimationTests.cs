@@ -4,6 +4,7 @@ using System.Text.Json;
 using CsCheck;
 using Darkroom.Queue;
 using Microsoft.Extensions.Time.Testing;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Files;
@@ -72,7 +73,7 @@ public sealed class QueuePlanningAndEstimationTests {
     public void OverscanCannotTurnAnExtentIntoAnUnallocatableFrame() {
         PixelExtent extent = PixelExtent.Validated(20_000, 20_000).ThrowIfFail();
 
-        Expect.FailedReason(OverscanFrame.Around(extent, 1d), Rasm.Imaging.ImagingReason.Range);
+        Expect.FailedReason(OverscanFrame.Around(extent, 1d), ImagingReason.Range);
     }
 
     // --- [PLANNING]

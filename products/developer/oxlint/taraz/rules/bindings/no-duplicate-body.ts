@@ -62,7 +62,13 @@ const noDuplicateBody = Rule.make(import.meta.url, {
                                     }),
                                 ),
                             );
-                            const fingerprint = [Number(callable.async), Number(callable.generator), method === undefined ? -1 : Number(method.static), callable.params.length, ...parts.flatMap(({ tokens }) => [tokens.length, ...tokens.flatMap(({ type, range, value }) => [atom(type), locals.get(range[0]) ?? atom(value)])])];
+                            const fingerprint = [
+                                Number(callable.async),
+                                Number(callable.generator),
+                                method === undefined ? -1 : Number(method.static),
+                                callable.params.length,
+                                ...parts.flatMap(({ tokens }) => [tokens.length, ...tokens.flatMap(({ type, range, value }) => [atom(type), locals.get(range[0]) ?? atom(value)])]),
+                            ];
                             return { node, method, parts, fingerprint, hash: crc32(Uint32Array.from(fingerprint)) };
                         }),
                         ({ hash }) => hash,

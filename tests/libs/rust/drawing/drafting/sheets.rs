@@ -10,7 +10,7 @@ use kurbo::{Affine, Line, ParamCurve as _, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
 use rasm_drafting::{Annotation, Base, Definition, DraftingError, Fit, Instance, Label, Layer, Lookup, Mention, Note, Reference, Set, Sheet, Usage, Viewport, compose, draw, raster};
 use rasm_drawing::pages::{self, Destination, Scale};
-use rasm_drawing::{Element, Path, Placement, Region, Resolution, Visibility};
+use rasm_drawing::{Element, Path, Placement, Region, Resolution, ResolutionError, Visibility};
 use rstest::rstest;
 use strict_num::NormalizedF64;
 use uom::si::f64::LinearNumberDensity;
@@ -47,35 +47,27 @@ fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {
     });
 }
 
-#[test]
-fn raster_places_png_by_contain_and_density_and_refuses_corrupt_bytes() -> Result<(), Failure> {
-    const ONE_BY_ONE_PNG: &[u8] = &[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
-        0x44, 0xAE, 0x42, 0x60, 0x82,
-    ];
+#[rstest]
+#[case::contain(Ok(Fit::Contain(Rect::new(0.0, 0.0, 20.0, 10.0))), [5.0, 0.0, 15.0, 10.0])]
+#[case::density(
+    Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(0.5)).map(|density| Fit::Density { origin: Point::new(5.0, 6.0), density }),
+    [5.0, 6.0, 7.0, 8.0],
+)]
+fn raster_placement_matches_the_fit_bounds(#[case] fit: Result<Fit, ResolutionError>, #[case] expected: [f64; 4]) -> Result<(), Failure> {
     let style = default_style()?;
-    let png = Arc::<[u8]>::from(ONE_BY_ONE_PNG);
-    let contained = raster(Arc::clone(&png), Fit::Contain(Rect::new(0.0, 0.0, 20.0, 10.0)), style.unit, NormalizedF64::ONE)?;
-    let contain_transform = match contained {
+    let png = Arc::<[u8]>::from(include_bytes!("../../../../support/rust/testing/fixtures/pixel.png").as_slice());
+    let placement = match raster(png, fit?, style.unit, NormalizedF64::ONE)? {
         Element::Placed { placement, .. } => Ok(placement),
-        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
+        _ => Err(Failure::Missing(Missing::PlacedRaster)),
     }?;
-    let box_contain = contain_transform.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
-    assert_abs_diff_eq!(box_contain.width(), 10.0, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(box_contain.height(), 10.0, epsilon = 1.0e-6);
+    let Rect { x0, y0, x1, y1 } = placement.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
+    assert_abs_diff_eq!([x0, y0, x1, y1], expected, epsilon = 1.0e-6);
+    Ok(())
+}
 
-    let density = Resolution::try_new(LinearNumberDensity::new::<per_millimeter>(0.5))?;
-    let sized = raster(png, Fit::Density { origin: Point::new(5.0, 6.0), density }, style.unit, NormalizedF64::ONE)?;
-    let density_transform = match sized {
-        Element::Placed { placement, .. } => Ok(placement),
-        Element::Stroke { .. } | Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Clip { .. } => Err(Failure::Missing(Missing::PlacedRaster)),
-    }?;
-    let box_dens = density_transform.transform_rect_bbox(Rect::new(0.0, 0.0, 1.0, 1.0));
-    assert_abs_diff_eq!(box_dens.width(), 2.0, epsilon = 1.0e-6);
-    assert_abs_diff_eq!(box_dens.x0, 5.0, epsilon = 1.0e-6);
-
-    let corrupt = raster(Arc::from(b"not-an-image".as_slice()), Fit::Contain(Rect::new(0.0, 0.0, 10.0, 10.0)), style.unit, NormalizedF64::ONE);
+#[test]
+fn raster_refuses_corrupt_image_bytes() -> Result<(), Failure> {
+    let corrupt = raster(Arc::from(b"not-an-image".as_slice()), Fit::Contain(Rect::new(0.0, 0.0, 10.0, 10.0)), default_style()?.unit, NormalizedF64::ONE);
     assert_matches!(corrupt, Err(DraftingError::Image(_)));
     Ok(())
 }

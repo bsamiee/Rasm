@@ -87,7 +87,7 @@ Maps list what each module of the target declares, at which access level, and wh
 7. Suites: test files reading `internal` members through `@testable import`
 8. Dependents: modules depending on `<Module>`, from `<dir>/package.json` that `dump-package` writes
 9. Text: sites spelling a member, key, host constant, or message a declaration holds, and mentions in docs, skills, and manifests
-10. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
+10. Like work: compare the target with sibling implementations across `<roots>`
 11. Nesting: deepest block per member from the compiler's parse tree, deepest first
 
 ```bash
@@ -109,9 +109,6 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -n
 rg -l '@testable import <Module>\b' <roots>
 jq -r --arg m '<Module>' '.targets[] | select(any(.dependencies[]; (.byName // .target // .product)[0] == $m)) | .name' <dir>/package.json
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format swift --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 xcrun swiftc -dump-parse -swift-version 6 <paths> 2>&1 | jq -nRr 'reduce (inputs | {l: ., i: (match("^ *").length)}) as {$l, $i} ({b: [], d: [], e: false, x: {}};
     (.b, .d) |= map(select(.i < $i))
     | select($l | test("^ *\\((func|constructor|accessor)_decl ")) |= (.d += [{$i, f: (first($l | match("\"[^\"]*\"|for=\"[^\"]*\"").string) // "")}])
@@ -135,7 +132,6 @@ Command outputs read by their own rules:
 - Readers: no reference index runs outside SourceKit, `rg -nw` finds candidate sites, and a build of the narrowed or removed form names each reader
 - Families: type and value sharing a word (`kind: Kind`) follow Swift convention and print nothing, and each group is one concept spelled apart
 - Outline: tree-sitter fails on constructs (`where` on an `associatedtype`, `catch` pattern lists) and prints an `ERROR` name, its span read whole
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: swiftlint `nesting` counts nested declarations alone and measures no logic depth
 - Blocks: `{}` blocks below a member body count one level each (branch, `guard` else, loop, `do`, `catch`, `switch` case), an `else if` chain one
 - Closures: single-expression closures count no level unless their own body holds a branch, as a branch in a closure nested inside counts there

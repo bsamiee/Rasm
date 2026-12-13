@@ -27,14 +27,13 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
     private const string SizeKey = "Attr.Size";
     private const string Host = "Grasshopper2.Doc.Attributes.ModularComponentAttributes, Grasshopper2";
     private readonly ModularComponent _component;
-    private readonly Func<SizeF> _minimum;
-    private readonly Func<SizeF> _maximum;
+    private readonly Func<(SizeF Minimum, SizeF Maximum)> _limits;
     private readonly Action<Context, Skin, Shade, RectangleF> _paint;
     private readonly Option<IResponsive> _widget;
     private readonly object _modular;
 
-    public BodyAttributes(ModularComponent owner, Func<SizeF> minimum, Func<SizeF> maximum, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
-        (_component, _minimum, _maximum, _paint, _widget) = (owner, minimum, maximum, paint, widget);
+    public BodyAttributes(ModularComponent owner, Func<(SizeF Minimum, SizeF Maximum)> limits, Action<Context, Skin, Shade, RectangleF> paint, Option<IResponsive> widget) : base(owner) {
+        (_component, _limits, _paint, _widget) = (owner, limits, paint, widget);
         _modular = Create(owner);
         Responder.OnDrag(static () => Editor.Instance?.Canvas, point => {
             (SizeF low, SizeF high) = Limits();
@@ -84,14 +83,12 @@ internal sealed class BodyAttributes : ComponentAttributes, IResizableAttributes
 
     private (SizeF Minimum, SizeF Maximum) Limits() {
         int rows = int.Max(_component.ModularInputs.VisibleCount, _component.ModularOutputs.VisibleCount);
-        SizeF minimum = SizeF.Max(_minimum(), new SizeF(0f, (StandardLayout.ParameterMinHeight * rows) - (2f * StandardLayout.IconPadding)));
-        return (minimum, SizeF.Max(minimum, _maximum()));
+        (SizeF low, SizeF high) = _limits();
+        SizeF minimum = SizeF.Max(low, new SizeF(0f, (StandardLayout.ParameterMinHeight * rows) - (2f * StandardLayout.IconPadding)));
+        return (minimum, SizeF.Max(minimum, high));
     }
 
-    private SizeF Limited(SizeF size) {
-        (SizeF minimum, SizeF maximum) = Limits();
-        return SizeF.Max(minimum, SizeF.Min(size, maximum));
-    }
+    private SizeF Limited(SizeF size) => Limits() switch { var (minimum, maximum) => SizeF.Max(minimum, SizeF.Min(size, maximum)) };
 
     private PaddingF Margins => new(ContentBox.Left - Bounds.Left, ContentBox.Top - Bounds.Top, Bounds.Right - ContentBox.Right, Bounds.Bottom - ContentBox.Bottom);
 

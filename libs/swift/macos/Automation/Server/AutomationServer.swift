@@ -154,11 +154,13 @@ extension AutomationRequest {
         switch self {
         case .subscribe: return await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
         case .installations(let name):
-            return switch await Installation.search(
-                NSCompoundPredicate(andPredicateWithSubpredicates: [
-                    predicate, NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
-                ]), in: []
-            ).first(where: { _ in true }) {
+            return
+                switch await Installation.search(
+                    NSCompoundPredicate(andPredicateWithSubpredicates: [
+                        predicate, NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
+                    ]), in: []
+                ).first(where: { _ in true })
+            {
             case let found?: .value(ClaimedListing(found))
             case nil: throw AutomationError(.refused)
             }
@@ -180,9 +182,7 @@ extension AutomationRequest {
             }
             return try await .value(watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield, snapshot))
         case .release(let process):
-            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) in
-                await sessions.release(process)
-            }
+            try await watchTurns.perform(for: process, cancelled: AutomationError(.cancelled), cancellation: .shield) { () async throws(AutomationError) in await sessions.release(process) }
             return .value(nil)
         case .interface(let process, let scope, let known): return try await .value(sessions.resolve(process, matching: matching).interface(scope, known: known))
         case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))

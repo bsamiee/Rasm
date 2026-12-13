@@ -382,7 +382,7 @@ mod resolved_paths {
     //~v duplicate_body
     pub(super) fn bytes_and_stride<const COUNT: usize, const STEP: usize>(value: u8) -> ([u8; COUNT], usize) { (core::array::repeat::<u8, COUNT>(value), STEP) }
 
-    pub(super) fn row_and_width<const WIDTH: usize, const STRIDE: usize>(fill: u8) -> ([u8; WIDTH], usize) { (core::array::repeat::<u8, WIDTH>(fill), WIDTH) }
+    pub(super) fn row_and_width<const STRIDE: usize, const CAPACITY: usize>(fill: u8) -> ([u8; STRIDE], usize) { (core::array::repeat::<u8, STRIDE>(fill), STRIDE) }
 }
 
 mod typed_closures {

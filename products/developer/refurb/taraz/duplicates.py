@@ -134,7 +134,7 @@ def _fingerprint(expr: Expression, bound: Mapping[SymbolNode, int], /) -> Hashab
                 variables = tuple(item.node for item in targets if isinstance(item, NameExpr) and isinstance(item.node, Var))
                 if len(variables) != len(targets):
                     return None, ()
-                inner = dict(scope) | dict(zip(dict.fromkeys(variables), count(len(scope))))
+                inner = dict(chain(scope.items(), zip(dict.fromkeys(variables), count(len(scope)))))
                 output = (held.left_expr,) if isinstance(held, GeneratorExpr) else (held.key, held.value)
                 nested = chain(held.indices, *held.condlists, output)
                 return (type(held), tuple(map(len, held.condlists))), (*zip(held.sequences, chain((scope,), repeat(inner))), *zip(nested, repeat(inner)))
@@ -174,10 +174,10 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
                     for step in assignments
                     if isinstance(step, AssignmentStmt) and len(step.lvalues) == 1 and isinstance(lhs := step.lvalues[0], NameExpr) and isinstance(lhs.node, Var) and lhs.is_new_def
                 )
-                arguments = tuple(argument.variable for argument in function.arguments)
-                bind: dict[SymbolNode, int] = dict(zip(chain(arguments, (symbol for symbol, _, _ in locals_)), count()))
-                if len(locals_) != len(assignments):
+                if len(locals_) != len(assignments) or (not assignments and isinstance(returned, NameExpr | StrExpr | BytesExpr | IntExpr | FloatExpr | ComplexExpr | EllipsisExpr | MemberExpr)):
                     return None
+                arguments = (argument.variable for argument in function.arguments)
+                bind: dict[SymbolNode, int] = dict(zip(chain(arguments, (symbol for symbol, _, _ in locals_)), count()))
                 consumed = returned.args[0] if isinstance(returned, CallExpr) and returned.arg_kinds == [ARG_POS] and isinstance(returned.args[0], CallExpr) else returned
                 traversal: GeneratorExpr | None
                 match returned, consumed:
@@ -190,7 +190,7 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
                     case _:
                         traversal = None
                 keys = (*(_fingerprint(rhs, bind) for _, _, rhs in locals_), _fingerprint(returned if traversal is None else traversal, bind))
-                if None in keys or (not assignments and isinstance(returned, NameExpr | StrExpr | BytesExpr | IntExpr | FloatExpr | ComplexExpr | EllipsisExpr | MemberExpr)):
+                if None in keys:
                     return None
                 types = (
                     tuple(zip(signature.arg_kinds, signature.arg_types, (name is None for name in signature.arg_names))),
@@ -205,15 +205,14 @@ def check(node: MypyFile | ClassDef | FuncDef, errors: list[Error]) -> None:
     match node:
         case MypyFile(defs=siblings) | ClassDef(defs=Block(body=siblings)) | FuncDef(body=Block(body=siblings)):
             pass
-    rows = tuple(
-        (key, traversal, function)
+    functions = tuple(
+        function
         for function in siblings
-        if isinstance(function, FuncDef)
-        and not function.name.startswith("__")
-        and (not isinstance(node, ClassDef) or not any(function.name in base.names for base in node.info.mro[1:]))
-        and (found := returned(function)) is not None
-        for key, traversal in (found,)
+        if isinstance(function, FuncDef) and not function.name.startswith("__") and (not isinstance(node, ClassDef) or not any(function.name in base.names for base in node.info.mro[1:]))
     )
+    if len(functions) < 2:
+        return
+    rows = tuple((key, traversal, function) for function in functions if (found := returned(function)) is not None for key, traversal in (found,))
     original = {key: function for key, _, function in reversed(rows)}
     errors.extend(
         ErrorDuplicateDefinition.from_node(

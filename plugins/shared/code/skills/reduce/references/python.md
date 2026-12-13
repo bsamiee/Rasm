@@ -48,7 +48,7 @@ git ls-files '*uv.lock' && yq -p toml -oy '."dependency-groups"' <uv-root>/pypro
 
 Reads hold by root:
 - Interpreter: `<python>` reads release its root installs, as `uv pip list` reads the environment `VIRTUAL_ENV` names
-- Installs: environments hold the groups `[tool.uv] default-groups` names, so packages of other groups read after `uv sync --locked --all-groups`, or `--group <name>` for one
+- Installs beyond `[tool.uv] default-groups` take `uv sync --locked --group <name>` for one group or `--all-groups` for all
 - Imports: inventories import each module, and modules missing optional dependencies print their error in inventory and stay unread
 - Members: `<python> -m inspect` reads class members (`expression.core.option:Some.map`), as a union (`Option`) holds no members
 - Blender: modules importing `bpy` load inside Blender alone, read through step 9 and `bpy-stubs`, `rna_enums` literals included
@@ -64,7 +64,7 @@ Maps list what each target file declares and exports and who reads it, one comma
 6. Operations: module functions with first parameter taking a class their own file declares, each a lead for a member of the class
 7. Importers: files importing each unit module, package entry importers standing for its private modules' readers
 8. Text: sites spelling names as strings (`__all__`, `bl_idname`, `bpy.ops.<category>.<name>`, wire tags, entry points, `importlib`) and mentions
-9. Like work: clone pairs touching target across `<roots>`, ranked by lines times similarity
+9. Like work: compare the target with sibling implementations across `<roots>`
 10. Nesting: block depth per site past one level, deepest first, then local `def` depth per function
 
 ```bash
@@ -84,9 +84,6 @@ ast-grep outline <paths> --items structure --json=stream | jq -r '.path as $p | 
     | (.signature | capture("^(async )?def \\w+(\\[[^]]*\\])?\\(\\*?\\w+: (?<t>\\w+)").t // "") as $t | select(IN($c[]; $t)) | "\($p)\t\(.name)\t\($t)"'
 ruff analyze graph --direction dependents <roots> | jq -r '[.[$ARGS.positional[]][]?] - $ARGS.positional | unique[]' --args <paths>
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format python --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 ruff check --select PLR1702 --config 'lint.pylint.max-nested-blocks=1' --output-format json <paths> |
     jq -r --arg r "$PWD/" '.[] | [(.message | capture("\\((?<n>[0-9]+) > ").n), (.filename | ltrimstr($r)), .location.row] | @tsv' | sort -rn
 ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r '.path as $p | .items[] | (.name, .members[]?.name) | select(contains(".")) | "\(split(".") | length - 1)\t\($p)\t\(.)"' | sort -rn
@@ -98,7 +95,6 @@ Commands read by their own rules:
 - Namespaces: entry `__all__` naming private module (`"units"`) publishes its names as `units.<name>`, a form `rg -w` counts
 - Families: class, its default instance, and its builder print as one family (`Clock`, `CLOCK`, `clock`), one concept under each name
 - Classes: columns count fields (`ClassVar` none, `__slots__` one), static methods, and methods, `0` fields beside static methods marking a namespace
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Nesting: ruff `PLR1702` counts `if`, `for`, `while`, `try`, `with`, and `match` blocks, exiting 1 on sites past `max-nested-blocks`
 - Closures: outline names local `def` by its enclosing path (`completed.held.kept`), a depth neither checker reads outside control flow
 

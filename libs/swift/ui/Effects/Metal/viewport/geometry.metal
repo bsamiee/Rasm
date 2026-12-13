@@ -180,7 +180,7 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     const texture2d<float, access::read> scene [[texture(1)]]) {
     const Camera view = camera(settings);
     const Plane cut = plane(settings + 10);
-    const uint2 size = extent(winding);
+    const uint2 size = texture_extent(winding);
     const uint2 p = uint2(pixel.xy);
     const float4 position = scene.read(p);
     const Ray ray = view_ray(view, size, pixel.xy);
@@ -210,7 +210,7 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     const Camera view = camera(settings);
     const float4 style = settings[10];
     const float4 selection = settings[11];
-    const float3 incoming = -view_ray(view, extent(scene), in.position.xy).direction;
+    const float3 incoming = -view_ray(view, texture_extent(scene), in.position.xy).direction;
     const float cosine = saturate(abs(dot(unit(in.normal), incoming)));
     const float rim = mix(style.z, 1.0F, fast::powr(1.0F - cosine, style.y));
     const bool focus = in.object == as_type<uint>(selection.x);

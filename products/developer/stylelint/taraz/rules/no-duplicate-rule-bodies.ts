@@ -75,21 +75,19 @@ const selectorFeatures = (rule: Rule) =>
     Selector.of(rule).ast.pipe(
         Option.flatMap((ast) =>
             Option.all(
-                Selector.nodes(ast).map((node) =>
-                    {
-                        const pseudo = node.type === 'pseudo' ? node : undefined;
-                        const name = pseudo === undefined ? undefined : Selector.pseudoName(pseudo);
-                        const [args] = pseudo?.nodes ?? [];
-                        const sole = args?.first;
-                        const simpleNot = name === ':not' && pseudo?.nodes.length === 1 && args?.nodes.length === 1 && (sole?.type !== 'pseudo' || SIMPLE_PSEUDOS.has(Selector.pseudoName(sole)));
-                        const required = args !== undefined && !simpleNot ? name : undefined;
-                        const supported = required === undefined ? name === undefined || simpleNot || SIMPLE_PSEUDOS.has(name) : SELECTOR_LIST_PSEUDOS.has(required);
-                        const selector = node.type !== 'string' && (!('qualifiedName' in node) || node.qualifiedName('') === '');
-                        const attribute = node.type !== 'attribute' || (node.insensitive !== true && node.sensitive !== true);
-                        const combinator = node.type !== 'combinator' || COMBINATORS.has(node.value);
-                        return Option.liftPredicate(required, () => supported && selector && attribute && combinator);
-                    },
-                ),
+                Selector.nodes(ast).map((node) => {
+                    const pseudo = node.type === 'pseudo' ? node : undefined;
+                    const name = pseudo === undefined ? undefined : Selector.pseudoName(pseudo);
+                    const [args] = pseudo?.nodes ?? [];
+                    const sole = args?.first;
+                    const simpleNot = name === ':not' && pseudo?.nodes.length === 1 && args?.nodes.length === 1 && (sole?.type !== 'pseudo' || SIMPLE_PSEUDOS.has(Selector.pseudoName(sole)));
+                    const required = args !== undefined && !simpleNot ? name : undefined;
+                    const supported = required === undefined ? name === undefined || simpleNot || SIMPLE_PSEUDOS.has(name) : SELECTOR_LIST_PSEUDOS.has(required);
+                    const selector = node.type !== 'string' && (!('qualifiedName' in node) || node.qualifiedName('') === '');
+                    const attribute = node.type !== 'attribute' || (node.insensitive !== true && node.sensitive !== true);
+                    const combinator = node.type !== 'combinator' || COMBINATORS.has(node.value);
+                    return Option.liftPredicate(required, () => supported && selector && attribute && combinator);
+                }),
             ),
         ),
         Option.map((features) => new Set(features.filter(Predicate.isString))),
@@ -123,23 +121,23 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                         const declared = [...new Set(body.flatMap(({ decl }) => Option.toArray(Sheet.customProperty(decl))))].filter((name) => !names.has(name));
                         const scope = new Map([...names, ...declared.map((name, slot) => [name, names.size + slot] as const)]);
                         return Option.all({
-                                  parameters: Option.all(
-                                      signature.parameters.map((parameter) => {
-                                          const type = parameter.getParameterType();
-                                          const value = parameter.getDefaultValue();
-                                          return value === null ? Option.some([type, null] as const) : scopedValue(Value.parse(value), names).pipe(Option.map((fallback) => [type, fallback] as const));
-                                      }),
-                                  ),
-                                  declarations: Option.all(
-                                      body.map(({ decl, conditions }) => {
-                                          const local = Option.flatMap(Sheet.customProperty(decl), (name) => Option.fromUndefinedOr(scope.get(name)));
-                                          const subject = decl.prop.toLowerCase() === 'result' ? Option.some('result' as const) : local;
-                                          return decl.important === true || Boolean(decl.raws.before?.trim())
-                                              ? Option.none()
-                                              : Option.all([subject, scopedValue(Value.of(decl), scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group))]), value] as const));
-                                      }),
-                                  ),
-                              }).pipe(Option.filter(({ declarations: entries }) => entries.some(([target]) => target === 'result')));
+                            parameters: Option.all(
+                                signature.parameters.map((parameter) => {
+                                    const type = parameter.getParameterType();
+                                    const value = parameter.getDefaultValue();
+                                    return value === null ? Option.some([type, null] as const) : scopedValue(Value.parse(value), names).pipe(Option.map((fallback) => [type, fallback] as const));
+                                }),
+                            ),
+                            declarations: Option.all(
+                                body.map(({ decl, conditions }) => {
+                                    const local = Option.flatMap(Sheet.customProperty(decl), (name) => Option.fromUndefinedOr(scope.get(name)));
+                                    const subject = decl.prop.toLowerCase() === 'result' ? Option.some('result' as const) : local;
+                                    return decl.important === true || Boolean(decl.raws.before?.trim())
+                                        ? Option.none()
+                                        : Option.all([subject, scopedValue(Value.of(decl), scope)]).pipe(Option.map(([target, value]) => [target, conditions.map((group) => [group.name.toLowerCase(), valueKey(Value.of(group))]), value] as const));
+                                }),
+                            ),
+                        }).pipe(Option.filter(({ declarations: entries }) => entries.some(([target]) => target === 'result')));
                     }),
                     Option.map((signatureBody) => ({ node, name: signature.getName(), key: [signature.getReturnType(), signatureBody] as const })),
                     Option.toArray,

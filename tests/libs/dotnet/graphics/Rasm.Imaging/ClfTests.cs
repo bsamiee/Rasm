@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Xml.Linq;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -21,7 +22,7 @@ public sealed class ClfTests {
     [InlineData("10i", "12i", 1023f, 4095f)]
     [InlineData("8i", "16i", 255f, 65535f)]
     public void ClfDecodesNoncommutingMatricesInDocumentOrderAcrossBitDepths(string inDepth, string outDepth, float inScale, float outScale) {
-        byte[] text = System.Text.Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"""
+        byte[] text = Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"""
             <?xml version="1.0" encoding="UTF-8"?>
             <ProcessList id="ordered-matrices" compCLFversion="3">
                 <Matrix inBitDepth="{inDepth}" outBitDepth="32f">
@@ -60,7 +61,7 @@ public sealed class ClfTests {
     [InlineData("14i", "32f")]
     [InlineData("32f", "32F")]
     public void ClfRejectsUnsupportedAndMiscasedBitDepths(string input, string output)
-        => Expect.FailedReason(LutFormat.Clf.Decode(System.Text.Encoding.UTF8.GetBytes($"""
+        => Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
             <ProcessList id="bit-depth" compCLFversion="3">
                 <Matrix inBitDepth="{input}" outBitDepth="{output}">
                     <Array dim="3 3">1 0 0 0 1 0 0 0 1</Array>

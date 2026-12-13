@@ -21,7 +21,7 @@ use rustc_middle::ty::{
     self, Binder, BottomUpFolder, Clauses, FnSig, GenericArgKind, GenericArgs, PolyFnSig, Ty, TyCtxt, TypeFoldable, TypeFolder, TypeSuperFoldable as _, TypeVisitableExt as _, TypeckResults,
     TypingEnv, Unnormalized,
 };
-use rustc_span::{SyntaxContext, kw};
+use rustc_span::{Pos as _, SyntaxContext, kw};
 use rustc_trait_selection::traits::{ObligationCause, ObligationCtxt};
 
 use crate::{awaited_output, constructed, impl_owner, parameters_match};
@@ -220,19 +220,20 @@ impl<'tcx> Bodies<'tcx> {
                 && !block.stmts.is_empty()
                 && !span.from_expansion()
                 && block.stmts.iter().all(|statement| {
-                    span.contains(statement.span) && statement.span.ctxt() == span.ctxt()
+                    span.contains(statement.span)
+                        && statement.span.ctxt() == span.ctxt()
                         && match statement.kind {
                             StmtKind::Semi(Expr { kind: ExprKind::Call(callee, args) | ExprKind::MethodCall(_, callee, args, _), .. }) => atom(callee) && args.iter().all(atom),
                             _ => false,
                         }
                 })
-                && iter::once(span.shrink_to_lo()).chain(block.stmts.iter().map(|statement| statement.span)).chain([span.shrink_to_hi()]).tuple_windows().all(|(left, right)| {
-                    left.hi() <= right.lo()
-                        && (left.hi()..right.lo()).check_text(cx, |gap| {
-                            tokenize_with_text(gap).all(|(kind, ..)| {
-                                matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true })
-                            })
+                && span.check_text(cx, |source| {
+                    iter::once(span.shrink_to_lo()).chain(block.stmts.iter().map(|statement| statement.span)).chain([span.shrink_to_hi()]).tuple_windows().all(|(left, right)| {
+                        source.get((left.hi() - span.lo()).to_usize()..(right.lo() - span.lo()).to_usize()).is_some_and(|gap| {
+                            tokenize_with_text(gap)
+                                .all(|(kind, ..)| matches!(kind, Whitespace | OpenBrace | CloseBrace | Semi | LineComment { doc_style: None } | BlockComment { doc_style: None, terminated: true }))
                         })
+                    })
                 })
         };
         (iter::from_fn(|| bodies.borrow_mut().pop()).all(|(left, right)| {
@@ -242,7 +243,7 @@ impl<'tcx> Bodies<'tcx> {
                         over(left.stmts, right.stmts, |left, right| inter.eq_stmt(left, right)),
                     _ => inter.eq_body(left, right),
                 }
-        }) && iter::zip(left_operations.iter(), right_operations.iter()).all(|(left, right)| match (left, right) {
+        }) && iter::zip(left_operations.iter(), right_operations.iter()).all(|(left_operation, right_operation)| match (left_operation, right_operation) {
             (Resolved::Ordered(_, left_operands), Resolved::Ordered(_, right_operands)) => iter::zip(left_operands, right_operands).all(|(left, right)| inter.eq_expr(left, right)),
             _ => true,
         }))

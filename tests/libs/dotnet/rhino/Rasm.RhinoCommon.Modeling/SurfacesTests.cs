@@ -1,3 +1,4 @@
+using System.Globalization;
 using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Geometry;
@@ -248,5 +249,5 @@ public sealed class SurfacesTests {
     private static Point3d Quadratic(double u, double v) => new(u, v, (2d * u * u) + (3d * u * v) + (5d * v * v));
 
     private static void AssertPartial(SurfaceJet jet, int du, int dv, Vector3d expected)
-        => jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
+        => jet.Partial(du, dv).Match(Some: actual => Assert.InRange((actual - expected).Length, 0d, RhinoMath.SqrtEpsilon), None: () => Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"missing partial ({du}, {dv})")));
 }

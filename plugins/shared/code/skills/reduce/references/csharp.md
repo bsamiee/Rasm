@@ -69,7 +69,7 @@ Maps list what each file of the target declares at which level and who reads it,
 4. Imports: global usings the project compiles with, as reader files show no `using` for them
 5. Readers: codelens references by symbol identity, callers, implementors, attribute holders, reflection reads, and members nothing references
 6. Text: sites spelling a member, key, setting name, or message a declaration holds, and mentions across docs, skills, and manifests
-7. Like work: clone pairs touching the target across `<roots>`, ranked by lines times similarity
+7. Like work: compare the target with sibling implementations across `<roots>`
 8. Nesting: sites past the repository's nesting rule, then members ranked by codelens `maxNesting` and `cognitive`
 
 ```bash
@@ -88,9 +88,6 @@ ast-grep outline <paths> --items structure --view expanded --json=stream | jq -r
     | select(.signature | test("static readonly " + $o + "\\b") | not) | "\($p):\(.range.start.line + 1)\t\(.signature | sub("\\s*=.*"; ""))"'
 fd -g '<name>.GlobalUsings.g.cs' <obj> -X cat
 rg -nw '<name>' .
-jscpd --config <config>/jscpd.json --similarity 0.6 --min-nodes 60 --format csharp --reporters json --output <dir>/jscpd <roots>;
-    jq -r --arg t "$PWD/<target>/" '[.duplicates[] | select(any(.firstFile.name, .secondFile.name; startswith($t)))] | sort_by(-(.lines * .similarity))[]
-    | "\(.lines)\t\(.similarity)\t\(.firstFile.name):\(.firstFile.start)\t\(.secondFile.name):\(.secondFile.start)"' <dir>/jscpd/jscpd-report.json
 ast-grep scan --filter <nesting rule> --report-style short <paths>
 ```
 
@@ -112,7 +109,6 @@ Command outputs read by their own rules:
 - Readers: `find_references` takes fully qualified name `search_symbols` prints, and `isGenerated` rows are generators' own reads
 - Kinds: `write` and `readwrite` find mutation, `invocation` and `method_group` calls, `object_creation` construction a factory replaces
 - Unused: smart enum items read by generated `Items` alone print as unused, as `find_unused_symbols` drops generated reads
-- Clones: jscpd exits with the configuration's `exitCode` when a pair prints, and the ranking reads its report regardless
 - Ranking: codelens rows of `<paths>` files order whole reads, `maxNesting` counting chained conditionals as nested
 
 ## [04]-[MECHANISMS]

@@ -2,14 +2,15 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Clocks
 internal import CustomDump
-internal import Hosting
 internal import Foundation
+internal import Hosting
 internal import Processes
 internal import Synchronization
 internal import System
 internal import TestSupport
 internal import Testing
 internal import TestingSupport
+
 @testable internal import Automation
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

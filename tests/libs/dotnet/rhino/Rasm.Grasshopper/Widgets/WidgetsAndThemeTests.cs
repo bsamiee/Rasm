@@ -1,5 +1,7 @@
 using Grasshopper2.Components;
 using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
+using Rasm.Grasshopper.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Parameters;
@@ -58,6 +60,24 @@ public sealed class WidgetsAndThemeTests {
             select toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict()).Bracket());
         Assert.Equal(Seq(31d, 37d, 37d, 41d, 41d, 41d, 41d, 41d, 41d), values);
     }
+
+    [Fact]
+    public Task WidgetEditsPreserveBranchPathsAndMetadataWhenExtendingTheTree()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            MetaName label = MetaName.Create("Label");
+            MetaData meta = label.Write(new MetaData(), "beam").ThrowIfFail();
+            Paths paths = Paths.Zero + 5;
+            NumberParameter parameter = new("Values", "V", "Widget tree", Access.Tree) {
+                PersistentData = Garden.TreeFromArrays<double>(paths, [[3, 7]], [[meta, meta]]),
+            };
+            WidgetInput<double> input = WidgetInput<double>.Of(parameter, static value => value, static (_, value) => value);
+            input.Write(HashMap((new WidgetAddress(0, 1), 11d), (new WidgetAddress(1, 0), 13d)));
+            Tree<double> tree = parameter.PersistentData;
+            Assert.Equal(paths.First, tree.Paths.First);
+            Assert.Equal(paths.First.Offset(1, 1), tree.Paths.Last);
+            Assert.Equal([3d, 11d, 13d], tree.AllItems);
+            Assert.Equal(Some("beam"), label.Read<string>(tree.Twigs[0][1].Meta));
+        }));
 
     // --- [PREFERENCES]
 

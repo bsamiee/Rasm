@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -37,7 +38,7 @@ internal static unsafe class StockOidn {
             Assert.IsTrue(device is not null, "Stock OIDN could not create a Metal device");
             StockOidnApi.oidnCommitDevice(device);
             Check(device);
-            byte[] filterBytes = [.. System.Text.Encoding.UTF8.GetBytes(options.FilterType), 0];
+            byte[] filterBytes = [.. Encoding.UTF8.GetBytes(options.FilterType), 0];
             fixed (byte* filterName = filterBytes) {
                 OIDNFilterImpl* filter = StockOidnApi.oidnNewFilter(device, (sbyte*)filterName);
                 try {
@@ -56,7 +57,7 @@ internal static unsafe class StockOidn {
     // --- [FILTER]
 
     private static Vector3[] Render(OIDNDeviceImpl* device, OIDNFilterImpl* filter, PixelExtent extent, Vector4[] primary, Vector4[] albedo, Vector4[] normal, StockOidnOptions options) {
-        byte[] primaryName = [.. System.Text.Encoding.UTF8.GetBytes(options.PrimaryInput), 0];
+        byte[] primaryName = [.. Encoding.UTF8.GetBytes(options.PrimaryInput), 0];
         Input(device, filter, extent, primaryName, primary);
         if (albedo.Length > 0)
             Input(device, filter, extent, "albedo\0"u8, albedo);

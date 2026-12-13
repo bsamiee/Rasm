@@ -1,5 +1,4 @@
 use core::f64::consts::FRAC_PI_4;
-use core::iter;
 use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -22,7 +21,7 @@ use crate::{AUTHORING, Failure, Missing, PROJECTION, mm_doc, mm_unit, placement,
 
 #[track_caller]
 fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
-    iter::zip(got.as_coeffs(), want.as_coeffs()).for_each(|(g, w)| assert_abs_diff_eq!(g, w, epsilon = eps));
+    assert_abs_diff_eq!(got.as_coeffs(), want.as_coeffs(), epsilon = eps);
 }
 
 fn projected_text(document: &mut CadDocument, missing: Missing) -> Result<rasm_drawing::Text, Failure> {
@@ -170,7 +169,14 @@ fn mirrored_mtext_preserves_orientation_across_dxf_roundtrip(#[case] angle: f64)
     })?;
     let expected = target_affine * Affine::translate((0.0, 5.0));
     assert_affine_close(*projected_text(&mut reloaded, Missing::ReloadedMtext)?.placement, expected, 1.0e-6);
-    reloaded.entities_mut().filter_map(|entity| match entity { EntityType::MText(mtext) => Some(mtext), _ => None }).for_each(|mtext| mtext.dwg_x_direction = None);
+    assert_matches!(
+        reloaded.entities_mut().find_map(|entity| match entity {
+            EntityType::MText(mtext) => mtext.dwg_x_direction.take(),
+            _ => None,
+        }),
+        Some(_),
+        "the roundtripped MTEXT at angle {angle} must have a direction to remove"
+    );
     assert_affine_close(*projected_text(&mut reloaded, Missing::RotationOnlyMtext)?.placement, expected, 1.0e-6);
     Ok(())
 }
