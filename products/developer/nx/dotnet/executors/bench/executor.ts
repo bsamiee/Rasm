@@ -3,7 +3,7 @@ import { BenchGate } from '@rasm/nx/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Schema, Struct } from 'effect';
 import { decodeBdnFullJson } from '#/executors/bench/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,7 +17,7 @@ const PROFILES = {
     simd: { diagnostic: true, configuration: 'Release', rhinoArgs: [], hosts: ['dotnet'] },
     headless: { diagnostic: false, configuration: 'Headless', rhinoArgs: [], hosts: ['rhino'] },
     interface: { diagnostic: false, configuration: 'Interface', rhinoArgs: ['--anyCategories', 'Interface'], hosts: ['rhino'] },
-} as const satisfies Record<string, { readonly hosts: readonly (keyof typeof REFUSED)[] }>;
+} as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,11 +38,8 @@ const bench = executor(
         const projectFile = resolve(root, project);
         const artifactsDir = resolve(root, outputDir);
         const ecosystem = benchHost === 'rhino' ? 'rhino' : 'dotnet';
-        const { diagnostic, configuration, rhinoArgs } = yield* Result.liftPredicate(
-            PROFILES[profile],
-            ({ hosts }) => hosts.some((host) => host === ecosystem),
-            () => NxError.of({ _tag: 'Refused', detail: REFUSED[ecosystem] }, node.name),
-        );
+        const { diagnostic, configuration, rhinoArgs, hosts } = PROFILES[profile];
+        yield* hosts.some((host) => host === ecosystem) ? Effect.void : Effect.fail(NxError.of({ _tag: 'Refused', detail: REFUSED[ecosystem] }, node.name));
         const suiteName = profile === 'interface' ? `${node.name}.Interface` : node.name;
         const gate = yield* BenchGate.open({ root, ecosystem, suite: suiteName, diagnostic, words, ...gating });
         yield* fs.makeDirectory(artifactsDir, { recursive: true });
