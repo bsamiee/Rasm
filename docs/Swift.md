@@ -39,7 +39,7 @@ Layout rules:
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
 - SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, and Nx outputs go to `.artifacts/swift/<project>`
 - `products/developer/nx/swift/analyzer/.build` is the one scratch folder in the checkout, as `package.json` `files` publishes from it
-- `upgrade` clones app packages into `.cache/nx/workspace-data/xcode-packages/<app path>`, and DerivedData stays at its Xcode path
+- `upgrade` clones app packages into `.nx/workspace-data/xcode-packages/<app path>`, and DerivedData stays at its Xcode path
 
 ## [02]-[TOOLCHAIN]
 

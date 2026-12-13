@@ -47,7 +47,7 @@ Generated paths, which Git ignores:
 |  [07]   | `.artifacts/crashes/`                            | Crash inputs of fuzzers                           |
 |  [08]   | `.cache/vcpkg/{archives,downloads,registries}/`  | Binary cache, sources, and registries of vcpkg    |
 |  [09]   | `.cache/vcpkg/<preset>/{buildtrees,packages}/`   | Port staging of one preset                        |
-|  [10]   | `.cache/nx/workspace-data/cpp/`                  | Configure records and tree lock of `@rasm/nx-cpp` |
+|  [10]   | `.nx/workspace-data/cpp/`                        | Configure records and tree lock of `@rasm/nx-cpp` |
 |  [11]   | `CMakeUserPresets.json`                          | Local presets one machine adds                    |
 
 Layout rules:

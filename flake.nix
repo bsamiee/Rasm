@@ -305,7 +305,6 @@
                   FOUNDRY_OUTPUT_DIR = "${artifacts}/foundry";
                   FOUNDRY_CACHE_DIR = "${cache}/foundry";
                   HYPOTHESIS_STORAGE_DIRECTORY = "${cache}/hypothesis";
-                  NX_WORKSPACE_DATA_DIRECTORY.default = "${cache}/nx/workspace-data";
                   RUFF_CACHE_DIR = "${cache}/ruff";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "${cache}/ryl/schemas";

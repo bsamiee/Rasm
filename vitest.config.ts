@@ -43,7 +43,7 @@ export default vitestConfig.base(import.meta.dirname, ({ root }) => ({
                               name,
                               dir,
                               ...(!(nxDriven || setup || nx?.metadata?.vitestIsolate === true) && { pool: 'threads', isolate: false }),
-                              ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/vitest' } }),
+                              ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/vitest', NX_CACHE_DIRECTORY: '.cache/nx/vitest/cache' } }),
                               ...(setup && { globalSetup: [at('global-setup.ts')] }),
                               ...((LONG.some(declares) || setup || nx?.metadata?.vitestLong === true) && vitestConfig.long),
                           },
