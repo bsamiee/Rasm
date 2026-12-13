@@ -17,31 +17,28 @@ edition = "2024"
 [workspace.dependencies]
 # --- [ASYNC]
 
-backon           = "1.7.0"                                                                                                                       # Retry schedules with backoff, jitter, and a transient-failure predicate around one async operation
-blocking         = "1.7.0"                                                                                                                       # Blocking and CPU-bound work on a thread pool any executor awaits
-futures          = "0.3.34"                                                                                                                      # Future joins, stream combinators with ordered results, and a stream read as an iterator on a blocking thread
-pin-project-lite = "0.2.19"                                                                                                                      # Pinned fields of hand-written futures and tower response types without unsafe
-tokio            = { version = "1.54.1", features = ["rt-multi-thread", "macros", "signal", "process", "net", "sync", "io-util", "time", "fs"] } # Async runtime every service, client, and store driver runs on
-tokio-stream     = { version = "0.1.19", features = ["sync", "signal", "io-util", "rt", "net", "fs"] }                                           # Stream adapters over tokio channels, watches, intervals, line readers, join sets, listeners, and directory reads
-tokio-util       = { version = "0.7.20", features = ["codec", "rt"] }                                                                            # Stream framing, cancellation tokens, task trackers, and scoped drop guards
+backon       = "1.7.0"  # Retry schedules with backoff, jitter, and a transient-failure predicate around one async operation
+blocking     = "1.7.0"  # Blocking and CPU-bound work on a thread pool any executor awaits
+futures      = "0.3.34" # Future joins, stream combinators with ordered results, and a stream read as an iterator on a blocking thread
+tokio        = "1.54.1" # Async runtime, each consumer enabling the runtime parts its own code reads
+tokio-stream = "0.1.19" # Stream adapters over tokio channels, watches, intervals, line readers, join sets, listeners, and directory reads
+tokio-util   = "0.7.20" # Stream framing, cancellation tokens, task trackers, and scoped drop guards
 
 # --- [CONCURRENCY]
 
-arc-swap = "1.9.5"                                           # Read-mostly snapshots replaced whole while readers keep their copy
-deadpool = { version = "0.13.1", features = ["rt_tokio_1"] } # Async pools of reusable connections and handles
-papaya   = "0.2.5"                                           # Concurrent maps with lock-free reads across await points
-rayon    = "1.12.0"                                          # Data parallelism over independent CPU-bound work
+arc-swap = "1.9.5"  # Read-mostly snapshots replaced whole while readers keep their copy
+papaya   = "0.2.5"  # Concurrent maps with lock-free reads across await points
+rayon    = "1.12.0" # Data parallelism over independent CPU-bound work
 
 # --- [CACHES]
 
-foyer = { version = "0.22.6", features = ["tracing", "serde"] }                                                                        # Hybrid memory and disk caches holding results larger than memory
-moka  = { version = "0.12.16", features = ["future", "sync"] }                                                                         # Bounded caches with per-entry expiry and coalesced async loads
-redis = { version = "2.0.0-rc.5", features = ["tokio-rustls-comp", "tls-rustls-native-roots", "connection-manager", "cluster-async"] } # Valkey commands, pub/sub, streams, and cluster connections over rustls, `tls-rustls-native-roots` adding the root store `tls-rustls` leaves out
+moka = { version = "0.12.16", features = ["future", "sync"] } # Bounded caches with per-entry expiry and coalesced async loads
 
 # --- [SYSTEM]
 
 block2                = { version = "0.6.2", default-features = false, features = ["std"] } # Retained Objective-C callbacks
 dirs                  = "7.0.0"                                                             # Per-user cache, configuration, state, and runtime folders each platform names
+libc                  = "0.2.191"                                                           # Raw C bindings to platform calls std and rustix leave out, Darwin thread QoS classes
 libproc               = "0.15.0"                                                            # Darwin process group membership and process information
 netstat2              = "0.11.2"                                                            # TCP sockets with their states, ports, and owning processes on every platform
 nix                   = { version = "0.32.0", features = ["resource", "user"] }             # Account identity, home directories, and process resource usage from the operating system
@@ -52,14 +49,10 @@ objc2-security        = { version = "0.3.2", default-features = false, features 
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] } # CFURL, CFDictionary, and CFNumber values Security.framework takes and answers
 process-wrap          = { version = "11.0.0", features = ["tokio1"] }                       # Child processes in groups and job objects that die with their owner
 rustix                = { version = "1.1.6", features = ["fs", "process"] }                 # Typed POSIX calls returning errno values where std stops
-sd-notify             = "0.5.0"                                                             # Readiness and watchdog signals to systemd
 socket2               = "0.6.5"                                                             # Socket options tokio sockets lack
 which                 = "8.0.7"                                                             # Executables resolved against a given PATH and working directory
 windows               = "0.101.0"                                                           # Win32 process creation flags whose bits process-wrap wrappers take, and the environment block of a logon
 stacksafe             = "1.0.3"                                                             # Stack growth for recursive operations over nested values
-velopack              = "1.2.161"                                                           # Product installation and in-place updates
-wasmtime              = "52.0.0-rc.1"                                                       # In-process WebAssembly sandbox around untrusted guest code
-windows-service       = "0.8.1"                                                             # Windows service installation and control events
 
 # --- [ERRORS]
 
@@ -72,64 +65,37 @@ validated            = { version = "1.0.0", features = ["rayon"] } # Applicative
 
 # --- [DERIVES]
 
-auto_impl    = "1.4.0"                                                                                                                                                                      # Capability traits implemented for references, Arc, and Box from one impl
-bon          = "3.10.3"                                                                                                                                                                     # Compile-time-checked builders for optional arguments
 derive-where = { version = "1.7.0", features = ["safe"] }                                                                                                                                   # Derives on generic and phantom-typed records without spurious bounds
 derive_more  = { version = "2.1.1", features = ["from", "into", "try_from", "display", "debug", "error", "deref", "constructor", "is_variant", "from_str", "as_ref", "add", "add_assign"] } # Display and Debug derives on fieldless enums and opaque newtypes, conversion and constructor derives on invariant-free newtypes, field-wise sums on records of quantities
-dynosaur     = "0.3.1"                                                                                                                                                                      # Dynamic dispatch over async capability traits swapped at composition
-o2o          = { version = "0.5.5", default-features = false, features = ["syn2"] }                                                                                                         # Field mappings between domain and contract records, default `syn1` builds syn 1 beside syn 2
 strum        = { version = "0.28.0", features = ["derive"] }                                                                                                                                # Enum name tables, iteration, and discriminant enums
 
 # --- [COLLECTIONS]
 
-cardinality-estimator = { version = "1.0.3", features = ["with_serde"] }  # HyperLogLog distinct counts that merge across shards
-datasketches          = { version = "0.7.1", features = ["tdigest"] }     # Mergeable t-digest quantile sketches that chunk reductions merge and query
-enum-map              = { version = "3.1.0", features = ["serde"] }       # Total maps holding one value per enum variant
-fastbloom             = "0.17.0"                                          # Bloom filters that precheck membership
-fst                   = { version = "0.4.7", features = ["levenshtein"] } # Finite-state sets and maps with prefix, range, and fuzzy queries
-hashbrown             = "0.17.2"                                          # Hash maps with `entry_ref`, inserting an owned key only on a miss from a borrowed lookup
-imbl                  = { version = "7.0.2", features = ["serde"] }       # Persistent vectors and maps with structural sharing across tasks
-indexmap              = { version = "2.14.2", features = ["serde"] }      # Insertion-ordered maps and sets that keep iteration and output deterministic
-itertools             = "0.15.0"                                          # Partitioned results, grouping, windows, and merges over iterators
-roaring               = "0.12.0"                                          # Compressed integer sets with set algebra
-rust-lapper           = "2.0.1"                                           # Interval overlap and stabbing queries
-slotmap               = "1.1.1"                                           # Generational-index arenas holding graph and scene nodes
-
-# --- [CRDT]
-
-loro = "1.20.0" # Loro documents with text, list, map, and tree history
-yrs  = "0.28.2" # Yjs documents with state vectors and update exchange
+datasketches = { version = "0.7.1", features = ["tdigest"] } # Mergeable t-digest quantile sketches that chunk reductions merge and query
+enum-map     = { version = "3.1.0", features = ["serde"] }   # Total maps holding one value per enum variant
+hashbrown    = "0.17.2"                                      # Hash maps with `entry_ref`, inserting an owned key only on a miss from a borrowed lookup
+indexmap     = { version = "2.14.2", features = ["serde"] }  # Insertion-ordered maps and sets that keep iteration and output deterministic
+itertools    = "0.15.0"                                      # Partitioned results, grouping, windows, and merges over iterators
 
 # --- [SERIALIZATION]
 
-apache-avro         = { version = "0.23.0", features = ["derive", "zstandard", "snappy"] }                   # Avro schemas, binary encoding, and container files
-binrw               = "0.15.2"                                                                               # Binary formats read and written from one declaration
 bytes               = { version = "1.12.2", features = ["serde"] }                                           # Shared immutable byte buffers
 memchr              = "2.8.4"                                                                                # Vectorized byte search, line delimiters found without a per-byte loop
 object              = { version = "0.41.0", default-features = false, features = ["read", "std"] }           # Object file kinds and headers read from Mach-O, ELF, PE, and archive bytes
-gimli               = { version = "0.34.0", default-features = false, features = ["read", "std"] }           # DWARF units, line programs, and their file digests read from object debug sections
-cbor4ii             = { version = "1.2.5", features = ["serde1", "use_std"] }                                # CBOR codec
 csv                 = "1.4.0"                                                                                # CSV records decoded into and encoded from typed rows
 data-encoding       = "2.11.1"                                                                               # Base64, base32, and hex codecs
 data-encoding-macro = "0.1.21"                                                                               # Custom encodings checked at compile time
-itoa                = "1.0.19"                                                                               # Integer text through a stack buffer, the form serde_json writes integers in
 json-patch          = "5.0.0"                                                                                # JSON Patch apply and diff over JSON values
-jsonptr             = "0.8.2"                                                                                # JSON Pointer resolution with typed failures
-plist               = "1.10.5"                                                                               # XML and binary property lists
 rasn                = "0.30.0"                                                                               # Typed ASN.1 values and DER encoding
 rasn-cms            = "0.30.0"                                                                               # CMS and timestamp protocol records over rasn
 rmp-serde           = "1.3.1"                                                                                # MessagePack codec
 serde               = { version = "1.0.229", features = ["derive"] }                                         # Derived encode and decode of records and tagged unions
-serde-saphyr        = "3.0.0-rc.2"                                                                           # YAML codec without unsafe libyaml
 serde-content       = "0.1.2"                                                                                # Serialization values preserving integer widths, map entries, and native replay
 serde_json          = { version = "1.0.157", features = ["raw_value", "float_roundtrip", "preserve_order"] } # JSON codec with values, raw passthrough, and objects kept in insertion order
 serde_path_to_error = "0.1.20"                                                                               # Boundary decode errors that name failing field path
 serde_urlencoded    = "0.7.1"                                                                                # Typed decode of form-encoded fields, numbers and booleans parsed from text
 serde_with          = { version = "3.25.0", features = ["base64", "hex", "schemars_1"] }                     # Field codecs declared on records that schema derivation reads
-zmij                = "1.0.23"                                                                               # Shortest round-trip float text, the form serde_json writes floats in
 toml                = { version = "1.2.3", features = ["preserve_order"] }                                   # Typed TOML decode and encode, tables in file order
-toml_edit           = { version = "0.25.21", features = ["serde"] }                                          # TOML edits that keep comments and layout
-yaml-edit           = "0.3.6"                                                                                # YAML edits that keep comments and layout
 
 # --- [SCHEMA]
 
@@ -146,198 +112,82 @@ typed_floats    = { version = "1.0.7", features = ["serde"] }                   
 
 # --- [TIME]
 
-croner = { version = "5.0.1", default-features = false, features = ["jiff"] } # Cron expressions evaluated against passed-in instants, default `chrono` adds chrono beside jiff
-jiff   = { version = "1.1.0", features = ["serde"] }                          # Instants, zoned date-times, spans, and zone database
+jiff = { version = "1.1.0", features = ["serde"] } # Instants, zoned date-times, spans, and zone database
 
 # --- [IDENTIFIERS]
 
 newtype-uuid        = { version = "1.4.0", features = ["v4", "v7", "serde"] }  # Identifiers typed by entity kind they name
 newtype-uuid-macros = "0.1.1"                                                  # Kind types and identifier aliases generated per entity
-semver              = { version = "1.0.28", features = ["serde"] }             # Semantic version and requirement parsing
 uuid                = { version = "1.29.3", features = ["v4", "v7", "serde"] } # Random and creation-ordered identifiers
-
-# --- [HASHING]
-
-blake3   = "1.8.9"  # Content-addressed keys
-crc-fast = "1.10.0" # CRC-32 and CRC-64 checksums across catalogued polynomials
 
 # --- [TEXT]
 
-aho-corasick  = "1.1.5"                                                   # Many-literal search in one pass
-bstr          = "1.14.0"                                                  # Byte strings with character iteration at text boundaries
-bytesize      = { version = "2.7.0", features = ["serde"] }               # Byte sizes parsed and displayed in binary and decimal units
-encoding_rs   = "0.8.44"                                                  # Legacy text encodings decoded and encoded
-frizbee       = "0.13.0"                                                  # Typo-tolerant ranking of completion candidates
-heck          = "0.5.0"                                                   # Identifier case conversion matching strum `serialize_all` styles
-hypher        = "0.1.8"                                                   # Language-aware hyphenation
-icu           = { version = "2.4.0", features = ["compiled_data"] }       # Segmentation, collation, properties, and plural rules from Unicode data
-ropey         = { version = "2.0.0-beta.1", features = ["metric_utf16"] } # Editable text buffers with UTF-16 position conversion
-strsim        = "0.11.1"                                                  # Edit-distance and similarity metrics
-unicode-bidi  = "0.3.18"                                                  # Bidirectional reordering before shaping
-unicode-width = "0.2.3"                                                   # Display width of wide, combining, and emoji text
+bytesize = { version = "2.7.0", features = ["serde"] } # Byte sizes parsed and displayed in binary and decimal units
+heck     = "0.5.0"                                     # Identifier case conversion matching strum `serialize_all` styles
+strsim   = "0.11.1"                                    # Edit-distance and similarity metrics
 
 # --- [PARSING]
 
-ast-grep-config    = { version = "0.51.3", default-features = false }                              # Rule, util and transform documents of structural search
-ast-grep-core      = "0.51.3"                                                                      # Structural search and rewrite over syntax trees
-ast-grep-dynamic   = "0.51.3"                                                                      # Custom-language grammar libraries of structural search, loaded at run time
-ast-grep-language  = "0.51.3"                                                                      # Built-in grammars of structural search
-cel                = { version = "0.16.1", features = ["json"] }                                   # Common Expression Language policies
-chumsky            = { version = "0.14.2", features = ["pratt"] }                                  # Parser combinators that recover and collect every error
-ec4rs              = "2.0.0-rc.1"                                                                  # EditorConfig properties resolved per path
-oxc                = { version = "0.161.0", features = ["ast_visit", "semantic", "codegen"] }      # JavaScript and TypeScript parsing, analysis, and printing
-regex-syntax       = "0.8.12"                                                                      # Parser and Unicode classes the regex engine and tree-sitter link
-regex-automata     = "0.4.19"                                                                      # Compiled regex programs the regex engine runs, with their heap size
-regex              = "1.13.2"                                                                      # Unicode patterns with linear-time matching
-sqlparser          = { version = "0.64.0", features = ["visitor"] }                                # SQL text parsed into dialect ASTs
-syntect            = { version = "5.3.0", default-features = false, features = ["default-fancy"] } # Syntax definitions looked up by name, alias, and extension, default `regex-onig` builds Oniguruma C beside `regex-fancy`
-tree-sitter        = "0.27.2"                                                                      # Incremental parsing runtime that loads grammar crates
-tree-sitter-sequel = "0.3.13"                                                                      # SQL grammar
-tree-sitter-xml    = "0.7.0"                                                                       # XML and DTD grammar
-winnow             = "1.0.5"                                                                       # Parser combinators with caller-defined error types
+regex = "1.13.2" # Unicode patterns with linear-time matching
 
 # --- [MARKUP]
 
-ammonia      = "4.2.6"                                                                              # Allow-list sanitization of untrusted HTML
-comrak       = { version = "1.3.0", default-features = false, features = ["cli", "syntect-fancy"] } # CommonMark and GFM parsed into AST, default `syntect-onig` builds Oniguruma C beside `regex-fancy`
-htmd         = "0.7.0"                                                                              # HTML converted to Markdown
-lightningcss = { version = "1.0.0-alpha.72", features = ["visitor", "into_owned"] }                 # CSS parsing, transformation, and minification
-minijinja    = { version = "3.1.0", features = ["serde", "json", "loop_controls", "urlencode"] }    # Jinja templates rendering reports and generated documents
-quick-xml    = { version = "0.42.0", features = ["serialize", "encoding"] }                         # Streaming XML read and write with serde mapping
-roxmltree    = "0.21.2"                                                                             # Read-only XML trees with source positions that locate validation errors
-scraper      = "0.29.0"                                                                             # HTML parsing with CSS selectors
-xot          = "0.31.2"                                                                             # Mutable XML trees with namespaces and parent access
+quick-xml = { version = "0.42.0", features = ["serialize", "encoding"] } # Streaming XML read and write with serde mapping
+roxmltree = "0.21.2"                                                     # Read-only XML trees with source positions that locate validation errors
+xot       = "0.31.2"                                                     # Mutable XML trees with namespaces and parent access
 
 # --- [FILES]
 
-camino                = { version = "1.2.6", features = ["serde1"] }                                                                                                                                        # UTF-8 paths as construction invariant
-cap-std               = { version = "4.0.3", features = ["fs_utf8"] }                                                                                                                                       # Directory capabilities opened at boundary and passed in
-dunce                 = "1.0.5"                                                                                                                                                                             # Canonical Windows paths without verbatim prefix
-file-format           = { version = "0.29.0", features = ["reader-zip", "reader-xml", "reader-pdf", "reader-cfb", "reader-ebml", "reader-exe", "reader-mp4", "reader-rm", "reader-sqlite3", "reader-txt"] } # Format detection from leading bytes and containers
-fs-err                = "3.3.2"                                                                                                                                                                             # File calls with errors that name path
-globset               = "0.4.22"                                                                                                                                                                            # One path matched against many globs in one pass
-ignore                = "0.4.35"                                                                                                                                                                            # Gitignore-aware parallel directory walks
-notify                = { version = "9.0.0", features = ["tokio"] }                                                                                                                                         # File system change events
-notify-debouncer-full = { version = "0.8.0", features = ["tokio"] }                                                                                                                                         # Debounced, rename-aware change batches
-tempfile              = "3.27.0"                                                                                                                                                                            # Temporary files and atomic writes that keep occupied destinations
-walkdir               = "2.5.1"                                                                                                                                                                             # Recursive directory iteration without following symlinks
-typed-path            = { version = "0.13.0", default-features = false }                                                                                                                                    # Archive entry names normalized by Unix path rules on every host
+camino     = { version = "1.2.6", features = ["serde1"] }     # UTF-8 paths as construction invariant
+cap-std    = { version = "4.0.3", features = ["fs_utf8"] }    # Directory capabilities opened at boundary and passed in
+dunce      = "1.0.5"                                          # Canonical Windows paths without verbatim prefix
+fs-err     = "3.3.2"                                          # File calls with errors that name path
+tempfile   = "3.27.0"                                         # Temporary files and atomic writes that keep occupied destinations
+walkdir    = "2.5.1"                                          # Recursive directory iteration without following symlinks
+typed-path = { version = "0.13.0", default-features = false } # Archive entry names normalized by Unix path rules on every host
 
 # --- [COMPRESSION]
 
-async-compression = { version = "0.4.54", features = ["tokio", "gzip", "zlib", "zstd", "brotli", "lz4", "xz", "bzip2"] } # Compression over async byte streams
-brotli            = "9.1.5"                                                                                              # Brotli streams
-bzip2             = "0.6.1"                                                                                              # bzip2 streams
-flate2            = { version = "1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }        # Deflate, zlib, and gzip streams, default `rust_backend` compiles miniz_oxide beside zlib-rs
-lz4_flex          = "0.14.2"                                                                                             # LZ4 block and frame codecs
-lzma-rust2        = "0.26.0"                                                                                             # XZ, LZMA, and LZIP streams
-qbsdiff           = "1.4.4"                                                                                              # Binary deltas between file versions
-sevenz-rust2      = { version = "0.27.0", features = ["zstd"] }                                                          # 7z archives
-snap              = "1.1.2"                                                                                              # Snappy frames
-tar               = "0.4.46"                                                                                             # Tar archives
-zip               = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }               # ZIP archives with ZIP64, stored and deflated entries
-zstd              = { version = "0.14.5", features = ["zstdmt"] }                                                        # Zstandard frames with dictionaries
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] } # ZIP archives with ZIP64, stored and deflated entries
 
 # --- [CRYPTOGRAPHY]
 
-argon2                   = "0.6.0"                                                                             # Password hashing in PHC strings
-crypto_box               = "0.10.0-pre.0"                                                                      # NaCl public-key boxes
-rcgen                    = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] }  # X.509 certificates issued to loopback and test endpoints, default `ring` adds ring beside aws-lc-rs
-rsa                      = { version = "0.10.0", features = ["pkcs1v15"] }                                     # PKCS#1 v1.5 signing `pdf_oxide` calls under `signatures` while requesting `rsa` default features, which leave `pkcs1v15` out
-rustls                   = "0.24.0-dev.3"                                                                      # TLS stack with process-wide aws-lc-rs provider each binary installs
-rustls-platform-verifier = "0.7.1"                                                                             # Certificate verification through OS trust store
-sha2                     = "0.11.3"                                                                            # SHA-2 digests in pure Rust
-md-5                     = "0.11.0"                                                                            # MD5 digests in pure Rust
-sigstore                 = { version = "0.15.1", default-features = false, features = ["full", "rustls-tls"] } # Keyless signing and transparency-log verification, default `native-tls` links platform TLS beside rustls
-x509-parser              = { version = "0.18.1", features = ["verify-aws"] }                                   # X.509 certificate parsing and signature checks
-
-# --- [AUTHENTICATION]
-
-httpsig       = { version = "0.0.27", features = ["rsa-signature"] }                                           # HTTP message signatures
-jsonwebtoken  = { version = "12.0.0", features = ["aws_lc_rs"] }                                               # JWT signing and validation
-openidconnect = { version = "4.1.0", default-features = false, features = ["timing-resistant-secret-traits"] } # OpenID Connect discovery, PKCE flows, and ID token validation, default `reqwest` and `rustls-tls` add an older reqwest on ring beside aws-lc-rs
-totp-rs       = { version = "6.0.0", features = ["otpauth", "gen_secret", "zeroize"] }                         # One-time passwords and otpauth URLs
-webauthn-rs   = { version = "0.6.2", features = ["conditional-ui", "resident-key-support"] }                   # Passkey registration and authentication ceremonies
-webbrowser    = "1.2.8"                                                                                        # Authorization URLs opened in user's browser
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs", "pem"] } # X.509 certificates issued to loopback and test endpoints, default `ring` adds ring beside aws-lc-rs
+rsa   = { version = "0.10.0", features = ["pkcs1v15"] }                                    # PKCS#1 v1.5 signing `pdf_oxide` calls under `signatures` while requesting `rsa` default features, which leave `pkcs1v15` out
+sha2  = "0.11.3"                                                                           # SHA-2 digests in pure Rust
 
 # --- [SECRETS]
 
-aws-config                      = { version = "1.13.4", features = ["behavior-version-latest"] }                                                                # AWS credential and region resolution
-aws-sdk-kms                     = { version = "1.134.0", default-features = false, features = ["default-https-client", "rt-tokio", "behavior-version-latest"] } # AWS KMS keys, default `rustls` adds a legacy hyper client on ring
-aws-sdk-sts                     = { version = "1.130.0", default-features = false, features = ["default-https-client", "rt-tokio", "behavior-version-latest"] } # STS session credentials under a session policy, default `rustls` adds a legacy hyper client on ring
-azure_identity                  = { version = "1.1.0-beta.2", features = ["tokio"] }                                                                            # Microsoft Entra ID credential chain
-azure_security_keyvault_keys    = "1.1.0-beta.2"                                                                                                                # Azure Key Vault keys and cryptographic operations
-azure_security_keyvault_secrets = "1.1.0-beta.2"                                                                                                                # Azure Key Vault secrets
-google-cloud-kms-v1             = "1.17.0"                                                                                                                      # Google Cloud KMS keys
-google-cloud-secretmanager-v1   = "2.0.0"                                                                                                                       # Google Cloud Secret Manager secrets
-keyring                         = "4.2.0"                                                                                                                       # OS keychain storage of OAuth tokens
-secrecy                         = { version = "0.10.3", features = ["serde"] }                                                                                  # Secrets redacted from Debug output and zeroized on drop
-vaultrs                         = "0.8.0"                                                                                                                       # HashiCorp Vault secrets, transit, and PKI
+secrecy = { version = "0.10.3", features = ["serde"] } # Secrets redacted from Debug output and zeroized on drop
 
 # --- [HTTP]
 
-aide               = { version = "0.16.0-alpha.4", features = ["axum-json", "axum-query", "scalar"] }                                                                                                           # OpenAPI documents derived from tool parameter schemas
-axum               = { version = "0.8.9", features = ["http2"] }                                                                                                                                                # Servers mounting tower services on bound sockets
-form_urlencoded    = "1.2.3"                                                                                                                                                                                    # application/x-www-form-urlencoded encoding of name and value pairs
-headers            = "0.4.2"                                                                                                                                                                                    # Typed conditional, range, and entity-tag headers
-hickory-resolver   = "0.26.4"                                                                                                                                                                                   # Async DNS resolution with SRV lookups
-http               = "1.6.0"                                                                                                                                                                                    # Request, response, URI, and header types axum and hyper share
-http-body          = "1.1.0"                                                                                                                                                                                    # Body trait and frames that response bodies of tower layers implement
-http-cache-reqwest = "1.0.0-alpha.11"                                                                                                                                                                           # RFC 9111 response cache in embedded store
-matchit            = "0.9.2"                                                                                                                                                                                    # Reader routes over URI templates with parameter suffixes and slashless paths
-mime               = "0.3.18"                                                                                                                                                                                   # Media types parsed with their parameters
-octocrab           = { version = "0.55.0", default-features = false, features = ["default-client", "follow-redirect", "jwt-aws-lc-rs", "retry", "rustls", "rustls-aws-lc-rs", "stream", "timeout", "tracing"] } # GitHub REST client, default `rustls-ring` adds ring beside aws-lc-rs
-percent-encoding   = "2.3.2"                                                                                                                                                                                    # RFC 3986 percent-decoding of URI template variables
-progenitor         = "0.17.1"                                                                                                                                                                                   # Typed clients generated from OpenAPI documents
-reqwest            = { version = "0.13.5", features = ["json", "stream", "gzip", "zstd", "brotli", "blocking"] }                                                                                                # HTTP client with pooling, streaming, and decompression, and a blocking client typst-kit's synchronous downloader reads
-reqwest-middleware = { version = "0.5.2", features = ["json", "rustls"] }                                                                                                                                       # Middleware chain around HTTP clients
-reqwest-tracing    = "0.7.1"                                                                                                                                                                                    # Client request spans with semantic-convention attributes
-sfv                = "0.16.1"                                                                                                                                                                                   # HTTP structured field values
-tokio-tungstenite  = { version = "0.30.0", default-features = false }                                                                                                                                           # WebSocket clients and servers over Tokio streams
-tower              = { version = "0.5.3", features = ["util", "timeout", "limit", "load-shed"] }                                                                                                                # Service and layer composition with timeouts, limits, and load shedding
-tower-http         = { version = "0.7.1", features = ["trace"] }                                                                                                                                                # Request tracing layers on served routes
-url                = { version = "2.5.9", features = ["serde"] }                                                                                                                                                # WHATWG URLs parsed at boundaries
+axum              = { version = "0.8.9", features = ["http2"] }                                                 # Servers mounting tower services on bound sockets
+form_urlencoded   = "1.2.3"                                                                                     # application/x-www-form-urlencoded encoding of name and value pairs
+http              = "1.6.0"                                                                                     # Request, response, URI, and header types axum and hyper share
+matchit           = "0.9.2"                                                                                     # Reader routes over URI templates with parameter suffixes and slashless paths
+percent-encoding  = "2.3.2"                                                                                     # RFC 3986 percent-decoding of URI template variables
+reqwest           = { version = "0.13.5", features = ["json", "stream", "gzip", "zstd", "brotli", "blocking"] } # HTTP client with pooling, streaming, and decompression, and a blocking client typst-kit's synchronous downloader reads
+tokio-tungstenite = { version = "0.30.0", default-features = false }                                            # WebSocket clients and servers over Tokio streams
+url               = { version = "2.5.9", features = ["serde"] }                                                 # WHATWG URLs parsed at boundaries
 
 # --- [REMOTE_PROCEDURE_CALLS]
 
-async-lsp           = { version = "0.2.4", features = ["tokio"] }                                                               # Language Server Protocol clients and servers as tower services
-dap-types           = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Debug Adapter Protocol messages generated from its schema, each request typed to its arguments and response, at the revision Zed pins
-buffa               = { version = "0.9.2", features = ["json"] }                                                                # Protobuf messages with editions, views, and canonical JSON
-buffa-types         = { version = "0.9.2", features = ["json", "jiff"] }                                                        # Protobuf well-known types with JSON mapping and jiff conversion
-connectrpc          = { version = "0.9.1", features = ["server", "client-tls", "axum"] }                                        # Connect, gRPC, and gRPC-Web services and clients
-prost               = "0.14.6"                                                                                                  # Protobuf message encoding that generated gRPC types derive
-prost-types         = "0.14.6"                                                                                                  # Protobuf well-known types and the descriptor set gRPC reflection serves
-protovalidate-buffa = { version = "0.8.0", features = ["json"] }                                                                # Protovalidate rules compiled into message validation
-rmcp                = { version = "3.12.1", default-features = false }                                                          # MCP servers and clients over stdio, Unix sockets, child processes, and Streamable HTTP, each consumer naming its roles and transports, default `chrono` adds chrono beside jiff
-tonic               = { version = "0.14.9", features = ["gzip"] }                                                               # gRPC servers and clients over HTTP/2 with deadlines, streaming, and the gzip messages Connect clients send by default, `GrpcTimeout` answers CANCELLED after calling and polling its inner service
-tonic-health        = "0.14.9"                                                                                                  # Standard `grpc.health.v1` service with a status reporter per served service
-tonic-prost         = "0.14.9"                                                                                                  # prost codec that generated gRPC clients and servers encode messages with
-tonic-reflection    = "0.14.9"                                                                                                  # gRPC server reflection over an encoded descriptor set, a failed request ends its stream with a status, `reflection.proto` states an `ErrorResponse`
-
-# --- [TRANSFER]
-
-object_store = { version = ">=0.14.2, <0.15", features = ["aws", "gcp", "azure", "http"] } # One API over S3, GCS, Azure, HTTP, and local object stores at the release DataFusion links, each store feature on the catalog's reqwest and aws-lc-rs
-reqwest_dav  = "0.4.0"                                                                     # WebDAV transfers
-russh        = "0.66.1"                                                                    # SSH clients and servers reaching remote workers
-russh-sftp   = "4.0.0"                                                                     # SFTP over SSH channels
-suppaftp     = { version = "13.1.0", features = ["tokio-rustls-aws-lc-rs"] }               # FTP and FTPS transfers
+dap-types = { git = "https://github.com/zed-industries/dap-types", rev = "1b461b310481d01e02b2603c16d7144b926339f8" } # Debug Adapter Protocol messages generated from its schema, each request typed to its arguments and response, at the revision Zed pins
+prost     = "0.14.6"                                                                                                  # Protobuf message encoding that generated gRPC types derive
+rmcp      = { version = "3.12.1", default-features = false }                                                          # MCP servers and clients over stdio, Unix sockets, child processes, and Streamable HTTP, each consumer naming its roles and transports, default `chrono` adds chrono beside jiff
 
 # --- [OBSERVABILITY]
 
-instrumented-object-store           = ">=56.0.0, <57"                                                                                                                        # Tracing spans around object store reads, writes, and lists, at the release linking DataFusion's object_store
 log                                 = "0.4.35"                                                                                                                               # Logger registration failure `LogTracer::init` returns
 opentelemetry                       = "0.33.1"                                                                                                                               # Trace, metric, and log API
 opentelemetry-appender-tracing      = "0.33.1"                                                                                                                               # Tracing events exported as log records
 opentelemetry-instrumentation-tokio = "0.3.0"                                                                                                                                # Tokio runtime worker, queue, task, park, and busy-time instruments on the global meter
-opentelemetry-http                  = "0.33.1"                                                                                                                               # W3C trace context injected into and extracted from HTTP headers
 opentelemetry-otlp                  = { version = "0.33.1", features = ["grpc-tonic", "http-json", "reqwest-rustls", "tls-aws-lc", "tls-roots", "gzip-http", "gzip-tonic"] } # OTLP over gRPC, HTTP/protobuf, or HTTP/JSON as `OTEL_EXPORTER_OTLP_PROTOCOL` names, TLS from native roots, gzip when `OTEL_EXPORTER_OTLP_COMPRESSION` names it
 opentelemetry-proto                 = "0.33.1"                                                                                                                               # OTLP messages decoded from OTLP JSON
 opentelemetry-resource-detectors    = "0.13.1"                                                                                                                               # Host, OS, process, container, and service instance resource attributes
 opentelemetry-semantic-conventions  = { version = "0.33.1", features = ["semconv_experimental"] }                                                                            # Semantic-convention attribute names
 opentelemetry_sdk                   = "0.33.1"                                                                                                                               # Tracer, meter, and logger providers with processors and samplers
-oxtel-sql                           = { version = "0.4.2", features = ["sqlx-0.9"] }                                                                                         # Database client spans with OpenTelemetry semantic-convention fields around sqlx queries, recorded through tracing
-pprof                               = { version = "0.15.0", features = ["flamegraph", "frame-pointer"] }                                                                     # In-process CPU profiles and flamegraphs
-pyroscope                           = { version = "2.1.5", features = ["backend-pprof-rs"] }                                                                                 # Continuous profiles pushed to Pyroscope
 sysinfo                             = { version = "0.40.5", default-features = false, features = ["system"] }                                                                # Process and host resource readings, `system` alone links no IOKit
 tracing                             = "0.1.44"                                                                                                                               # Spans and events emitted at service boundaries
 tracing-appender                    = "0.2.5"                                                                                                                                # Rolling and non-blocking file writers, the rolling clock adds `time` beside jiff
@@ -347,90 +197,27 @@ tracing-subscriber                  = { version = "0.3.23", features = ["env-fil
 
 # --- [USER_INTERFACE]
 
-anstream             = "1.0.1"                                                                                    # Writers that keep, strip, or translate ANSI per terminal
-anstyle              = "1.0.15"                                                                                   # Style values shared by help text, terminal output, and TUI spans
-clap                 = { version = "4.6.10", features = ["cargo", "derive", "env"] }                              # Typed command-line arguments and environment values
-clap-verbosity-flag  = { version = "3.0.4", features = ["tracing"] }                                              # Verbosity flags resolved to tracing level filter
-clap_complete        = { version = "4.6.12", features = ["unstable-dynamic"] }                                    # Shell completions each command serves under `COMPLETE=<shell>`, `unstable-dynamic` gating `CompleteEnv` and `clap/unstable-ext`
-clap_mangen          = { version = "0.3.4", features = ["env"] }                                                  # Man pages generated from each command, `env` naming each variable a row reads
-colorchoice-clap     = "1.0.9"                                                                                    # Color choice flag feeding terminal writers
-comfy-table          = "8.0.1"                                                                                    # Terminal tables sized to terminal width
-crossterm            = { version = "0.29.0", features = ["event-stream", "serde"] }                               # Raw mode, alternate screen, async terminal events, and key codes and modifiers decoded from keymap rows
-gilrs                = "0.11.2"                                                                                   # Gamepad input navigating viewports
-iced                 = { version = "0.14.0", features = ["tokio"] }                                               # Windows in The Elm Architecture
-indicatif            = "0.18.6"                                                                                   # Progress bars and spinners
-inquire              = { version = "0.9.5", features = ["editor"] }                                               # Interactive prompts
-minus                = { version = "5.8.0", features = ["static_output", "search"] }                              # In-process pager for a grid taller than the terminal, `/` search
-ratatui              = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] } # Terminal UI layout, buffer diffing, widgets, and the crossterm session, default `all-widgets` adds `time` beside jiff through its calendar, default `underline-color` is on through ratatui-crossterm and its weak termwiz edge adds an older nix and thiserror to the metadata clippy reads
-ratatui-core         = { version = "0.1.2", features = ["std", "anstyle"] }                                       # Conversions between terminal styles and TUI styles
-ratatui-image        = { version = "12.0.0", default-features = false, features = ["crossterm"] }                 # Raster previews in terminal, default `image-defaults` widens the workspace image row and `chafa-dyn` probes pkg-config at build, adds older rustix, thiserror, and rand beside the catalog's
-ratatui-textarea     = "0.9.5"                                                                                    # Multi-line text editing widget, the ratatui-widgets `calendar` default adds `time` beside jiff
-throbber-widgets-tui = "0.11.1"                                                                                   # Activity indicators of pending effects
-tracing-indicatif    = "0.3.14"                                                                                   # Progress bars driven by tracing spans
-tui-logger           = { version = "0.18.3", features = ["crossterm", "tracing-support"] }                        # Log pane fed by tracing events
-tui-popup            = "0.7.7"                                                                                    # Popups and dialogs, `derive_setters` adds an older darling beside instability's and the ratatui-widgets `calendar` default adds `time` beside jiff
-tui-scrollview       = "0.6.8"                                                                                    # Scrollable viewports, the ratatui-widgets `calendar` default adds `time` beside jiff
-tui-tree-widget      = "0.24.1"                                                                                   # Collapsible tree views
-winit                = "0.31.0-beta.4"                                                                            # Platform windows and input events
-
-# --- [DATA_STORAGE]
-
-aws-sdk-s3     = { version = "1.163.0", default-features = false, features = ["default-https-client", "rt-tokio", "behavior-version-latest"] } # S3 buckets, tags, and per-request header changes, default `rustls` adds a legacy hyper client on ring and `sigv4a` its elliptic-curve signer
-clickhouse     = { version = "0.15.3", features = ["rustls-tls-aws-lc", "rustls-tls-native-roots", "inserter", "uuid"] }                       # Typed row inserts and selects over ClickHouse
-duckdb         = { version = "1.20001.0", features = ["json", "parquet", "appender-arrow"] }                                                   # In-process analytics over Parquet, CSV, JSON, and attached databases
-jiff-sqlx      = { version = "1.0.0", features = ["postgres", "sqlite"] }                                                                      # jiff values as sqlx column types
-pgvector       = { version = "0.4.2", features = ["sqlx", "halfvec", "serde"] }                                                                # pgvector column types
-sea-query      = { version = "1.0.2", features = ["with-jiff", "with-uuid", "with-json", "postgres-vector", "postgres-array"] }                # DDL and dynamic queries built from typed table definitions
-sea-schema     = { version = "0.18.1", features = ["sqlx-postgres", "sqlx-sqlite", "runtime-tokio"] }                                          # Live schema discovery that owning types diff against
-libsqlite3-sys = "0.40.0"                                                                                                                      # SQLite C API whose `sqlite3_auto_extension` registers sqlite-vec
-sqlite-vec     = "=0.1.9"                                                                                                                      # `vec0` vector tables linked beside the SQLite `sqlx` bundles, registered by an `unsafe` `sqlite3_auto_extension` call, at the newest release that builds, as later prereleases omit `sqlite-vec-diskann.c` and `sqlite-vec-rescore.c` their `sqlite-vec.c` includes
-sqlx           = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs"] }                         # Database pools on tokio with rustls, each member adds the databases and column types it reads
-
-# --- [MESSAGING]
-
-cloudevents-sdk           = { version = "0.9.0", features = ["axum", "http-binding"] }                                                                                                                # CloudEvents envelopes with HTTP bindings
-lettre                    = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] } # Mail messages over pooled SMTP, default `native-tls` links platform TLS beside rustls
-rdkafka                   = { version = "0.40.0", features = ["zstd"] }                                                                                                                               # Kafka producers, consumers, and admin over librdkafka built from source
-rumqttc-next              = { version = "0.34.0", features = ["tracing"] }                                                                                                                            # MQTT 5 client
-schema_registry_converter = { version = "6.1.0", default-features = false, features = ["futures", "avro", "json", "proto_raw", "rustls_tls"] }                                                        # Schema Registry serdes over Avro, JSON Schema, and Protobuf, default `native_tls` links platform TLS beside rustls
-standardwebhooks          = "1.4.2"                                                                                                                                                                   # Standard Webhooks signing and signature verification over `http` 1 header maps
-zeromq                    = "0.7.0"                                                                                                                                                                   # ZeroMQ sockets
-
-# --- [DEVICES]
-
-async-opcua  = { version = "0.19.0", features = ["client", "server"] }         # OPC UA clients and servers
-bacnet-rs    = "0.3.2"                                                         # BACnet/IP and MS/TP
-hidapi       = "2.6.7"                                                         # USB HID devices
-tokio-modbus = { version = "0.17.0", features = ["tcp-server", "rtu-server"] } # Modbus TCP and RTU clients and servers
-tokio-serial = "5.5.0"                                                         # Async serial ports
+anstream          = "1.0.1"                                                                                    # Writers that keep, strip, or translate ANSI per terminal
+anstyle           = "1.0.15"                                                                                   # Style values shared by help text, terminal output, and TUI spans
+clap              = { version = "4.6.10", features = ["cargo", "derive", "env"] }                              # Typed command-line arguments and environment values
+clap_complete     = { version = "4.6.12", features = ["unstable-dynamic"] }                                    # Shell completions each command serves under `COMPLETE=<shell>`, `unstable-dynamic` gating `CompleteEnv` and `clap/unstable-ext`
+clap_mangen       = { version = "0.3.4", features = ["env"] }                                                  # Man pages generated from each command, `env` naming each variable a row reads
+colorchoice-clap  = "1.0.9"                                                                                    # Color choice flag feeding terminal writers
+comfy-table       = "8.0.1"                                                                                    # Terminal tables sized to terminal width
+crossterm         = { version = "0.29.0", features = ["event-stream", "serde"] }                               # Raw mode, alternate screen, async terminal events, and key codes and modifiers decoded from keymap rows
+inquire           = { version = "0.9.5", features = ["editor"] }                                               # Interactive prompts
+minus             = { version = "5.8.0", features = ["static_output", "search"] }                              # In-process pager for a grid taller than the terminal, `/` search
+ratatui           = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] } # Terminal UI layout, buffer diffing, widgets, and the crossterm session, default `all-widgets` adds `time` beside jiff through its calendar, default `underline-color` is on through ratatui-crossterm and its weak termwiz edge adds an older nix and thiserror to the metadata clippy reads
+ratatui-core      = { version = "0.1.2", features = ["std", "anstyle"] }                                       # Conversions between terminal styles and TUI styles
+tracing-indicatif = "0.3.14"                                                                                   # Progress bars driven by tracing spans
+tui-logger        = { version = "0.18.3", features = ["crossterm", "tracing-support"] }                        # Log pane fed by tracing events
 
 # --- [COLUMNAR]
 
-adbc_core                  = "0.25.0"                                                                                      # Database access through ADBC returning record batches
-adbc_driver_manager        = "0.25.0"                                                                                      # ADBC drivers loaded from shared libraries
-arrow                      = { version = ">=60.2.0, <61", features = ["ipc_compression"] }                                 # Columnar record batches, casts between encodings, and IPC under ZSTD and LZ4, at the release DataFusion links, adding a second num-bigint under arrow-buffer beside nalgebra's
-arrow-flight               = { version = "60.2.0", features = ["flight-sql", "tls-aws-lc"] }                               # Arrow Flight and Flight SQL
-arrow-schema               = { version = ">=60.2.0, <61", features = ["canonical_extension_types"] }                       # Extension types and the canonical uuid type, the `extension` module the arrow facade re-exports nowhere, at arrow's release
-datafusion                 = "56.0.0"                                                                                      # SQL query engine over Arrow and object stores
-datafusion-functions-json  = "0.56.0"                                                                                      # JSON path functions registered on DataFusion sessions, linking a second DataFusion 55 and arrow 59 beside the catalog's until a release on DataFusion 56
-datafusion-substrait       = "56.0.0"                                                                                      # DataFusion plans converted to and from Substrait
-datafusion-table-providers = { version = "0.15.1", features = ["sqlite"] }                                                 # SQLite tables read and written as Arrow with filter pushdown, common crate adds chrono, `time`, sea-query, and arrow `ffi`, `sqlite` adds rusqlite beside sqlx-sqlite on one libsqlite3-sys, linking a second DataFusion 55 and arrow 59 beside the catalog's until a release on DataFusion 56
-deltalake                  = { version = "1.1.2", features = ["datafusion", "s3", "gcs", "azure"] }                        # Delta Lake tables, linking a second DataFusion 55, arrow 59, and object_store 0.13 beside the catalog's until a release on DataFusion 56
-iceberg                    = "0.11.0"                                                                                      # Apache Iceberg tables
-iceberg-catalog-rest       = "0.11.0"                                                                                      # Iceberg REST catalogs
-parquet                    = { version = ">=60.2.0, <61", features = ["object_store", "arrow_canonical_extension_types"] } # Parquet files read and written as record batches over object stores, files and memory, the Parquet UUID logical type mapped to and from `arrow.uuid`, at the release DataFusion links
-polars                     = { version = "0.55.2", features = ["lazy", "parquet", "ipc", "json", "dtype-full", "sql"] }    # Dataframes with lazy query engine
-serde_arrow                = { version = "0.16.0-rc.1", features = ["arrow-60"] }                                          # Typed records encoded into and decoded from record batches against the schema a record states
-substrait                  = { version = "0.66.0", features = ["parse", "extensions", "serde"] }                           # Substrait plan model
-
-# --- [ARRAYS]
-
-hdf5-metno         = { version = "0.15.3", features = ["static", "zlib", "lzf", "blosc-all"] }                                                                                                     # HDF5 arrays
-icechunk           = { version = "2.4.1", default-features = false, features = ["object-store-s3", "object-store-gcs", "object-store-azure", "object-store-http", "object-store-fs", "redirect"] } # Versioned tensor stores over object stores, default `s3` adds a second S3 client beside object_store and turns on the `sigv4a` signer of `aws-sdk-s3`
-netcdf             = { version = "0.12.1", features = ["static"] }                                                                                                                                 # netCDF fields
-zarrs              = { version = "0.23.14", features = ["async", "jiff", "pcodec", "bitround"] }                                                                                                   # Zarr chunked arrays with sharding, pcodec numeric compression, and bit rounding
-zarrs_icechunk     = { version = "0.7.0", default-features = false, features = ["object-store-s3", "object-store-gcs", "object-store-azure", "object-store-http", "object-store-fs", "redirect"] } # Icechunk sessions as zarrs async stores, default `s3` adds aws-sdk-s3 beside object_store
-zarrs_object_store = ">=0.7.0, <0.8"                                                                                                                                                               # Object stores as zarrs async stores at the object_store release DataFusion links
+arrow        = { version = ">=60.2.0, <61", features = ["ipc_compression"] }                                 # Columnar record batches, casts between encodings, and IPC under ZSTD and LZ4, at the release serde_arrow `arrow-60` links, adding a second num-bigint under arrow-buffer beside nalgebra's
+arrow-schema = { version = ">=60.2.0, <61", features = ["canonical_extension_types"] }                       # Extension types and the canonical uuid type, the `extension` module the arrow facade re-exports nowhere, at arrow's release
+parquet      = { version = ">=60.2.0, <61", features = ["object_store", "arrow_canonical_extension_types"] } # Parquet files read and written as record batches over object stores, files and memory, the Parquet UUID logical type mapped to and from `arrow.uuid`, at arrow's release
+serde_arrow  = { version = "0.16.0-rc.1", features = ["arrow-60"] }                                          # Typed records encoded into and decoded from record batches against the schema a record states
 
 # --- [MATHEMATICS]
 
@@ -442,10 +229,7 @@ csaps          = "0.5.0"                                                        
 dashu          = { version = "0.6.2", features = ["num-traits"] }                                                       # Arbitrary-precision integers, rationals, and floats with native numeric traits
 faer           = { version = "0.24.4", default-features = false, features = ["std", "rayon", "sparse-linalg"] }         # Dense and sparse decompositions and solves, default `rand` adds an older rand beside the catalog's
 gauss-quad     = { version = "0.3.2", default-features = false, features = ["rayon"] }                                  # Gauss-Legendre and other quadrature rules over parallel nodes, default `libm` swaps std math for libm
-glam           = { version = "0.34.3", features = ["serde"] }                                                           # SIMD f32 vector and matrix math in graphics code
 glamx          = { version = "0.3.1", features = ["nalgebra"] }                                                         # parry poses converted to and from nalgebra isometries
-inari          = "2.0.0"                                                                                                # Interval arithmetic with verified enclosures
-iso_currency   = { version = "0.7.1", features = ["with-serde"] }                                                       # ISO 4217 currency codes and minor units
 libm           = "0.2.16"                                                                                               # Floating-point decomposition and scaling without manual IEEE representation logic
 nalgebra       = { version = "0.35.0", features = ["serde-serialize", "convert-glam033", "convert-bytemuck", "rayon"] } # Fixed-size vectors, points, and transforms at every geometry signature, vectors and points crossing into parry's glam values, dynamic matrices of sampled designs, draws and dependence, and `convert` for counts entering float arithmetic
 ndarray        = { version = "0.17.2", features = ["rayon", "serde"] }                                                  # N-dimensional arrays holding grids, matrices, and analysis data
@@ -454,7 +238,6 @@ num-complex    = "0.4.6"                                                        
 num-dual       = "0.16.0"                                                                                               # Forward-mode automatic differentiation
 num-traits     = "0.2.19"                                                                                               # Checked generic arithmetic and numeric identities
 rand           = { version = "0.10.4", features = ["chacha"] }                                                          # Seeded generators passed into domain functions
-rand_distr     = "0.6.0"                                                                                                # Sampling distributions over passed-in generators
 rust_decimal   = { version = "1.43.0", features = ["serde-with-str"] }                                                  # Fixed-scale decimals holding money and exact values
 sobol_burley   = "0.5.0"                                                                                                # Owen-scrambled Sobol sequences for low-discrepancy sampling
 statrs         = "0.19.1"                                                                                               # Distributions and descriptive statistics
@@ -476,140 +259,85 @@ clarabel = { version = "0.11.1", features = ["sdp", "blas-src", "lapack-src"] } 
 diffsol  = "0.20.3"                                                                                                                                                   # ODE and DAE solves under BDF, SDIRK and explicit Runge-Kutta with forward sensitivities and adjoint gradients over faer sparse and dense backends
 fmi      = { git = "https://github.com/jondo2010/rust-fmi", rev = "2ffb3e69a15f442f64817eb9129b614236a1f85b", default-features = false, features = ["fmi2", "fmi3"] } # FMI 2 and 3 Co-Simulation imports and instances at a commit linking the catalog's zip ahead of any release, default `ls-bus` adds the FMI 3 bus layer and bytes; fmi-sys builds its FMI 2, FMI 3 and default `ls-bus` bindings through bindgen on libclang whatever features fmi takes
 good_lp  = { version = "1.15.3", default-features = false, features = ["highs"] }                                                                                     # LP and MIP models over HiGHS (CMake, bindgen on libclang), reached through `rasm-optimization`'s default `linear` feature, which a consumer turns off to skip the native build; `allocation` takes any good_lp `Solver` a caller enables
-kasuari  = "0.4.13"                                                                                                                                                   # Cassowary constraint solving of layouts
 nlopt    = "0.8.1"                                                                                                                                                    # Bounded, constrained, local and global optimization over NLopt linked static, its Luksan algorithms under LGPL
 nuts-rs  = "0.19.1"                                                                                                                                                   # No-U-Turn sampling chains over a `CpuLogpFunc`
 
 # --- [GRAPHS]
 
-dugong           = "0.12.1"                                                              # Layered layout of directed graphs with routed edges and clusters
-leiden-rs        = { version = "0.8.1", default-features = false, features = ["rayon"] } # Leiden community detection over a `GraphDataBuilder` graph holding node masses, default `cli` adds clap and `gryf` a second graph library
-manatee          = "0.12.1"                                                              # Force-directed fCoSE layout with constraints
-petgraph         = { version = "0.8.3", features = ["serde-1"] }                         # Graph structures with incremental acyclic order, traversal, ordering, shortest paths, maximum flow, and spanning forests
-petgraph-graphml = "5.0.0"                                                               # GraphML output of graphs
-rustworkx-core   = "0.18.1"                                                              # Keyed topological order, DAG layers, cycle search, simple cycles, pruned Dijkstra visits, eigenvector and Katz centrality, connected components, biconnected blocks, minimum cuts, matchings, and Steiner trees over petgraph
+dugong         = "0.12.1"                                                              # Layered layout of directed graphs with routed edges and clusters
+leiden-rs      = { version = "0.8.1", default-features = false, features = ["rayon"] } # Leiden community detection over a `GraphDataBuilder` graph holding node masses, default `cli` adds clap and `gryf` a second graph library
+manatee        = "0.12.1"                                                              # Force-directed fCoSE layout with constraints
+petgraph       = { version = "0.8.3", features = ["serde-1"] }                         # Graph structures with incremental acyclic order, traversal, ordering, shortest paths, maximum flow, and spanning forests
+rustworkx-core = "0.18.1"                                                              # Keyed topological order, DAG layers, cycle search, simple cycles, pruned Dijkstra visits, eigenvector and Katz centrality, connected components, biconnected blocks, minimum cuts, matchings, and Steiner trees over petgraph
 
 # --- [GEOMETRY]
 
 cavalier_contours = "0.9.0"                                                                               # Polyline offsets, booleans, self-intersection scans, winding numbers and arc flattening over line and arc segments
-curvo             = "0.3.3"                                                                               # NURBS curves and surfaces
 fidget            = { version = "0.5.1", default-features = false, features = ["jit", "mesh", "shapes"] } # Implicit surfaces built from shape trees, JIT-evaluated and meshed by octree, shapes for blends, default `gui`, `rhai`, `wgpu`, and `raster` add UI, scripting, GPU, and raster stacks
-jagua-rs          = { version = "2.0.0", features = ["spp"] }                                             # Collision detection inside 2D irregular nesting
-k                 = "0.32.0"                                                                              # Forward and inverse kinematics of serial chains
 kiddo             = { version = "6.3.2", default-features = false, features = ["multi-threaded"] }        # k-d tree nearest and radius queries in parallel batches, default `fixed` adds fixed-point coordinates
 manifold-rust     = { version = "0.19.6", features = ["parallel"] }                                       # Manifold solids with booleans, extrusion, revolution, slicing, and decomposition
 meshopt           = "0.7.0"                                                                               # Mesh simplification, vertex cache optimization, and EXT_meshopt_compression buffers
 parry3d-f64       = { version = "0.31.1", features = ["parallel"] }                                       # 3D contacts, shape casts, parallel hierarchy refits, ray casts, point projections, bounding volume hierarchies, mesh splits, convex decomposition, voxelization and mass properties over f64 shapes
-rapier3d-f64      = { version = "0.36.1", features = ["parallel"] }                                       # Rigid-body dynamics
 spade             = "2.15.1"                                                                              # Constrained Delaunay triangulation and Voronoi duals
-urdf-rs           = "0.10.0"                                                                              # URDF robot descriptions
 
 # --- [INTERCHANGE]
 
-acadrust        = "0.6.9"                                                                                                                                                                                                                                                                                             # DWG and DXF drawings with plot styles, sheet sets, and layouts
-e57             = { version = "0.11.15", features = ["crc32c"] }                                                                                                                                                                                                                                                      # E57 point clouds with page checksums through the crc32c crate
-gltf            = { version = "1.4.1", features = ["extensions", "extras", "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_unlit", "KHR_materials_variants", "KHR_materials_volume", "KHR_texture_transform"] } # glTF and GLB with lights, PBR material extensions, variants, and texture transforms
-las             = { version = "0.11.2", features = ["laz-parallel"] }                                                                                                                                                                                                                                                 # LAS and LAZ point clouds
-openusd         = { version = "0.9.0", features = ["mmap"] }                                                                                                                                                                                                                                                          # USD stages read from memory maps and authored
-openusd-schemas = { version = "0.9.0", features = ["geom", "shade", "lux", "semantics"] }                                                                                                                                                                                                                             # Typed UsdGeom, UsdShade, UsdLux, and UsdSemantics prims over openusd stages
-pcd-rs          = "0.13.0"                                                                                                                                                                                                                                                                                            # PCD point clouds in ASCII, binary, and LZF-compressed data, fields read by name at their own value kind
-ply-rs-bw       = "4.0.1"                                                                                                                                                                                                                                                                                             # PLY meshes and point clouds
-stl_io          = "0.11.1"                                                                                                                                                                                                                                                                                            # STL meshes
-threemf         = "0.8.1"                                                                                                                                                                                                                                                                                             # 3MF fabrication packages
-tobj            = { version = "4.0.5", features = ["use_f64"] }                                                                                                                                                                                                                                                       # Wavefront OBJ and MTL in f64
+acadrust = "0.6.9"  # DWG and DXF drawings with plot styles, sheet sets, and layouts
+pcd-rs   = "0.13.0" # PCD point clouds in ASCII, binary, and LZF-compressed data, fields read by name at their own value kind
 
 # --- [GEOSPATIAL]
 
-cityjson-json     = "0.12.1"                                                                                                                                               # CityJSON and CityJSONSeq models and feature streams
-cityjson-types    = "0.12.1"                                                                                                                                               # CityJSON 2.0 city objects, boundaries, and transforms
-contour           = "0.13.1"                                                                                                                                               # Contour lines, polygons, and isobands over grids
-flatgeobuf        = { version = "7.0.0", default-features = false, features = ["http"] }                                                                                   # FlatGeobuf files and HTTP range reads, default `default-tls` links platform TLS through an older reqwest's native-tls beside rustls
-gdal              = { version = "0.19.0", features = ["array"] }                                                                                                           # GDAL rasters and OGR vectors
 geo               = { version = "0.34.0", features = ["serde"] }                                                                                                           # Planar predicates, booleans, line clipping, sweep intersections, ball-tree radius queries, buffers, simplification, and triangulation
-geo-traits        = "0.3.0"                                                                                                                                                # Geometry access traits GeoArrow and GeoParquet values read through
 geo-types         = { version = "0.7.21", features = ["serde"] }                                                                                                           # Geometry primitives shared by georust crates
-geoarrow-array    = "0.10.0"                                                                                                                                               # GeoArrow geometry arrays
-geoarrow-expr-geo = "0.10.0"                                                                                                                                               # georust operations on GeoArrow arrays
-geoarrow-schema   = "0.10.0"                                                                                                                                               # GeoArrow extension types
 geographiclib-rs  = { version = "0.2.7", default-features = false }                                                                                                        # Ellipsoidal distance and azimuth from one inverse solve, default accurate adds polygon-area arithmetic
-geohash           = "0.13.2"                                                                                                                                               # Geohash cells
-geojson           = "1.0.0"                                                                                                                                                # GeoJSON
-geoparquet        = { version = "0.10.0", features = ["async"] }                                                                                                           # GeoParquet
-geozero           = { version = "0.15.1", default-features = false, features = ["with-geo", "with-wkb", "with-mvt"] }                                                      # Streaming conversion between WKB, geo-types, and MVT, default `with-geojson` adds an older geojson beside the catalog's
 grib              = { version = "0.21.0", default-features = false, features = ["jpeg2000-unpack-with-hayro", "png-unpack-with-png-crate", "ccsds-unpack-with-rust-aec"] } # GRIB2 fields on latitude–longitude, Gaussian, rotated and projected lattices through grib's own projections, default `jpeg2000-unpack-with-openjpeg` and `ccsds-unpack-with-libaec` build C beside hayro and rust-aec, its hayro-jpeg2000 beside typst's
-h3o               = { version = "0.11.1", features = ["geo"] }                                                                                                             # H3 hexagonal cells
-kml               = "0.15.0"                                                                                                                                               # KML and KMZ, default `zip` turns on zip `time` beside jiff
-osmpbf            = "0.3.8"                                                                                                                                                # OpenStreetMap PBF extracts
-pmtiles           = { version = "0.28.1", features = ["brotli", "http-async", "moka", "reqwest-rustls", "object-store", "tilejson", "write", "zstd"] }                     # PMTiles archives read from memory maps, HTTPS, and object stores, and written
 proj              = "0.32.0"                                                                                                                                               # CRS transforms over PROJ, the system library through pkg-config or else a source build needing `cmake` and a `sqlite3` binary, `Transform` over geo-types geometries
 proj-sys          = "0.28.0"                                                                                                                                               # PROJ C API for calls `proj` wraps none of, `proj_factors` for projection scale and convergence
 projjson          = "0.1.1"                                                                                                                                                # Typed PROJJSON coordinate systems, units, axes, and ellipsoids
 rstar             = "0.14.0"                                                                                                                                               # R*-tree envelope and nearest queries
-shapefile         = { version = "0.9.0", features = ["geo-types"] }                                                                                                        # Shapefiles
 solar-positioning = "0.8.0"                                                                                                                                                # SPA solar positions, elevation crossings, and transits over jiff timestamps and civil dates
-stac              = { version = "0.17.7", features = ["std", "geo", "async"] }                                                                                             # STAC catalogs, items, and collections, `geoparquet` links arrow 58 beside the catalog's arrow 60
-stac-io           = "0.3.6"                                                                                                                                                # STAC reads, writes, and API searches
 thermalcomfort    = "4.8.1"                                                                                                                                                # PMV, UTCI, adaptive comfort, and psychrometrics, over measurements quantities, adds a newer heapless beside the older copies
 
 # --- [COLOR]
 
-color       = { version = "0.3.3", features = ["serde"] }                  # CSS color parsing, serialization, interpolation, and gamut mapping
-colorgrad   = { version = "0.9.0", features = ["preset", "named-colors"] } # Color gradients and colormaps
-colorimetry = { version = "0.1.0", features = ["cct"] }                    # CIE observers, Planckian illuminants, and correlated color temperature, links older nalgebra and geo beside the catalog's
-moxcms      = "0.9.2"                                                      # ICC profile transforms
-palette     = { version = "0.7.7", features = ["serializing"] }            # Typed color spaces, conversions, and chromatic adaptation
+color     = { version = "0.3.3", features = ["serde"] }                  # CSS color parsing, serialization, interpolation, and gamut mapping
+colorgrad = { version = "0.9.0", features = ["preset", "named-colors"] } # Color gradients and colormaps
+moxcms    = "0.9.2"                                                      # ICC profile transforms
 
 # --- [IMAGING]
 
-exr               = "1.74.3"                                                                                               # Multi-layer OpenEXR
 fast_image_resize = { version = "6.2.0", features = ["rayon", "image"] }                                                   # SIMD resampling of previews and downscales, resampling `image` buffers through `IntoImageView`
 image             = { version = "0.25.10", default-features = false, features = ["rayon", "png", "jpeg", "tiff", "webp"] } # PNG, JPEG, TIFF, and WebP raster decode, encode, and conversion, default `default-formats` adds AVIF through rav1e, EXR, DDS, HDR, and other codecs
 image-compare     = "0.5.0"                                                                                                # Structural similarity between images
 imagesize         = "0.15.0"                                                                                               # Image dimensions read from header bytes
-intel_tex_2       = "0.5.0"                                                                                                # BCn, ASTC, and ETC1 texture compression
-jxl-oxide         = { version = "0.12.6", features = ["moxcms"] }                                                          # JPEG XL decoding
-ktx2              = "0.5.0"                                                                                                # KTX2 texture containers
-libvips           = "2.3.0"                                                                                                # Streaming decode, downscale, and ICC over libvips
-nom-exif          = "3.8.0"                                                                                                # EXIF and QuickTime metadata
-opencv            = "0.102.0"                                                                                              # Image processing, camera calibration, feature matching, and video
-oxipng            = "10.2.1"                                                                                               # Lossless PNG optimization
 png               = "0.18.1"                                                                                               # PNG encoding of typst-render pixmaps with their sRGB intent and pixel density, at the release tiny-skia links
-tiff              = { version = "0.11.3", features = ["zstd"] }                                                            # TIFF and DNG containers with tag access and multi-page image sequences, `zstd` adding an older zstd beside the catalog's
-turbojpeg         = "1.5.1"                                                                                                # JPEG encode and decode through libjpeg-turbo
+tiff              = { version = "0.11.3", features = ["zstd"] }                                                            # TIFF and DNG containers with tag access and multi-page image sequences, `zstd` adding an older zstd beside the one parquet and zip link
 
 # --- [TYPOGRAPHY]
 
 fontdb                     = { version = ">=0.23.0, <0.24", default-features = false, features = ["std"] } # Font faces loaded from caller bytes into the database usvg reads, at the release krilla-svg and typst link, defaults `fs`, `memmap`, and `fontconfig` scan system fonts
 fontique                   = { version = "0.14.0", default-features = false, features = ["std"] }          # Font collections registered from caller blobs that parley's `FontContext` holds, at the release parley links, default `system` scans system fonts
-harfrust                   = "0.16.2"                                                                      # Text shaping
 linebender_resource_handle = "0.1.1"                                                                       # Shared font blob with its collection index, the `FontData` parley runs hand out
 parlance                   = "0.1.2"                                                                       # Font family stacks, variation settings, and tags parley styles read
 parley                     = { version = "0.14.0", default-features = false, features = ["std"] }          # Rich text layout with bidi, line breaking, and fallback over caller fonts, default `system` scans system fonts
 skrifa                     = "0.50.0"                                                                      # Font metrics, outlines, axes, and charmaps
-subsetter                  = "0.2.6"                                                                       # Font subsetting with variable instancing
 ttf-parser                 = "0.25.1"                                                                      # Font collection headers read for their face count, at the release typst links
-write-fonts                = { version = "0.56.0", features = ["read"] }                                   # Font table compilation
 
 # --- [GRAPHICS]
 
 kurbo        = { version = "0.13.1", features = ["serde"] }                                   # 2D Bezier paths, affine transforms, flattening, dashing, stroke expansion, offsets, and arc lengths
 linesweeper  = "0.5.0"                                                                        # Boolean operations on curved paths
-resvg        = "0.50.0"                                                                       # SVG rasterization
-tiny-skia    = "0.12.0"                                                                       # CPU rasterization of paths, gradients, and patterns
 usvg         = { version = ">=0.47.0, <0.48", default-features = false, features = ["text"] } # SVG parsing and normalization with text over caller fonts, at the release krilla-svg and typst link, defaults `system-fonts` and `memmap-fonts` scan system fonts
 vello_common = "0.4.0"                                                                        # Reusable raster buffers and native premultiplied pixel conversion
-wgpu         = "31.0.1"                                                                       # WebGPU compute and rendering over native backends
 
 # --- [VISUALIZATION]
 
 merman = { version = "0.12.1", default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape", "native-fonts"] } # Mermaid diagrams parsed, laid out, and rendered to SVG against caller font bytes, defaults add ELK layout and math
-plotly = "0.14.1"                                                                                                                 # Plotly chart documents
 
 # --- [DOCUMENTS]
 
 calamine         = "0.39.0"                                                                                                    # XLSX, XLSB, XLS, and ODS reading, `dates` adds chrono beside jiff, and ODS writing waits on a spreadsheet-ods release linking the catalog's zip, the newest linking an older zip and naming chrono `TimeDelta` in its cell values
-chromiumoxide    = "0.9.1"                                                                                                     # HTML printed to PDF through Chromium
-docx-rs          = "0.4.22"                                                                                                    # DOCX reading and writing
+comemo           = "0.5.1"                                                                                                     # Memoization caches under typst compilation, evicted by age between runs
 hayro            = "0.9.0"                                                                                                     # PDF pages rasterized into caller render contexts
 hayro-svg        = "0.9.0"                                                                                                     # PDF pages converted to SVG
 hayro-syntax     = "0.9.0"                                                                                                     # PDF object, page and stream parsing every hayro member reads, beside krilla's older copy PDF bytes cross to
@@ -621,86 +349,44 @@ msoffice-crypto  = { version = "0.1.1", features = ["legacy-binary"] }          
 pdf_oxide        = { version = "0.3.78", default-features = false, features = ["icc", "signatures", "jpeg2000", "ocr-tract"] } # PDF text, path, table, image and form extraction, editing, PAdES signing, OCR, and PDF/A, UA and X validation; adds chrono and env_logger beside jiff and tracing, and qcms beside moxcms under `icc`
 rust_xlsxwriter  = "0.105.0"                                                                                                   # XLSX writing with formats, tables, charts and constant-memory worksheets, `jiff` feature writes dates with no check of the year range Excel holds
 typst            = "0.15.1"                                                                                                    # Typst typesetting, typst-library adds `time` beside jiff, an older toml beside the catalog's, syntect, and hayagriva with biblatex, and turns on image `gif` and `webp`
+typst-assets     = { version = "0.15.1", features = ["fonts"] }                                                                # Fonts and data files Typst embeds, the `fonts` set as caller font bytes
 typst-bundle     = "0.15.1"                                                                                                    # Typst bundle export and the per-format options record paged export reads
 typst-html       = "0.15.1"                                                                                                    # Typst documents exported to HTML
-typst-kit        = { version = "0.15.1", features = ["system-packages", "emit-diagnostics", "timer"] }                         # Typst file and font stores, Universe packages over a caller's downloader, diagnostics, and per-scope Chrome traces, `embedded-fonts` on the row of a crate passing `fonts::embedded()`, `emit-diagnostics` adds codespan-reporting with an older unicode-width beside the catalog's, `scan-fonts` scans system fonts
+typst-kit        = { version = "0.15.1", features = ["system-packages", "emit-diagnostics", "timer"] }                         # Typst file and font stores, Universe packages over a caller's downloader, diagnostics, and per-scope Chrome traces, `embedded-fonts` on the row of a crate passing `fonts::embedded()`, `emit-diagnostics` adds codespan-reporting with an older unicode-width beside the one ratatui links, `scan-fonts` scans system fonts
 typst-layout     = "0.15.1"                                                                                                    # Typst paged layout
 typst-pdf        = "0.15.1"                                                                                                    # Typst documents exported to PDF
 typst-render     = "0.15.1"                                                                                                    # Typst pages rendered to PNG
 typst-svg        = "0.15.1"                                                                                                    # Typst pages exported to SVG
 umya-spreadsheet = { git = "https://github.com/MathNya/umya-spreadsheet", rev = "e14032bc282a6d0707f704d2d70f1e1677583458" }   # XLSX read-modify-write with styles at a commit linking the catalog's zip, which the stable release does not, ahead of a prerelease capping jiff 0.2 below the lock's, adding chrono beside jiff and older quick-xml and imagesize beside the catalog's
 
-# --- [MEDIA]
-
-c2pa        = { version = "0.92.5", default-features = false, features = ["rust_native_crypto", "file_io"] } # C2PA content credentials read, signed, and verified, default `openssl` builds vendored OpenSSL beside rust_native_crypto and `default_http` adds an older reqwest and ureq on ring beside aws-lc-rs
-cpal        = "0.18.2"                                                                                       # Audio device input and output
-ffmpeg-next = "9.1.0"                                                                                        # Video and audio mux, demux, and encode
-libmpv2     = "7.0.1"                                                                                        # Media playback through mpv
-lofty       = "0.26.0"                                                                                       # Audio metadata tags
-midly       = "0.5.3"                                                                                        # MIDI files
-nokhwa      = { version = "0.10.11", features = ["input-native"] }                                           # Camera frame capture
-ogg         = "0.9.2"                                                                                        # Ogg containers
-opus        = "0.4.0"                                                                                        # Opus encoding and decoding
-subtitler   = "2.13.0"                                                                                       # Subtitle parsing, conversion, and retiming
-symphonia   = { version = "0.6.1", features = ["mp3", "aac", "isomp4"] }                                     # Audio decoding
-
-# --- [MACHINE_LEARNING]
-
-candle-core = { version = "0.11.1", features = ["metal"] }                                                                                                                                      # Tensor computation on CPU and Metal
-genai       = "0.8.0-alpha.1"                                                                                                                                                                   # Model completions across Anthropic, OpenAI, and OpenRouter
-linfa       = "0.9.0"                                                                                                                                                                           # Clustering, linear models, and decision trees
-mistralrs   = { version = "0.8.1", features = ["metal"] }                                                                                                                                       # Local LLM inference with sampling and KV caching
-ort         = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "copy-dylibs", "tls-rustls-no-provider", "api-31", "coreml"] } # ONNX Runtime inference, default `tls-native` links platform TLS beside rustls
-safetensors = "0.8.0"                                                                                                                                                                           # Safetensors weights
-tiktoken-rs = "0.12.1"                                                                                                                                                                          # tiktoken vocabularies
-tokenizers  = "1.0.0-rc.5"                                                                                                                                                                      # BPE, WordPiece, Unigram, and SentencePiece tokenizers
-whisper-rs  = { version = "0.16.0", features = ["metal"] }                                                                                                                                      # Speech recognition
-
 # --- [BUILD]
 
-build-rs          = "0.3.6"                                              # Build script inputs Cargo passes through the environment, read as typed values
-cargo_metadata    = "0.23.1"                                             # Cargo workspace, dependency graph, and compiler message reads
-litrs             = "1.1.0"                                              # Rust string literals decoded from source files outside compiler parsing
-prettyplease      = "0.3.0"                                              # Generated Rust syntax formatted as checked-in source
-protox            = "0.10.0"                                             # Protobuf descriptor sets compiled from `.proto` files with no `protoc` binary
-quote             = "1.0.47"                                             # Rust token generation
-syn               = { version = "3.0.10", features = ["full", "visit"] } # Rust syntax trees that code generation builds
-tame-index        = "0.28.1"                                             # Crate versions and feature tables read from crates.io sparse index
-tonic-prost-build = "0.14.9"                                             # gRPC clients and servers generated from a descriptor set in a build script
+cargo_metadata = "0.23.1" # Cargo workspace, dependency graph, and compiler message reads
 
 # --- [LINTING]
 
 clippy_utils   = { git = "https://github.com/rust-lang/rust-clippy", rev = "2dd71153b54873bce06a89b65653f346fb528d13" } # Type, path, and diagnostic queries over compiler HIR for lint passes
-dylint_linting = "6.4.0"                                                                                                # Late lint declarations and registration entry dylint driver loads
+dylint_linting = "6.6.0"                                                                                                # Late lint declarations and registration entry dylint driver loads
 
 # --- [TESTING]
 
-approx                 = { version = "0.7.0", features = ["vec_impl", "derive"] }                                                                                                                                          # Tolerance comparisons in float assertions
-escargot               = "1.0.1"                                                                                                                                                                                           # Workspace binaries built and located from tests through Cargo messages
-hdrhistogram           = "7.6.0"                                                                                                                                                                                           # Latency histograms with percentile queries at fixed relative error
-criterion              = { version = "0.8.2", features = ["async_tokio"] }                                                                                                                                                 # Statistical benchmarks with saved baselines
-dhat                   = "0.3.3"                                                                                                                                                                                           # Heap profiling global allocator and live allocation counters for benchmarks
-tango-bench            = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] }                                                                                                                  # Paired differential benchmarks with hardware timers and stack randomization
-xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }                                                                                                                                                       # Fast deterministic XXH3 digests for benchmark result verification
-oci-spec               = { version = "0.10.0", default-features = false, features = ["distribution"] }                                                                                                                     # Image references parsed into registry, repository, tag, and digest
-insta                  = { version = "1.49.0", features = ["json", "redactions", "glob", "filters"] }                                                                                                                      # Inline and file snapshot assertions, JSON-RPC transcript snapshots with id redactions, one case per transcript file
-h2                     = "0.4.21"                                                                                                                                                                                          # HTTP/2 client observing GOAWAY and RST_STREAM frames
-http-body-util         = "0.1.5"                                                                                                                                                                                           # Collected response bodies
-hyper                  = { version = "1.13.0", features = ["client", "http1", "http2"] }                                                                                                                                   # Raw HTTP/1 and HTTP/2 client connections in suites
-hyper-util             = { version = "0.1.21", features = ["client-legacy", "tokio", "http1", "http2"] }                                                                                                                   # Tokio IO adapters for hyper connections
-insta-cmd              = "0.7.0"                                                                                                                                                                                           # Binary runs snapshotted with exit code and output
-libtest-mimic          = "0.8.2"                                                                                                                                                                                           # Custom test runners with native libtest discovery
-proptest               = { version = "1.12.0", features = ["attr-macro"] }                                                                                                                                                 # Property tests with shrinking and persisted failures
-proptest-derive        = "0.9.0"                                                                                                                                                                                           # Strategies derived from record types
-proptest-state-machine = "0.9.0"                                                                                                                                                                                           # Model-based tests over operation sequences
-rstest                 = "0.29.1"                                                                                                                                                                                          # Fixtures, parameterized cases, and per-test timeouts
-similar-asserts        = "2.0.0"                                                                                                                                                                                           # Diffed assertion failures over large values
-testcontainers         = { version = ">=0.27.3, <0.28", default-features = false, features = ["aws-lc-rs", "http_wait_plain", "watchdog"] }                                                                                # Disposable service containers with HTTP readiness waits and removal on termination signals, at the release testcontainers-modules links, default `ring` adds ring beside aws-lc-rs
-testcontainers-modules = { version = "0.15.0", default-features = false, features = ["aws-lc-rs", "clickhouse", "kafka", "localstack", "minio", "mosquitto", "hashicorp_vault", "postgres", "redis", "rustfs", "valkey"] } # Prebuilt service definitions that integration tests start, default `ring` adds ring beside aws-lc-rs
-tokio-test             = "0.4.6"                                                                                                                                                                                           # Scripted async byte peers and future polling utilities in tests
-tracing-test           = "0.2.6"                                                                                                                                                                                           # Captured spans and events asserted in tests
-vt100                  = "0.18.1"                                                                                                                                                                                          # Terminal emulator parsing pty output into the screen grid that interactive tests assert
-wiremock               = "0.6.5"                                                                                                                                                                                           # HTTP doubles on loopback server
+approx                 = { version = "0.7.0", features = ["vec_impl", "derive"] }                         # Tolerance comparisons in float assertions
+criterion              = { version = "0.8.2", features = ["async_tokio"] }                                # Statistical benchmarks with saved baselines
+dhat                   = "0.3.3"                                                                          # Heap profiling global allocator and live allocation counters for benchmarks
+tango-bench            = { version = "0.9.0", features = ["async-tokio", "hw-timer", "stack-randomize"] } # Paired differential benchmarks with hardware timers and stack randomization
+xxhash-rust            = { version = "0.8.21", features = ["xxh3"] }                                      # Fast deterministic XXH3 digests for benchmark result verification
+insta                  = { version = "1.49.0", features = ["json", "redactions", "glob", "filters"] }     # Inline and file snapshot assertions, JSON-RPC transcript snapshots with id redactions, one case per transcript file
+http-body-util         = "0.1.5"                                                                          # Collected response bodies
+hyper                  = { version = "1.13.0", features = ["client", "http1", "http2"] }                  # Raw HTTP/1 and HTTP/2 client connections in suites
+hyper-util             = { version = "0.1.21", features = ["client-legacy", "tokio", "http1", "http2"] }  # Tokio IO adapters for hyper connections
+proptest               = { version = "1.12.0", features = ["attr-macro"] }                                # Property tests with shrinking and attribute-macro tests
+proptest-state-machine = "0.9.0"                                                                          # Model-based tests over operation sequences
+rstest                 = "0.29.1"                                                                         # Fixtures, parameterized cases, and per-test timeouts
+similar-asserts        = "2.0.0"                                                                          # Diffed assertion failures over large values
+tokio-test             = "0.4.6"                                                                          # Scripted async byte peers and future polling utilities in tests
+tracing-test           = "0.2.6"                                                                          # Captured spans and events asserted in tests
+vt100                  = "0.18.1"                                                                         # Terminal emulator parsing pty output into the screen grid that interactive tests assert
+wiremock               = "0.6.5"                                                                          # HTTP doubles on loopback server
 
 # --- [MEMBERS]
 
@@ -709,8 +395,8 @@ rasm-process            = { path = "libs/rust/runtime/process", version = "0.1.0
 rasm-telemetry          = { path = "libs/rust/runtime/telemetry", version = "0.1.0" }
 rasm-console            = { path = "libs/rust/terminal/console", version = "0.1.0" }
 rasm-tui                = { path = "libs/rust/terminal/tui", version = "0.1.0" }
-rasm-http               = { path = "libs/rust/services/http", version = "0.1.0" }
-rasm-mcp                = { path = "libs/rust/services/mcp", version = "0.1.0" }
+rasm-http               = { path = "libs/rust/network/http", version = "0.1.0" }
+rasm-mcp                = { path = "libs/rust/ai/mcp", version = "0.1.0" }
 rasm-mesh               = { path = "libs/rust/geometry/mesh", version = "0.1.0" }
 rasm-proximity          = { path = "libs/rust/geometry/proximity", version = "0.1.0" }
 rasm-planar-geometry    = { path = "libs/rust/geometry/planar-geometry", version = "0.1.0" }
@@ -956,8 +642,7 @@ lto           = "thin"             # Links drop dependency code no call reaches,
 debug         = "line-tables-only" # Release frames show function, file, and line, read from the binary on Linux and from the build folder's objects on macOS
 
 [profile.release.package.rasm-lints]
-debug           = "full"     # Lint passes Dylint loads from its release build stop with their variables
-split-debuginfo = "unpacked" # Dylint loads a renamed copy, whose debug map still names the build folder's objects
+debug = "full" # Lint passes Dylint loads from its release build stop with their variables
 
 [profile.dist]
 inherits        = "release" # `cargo dylint` builds lint libraries under unwinding `release`

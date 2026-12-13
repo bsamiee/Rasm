@@ -43,15 +43,28 @@ error: cannot read absent.size: [os error]
 
 ## [02]-[CHECK]
 
+`.config/insta.yaml` at the workspace root holds the choices every run shares:
+
+```yaml
+behavior:
+    update: "no"
+test:
+    runner: nextest
+    unreferenced: reject
+    disable_nextest_doctest: true
+```
+
 Checks before merge run every test and every snapshot through nextest:
 
 ```bash
-cargo insta test --workspace --test-runner nextest --check --unreferenced reject --disable-nextest-doctest
+cargo insta test --workspace --check
 ```
 
-- `cargo insta test` runs `cargo test` unless `--test-runner nextest`, `INSTA_TEST_RUNNER`, or `test.runner` in `.config/insta.yaml` names nextest
+- `update: "no"` keeps plain test runs from writing `.snap.new` or `.pending-snap` files beside sources
+- `cargo insta test` sets `INSTA_UPDATE` for its own test process, so its runs still collect pending snapshots for review
+- `runner: nextest` replaces `cargo test`, and `disable_nextest_doctest` drops the doctest pass a separate `cargo test --doc` runs
 - `--check` fails each changed or missing snapshot, where a run without it passes each mismatch and exits 1 with snapshots to review
-- `--unreferenced reject` fails on a `.snap` no assertion named, and runs over the whole suite, as a filtered run rejects each snapshot it skipped
+- `unreferenced: reject` fails on a `.snap` no assertion named, and runs over the whole suite, as a filtered run rejects each snapshot it skipped
 - Snapshots asserted only in a package `default-filter` drops fail that reject, and tests against real services hold none
 - Arguments after `--` reach nextest's test-binary slot, where a substring selects tests and an `-E` filterset fails
 - `cargo-mutants` runs with `INSTA_UPDATE=no` and `INSTA_FORCE_PASS=0`, where a snapshot catches mutants
@@ -60,6 +73,6 @@ cargo insta test --workspace --test-runner nextest --check --unreferenced reject
 ## [03]-[REVIEW]
 
 New and changed snapshots are written as `.snap.new` files and `.pending-snap` entries, accepted one at a time:
-1. Run `cargo insta test --test-runner nextest`, which writes each pending snapshot
+1. Run `cargo insta test`, which writes each pending snapshot
 2. Run `cargo insta pending-snapshots`, which lists each by `.snap` path, or by `file:line` for an inline snapshot
 3. Read each `.snap.new` against its input, then run `cargo insta accept --snapshot <path>` or `reject`, `<path>` as step 2 prints it

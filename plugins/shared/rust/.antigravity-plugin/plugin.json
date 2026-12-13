@@ -3,7 +3,7 @@
     "name": "rust",
     "displayName": "Rust",
     "version": "0.1.0",
-    "description": "Rust algebraic types, results, traits, and async effects, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging",
+    "description": "Rust algebraic types, results, traits, and async effects, Cargo workspace builds, tests through rstest, proptest, insta, nextest, and cargo-mutants, and debugging",
     "author": {
         "name": "Bardia Samiee"
     }

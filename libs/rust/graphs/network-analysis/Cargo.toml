@@ -19,17 +19,17 @@ bench   = false
 
 [dependencies]
 rayon                = { workspace = true }
-nonempty-collections = { workspace = true }
+nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 derive_more          = { workspace = true }
-indexmap             = { workspace = true }
+indexmap             = { workspace = true, public = true }
 itertools            = { workspace = true }
-typed_floats         = { workspace = true }
+typed_floats         = { workspace = true, public = true }
 ordered-float        = { workspace = true }
-nalgebra             = { workspace = true }
-leiden-rs            = { workspace = true }
-petgraph             = { workspace = true }
+nalgebra             = { workspace = true, public = true }
+leiden-rs            = { workspace = true, public = true }
+petgraph             = { workspace = true, public = true }
 rustworkx-core       = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

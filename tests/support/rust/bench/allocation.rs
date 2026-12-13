@@ -7,10 +7,6 @@ use std::thread::AccessError;
 
 use crate::{AllocationDrift, BenchError};
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-pub type NeverGrowInPlaceAlloc<A = System> = CountingAlloc<A, true>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHARD_COUNT: usize = 64;
@@ -20,6 +16,12 @@ thread_local! {
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reallocation {
+    InPlace,
+    Moving,
+}
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AllocationStats {
@@ -59,19 +61,20 @@ impl Shard {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub struct CountingAlloc<A = System, const MOVING: bool = false> {
+pub struct CountingAlloc<A = System> {
     inner: A,
+    reallocation: Reallocation,
     shards: [Shard; SHARD_COUNT],
     active: AtomicBool,
     live: AtomicUsize,
     peak: AtomicUsize,
 }
 
-impl<A, const MOVING: bool> CountingAlloc<A, MOVING> {
+impl<A> CountingAlloc<A> {
     // --- [LIFECYCLE]
 
     #[must_use]
-    pub const fn new(inner: A) -> Self { Self { inner, shards: [const { Shard::new() }; SHARD_COUNT], active: AtomicBool::new(false), live: AtomicUsize::new(0), peak: AtomicUsize::new(0) } }
+    pub const fn new(inner: A, reallocation: Reallocation) -> Self { Self { inner, reallocation, shards: [const { Shard::new() }; SHARD_COUNT], active: AtomicBool::new(false), live: AtomicUsize::new(0), peak: AtomicUsize::new(0) } }
 
     pub fn measure<T>(&self, operation: impl FnOnce() -> T) -> Result<(T, AllocationStats), BenchError> {
         let _scope = AllocationScope::begin(&self.active)?;
@@ -145,7 +148,7 @@ impl<A, const MOVING: bool> CountingAlloc<A, MOVING> {
 }
 
 #[expect(unsafe_code, reason = "GlobalAlloc forwards valid layouts and pointers; moving realloc allocates before copying the size shared by both layouts and releasing the original")]
-unsafe impl<A, const MOVING: bool> GlobalAlloc for CountingAlloc<A, MOVING>
+unsafe impl<A> GlobalAlloc for CountingAlloc<A>
 where A: GlobalAlloc
 {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -170,22 +173,25 @@ where A: GlobalAlloc
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if MOVING {
-            let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
-            let next = unsafe { self.alloc(new_layout) };
-            if !next.is_null() {
-                let copied = layout.size().min(new_size);
-                unsafe { ptr::copy_nonoverlapping(ptr, next, copied) };
-                unsafe { self.dealloc(ptr, layout) };
-                self.shard().reallocs.fetch_add(1, Relaxed);
+        match self.reallocation {
+            Reallocation::Moving => {
+                let new_layout = unsafe { Layout::from_size_align_unchecked(new_size, layout.align()) };
+                let next = unsafe { self.alloc(new_layout) };
+                if !next.is_null() {
+                    let copied = layout.size().min(new_size);
+                    unsafe { ptr::copy_nonoverlapping(ptr, next, copied) };
+                    unsafe { self.dealloc(ptr, layout) };
+                    self.shard().reallocs.fetch_add(1, Relaxed);
+                }
+                next
             }
-            next
-        } else {
-            let next = unsafe { self.inner.realloc(ptr, layout, new_size) };
-            if !next.is_null() {
-                self.reallocated(layout.size(), new_size);
+            Reallocation::InPlace => {
+                let next = unsafe { self.inner.realloc(ptr, layout, new_size) };
+                if !next.is_null() {
+                    self.reallocated(layout.size(), new_size);
+                }
+                next
             }
-            next
         }
     }
 }

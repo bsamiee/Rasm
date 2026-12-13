@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-bench-geometry"
 edition.workspace = true
-publish           = false
-autobenches       = false
 description       = "Geometry benchmarks for mesh, spatial queries, planar topology, implicit surfaces, and form finding"
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -17,6 +15,11 @@ harness = false
 [[bench]]
 name    = "alloc"
 path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "heap"
+path    = "heap.rs"
 harness = false
 
 [[bench]]

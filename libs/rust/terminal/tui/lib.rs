@@ -9,7 +9,6 @@ use std::error::Report;
 use std::io::{self, IsTerminal as _};
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
-#[cfg(not(panic = "abort"))]
 use std::thread;
 use std::time::Instant;
 use std::{panic, process};
@@ -144,18 +143,14 @@ where
                 },
             );
             ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            #[cfg(not(panic = "abort"))]
             let owner = thread::current().id();
             let hooked = Arc::clone(&held);
             panic::update_hook(move |hook, info| {
-                (cfg_select! {
-                    panic = "abort" => true,
-                    _ => thread::current().id() == owner,
-                })
-                .then(|| session::left(P::MODES, &hooked))
-                .into_iter()
-                .flatten()
-                .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
+                (cfg!(panic = "abort") || thread::current().id() == owner)
+                    .then(|| session::left(P::MODES, &hooked))
+                    .into_iter()
+                    .flatten()
+                    .for_each(|error| tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "terminal release failed"));
                 hook(info);
             });
             let entering = try bikeshed io::Result<Terminal<CrosstermBackend<io::Stdout>>> {

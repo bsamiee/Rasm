@@ -4,12 +4,12 @@ use std::alloc::System;
 use std::path::Path;
 
 use clap::Parser as _;
-use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, must};
+use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, Reallocation, must};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
-static ALLOCATOR: CountingAlloc = CountingAlloc::new(System);
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::InPlace);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

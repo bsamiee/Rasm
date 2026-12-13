@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-pdf-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -44,7 +42,7 @@ skrifa                     = { workspace = true }
 strict-num                 = { workspace = true }
 thiserror                  = { workspace = true }
 tiff                       = { workspace = true }
-tokio                      = { workspace = true }
+tokio                      = { workspace = true, features = ["macros", "rt"] }
 typed_floats               = { workspace = true }
 typst-kit                  = { workspace = true, features = ["embedded-fonts"] }
 uom                        = { workspace = true }

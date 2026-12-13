@@ -23,7 +23,7 @@ where E: Display {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-pub use allocation::{AllocationStats, CountingAlloc, NeverGrowInPlaceAlloc};
+pub use allocation::{AllocationStats, CountingAlloc, Reallocation};
 pub use dhat::HeapStats;
 pub use error::{AllocationDrift, BenchError};
 pub use fixtures::{SeededRng, assert_digest, digest_chunks};

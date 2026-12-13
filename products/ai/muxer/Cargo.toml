@@ -4,23 +4,24 @@
 name              = "mcp-muxer"
 version           = "0.1.0"
 edition.workspace = true
-description       = "Serves each stdio MCP server over Streamable HTTP from one process every agent session shares"
 publish           = false
+description       = "Serves each stdio MCP server over Streamable HTTP from one process every agent session shares"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bin]]
-name = "mcp-muxer"
-path = "main.rs"
-test = false
+name  = "mcp-muxer"
+path  = "main.rs"
+test  = false
+bench = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
 backon                             = { workspace = true }
 futures                            = { workspace = true }
-tokio                              = { workspace = true }
-tokio-util                         = { workspace = true }
+tokio                              = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
+tokio-util                         = { workspace = true, features = ["rt"] }
 moka                               = { workspace = true }
 dirs                               = { workspace = true }
 which                              = { workspace = true }

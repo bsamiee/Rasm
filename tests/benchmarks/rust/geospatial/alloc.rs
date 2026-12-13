@@ -4,14 +4,14 @@ use std::alloc::System;
 use std::error::Report;
 
 use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc};
+use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, Reallocation};
 
 use crate::workloads::{Failure, Scenario};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
-static ALLOCATOR: NeverGrowInPlaceAlloc<System> = NeverGrowInPlaceAlloc::new(System);
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

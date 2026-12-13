@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-telemetry-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -13,9 +11,10 @@ name = "telemetry"
 path = "main.rs"
 
 [[bin]]
-name = "telemetry-fixture"
-path = "fixture.rs"
-test = false
+name  = "telemetry-fixture"
+path  = "fixture.rs"
+test  = false
+bench = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -24,7 +23,7 @@ camino               = { workspace = true }
 clap                 = { workspace = true }
 nonempty-collections = { workspace = true }
 rasm-telemetry       = { workspace = true, features = ["process"] }
-tokio                = { workspace = true }
+tokio                = { workspace = true, features = ["macros", "rt"] }
 tracing              = { workspace = true }
 tracing-subscriber   = { workspace = true }
 

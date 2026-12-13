@@ -3,14 +3,14 @@
 use std::alloc::System;
 
 use clap::Parser as _;
-use rasm_bench::{NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
+use rasm_bench::{CountingAlloc, NativeOptions, NativeReport, Reallocation, must};
 
 use crate::workloads::{AllocationGate, Outcome, Suite, visit};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
-static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

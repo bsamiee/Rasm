@@ -2,12 +2,12 @@ use core::hint::black_box;
 use std::alloc::System;
 
 use clap::Parser as _;
-use rasm_bench::{BenchError, NativeOptions, NativeReport, NeverGrowInPlaceAlloc, must};
+use rasm_bench::{BenchError, CountingAlloc, NativeOptions, NativeReport, Reallocation, must};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #[global_allocator]
-static ALLOCATOR: NeverGrowInPlaceAlloc = NeverGrowInPlaceAlloc::new(System);
+static ALLOCATOR: CountingAlloc = CountingAlloc::new(System, Reallocation::Moving);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

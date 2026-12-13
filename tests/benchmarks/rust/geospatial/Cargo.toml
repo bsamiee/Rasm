@@ -4,8 +4,6 @@
 name              = "rasm-bench-geospatial"
 edition.workspace = true
 description       = "Annual solar exposure, weather and coordinate transformation benchmarks"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

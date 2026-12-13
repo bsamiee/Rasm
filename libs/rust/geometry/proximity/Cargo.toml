@@ -21,20 +21,20 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true }
-nonempty-collections = { workspace = true }
+rayon                = { workspace = true, public = true }
+nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 derive-where         = { workspace = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
-typed_floats         = { workspace = true }
+typed_floats         = { workspace = true, public = true }
 bytemuck             = { workspace = true }
 glamx                = { workspace = true }
-nalgebra             = { workspace = true }
-kiddo                = { workspace = true }
-parry3d-f64          = { workspace = true }
-rasm-stats           = { workspace = true }
+nalgebra             = { workspace = true, public = true }
+kiddo                = { workspace = true, public = true }
+parry3d-f64          = { workspace = true, public = true }
+rasm-stats           = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

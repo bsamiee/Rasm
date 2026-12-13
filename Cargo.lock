@@ -3188,9 +3188,9 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "dylint_internal"
-version = "6.4.0"
+version = "6.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "178088214594b0bb2b6e4bb4d6000d5e05528cf8a61099b860cfa2824db30ed4"
+checksum = "90467ae6b800f0de387561d408b1efd8f5bc823164bc44837f6667fb839172bd"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -3208,9 +3208,9 @@ dependencies = [
 
 [[package]]
 name = "dylint_linting"
-version = "6.4.0"
+version = "6.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3cde7791da9798baa682c1e5f4ab04b78c1618e2629806a96d15aba16ee8a44"
+checksum = "f3c817ce1d630511f40ed52982013fd28feb9b5ec20700a5d1e10dbeb4225172"
 dependencies = [
  "cargo_metadata",
  "dylint_internal",
@@ -10844,6 +10844,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rasm-bench-network"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "clap",
+ "criterion",
+ "futures",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "nonempty-collections",
+ "rasm-bench",
+ "rasm-http",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "validated",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "rasm-bench-numerics"
 version = "0.0.0"
 dependencies = [
@@ -10904,29 +10927,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "validated",
- "xxhash-rust",
-]
-
-[[package]]
-name = "rasm-bench-services"
-version = "0.0.0"
-dependencies = [
- "axum",
- "bytes",
- "clap",
- "criterion",
- "futures",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "nonempty-collections",
- "rasm-bench",
- "rasm-http",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
  "validated",
  "xxhash-rust",
 ]

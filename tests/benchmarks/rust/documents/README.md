@@ -1,6 +1,6 @@
 # [DOCUMENT_BENCHMARKS]
 
-All cases use deterministic synthetic architectural documents. Criterion wall-clock targets are hook-free; the `alloc` and `counters` targets emit separate native measurements with the same case names.
+All cases use deterministic synthetic architectural documents. Criterion wall-clock targets are hook-free; the `alloc`, `heap`, and `counters` targets emit separate native measurements with the same case names.
 
 | [INDEX] | [TARGET]    | [REGIMES]                                                                                |
 | :-----: | :---------- | :--------------------------------------------------------------------------------------- |
@@ -22,6 +22,6 @@ All cases use deterministic synthetic architectural documents. Criterion wall-cl
 
 Typst cold case clears the global Comemo cache, and the incremental case prepares the first compilation, edits the final imported section, and resets the file store before timing. Native allocation gates omit these cache-owning compilation cases, as memoization retained across compilations is intentional and reporting it as a leak would mischaracterize the operation. Allocation measurements for PDF, prepared Typst PDF export, and workbooks include temporary setup and teardown (a disposable workbook clone among them), while Criterion and counter measurements exclude batch preparation. Expensive fixtures build only when a matching case runs.
 
-Default `alloc` target forces moving reallocations and checks zero retained bytes. `cargo bench --locked -p rasm-bench-documents --bench alloc --features heap -- --output <path>` runs an independent DHAT measurement. Its peak heap high-water mark is not RSS, and its raw report must not overwrite the default allocation baseline.
+Target `alloc` forces moving reallocations and checks zero retained bytes. `nx bench rasm_bench_documents -c heap` measures DHAT peak bytes (heap high-water marks, not RSS) against its own baseline, and `-c update-heap` records that baseline.
 
 No spatial imposition operation exists in the PDF API; assembly measures real page selection and reordering, not an invented imposition kernel. The PDF/A-2b case exercises the library's validator, not a claim of independent full standards certification.

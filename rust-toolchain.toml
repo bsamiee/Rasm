@@ -1,12 +1,12 @@
 # --- [TOOLCHAIN] ------------------------------------------------------------------------
 
 [toolchain]
+# Moves only with Cargo.toml clippy_utils rev, through nx upgrade (cargo dylint upgrade)
 channel    = "nightly-2026-11-12"
 profile    = "minimal"
 components = [
     "clippy",
     "rustfmt",
-    "rust-analyzer",
     "rust-src",
     "rust-docs-json",
     "llvm-tools",

@@ -1,15 +1,11 @@
-# --- [STORE] ----------------------------------------------------------------------------
+experimental = ["setup-scripts"]
 
-[store]
-dir = ".artifacts/cargo/nextest"
+# --- [SCRIPTS] --------------------------------------------------------------------------
 
-# --- [TEST_GROUPS] ----------------------------------------------------------------------
-
-[test-groups.derang-dotnet]
-max-threads = 1
-
-[test-groups.nlopt-rng]
-max-threads = 1
+[scripts.setup.derang-dotnet]
+command        = "dotnet build tests/products/ai/derang/fixtures/dotnet/Derang.Fixture.csproj"
+capture-stdout = true                                                                          # MSBuild output stays off the libtest JSON stream on stdout, and nextest prints it when the build fails
+capture-stderr = true
 
 # --- [PROFILE] --------------------------------------------------------------------------
 
@@ -18,25 +14,18 @@ max-threads = 1
 [profile.default]
 fail-fast      = false
 failure-output = "immediate-final"
-default-filter = "not (package(rasm-mcp-tests) and test(/^conformance::/))"
 leak-timeout   = { period = "200ms", result = "fail" }
 slow-timeout   = { period = "60s", terminate-after = 3 }
 
-# --- [OVERRIDES]
+[[profile.default.scripts]]
+filter = "package(derang-tests) and test(/dotnet/)"
+setup  = "derang-dotnet"                            # One build before both .NET cases, which then read its `TargetPath` and run in parallel
 
 [[profile.default.overrides]]
 filter       = "package(rasm-lints-tests)"
-slow-timeout = { period = "120s", terminate-after = 4 }
+slow-timeout = { period = "120s", terminate-after = 4 } # UI cases compile fixture crates cold under dylint (b0a4ea4ed5)
 
-[[profile.default.overrides]]
-filter     = "package(derang-tests) and test(/dotnet/)"
-test-group = "derang-dotnet"                            # Both .NET cases build one fixture project into one build folder
+# --- [MUTANTS]
 
-[[profile.default.overrides]]
-filter     = "package(rasm-optimization-tests) and test(/^nonlinear::/)"
-test-group = "nlopt-rng"                                                 # NLopt global PRNG state requires serialized execution
-
-# --- [CONFORMANCE]
-
-[profile.conformance]
-default-filter = "package(rasm-mcp-tests) and test(/^conformance::/)"
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" } # cargo-mutants decides each mutant on its first failure, and a run tallying every failing test passes `-- --no-fail-fast`

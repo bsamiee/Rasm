@@ -18,28 +18,28 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures                            = { workspace = true }
-tokio                              = { workspace = true }
+futures                            = { workspace = true, public = true }
+tokio                              = { workspace = true, public = true, features = ["rt", "time"] }
 tokio-stream                       = { workspace = true }
-nonempty-collections               = { workspace = true }
-sysexits                           = { workspace = true }
+nonempty-collections               = { workspace = true, public = true }
+sysexits                           = { workspace = true, public = true }
 thiserror                          = { workspace = true }
 validated                          = { workspace = true }
 derive_more                        = { workspace = true }
 itertools                          = { workspace = true }
-serde                              = { workspace = true }
+serde                              = { workspace = true, public = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 tracing-log                        = { workspace = true }
 anstream                           = { workspace = true }
 anstyle                            = { workspace = true }
-clap                               = { workspace = true }
-crossterm                          = { workspace = true }
-ratatui                            = { workspace = true }
+clap                               = { workspace = true, public = true }
+crossterm                          = { workspace = true, public = true }
+ratatui                            = { workspace = true, public = true }
 ratatui-core                       = { workspace = true }
 tui-logger                         = { workspace = true }
-rasm-cli                           = { workspace = true }
-rasm-telemetry                     = { workspace = true, features = ["process"] }
+rasm-cli                           = { workspace = true, public = true }
+rasm-telemetry                     = { workspace = true, public = true, features = ["process"] }
 
 [target."cfg(unix)".dependencies]
 rustix = { workspace = true }

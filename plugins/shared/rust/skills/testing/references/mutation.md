@@ -8,18 +8,30 @@
 
 ```toml
 test_tool                  = "nextest"
-test_package               = ["<package>", "<support>"]
+gitignore                  = true
+output                     = "<output>"
 exclude_globs              = ["<tests>/**"]
-cap_lints                  = true
-additional_cargo_test_args = ["--no-tests=warn"]
+additional_cargo_args      = ["--config", "build.warnings='allow'", "--config", "profile.test.debug='none'"]
+additional_cargo_test_args = ["--profile", "mutants", "--no-tests=warn"]
 ```
 
-`<support>` is the workspace's support crate, and `<tests>` a folder holding test packages and no support crate:
-- `test_package` names each package whose tests run per mutant, and a run without it tests the mutated package's own tests alone
+`<output>` is the folder holding `mutants.out/`, and `<tests>` a folder holding test packages, benchmarks, and harnesses. `.config/nextest.toml` holds the `mutants` profile:
+
+```toml
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }
+```
+
+- Libraries set `[lib] test = false`, so a run names each library and its suite: `cargo mutants --package <crate> --test-package <package>`
+- Pairings come from `cargo metadata`, where each suite package lists its library among its dependencies
+- `--test-package` narrows the tests a run takes for its baseline and every mutant
+- Command-line flags override config scalars, and list keys (`exclude_globs`, `additional_cargo_args`) append
+- `gitignore = true` keeps ignored trees (build and cache folders) out of each copy, and its default is off
 - `exclude_globs` keeps the `[lib]` and `[[bin]]` targets of test packages out, as every library and binary target of a selected package takes mutants
-- `cap_lints = true` keeps a denied lint from marking a mutant unviable
+- `build.warnings='allow'` keeps a workspace's `build.warnings = "deny"` from failing mutant builds over `warn`-level lints, while rustc's deny-by-default lints still mark a mutant unviable, and `debug='none'` shortens each build
+- `cap_lints = true` passes `--cap-lints=warn` through `CARGO_ENCODED_RUSTFLAGS`, which replaces `build.rustflags`, so a workspace with lints at `warn` leaves it unset
 - `--no-tests=warn` makes a mutant whose filtered run selects no test read as missed, where nextest's exit status 4 otherwise counts it as caught
-- Baselines test the mutated package alone whatever `test_package` names
+- Profile `mutants` stops at a mutant's first failing test, and a run tallying every failing test passes `-- --no-fail-fast`
 - Runs copy the tree and leave the source untouched, where `--in-place` edits the checkout
 
 Scope flags select what a run mutates:
@@ -57,21 +69,21 @@ Each genre of mutant names the case that catches it:
 
 ## [03]-[OUTCOMES]
 
-`mutants.out/` holds `caught.txt`, `missed.txt`, `timeout.txt`, `unviable.txt`, `outcomes.json`, a diff per mutant, and a nextest log per mutant under `log/`:
+`<output>/mutants.out/` holds `caught.txt`, `missed.txt`, `timeout.txt`, `unviable.txt`, `outcomes.json`, a diff per mutant, and a nextest log per mutant under `log/`:
 - Exit status 4 means a failing baseline, 3 a timeout, 2 a missed mutant, 1 a usage error, and 0 none, read in that order of precedence
 - Timeouts mark a mutant hanging a test (a loop bound flipped), and a test's own deadline turns it into a catch
 - Unviable mutants fail to build and test nothing
 
-Each test's caught mutants come from the logs of one whole-suite run under `fail-fast = false`, where nextest prints a failing test twice, once as it fails and once in its summary. Counting each test once per log gives each test's caught count, a log of a mutant in `timeout.txt` naming tests still running at the kill:
+Each test's caught mutants come from the logs of one whole-suite run with `-- --no-fail-fast`, where nextest prints a failing test twice, once as it fails and once in its summary. Counting each test once per log gives each test's caught count, a log of a mutant in `timeout.txt` naming tests still running at the kill:
 
 ```bash
-rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' mutants.out/log/*.log | sort -u | cut -d: -f2- | sort | uniq -c | sort -n
+rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' <output>/mutants.out/log/*.log | sort -u | cut -d: -f2- | sort | uniq -c | sort -n
 ```
 
 Logs naming one test alone give the mutants no other test catches, counted per test:
 
 ```bash
-rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' mutants.out/log/*.log | jq -Rrn '
+rg -o -H '(?:FAIL|TIMEOUT) +\[.*\) \S+ (\S+)$' -r '$1' <output>/mutants.out/log/*.log | jq -Rrn '
     [inputs | capture("^(?<log>[^:]+):(?<test>.+)$")] | group_by(.log) | map(map(.test) | unique | select(length == 1)[0])
     | group_by(.)[] | "\(length)\t\(.[0])"'
 ```

@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-process-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -13,16 +11,17 @@ name = "process"
 path = "main.rs"
 
 [[bin]]
-name = "proc-peer"
-path = "peer.rs"
-test = false
+name  = "proc-peer"
+path  = "peer.rs"
+test  = false
+bench = false
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
 clap         = { workspace = true }
 rasm-process = { workspace = true }
-tokio        = { workspace = true, features = ["io-std"] }
+tokio        = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "time"] }
 
 [target."cfg(unix)".dependencies]
 nix = { workspace = true, features = ["fs", "ioctl", "process", "term"] }
@@ -33,8 +32,9 @@ proptest     = { workspace = true }
 rasm-testing = { workspace = true }
 rstest       = { workspace = true }
 tempfile     = { workspace = true }
-tokio-test   = { workspace = true }
 thiserror    = { workspace = true }
+tokio        = { workspace = true, features = ["sync"] }
+tokio-test   = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -38,6 +38,7 @@ Parameter types state every value a function accepts, and its return type every 
 - Computed flags are the value they read (`a.cmp(&b)`, `Some(_)`, `0..18`)
 - Defaults needing no context are the field's own (`field: T = value` under `default_field_values`), and `Option` holds absence a later owner fills
 - Values differing per platform or build are one `cfg_select!` around the differing part, and an item one platform alone holds takes `#[cfg]`
+- Code reading the panic strategy branches on `cfg!(panic = "abort")`, so one unwinding pass compiles and lints both arms
 - Values following a rule compute from parameters or a variant's rank (`plan >= Plan::Team`), and a table holds values no rule derives
 - Facts a dependency, crate table, or the build states come from it (a version constant, a unit ratio, its `Display` text, `env!("CARGO_PKG_NAME")`)
 - Strings hold text a reader receives or a wire's fixed token, and a kind, key, or name derives from its owner (a type, a variant, a field)

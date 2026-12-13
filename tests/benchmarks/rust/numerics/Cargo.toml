@@ -4,8 +4,6 @@
 name              = "rasm-bench-numerics"
 edition.workspace = true
 description       = "Numerical analysis, simulation, optimization, regression, signal and statistical benchmarks"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

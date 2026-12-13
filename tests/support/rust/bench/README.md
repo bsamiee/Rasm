@@ -4,16 +4,16 @@ Shared benchmark fixtures, allocation accounting, hardware counters, and reports
 
 ## [01]-[ALLOCATION]
 
-Install `CountingAlloc<System>` or `NeverGrowInPlaceAlloc<System>` as a global allocator in dedicated allocation binaries. Criterion wall-time and Tango binaries use the system allocator without hooks.
+Install `CountingAlloc::new(System, Reallocation::InPlace)` or `CountingAlloc::new(System, Reallocation::Moving)` as the global allocator of a dedicated allocation binary. Criterion wall-time and Tango binaries use the system allocator without hooks.
 
 - Initialize fixtures and Rayon workers before `measure`, join every worker by its return, and leave unrelated allocation activity outside its scope
 - Keep the preexisting allocation baseline intact and drop measured temporary outputs before returning a digest
 - `allocs` and `bytes_allocated` count successful requests, including the full new size of a realloc
 - `deallocs` counts releases, including replacement of the old block on realloc
 - `peak_live_bytes` measures maximum requested live bytes above the entry baseline, `live_bytes` measures net retained bytes
-- `NeverGrowInPlaceAlloc` allocates replacements before copying and releasing old blocks, so the peak includes both blocks
+- `Reallocation::Moving` allocates each replacement before copying and releasing the old block, so the peak includes both blocks, and `Reallocation::InPlace` forwards to the inner allocator's realloc
 - Use `require_zero_alloc` for steady-state operations and `require_no_retained` for balanced allocation scopes
-- Install `DhatAlloc` in a separate binary and use `measure_heap` for independent heap accounting
+- Install `dhat::Alloc` in a dedicated `heap` bench target and report `measure_heap` samples through `NativeReport::heap`
 - DHAT excludes blocks allocated before profiling
 
 ## [02]-[COUNTERS]

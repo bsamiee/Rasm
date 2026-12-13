@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-typst-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -32,7 +30,7 @@ rstest               = { workspace = true }
 serde                = { workspace = true }
 tempfile             = { workspace = true }
 thiserror            = { workspace = true }
-tokio                = { workspace = true }
+tokio                = { workspace = true, features = ["macros", "rt"] }
 typst                = { workspace = true }
 typst-bundle         = { workspace = true }
 typst-kit            = { workspace = true, features = ["embedded-fonts"] }

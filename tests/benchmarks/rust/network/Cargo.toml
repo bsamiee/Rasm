@@ -1,0 +1,49 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-bench-network"
+edition.workspace = true
+description       = "Bounded localhost HTTP/2 session throughput, allocation and counter benchmarks"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[bench]]
+name    = "http"
+path    = "http.rs"
+harness = false
+
+[[bench]]
+name    = "alloc"
+path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "counters"
+path    = "counters.rs"
+harness = false
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+axum                 = { workspace = true }
+bytes                = { workspace = true }
+clap                 = { workspace = true }
+criterion            = { workspace = true }
+futures              = { workspace = true }
+http                 = { workspace = true }
+http-body-util       = { workspace = true }
+hyper                = { workspace = true }
+hyper-util           = { workspace = true }
+nonempty-collections = { workspace = true }
+rasm-bench           = { workspace = true }
+rasm-http            = { workspace = true }
+thiserror            = { workspace = true }
+tokio                = { workspace = true, features = ["macros", "net", "rt", "rt-multi-thread", "time"] }
+tokio-util           = { workspace = true }
+validated            = { workspace = true }
+xxhash-rust          = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

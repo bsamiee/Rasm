@@ -4,8 +4,6 @@
 name              = "rasm-bench-graphs"
 edition.workspace = true
 description       = "Dependency, network analysis, and graph layout benchmark workloads"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

@@ -18,31 +18,31 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-papaya                             = { workspace = true }
-rayon                              = { workspace = true }
+papaya                             = { workspace = true, public = true }
+rayon                              = { workspace = true, public = true }
 thiserror                          = { workspace = true }
-validated                          = { workspace = true }
+validated                          = { workspace = true, public = true }
 derive_more                        = { workspace = true }
-indexmap                           = { workspace = true }
+indexmap                           = { workspace = true, public = true }
 itertools                          = { workspace = true }
-rmp-serde                          = { workspace = true }
-serde                              = { workspace = true }
-serde_path_to_error                = { workspace = true }
+rmp-serde                          = { workspace = true, public = true }
+serde                              = { workspace = true, public = true }
+serde_path_to_error                = { workspace = true, public = true }
 toml                               = { workspace = true }
-jiff                               = { workspace = true }
-cap-std                            = { workspace = true }
-reqwest                            = { workspace = true }
+jiff                               = { workspace = true, public = true }
+cap-std                            = { workspace = true, public = true }
+reqwest                            = { workspace = true, public = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
-png                                = { workspace = true }
-skrifa                             = { workspace = true }
-merman                             = { workspace = true }
-typst                              = { workspace = true }
-typst-bundle                       = { workspace = true }
-typst-html                         = { workspace = true }
-typst-kit                          = { workspace = true }
-typst-layout                       = { workspace = true }
-typst-pdf                          = { workspace = true }
+png                                = { workspace = true, public = true }
+skrifa                             = { workspace = true, public = true }
+merman                             = { workspace = true, public = true }
+typst                              = { workspace = true, public = true }
+typst-bundle                       = { workspace = true, public = true }
+typst-html                         = { workspace = true, public = true }
+typst-kit                          = { workspace = true, public = true }
+typst-layout                       = { workspace = true, public = true }
+typst-pdf                          = { workspace = true, public = true }
 typst-render                       = { workspace = true }
 typst-svg                          = { workspace = true }
 

@@ -4,8 +4,6 @@
 name              = "rasm-bench-data"
 edition.workspace = true
 description       = "Columnar record, Parquet lookup and Arrow IPC aggregation benchmarks"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -17,6 +15,11 @@ harness = false
 [[bench]]
 name    = "alloc"
 path    = "alloc.rs"
+harness = false
+
+[[bench]]
+name    = "heap"
+path    = "heap.rs"
 harness = false
 
 [[bench]]
@@ -47,11 +50,6 @@ serde_with   = { workspace = true }
 tango-bench  = { workspace = true }
 thiserror    = { workspace = true }
 xxhash-rust  = { workspace = true }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-heap = []
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

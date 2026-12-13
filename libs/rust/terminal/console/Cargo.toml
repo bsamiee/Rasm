@@ -18,29 +18,29 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures              = { workspace = true }
-tokio                = { workspace = true }
-nonempty-collections = { workspace = true }
-sysexits             = { workspace = true }
+futures              = { workspace = true, public = true }
+tokio                = { workspace = true, public = true, features = ["rt"] }
+nonempty-collections = { workspace = true, public = true }
+sysexits             = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 indexmap             = { workspace = true }
 itertools            = { workspace = true }
 csv                  = { workspace = true }
-serde                = { workspace = true }
-serde-content        = { workspace = true }
-serde_json           = { workspace = true }
+serde                = { workspace = true, public = true }
+serde-content        = { workspace = true, public = true }
+serde_json           = { workspace = true, public = true }
 tracing-subscriber   = { workspace = true }
 anstream             = { workspace = true }
 anstyle              = { workspace = true }
-clap                 = { workspace = true }
+clap                 = { workspace = true, public = true }
 comfy-table          = { workspace = true }
 crossterm            = { workspace = true }
-inquire              = { workspace = true }
-minus                = { workspace = true }
+inquire              = { workspace = true, public = true }
+minus                = { workspace = true, public = true }
 tracing-indicatif    = { workspace = true }
-rasm-cli             = { workspace = true }
-rasm-telemetry       = { workspace = true, features = ["process"] }
+rasm-cli             = { workspace = true, public = true }
+rasm-telemetry       = { workspace = true, public = true, features = ["process"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

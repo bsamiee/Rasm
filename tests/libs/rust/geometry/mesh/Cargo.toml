@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-mesh-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

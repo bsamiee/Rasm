@@ -52,8 +52,8 @@ Processes a test starts run in its folder, isolated from the host:
 ## [05]-[SUPPORT_CRATES]
 
 Helpers that modules of one test package share sit in one module of that package, and harnesses more than one package reads form one workspace crate:
-- `publish = false`, `[lib] test = false`, and a `[[test]]` target holding the harness's own tests
+- `[lib] test = false` and a `[[test]]` target holding the harness's own tests
 - `[workspace.dependencies]` holds a `<support> = { path = "<folder>" }` row, `<folder>` outside every test package's folder
 - `[dev-dependencies]` of each test package names `<support>`, the crate's name
-- `.cargo/mutants.toml` `test_package` lists the support crate beside the test packages, and its own tests grade its code
+- Mutation runs name the support crate in `--test-package` beside the suites whose code it serves
 - Types a fixture binary and its tests share (arguments, answers) sit in the test package's `[lib]` with `test = false`, and both read one definition

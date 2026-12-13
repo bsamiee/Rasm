@@ -3,15 +3,14 @@
 [package]
 name              = "rasm-cli-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bin]]
-name = "cli-fixture"
-path = "fixture.rs"
-test = false
+name  = "cli-fixture"
+path  = "fixture.rs"
+test  = false
+bench = false
 
 [[test]]
 name = "cli"
@@ -26,7 +25,7 @@ nonempty-collections = { workspace = true }
 rasm-cli             = { workspace = true }
 rasm-telemetry       = { workspace = true, features = ["process"] }
 serde_json           = { workspace = true }
-tokio                = { workspace = true, features = ["io-std"] }
+tokio                = { workspace = true, features = ["io-std", "io-util", "rt"] }
 tracing-subscriber   = { workspace = true }
 
 [dev-dependencies]
@@ -41,6 +40,7 @@ serde_path_to_error = { workspace = true }
 sysexits            = { workspace = true }
 tempfile            = { workspace = true }
 thiserror           = { workspace = true }
+tokio               = { workspace = true, features = ["macros", "process", "time"] }
 toml                = { workspace = true }
 
 [target."cfg(unix)".dev-dependencies]

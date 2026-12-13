@@ -18,23 +18,23 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-rayon                = { workspace = true }
-nonempty-collections = { workspace = true }
+rayon                = { workspace = true, public = true }
+nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
-typed_floats         = { workspace = true }
+typed_floats         = { workspace = true, public = true }
 derive_more          = { workspace = true }
-enum-map             = { workspace = true }
+enum-map             = { workspace = true, public = true }
 itertools            = { workspace = true }
-nalgebra             = { workspace = true }
-manifold-rust        = { workspace = true }
-parry3d-f64          = { workspace = true }
-spade                = { workspace = true }
-kurbo                = { workspace = true }
-linesweeper          = { workspace = true }
-rasm-mesh            = { workspace = true }
-rasm-proximity       = { workspace = true }
-rasm-drawing         = { workspace = true }
+nalgebra             = { workspace = true, public = true }
+manifold-rust        = { workspace = true, public = true }
+parry3d-f64          = { workspace = true, public = true }
+spade                = { workspace = true, public = true }
+kurbo                = { workspace = true, public = true }
+linesweeper          = { workspace = true, public = true }
+rasm-mesh            = { workspace = true, public = true }
+rasm-proximity       = { workspace = true, public = true }
+rasm-drawing         = { workspace = true, public = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

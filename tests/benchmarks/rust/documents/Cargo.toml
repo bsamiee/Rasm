@@ -4,8 +4,6 @@
 name              = "rasm-bench-documents"
 edition.workspace = true
 description       = "Architectural PDF, typeset report and workbook benchmarks"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -30,6 +28,11 @@ path    = "alloc.rs"
 harness = false
 
 [[bench]]
+name    = "heap"
+path    = "heap.rs"
+harness = false
+
+[[bench]]
 name    = "counters"
 path    = "counters.rs"
 harness = false
@@ -40,7 +43,7 @@ harness = false
 calamine             = { workspace = true }
 clap                 = { workspace = true }
 color                = { workspace = true }
-comemo               = "0.5.1"
+comemo               = { workspace = true }
 criterion            = { workspace = true }
 dhat                 = { workspace = true }
 fontdb               = { workspace = true }
@@ -70,11 +73,6 @@ typst-layout         = { workspace = true }
 umya-spreadsheet     = { workspace = true }
 uom                  = { workspace = true }
 xxhash-rust          = { workspace = true }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-heap = []
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

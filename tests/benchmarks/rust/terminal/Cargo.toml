@@ -4,8 +4,6 @@
 name              = "rasm-bench-terminal"
 edition.workspace = true
 description       = "Console output, terminal frame diffing and key binding benchmarks"
-publish           = false
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -54,7 +52,7 @@ rasm-tui           = { workspace = true }
 ratatui            = { workspace = true }
 serde              = { workspace = true }
 sysexits           = { workspace = true }
-tokio              = { workspace = true }
+tokio              = { workspace = true, features = ["rt", "process", "time"] }
 tracing-subscriber = { workspace = true }
 xxhash-rust        = { workspace = true }
 

@@ -108,8 +108,7 @@ impl Fixture {
             Language::Python => (file.clone(), vec![ran(Command::new("uv").args(["python", "find"])).await?]),
             Language::Dotnet => {
                 let project = file.with_file_name("Derang.Fixture.csproj");
-                let built = ran(Command::new("dotnet").arg("build").arg(project).args(["-getProperty:TargetPath", "-target:Build"])).await?;
-                (PathBuf::from(built), vec!["dotnet".to_owned()])
+                (PathBuf::from(ran(Command::new("dotnet").arg("msbuild").arg(project).arg("-getProperty:TargetPath")).await?), vec!["dotnet".to_owned()])
             }
             Language::Cpp => {
                 drop(ran(Command::new("clang++").args(["-std=c++2c", "-g", "-O0"]).arg(&file).arg("-o").arg(&compiled)).await?);

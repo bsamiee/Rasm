@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-arrow-tests"
 edition.workspace = true
-publish           = false
-autotests         = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
@@ -31,7 +29,7 @@ serde               = { workspace = true }
 serde_arrow         = { workspace = true }
 serde_with          = { workspace = true }
 thiserror           = { workspace = true }
-tokio               = { workspace = true }
+tokio               = { workspace = true, features = ["macros", "rt"] }
 uom                 = { workspace = true }
 uuid                = { workspace = true }
 

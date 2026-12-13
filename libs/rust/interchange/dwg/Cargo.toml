@@ -19,22 +19,22 @@ bench   = false
 
 [dependencies]
 stacksafe            = { workspace = true, optional = true }
-nonempty-collections = { workspace = true }
+nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true, optional = true }
 strict-num           = { workspace = true }
-typed_floats         = { workspace = true }
+typed_floats         = { workspace = true, public = true }
 derive-where         = { workspace = true }
 derive_more          = { workspace = true }
 strum                = { workspace = true }
 itertools            = { workspace = true, optional = true }
-uom                  = { workspace = true }
-acadrust             = { workspace = true }
+uom                  = { workspace = true, public = true }
+acadrust             = { workspace = true, public = true }
 color                = { workspace = true, optional = true }
-parlance             = { workspace = true, optional = true }
+parlance             = { workspace = true, public = true, optional = true }
 kurbo                = { workspace = true, optional = true }
 linesweeper          = { workspace = true, optional = true }
-rasm-drawing         = { workspace = true, optional = true }
+rasm-drawing         = { workspace = true, public = true, optional = true }
 
 # --- [FEATURES] -------------------------------------------------------------------------
 

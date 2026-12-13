@@ -251,14 +251,13 @@ impl Options {
             let exporting = detected.then(|| DropGuard::new((providers, local.clone()), stopped as fn(_)));
             let previous = Arc::<dyn Fn(&PanicHookInfo<'_>) + Send + Sync>::from(panic::take_hook());
             let chained = Arc::clone(&previous);
-            #[cfg(panic = "abort")]
-            let flushed = (exporting.as_deref().cloned(), file.clone());
+            let flushed = cfg!(panic = "abort").then(|| (exporting.as_deref().cloned(), file.clone()));
             panic::set_hook(Box::new(move |info| {
                 crate::panicked(info);
-                #[cfg(panic = "abort")]
-                flushed.0.iter().cloned().for_each(stopped);
-                #[cfg(panic = "abort")]
-                flushed.1.iter().cloned().for_each(Appender::flushed);
+                flushed.iter().for_each(|(exported, appended)| {
+                    exported.iter().cloned().for_each(stopped);
+                    appended.iter().cloned().for_each(Appender::flushed);
+                });
                 chained(info);
             }));
             (file.map(|file| DropGuard::new(file, Appender::flushed as fn(_))), filter, parent, exporting, previous)

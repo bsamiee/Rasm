@@ -18,14 +18,15 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-tokio                              = { workspace = true, features = ["io-std"] }
-process-wrap                       = { workspace = true }
-derive_more                        = { workspace = true, features = ["deref", "deref_mut"] }
+tokio                              = { workspace = true, public = true, features = ["io-util", "macros", "process", "time"] }
+process-wrap                       = { workspace = true, public = true }
+derive_more                        = { workspace = true, features = ["deref_mut"] }
 thiserror                          = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 tracing                            = { workspace = true }
 
 [target."cfg(unix)".dependencies]
+tokio      = { workspace = true, public = true, features = ["io-std", "net"] }
 futures    = { workspace = true }
 nix        = { workspace = true, features = ["event", "fs", "ioctl"] }
 rustix     = { workspace = true }
@@ -33,6 +34,7 @@ socket2    = { workspace = true }
 tokio-util = { workspace = true }
 
 [target."cfg(windows)".dependencies]
+tokio   = { workspace = true, public = true, features = ["rt", "sync"] }
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Environment", "Win32_System_Threading"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------

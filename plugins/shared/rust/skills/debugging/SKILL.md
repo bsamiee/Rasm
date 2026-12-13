@@ -14,28 +14,22 @@ Covers Rust programs, test binaries, and code rustc loads, under CodeLLDB with r
 
 ## [01]-[BUILD]
 
-Debug info of a profile decides what a stop reads, and `cargo build -v` prints the `-C debuginfo` each crate takes:
+Debug info of a crate's profile decides what a stop reads, and `cargo build -v` prints the `-C debuginfo` each crate takes. Use `rust:build` for profile settings:
 
-| [INDEX] | [PROFILE]                           | [STOP_READS]                                 |
-| :-----: | :---------------------------------- | :------------------------------------------- |
-|  [01]   | `dev`, `test` at `line-tables-only` | Files and lines, no locals or types          |
-|  [02]   | `debug`, and `dev` or `test` at `2` | Locals, parameters, and types                |
-|  [03]   | `release`, no `debuginfo` flag      | Symbols alone, see `references/optimized.md` |
+| [INDEX] | [BUILD]                                                                   | [STOP_READS]                                               |
+| :-----: | :------------------------------------------------------------------------ | :--------------------------------------------------------- |
+|  [01]   | Workspace crates under `dev` and `test`, Cargo's `debug = true`           | Locals, parameters, and types                              |
+|  [02]   | Dependencies under `[profile.dev.package."*"] debug = "line-tables-only"` | Files and lines                                            |
+|  [03]   | `release` and profiles inheriting it at `line-tables-only`                | Functions, files, and lines, see `references/optimized.md` |
 
-Cargo defaults `dev` and `test` to `2` on stable and to `line-tables-only` on its newest nightly builds.
-
-Built-in profile `debug` inherits `dev` with `debug = true` and writes into `dev`'s folder, where `target/debug/<bin>` is whichever profile built last:
-- `cargo build --profile debug` builds it once, and `build.profile = "debug"` in `.cargo/config.toml` makes `cargo build` and `cargo test` take it
-- `cargo nextest` takes it as `--cargo-profile debug`, as its own `--profile` names a nextest profile
-
-Program and test binary paths come from Cargo, as `target-dir`, build-dir layouts, and profiles move them:
+Program and test binary paths come from Cargo, as `target-dir`, `build-dir`, and profiles move them:
 
 ```bash
-cargo build --profile debug -p <package> --bin <bin> --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
-cargo nextest list --cargo-profile debug -p <package> --message-format json -E 'test(=<test>)' | jq '."rust-suites"[] | select(any(.testcases[]; ."filter-match".status == "matches")) | {program: ."binary-path", cwd}'
+cargo build -p <package> --bin <bin> --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
+cargo nextest list -p <package> --message-format json -E 'test(=<test>)' | jq '."rust-suites"[] | select(any(.testcases[]; ."filter-match".status == "matches")) | {program: ."binary-path", cwd}'
 ```
 
-Stops of a build without variable info read alike: frames named without their crate path (`main` in place of `<crate>::main`), no `local` row, and `evaluate` answering `Expression evaluation in Rust not supported` with `use of undeclared identifier`. Rebuild under `debug` and launch again.
+Stops in a crate built without variable info read alike: frames named without their crate path (`main` in place of `<crate>::main`), no `local` row, and `evaluate` answering `Expression evaluation in Rust not supported` with `use of undeclared identifier`.
 
 ## [02]-[ROUTES]
 
@@ -63,7 +57,7 @@ Test binaries launch with `program` and `cwd` from the nextest query above, and 
 - Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, as it lifts capture and time limits for one test:
 
 ```bash
-cargo nextest run --cargo-profile debug -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' --"
+cargo nextest run -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' --"
 ```
 
 `PASS` or `FAIL` there reports the debugger's exit.
@@ -123,5 +117,5 @@ Async code runs as futures a runtime polls:
     - `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` finds the build's compiler hash, matched against `rustc -Vv`
     - To override the map, launch with `"settings": {"sourceMap": {"/rustc/<hash>": "<matching sysroot>/lib/rustlib/src/rust"}}`
 - Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
-- Dependency frames name no file -> `[profile.<profile>.package.<crate>] debug = "full"`, rebuild
+- Dependency frame lists no `local` row -> `[profile.dev.package.<crate>] debug = "full"` for a dependency whose locals a stop needs, rebuild
 - Debug build behaves and optimized build does not -> read `references/checks.md`, as undefined behavior shows there first

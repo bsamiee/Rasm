@@ -13,35 +13,8 @@ Tests reach code where its callers do, and each package compiles its tests into 
 |  [03]   | Built binary          | Test package holding it through an artifact dependency      |
 |  [04]   | Real services         | Package of its own outside nextest's default filter         |
 
-```toml
-[package]
-name             = "<package>"
-edition.workspace = true
-publish          = false
-autotests        = false
-
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-
-[[test]]
-name = "<target>"
-path = "<target>/main.rs"
-
-[[bin]]
-name = "peer"
-path = "peer/main.rs"
-test = false
-
-[dev-dependencies]
-<crate>.workspace   = true
-<support>.workspace = true
-```
-
-`<package>` holds the tests of `<crate>`, `[lib]` the types its fixture binary `peer` and its tests share, and `<support>` the workspace's support crate:
+`<package>` holds the tests of `<crate>`, its `[lib]` the types a fixture binary and its tests share, and `<support>` the workspace's support crate. Use `rust:build` for the suite package manifest:
 - Cargo links each `tests/*.rs` and `tests/*/main.rs` as a crate of its own, and one `[[test]]` target holds every `mod <module>;` line
-- Packages whose test root is no auto-discovered path declare that `[[test]]` target and set `autotests = false`
 - `[[test]]` targets receive `CARGO_BIN_EXE_<bin>` and `CARGO_TARGET_TMPDIR`, which a library harness (`#![cfg(test)]` in `lib.rs`) lacks
 - Second targets hold a case needing a crate attribute of its own (`#![feature(..)]`, a global allocator) or `harness = false`
 - Second packages hold a feature set of their own
@@ -50,7 +23,8 @@ test = false
 
 One process per test decides what state a test can share:
 - Statics, `OnceLock` values, and `#[once]` fixtures build once per test, and nothing built in one test reaches another
-- In-process locks between tests order nothing, and a test group serializes tests sharing an outside resource
+- In-process locks between tests order nothing, and process-global state (statics, environment, a global allocator) needs no test group
+- Test groups serialize only an outside resource tests hold while running (a port, a device, a fixed file)
 - Process environment stays unchanged inside a test, and a value a test sets reaches code as a parameter or a child `Command`'s `env`
 
 ## [03]-[CONFIGURATION]
@@ -58,41 +32,44 @@ One process per test decides what state a test can share:
 Profiles state each limit once, and an override names the tests it changes, the measured time behind a raised `slow-timeout` beside it:
 
 ```toml
-nextest-version = { required = "<version>" }
+experimental = ["setup-scripts"]
+
+[scripts.setup.<script>]
+command        = "<build>"
+capture-stdout = true
+capture-stderr = true
 
 [profile.default]
 fail-fast      = false
 failure-output = "immediate-final"
-default-filter = "not package(<services>) | package(<services>) & test(/^<module>::/)"
 leak-timeout   = { period = "200ms", result = "fail" }
 slow-timeout   = { period = "60s", terminate-after = 3 }
 
+[[profile.default.scripts]]
+filter = "package(<package>) and test(/^<module>::/)"
+setup  = "<script>"
+
 [[profile.default.overrides]]
-filter       = "package(<package>) & test(/^<module>::/)"
-slow-timeout = { period = "15s", terminate-after = 2 }
-
-[profile.services]
-default-filter = "package(<services>)"
-
-[[profile.services.overrides]]
-filter     = "test(/^<module>::/)"
-test-group = "<group>"
+filter       = "package(<package>) and test(/^<module>::/)"
+slow-timeout = { period = "120s", terminate-after = 4 }
+test-group   = "<group>"
 
 [test-groups]
 <group> = { max-threads = 1 }
 ```
 
-`<services>` is the package of tests against real services, its `<module>` of in-process cases running in the default profile, `<group>` a resource its tests share, and `<version>` the nextest release checks before merge run:
+`<script>` is a build the matched tests share, `<build>` its command, and `<group>` an outside resource its tests hold while running:
+- Setup scripts run once before the tests their filter matches, in place of a group serializing tests that each run the build
+- Scripts pass variables to tests through `$NEXTEST_ENV`, and captured output stays off a machine-read stdout, printed when the script fails
 - `default-filter` selects what a plain run takes, and `-E` intersects with it
-- `-P services` runs that profile, which inherits every other key of `default`
-- `fail-fast = false` runs every test after a failure, and a mutant's log then lists each test it fails
+- Cases needing a peer the workspace provides (conformance runners, fixture builds) run in the default profile
+- `-P <profile>` runs a named profile, which inherits every other key of `default`, and each named profile has a runner passing it
+- `fail-fast = false` runs every test after a failure, and a log then lists each failing test
 - `leak-timeout` with `result = "fail"` fails a test whose child outlives it while holding its output
 - `slow-timeout` with `terminate-after` sends a hung test's process group SIGTERM, and its process SIGKILL past the grace period
 - Filters name tests by `package()`, `binary_id(<package>::<target>)`, and `test()` over the whole test name
 - Filters naming an absent package or binary refuse the configuration with exit status 96, and the same filter in `-E` exits 94
 - `test-group` caps how many tests sharing one resource run at once, and `threads-required = "num-test-threads"` runs a test alone
-- Setup scripts (`[scripts.setup.<script>]`, `[[profile.<profile>.scripts]]`) need `experimental = ["setup-scripts"]`
-- Scripts run before the tests their filter matches and pass variables through `$NEXTEST_ENV`
 
 ## [04]-[BINARIES]
 
@@ -103,23 +80,9 @@ Tests run a binary the way a person does, through its path:
 - `<DEPENDENCY>` is the dependency's name uppercased with underscores for dashes, and `<bin>` keeps its spelling
 - `CARGO_BIN_FILE_<DEPENDENCY>` with no suffix exists only where the bin name equals the dependency's package name
 - `lib = true` keeps the dependency's library importable beside its binary
-- Artifact dependencies are a nightly Cargo feature enabled in `.cargo/config.toml`, as nextest's `cargo metadata` call reads no `-Z` flag
 - Stable toolchains reach a binary through `CARGO_BIN_EXE_<bin>` alone, from tests inside the binary's own package
 - Artifact variables reach `env!` at compile time under both runners, and the runtime environment holds them under `cargo test` alone
-
-`Cargo.toml` holds the artifact dependency, `<cli>` the package holding the binary and `<folder>` its path:
-
-```toml
-[workspace.dependencies]
-<cli> = { path = "<folder>", artifact = "bin", lib = true }
-```
-
-`.cargo/config.toml` enables it for every runner:
-
-```toml
-[unstable]
-bindeps = true
-```
+- Use `rust:build` for artifact dependency rows and their Cargo gate
 
 ## [05]-[HARNESSES]
 

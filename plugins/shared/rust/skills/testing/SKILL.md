@@ -51,10 +51,10 @@ Breaks come from cargo-mutants or a hand edit:
 - `cargo mutants --re '<mutant>'` with the test's filter applies one break per mutant, `<mutant>` a line `cargo mutants --list` prints
 - Breaks no mutant makes (a changed literal, a deleted call, swapped arguments) take a hand edit of `<source>`, restored from a copy after its red run
 
-Mutation runs follow a green `cargo nextest run` over every package `test_package` names, `.cargo/mutants.toml` holding the choices from the mutation reference:
+Mutation runs follow a green `cargo nextest run -p <package>`, `.cargo/mutants.toml` holding the choices from the mutation reference, and name `<crate>` beside the suite testing it:
 
 ```bash
-cargo mutants --baseline=skip --timeout <seconds> --file <source> -- -E 'test(/^<module>::<function>(::|$)/)'
+cargo mutants --package <crate> --test-package <package> --baseline=skip --timeout <seconds> --file <source> -- -E 'test(/^<module>::<function>(::|$)/)'
 ```
 
 `<seconds>` takes cargo-mutants' own rule (five times the suite's run, at least 20), and a run without `-- -E ..` tests the whole suite.
@@ -170,7 +170,7 @@ Rows from the source's partitions and limits come first, and each missed mutant 
 
 Editing, improving, or grading a suite runs in order, and a grade stops after step 4:
 1. Run: `cargo nextest run -p <package>`, then the flaky stress run over its binary, where any red sends the suite through Failures first
-2. Tally: keep `caught.txt`, `missed.txt`, and per-test tally of one whole-suite mutation run with `--file <source>` per production file of `<crate>`
+2. Tally: keep `caught.txt`, `missed.txt`, and per-test tally of one mutation run with `--file <source>` per file of `<crate>` and `-- --no-fail-fast`
 3. Read: write one line per test holding its oracle source, partition, caught mutants, run time, and a Smells kind or none
 4. Report: the lines of step 3, then the caught share per file, the missed list, the partitions no test holds, and each judgement no run settled
 5. Delete: each test of a Delete kind with every mention (its fixture files, snapshot, nextest override, and each helper it alone read)

@@ -3,9 +3,7 @@
 [package]
 name              = "rasm-bench-interchange"
 edition.workspace = true
-publish           = false
 description       = "Scaling benchmarks for IFCX composition, DWG decoding and BCF issue archives"
-autobenches       = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

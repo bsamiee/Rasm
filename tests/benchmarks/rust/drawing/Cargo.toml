@@ -3,8 +3,6 @@
 [package]
 name              = "rasm-bench-drawing"
 edition.workspace = true
-publish           = false
-autobenches       = false
 description       = "Architectural visibility, linework, and drafting benchmarks"
 
 # --- [TARGETS] --------------------------------------------------------------------------
@@ -50,7 +48,7 @@ rasm-drawing-views         = { workspace = true }
 rust_decimal               = { workspace = true }
 tango-bench                = { workspace = true }
 typed_floats               = { workspace = true }
-typst-assets               = { version = "0.15.1", features = ["fonts"] }
+typst-assets               = { workspace = true }
 uom                        = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

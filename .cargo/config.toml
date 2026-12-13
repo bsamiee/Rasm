@@ -10,6 +10,7 @@ build-dir  = "{workspace-root}/.cache/cargo" # Keep intermediate files separate 
 
 rustflags   = ["-Zunstable-options", "--jobs-frontend=0"] # `0` uses available cores, and frontend threads after the first wait for tokens from Cargo's shared jobserver
 fingerprint = "content"
+warnings    = "deny"                                      # A crate with lint warnings still writes its rmeta, so dependents compile and report their own; Cargo fails the command once units finish (every unit under `--keep-going`) and replays cached warnings of fresh units
 
 # --- [ENV] ------------------------------------------------------------------------------
 
@@ -31,9 +32,18 @@ feature-unification = "workspace"
 bindeps             = true
 feature-unification = true
 git                 = "shallow-deps"
+gitoxide            = true           # gitoxide fetches the git rows, shallow through `git`
+public-dependency   = true           # Libraries mark `public = true`, and rustc reports private dependencies leaking through public items; the gate sits here because `cargo-features` is deprecated for it and nextest's `cargo metadata` takes no `-Z`
 
 # --- [BUILD]
 
-checksum-freshness = true
-rustc-unicode      = true
-rustdoc-depinfo    = true
+checksum-freshness         = true
+profile-hint-mostly-unused = true # Applies the upstream `[hints] mostly-unused` of locked crates (rustix, windows) with no per-package profile rows
+rustc-unicode              = true
+rustdoc-depinfo            = true
+rustdoc-mergeable-info     = true # Batched `cargo doc --no-deps` runs document crates in parallel and merge shared search and source indexes
+
+# --- [TIMINGS]
+
+mem-stats       = true # `cargo build --timings` adds peak memory per build unit
+section-timings = true # `cargo build --timings` adds rustc compilation sections per unit
