@@ -20,9 +20,17 @@
                 "outputPath": ".artifacts/blender/{projectName}",
                 "testSupport": "tests/support/python/blender_host",
                 "suites": {
-                    "tests/benchmarks/python/blender/darkroom": { "manifest": "products/apps/blender/darkroom/blender_manifest.toml", "ui": true },
-                    "tests/benchmarks/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml" },
-                    "tests/libs/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml", "ui": true }
+                    "tests/benchmarks/python/blender/darkroom": {
+                        "manifest": "products/apps/blender/darkroom/blender_manifest.toml",
+                        "ui": true
+                    },
+                    "tests/benchmarks/python/blender/extension": {
+                        "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml"
+                    },
+                    "tests/libs/python/blender/extension": {
+                        "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml",
+                        "ui": true
+                    }
                 }
             }
         },
@@ -41,7 +49,9 @@
             "plugin": "@rasm/nx-cpp",
             "options": {
                 "outputPath": ".artifacts/cmake/projects/{projectName}",
-                "hostPackages": { "rhino_sdk_cpp": "rhino" }
+                "hostPackages": {
+                    "rhino_sdk_cpp": "rhino"
+                }
             }
         },
         "@rasm/nx-dotnet",
@@ -79,7 +89,11 @@
                 "stylelintConfig": ".config/stylelint.config.ts",
                 "knipConfig": ".config/knip.config.ts",
                 "jscpdConfig": ".config/jscpd.json",
-                "supported": { "package": "@effect/tsgo", "file": "lib/upstream.json", "path": ["components"] }
+                "supported": {
+                    "package": "@effect/tsgo",
+                    "file": "lib/upstream.json",
+                    "path": ["components"]
+                }
             }
         },
         {
@@ -113,8 +127,23 @@
         "default": ["{projectRoot}/**/*", "!{projectRoot}/**/*.md"],
         "production": ["default", "!{projectRoot}/**/*.{spec,test,bench,media}.*", "!{projectRoot}/**/__snapshots__/**"],
         "test": ["default", "!{projectRoot}/**/*.bench.*"],
-        "manifest": [{ "json": "{projectRoot}/package.json", "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"] }],
-        "version": [{ "json": "{projectRoot}/package.json", "fields": ["version"] }]
+        "manifest": [
+            {
+                "json": "{projectRoot}/package.json",
+                "fields": ["name", "type", "exports", "imports", "main", "module", "types", "typings", "typesVersions"]
+            }
+        ],
+        "version": [
+            {
+                "json": "{projectRoot}/package.json",
+                "fields": ["version"]
+            }
+        ],
+        "platform": [
+            {
+                "runtime": "node -p process.platform+process.arch"
+            }
+        ]
     },
     "targetDefaults": {
         "@nx/js:release-publish": {
@@ -123,20 +152,40 @@
         },
         "build": [
             {
-                "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] },
+                "filter": {
+                    "plugin": "@rasm/nx-cpp",
+                    "projects": ["tag:release"]
+                },
                 "outputs": ["...", "{options.outputs.0}.dSYM"]
             }
         ],
         "upgrade": [
             {
-                "filter": { "projects": ["rasm"] },
-                "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }]
+                "filter": {
+                    "projects": ["rasm"]
+                },
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": "*",
+                        "target": "upgrade",
+                        "params": "forward"
+                    }
+                ]
             }
         ],
         "{test,install}": [
             {
-                "filter": { "projects": ["tag:docker"] },
-                "dependsOn": ["...", { "projects": ["docker"], "target": "serve" }]
+                "filter": {
+                    "projects": ["tag:docker"]
+                },
+                "dependsOn": [
+                    "...",
+                    {
+                        "projects": ["docker"],
+                        "target": "serve"
+                    }
+                ]
             }
         ]
     },
@@ -147,7 +196,9 @@
     "release": {
         "projects": ["tag:release"],
         "projectsRelationship": "independent",
-        "releaseTag": { "strictPreid": false },
+        "releaseTag": {
+            "strictPreid": false
+        },
         "version": {
             "conventionalCommits": true,
             "fallbackCurrentVersionResolver": "disk",
@@ -158,7 +209,9 @@
             "projectChangelogs": {
                 "createRelease": "github",
                 "file": false,
-                "renderOptions": { "authors": false }
+                "renderOptions": {
+                    "authors": false
+                }
             }
         },
         "git": {
@@ -168,34 +221,88 @@
     "conformance": {
         "outputPath": false,
         "rules": [
-            { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts", "options": { "libraries": ["libs/typescript"], "names": { "libs/typescript/web": "@rasm/web-" } } },
-            { "rule": "./tools/conformance/targets/rule.ts" },
-            { "rule": "./tools/conformance/tasks/rule.ts" },
+            {
+                "rule": "./tools/conformance/workspace/rule.ts"
+            },
+            {
+                "rule": "./tools/conformance/typescript/rule.ts",
+                "options": {
+                    "libraries": ["libs/typescript"],
+                    "names": {
+                        "libs/typescript/web": "@rasm/web-"
+                    }
+                }
+            },
+            {
+                "rule": "./tools/conformance/targets/rule.ts"
+            },
+            {
+                "rule": "./tools/conformance/tasks/rule.ts"
+            },
             {
                 "rule": "./tools/conformance/tests-layout/rule.ts",
                 "options": {
-                    "support": { "folder": "tests/support", "roots": ["cpp", "dotnet", "python", "rust", "swift", "typescript"] },
-                    "benchmarks": { "folder": "tests/benchmarks", "roots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "shell", "swift", "typescript"] },
+                    "support": {
+                        "folder": "tests/support",
+                        "roots": ["cpp", "dotnet", "python", "rust", "swift", "typescript"]
+                    },
+                    "benchmarks": {
+                        "folder": "tests/benchmarks",
+                        "roots": ["baselines", "cpp", "dotnet", "ledger", "python", "rust", "shell", "swift", "typescript"]
+                    },
                     "suites": ["tests/libs", "tests/products", "tests/tools"],
-                    "python": { "folder": "tests/support/python", "namespace": "rasm" }
+                    "python": {
+                        "folder": "tests/support/python",
+                        "namespace": "rasm"
+                    }
                 }
             },
             {
                 "rule": "./tools/conformance/boundaries/rule.ts",
                 "options": {
                     "layers": {
-                        "libs": { "dependsOn": [".config/cmake/ports", "libs"] },
-                        "tools": { "dependsOn": ["libs"] },
-                        "products": { "dependsOn": ["libs"], "scoped": true },
-                        "plugins": { "dependsOn": ["libs"], "scoped": true },
-                        "infra": { "dependsOn": ["libs"] },
-                        "tests/support": { "dependsOn": ["libs", "tests/support"] },
-                        "tests/benchmarks": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"], "allowApps": true },
-                        "tests/libs": { "dependsOn": [".config/cmake/ports", "libs", "tests/support"], "allowApps": true },
-                        "tests/products": { "dependsOn": ["libs", "products", "tests/support"], "scoped": true, "allowApps": true },
-                        "tests/tools": { "dependsOn": ["libs", "tools", "tests/support"], "scoped": true, "allowApps": true },
-                        "tests/e2e": { "dependsOn": ["libs", "products", "tests/support"], "allowApps": true }
+                        "libs": {
+                            "dependsOn": [".config/cmake/ports", "libs"]
+                        },
+                        "tools": {
+                            "dependsOn": ["libs"]
+                        },
+                        "products": {
+                            "dependsOn": ["libs"],
+                            "scoped": true
+                        },
+                        "plugins": {
+                            "dependsOn": ["libs"],
+                            "scoped": true
+                        },
+                        "infra": {
+                            "dependsOn": ["libs"]
+                        },
+                        "tests/support": {
+                            "dependsOn": ["libs", "tests/support"]
+                        },
+                        "tests/benchmarks": {
+                            "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "products", "tools", "tests/support"],
+                            "allowApps": true
+                        },
+                        "tests/libs": {
+                            "dependsOn": [".config/cmake/ports", "libs", "tests/support"],
+                            "allowApps": true
+                        },
+                        "tests/products": {
+                            "dependsOn": ["libs", "products", "tests/support"],
+                            "scoped": true,
+                            "allowApps": true
+                        },
+                        "tests/tools": {
+                            "dependsOn": ["libs", "tools", "tests/support"],
+                            "scoped": true,
+                            "allowApps": true
+                        },
+                        "tests/e2e": {
+                            "dependsOn": ["libs", "products", "tests/support"],
+                            "allowApps": true
+                        }
                     }
                 }
             }
