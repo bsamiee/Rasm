@@ -25,7 +25,7 @@ const Rendered = Schema.Struct({ object: Schema.Struct({ width: Schema.Int.check
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-adobe/session/AtelierSession', {
+class AtelierSession extends Context.Service<AtelierSession>()('@rasm/bench-atelier/session/AtelierSession', {
     make: Effect.fnUntraced(function* (application: string, plan: { readonly warmup: number; readonly iterations: number; readonly cycles: number }) {
         const client = yield* McpClient.McpClient;
         const tools = Record.fromIterableBy(yield* client.listTools(), Struct.get('name'));

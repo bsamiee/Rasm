@@ -441,7 +441,7 @@
             "path": "./tests/benchmarks/shell/commands"
         },
         {
-            "path": "./tests/benchmarks/typescript/adobe"
+            "path": "./tests/benchmarks/typescript/atelier"
         },
         {
             "path": "./tests/benchmarks/typescript/nx"

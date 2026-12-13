@@ -22,7 +22,7 @@ const Servers = Schema.fromJsonString(Schema.Struct({ mcpServers: Schema.Struct(
 
 runMain(
     BenchCli.run({
-        name: 'adobe-bench',
+        name: 'atelier-bench',
         description: 'Measure Photoshop, InDesign, Illustrator, and Acrobat workloads through Atelier',
         ecosystem: 'adobe',
         project: import.meta.dirname,
@@ -34,7 +34,7 @@ runMain(
             Layer.unwrap(
                 FileSystem.FileSystem.use((fs) => fs.readFileString(join(searchForWorkspaceRoot(import.meta.dirname), 'plugins/shared/adobe/.mcp.json'))).pipe(
                     Effect.flatMap(Schema.decodeEffect(Servers)),
-                    Effect.map(({ mcpServers: { atelier } }) => McpClient.layerHttp({ name: 'rasm-bench-adobe', version: '0.1.0', url: atelier.url, protocol: McpProtocol.v2026_07_28 })),
+                    Effect.map(({ mcpServers: { atelier } }) => McpClient.layerHttp({ name: 'rasm-bench-atelier', version: '0.1.0', url: atelier.url, protocol: McpProtocol.v2026_07_28 })),
                 ),
             ).pipe(Layer.provide(layerUndici), Layer.provideMerge(layer)),
         ),

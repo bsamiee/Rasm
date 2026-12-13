@@ -1,5 +1,5 @@
 {
-    "name": "@rasm/bench-adobe",
+    "name": "@rasm/bench-atelier",
     "private": true,
     "description": "Photoshop, InDesign, Illustrator, and Acrobat host benchmarks through Atelier",
     "os": [

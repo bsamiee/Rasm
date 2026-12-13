@@ -3896,7 +3896,7 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
 
-  tests/benchmarks/typescript/adobe:
+  tests/benchmarks/typescript/atelier:
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
