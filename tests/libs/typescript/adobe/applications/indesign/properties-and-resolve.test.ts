@@ -227,9 +227,9 @@ it.effect('removes a stale named listener once and deduplicates subscriptions fo
         Effect.gen(function* () {
             const host = yield* InDesign;
             const document = Option.liftPredicate(target, InDesign.document).pipe(Option.getOrThrowWith(() => new Error('invalid document fixture')));
-            host.listen(document, 'afterOpen', 'testPlugin');
-            host.listen(document, 'afterOpen', 'testPlugin');
-            host.listen(document, 'afterClose', 'testPlugin');
+            yield* host.listen(document, 'afterOpen', 'testPlugin');
+            yield* host.listen(document, 'afterOpen', 'testPlugin');
+            yield* host.listen(document, 'afterClose', 'testPlugin');
             assert.deepStrictEqual(lookup.mock.calls, [['testPlugin:afterOpen'], ['testPlugin:afterClose']]);
             assert.strictEqual(remove.mock.calls.length, 2);
             assert.deepStrictEqual(
