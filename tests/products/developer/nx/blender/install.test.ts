@@ -4,7 +4,7 @@ import { arch, platform } from 'node:process';
 import blender from '@rasm/nx-blender';
 import { install } from '@rasm/nx-blender/executors/install/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Stream } from 'effect';
+import { Effect, Record, Schema, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
 
@@ -14,8 +14,10 @@ const { it } = Workspace;
 
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
 const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
-const HOST = `${platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : platform}-${arch}`;
+const SYSTEMS: Record.ReadonlyRecord<string, string> = { darwin: 'macos', win32: 'windows' };
+const HOST = `${SYSTEMS[platform] ?? platform}-${arch}`;
 const FOREIGN = HOST === 'linux-x64' ? 'macos-arm64' : 'linux-x64';
+const JsonString = Schema.encodeSync(Schema.fromJsonString(Schema.String));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,7 +51,7 @@ describe('@rasm/nx-blender:install', () => {
                 `    printf 'STATUS ${status} "marker_tools"\\n' ;;`,
                 '--background)',
                 '    case "$5" in',
-                `    *json.dumps*) printf '%s\\n' 'REPOSITORY ${JSON.stringify(repository)}' ;;`,
+                `    *json.dumps*) printf '%s\\n' 'REPOSITORY ${JsonString(repository)}' ;;`,
                 `    *addon_enable*) test "$(cat "${payload}")" = current && printf enabled > "${enabled}" ;;`,
                 '    *) exit 1 ;;',
                 '    esac ;;',

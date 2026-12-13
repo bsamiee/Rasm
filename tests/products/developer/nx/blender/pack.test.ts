@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { type Record, Schema, UndefinedOr } from 'effect';
+import { Record, Schema, UndefinedOr } from 'effect';
 import { describe, expect, onTestFinished, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -146,7 +146,7 @@ describe('@rasm/nx-blender:pack', () => {
                 'environment/pyproject.toml': '[project]\nname = "blender-workspace"\nversion = "0.1.0"\n[tool.uv]\nminimum-libc-version = { glibc = "2.28" }\n[tool.uv.workspace]\nmembers = ["../tools"]\n[dependency-groups]\nblender = ["host-library==2.0.0"]\n',
                 'environment/uv.lock': 'version = 1\n',
                 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
-                'tools/project.json': JSON.stringify({ targets: { pack: { configurations: { [configuration]: { platform: 'macos-arm64' } } } } }),
+                'tools/project.json': `{ "targets": { "pack": { "configurations": { "${configuration}": { "platform": "macos-arm64" } } } } }`,
                 'tools/pyproject.toml': '[project]\nname = "marker-tools"\nversion = "1.2.3"\n',
             })
             .graph(blender, { ...SETTINGS, wheelStore });
@@ -154,24 +154,37 @@ describe('@rasm/nx-blender:pack', () => {
         const task = { graph, project: 'marker-tools', target: 'pack' };
         await workspace.execute(pack, task);
         await workspace.execute(pack, { ...task, configuration });
+
         await expect(workspace.execute(pack, task, { platform: 'windows-x64' })).rejects.toThrow(/a platform declared by a Python-backed extension/u);
 
         const log = readFileSync(calls, 'utf-8');
-        const exports = log.split('\n').filter((line) => line.includes(' export '));
-        expect(exports).toHaveLength(4);
-        expect(exports.every((line) => line.startsWith(`${join(workspace.root, 'environment')}: `) && line.includes('--package marker-tools'))).toBe(true);
-        const registryExports = exports.filter((line) => line.includes('--no-emit-local'));
-        expect(registryExports).toHaveLength(2);
-        expect(registryExports.every((line) => line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'))).toBe(true);
-        expect(log.match(/--python-platform x86_64-manylinux_2_28/gu)).toHaveLength(1);
-        expect(log.match(/--python-platform aarch64-apple-darwin/gu)).toHaveLength(2);
-        expect(serve).toHaveBeenCalledTimes(2);
-        expect(existsSync(join(workspace.root, wheelStore, `${linuxSha}.whl`))).toBe(true);
-        expect(existsSync(join(workspace.root, wheelStore, `${macosSha}.whl`))).toBe(true);
-        expect(readFileSync(join(workspace.root, '.artifacts/blender/marker-tools/marker_tools-1.2.3-linux_x64.zip'), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl');
+        const environment = `${join(workspace.root, 'environment')}: `;
+        const lockExport = { owned: true, registry: false, omitted: false };
+        const registryExport = { owned: true, registry: true, omitted: true };
+        const linux = '.artifacts/blender/marker-tools/marker_tools-1.2.3-linux_x64.zip';
         const macos = '.artifacts/blender/marker-tools/macos-arm64/marker_tools-1.2.3-macos_arm64.zip';
-        expect(readFileSync(join(workspace.root, macos), 'utf-8')).toContain('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl');
-        expect([...workspace.cached({ ...task, configuration })]).toStrictEqual([macos]);
+
+        expect({
+            exports: log
+                .split('\n')
+                .filter((line) => line.includes(' export '))
+                .map((line) => ({
+                    owned: line.startsWith(environment) && line.includes('--package marker-tools'),
+                    registry: line.includes('--no-emit-local'),
+                    omitted: line.includes('--no-emit-package host-library') && !line.includes('--no-emit-package demo'),
+                })),
+            platforms: { linux: log.match(/--python-platform x86_64-manylinux_2_28/gu)?.length, macos: log.match(/--python-platform aarch64-apple-darwin/gu)?.length },
+            stored: [linuxSha, macosSha].map((sha) => existsSync(join(workspace.root, wheelStore, `${sha}.whl`))),
+            archives: [linux, macos].map((archive) => readFileSync(join(workspace.root, archive), 'utf-8')),
+            cached: [...workspace.cached({ ...task, configuration })],
+        }).toStrictEqual({
+            exports: [lockExport, registryExport, lockExport, registryExport],
+            platforms: { linux: 1, macos: 2 },
+            stored: [true, true],
+            archives: [expect.stringContaining('./wheels/demo-1.0.0-cp313-cp313-manylinux_2_28_x86_64.whl'), expect.stringContaining('./wheels/demo-1.0.0-cp313-cp313-macosx_11_0_arm64.whl')],
+            cached: [macos],
+        });
+        expect(serve).toHaveBeenCalledTimes(2);
     });
 
     it('consumes upstream build wheels before calling uv build for missing local packages and invokes vendored.py', async ({ workspace }) => {
@@ -208,12 +221,15 @@ describe('@rasm/nx-blender:pack', () => {
         await workspace.execute(pack, { graph, project: 'marker-tools', target: 'pack' });
 
         const log = readFileSync(calls, 'utf-8');
+        const logged = {
+            'build libs/prebuilt': false,
+            'build libs/fresh --no-sources --wheel': true,
+            'vendored.py': true,
+            '"namespaces":["demo"]': true,
+            'prebuilt_lib-0.1.0-py3-none-any.whl': true,
+            'fresh_lib-0.1.0-py3-none-any.whl': true,
+        };
 
-        expect(log).not.toContain('build libs/prebuilt');
-        expect(log).toContain('build libs/fresh --no-sources --wheel');
-        expect(log).toContain('vendored.py');
-        expect(log).toContain('"namespaces":["demo"]');
-        expect(log).toContain('prebuilt_lib-0.1.0-py3-none-any.whl');
-        expect(log).toContain('fresh_lib-0.1.0-py3-none-any.whl');
+        expect(Record.map(logged, (_, fragment) => log.includes(fragment))).toStrictEqual(logged);
     });
 });
