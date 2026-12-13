@@ -95,9 +95,10 @@ describe('engine project', () => {
             tag: 'engine',
             serveTargetName: 'start-engine',
             cleanTargetName: 'prune-engine',
+            upgradeTargetName: 'update-engine',
         });
 
-        expect([Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine', 'upgrade', 'upgrade--colima'], true, false]);
+        expect([Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), graph.nodes['suite']?.data.tags?.includes('engine'), graph.nodes['suite']?.data.tags?.includes('docker')]).toStrictEqual([['prune-engine', 'start-engine', 'update-engine'], true, false]);
     });
 });
 

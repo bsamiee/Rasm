@@ -41,7 +41,6 @@ const engineTarget = ({
     readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>;
 }) => ({
     verb,
-    ...(verb === 'upgrade' && { tool: 'colima' }),
     technology: 'docker',
     target: { executor: 'nx:run-commands', options: { command }, inputs: [], ...(dependsOn && { dependsOn }), metadata: { description, help } } satisfies TargetConfiguration,
 });
@@ -127,19 +126,12 @@ const plugin = Plugin({
                                     ...(tagged && { tags: [context.options.tag] }),
                                     ...(upgraded && {
                                         targets: [
-                                            {
-                                                verb: 'upgrade',
-                                                tool: 'docker',
-                                                target: {
-                                                    executor: context.executor('upgrade'),
-                                                    options: { ...(images && { manifest }), dockerfiles },
-                                                    inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
-                                                    metadata: {
-                                                        description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
-                                                        help: { command: 'regctl tag ls --help', example: { options: { dryRun: true } } },
-                                                    },
-                                                },
-                                            },
+                                            context.upgrade({
+                                                options: { commands: [{ executor: context.executor('upgrade'), options: { ...(images && { manifest }), dockerfiles } }] },
+                                                inputs: [...(images ? [{ json: '{projectRoot}/package.json', fields: ['nx.metadata.docker.images'] }] : []), ...dockerfiles.map((dockerfile) => NxWorkspace.fileset(dockerfile))],
+                                                description: 'Moves image pins in nx.metadata.docker.images and Dockerfile FROM instructions to the newest tag regctl lists in their form, moving a pinned registry digest with its tag',
+                                                help: 'regctl tag ls --help',
+                                            }),
                                         ],
                                     }),
                                 },
