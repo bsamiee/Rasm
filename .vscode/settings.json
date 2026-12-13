@@ -43,7 +43,7 @@
         "Package.swift": "Package.resolved",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
-        "xcode.xcconfig": "*.cfg, *.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
+        "xcode.xcconfig": "*.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
     },
 
     // --- [FILES] -----------------------------------------------------------------------
