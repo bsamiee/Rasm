@@ -1,4 +1,4 @@
-import { Data, Effect, HashSet, Number, Option, Queue, Record, Ref, Schema, Stream, Struct } from 'effect';
+import { Data, Effect, Function, HashSet, Number, Option, Queue, Record, Ref, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema, View } from 'effect/ui';
 import { Html, HtmlKeyboard } from 'effect/ui/html';
 import { Toolbar, ToolbarProps } from 'effect/ui/kit';
@@ -147,28 +147,22 @@ const gestures = (node: HTMLElement, { wheel, onPreview }: Pick<Options, 'wheel'
                     PinchMoved: ({ factor, point }) => (onPreview === undefined || factor <= 0 ? Effect.void : onPreview(Option.some(scaleAt(node, factor, point.x, point.y)))),
                     PinchEnded: ({ factor, point }) => Ref.set(pinchingRef, false).pipe(Effect.andThen(factor > 0 && factor !== 1 ? Queue.offer(out, scaleAt(node, factor, point.x, point.y)).pipe(Effect.asVoid) : resetPreview)),
                     PointerDown: Effect.fnUntraced(function* ({ event }) {
-                        if (event.pointerType !== 'mouse') {
-                            yield* Ref.update(touchesRef, HashSet.add(event.pointerId));
-                        }
-                        const pinching = yield* Ref.get(pinchingRef);
-                        const touches = yield* Ref.get(touchesRef);
-                        if (pinching || HashSet.size(touches) > 1 || !event.isPrimary || event.button !== 0) {
-                            return;
-                        }
-                        yield* cancelPan;
-                        const session: PanSession = new PanSession(
-                            event,
-                            {
-                                onMove: (_e, { delta, offset }) => {
-                                    Queue.offerUnsafe(panEvents, RawGesture.PanMoved({ session, delta: Point.make(delta), offset: Point.make(offset) }));
+                        const touches = yield* Ref.updateAndGet(touchesRef, event.pointerType === 'mouse' ? Function.identity : HashSet.add(event.pointerId));
+                        yield* Effect.suspend(() => {
+                            const session: PanSession = new PanSession(
+                                event,
+                                {
+                                    onMove: (_e, { delta, offset }) => {
+                                        Queue.offerUnsafe(panEvents, RawGesture.PanMoved({ session, delta: Point.make(delta), offset: Point.make(offset) }));
+                                    },
+                                    onEnd: (_e, { offset }) => {
+                                        Queue.offerUnsafe(panEvents, RawGesture.PanEnded({ session, offset: Point.make(offset) }));
+                                    },
                                 },
-                                onEnd: (_e, { offset }) => {
-                                    Queue.offerUnsafe(panEvents, RawGesture.PanEnded({ session, offset: Point.make(offset) }));
-                                },
-                            },
-                            { element: node, distanceThreshold: 1, ...Option.match(view, { onNone: () => ({}), onSome: (contextWindow) => ({ contextWindow }) }) },
-                        );
-                        yield* Ref.set(panRef, Option.some(session));
+                                { element: node, distanceThreshold: 1, ...Record.getSomes({ contextWindow: view }) },
+                            );
+                            return cancelPan.pipe(Effect.andThen(Ref.set(panRef, Option.some(session))));
+                        }).pipe(Effect.when(Ref.get(pinchingRef).pipe(Effect.map((pinching) => !pinching && HashSet.size(touches) <= 1 && event.isPrimary && event.button === 0))));
                     }),
                     PointerReleased: ({ pointerId }) => Ref.update(touchesRef, HashSet.remove(pointerId)),
                     PanMoved: ({ session, delta, offset }) => {
