@@ -47,6 +47,7 @@ objc2-app-kit         = { version = "0.3.2", default-features = false, features 
 objc2-foundation      = { version = "0.3.2", default-features = false, features = ["std"] } # Bundle folders and executables NSBundle reads, with NSString and NSURL values
 objc2-security        = { version = "0.3.2", default-features = false, features = ["std"] } # Code signing flags, entitlements, and platform identity Security.framework reads from a binary
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] } # CFURL, CFDictionary, and CFNumber values Security.framework takes and answers
+perf-event2           = "0.7.4"                                                             # Linux hardware counters through perf_event_open, read for benchmark instruction counts
 process-wrap          = { version = "11.0.0", features = ["tokio1"] }                       # Child processes in groups and job objects that die with their owner
 rustix                = { version = "1.1.6", features = ["fs", "process"] }                 # Typed POSIX calls returning errno values where std stops
 socket2               = "0.6.5"                                                             # Socket options tokio sockets lack
