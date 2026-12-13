@@ -34,8 +34,10 @@ switch_case_indent = true
 
 csharp_prefer_braces = false
 csharp_style_allow_blank_line_after_colon_in_constructor_initializer_experimental = false
+csharp_style_allow_blank_line_after_token_in_arrow_expression_clause_experimental = false
 csharp_style_allow_blank_line_after_token_in_conditional_expression_experimental = false
 csharp_style_allow_blank_lines_between_consecutive_braces_experimental = false
+csharp_style_allow_embedded_statements_on_same_line_experimental = false
 csharp_style_expression_bodied_constructors = true
 csharp_style_expression_bodied_local_functions = true
 csharp_style_expression_bodied_methods = true
@@ -44,6 +46,7 @@ csharp_style_namespace_declarations = file_scoped
 csharp_style_prefer_local_over_anonymous_function = false
 csharp_style_prefer_top_level_statements = false
 dotnet_style_allow_multiple_blank_lines_experimental = false
+dotnet_style_allow_statement_immediately_after_block_experimental = false
 dotnet_style_require_accessibility_modifiers = always
 
 # --- [FORMATTING]
@@ -103,9 +106,7 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 
 [tests/**/*.cs]
 dotnet_diagnostic.CA1515.severity = none
-dotnet_diagnostic.CA2007.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
-dotnet_diagnostic.MA0004.severity = none # MA0004 states CA2007's rule, the xUnit1030 reason holds
-dotnet_diagnostic.VSTHRD111.severity = none
+dotnet_diagnostic.MA0004.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
 
 [NativeMethods.g.cs]
 dotnet_diagnostic.CS0649.severity = none # Native code writes the fields of the structs ClangSharp generates
@@ -113,15 +114,6 @@ dotnet_diagnostic.CS0649.severity = none # Native code writes the fields of the 
 # --- [MSBUILD_BUILDCHECK] ---------------------------------------------------------------
 
 [*.{csproj,props,targets}]
-build_check.BC0101.severity = error
-build_check.BC0102.severity = error
-build_check.BC0103.severity = error
-build_check.BC0104.severity = error
-build_check.BC0105.severity = error
-build_check.BC0106.severity = error
-build_check.BC0107.severity = error
-build_check.BC0108.severity = error
 build_check.BC0201.severity = none # MSBuild 18 PropertiesUsageCheck fails to apply AllowUninitializedPropertiesInConditions and flags DesignTimeBuild and optional environment variables in conditions
 build_check.BC0202.severity = none # MSBuild 18 PropertiesUsageCheck.DoneWithProject leaks _uninitializedReadsOutOfScope across projects in multi-project builds, flagging Microsoft.NET.Sdk targets
-build_check.BC0301.severity = error
-build_check.BC0302.severity = error
+build_check.BC0303.severity = error

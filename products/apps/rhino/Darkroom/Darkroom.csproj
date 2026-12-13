@@ -27,10 +27,6 @@
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
-    <ItemGroup Label="Test Visibility">
-        <InternalsVisibleTo Include="Darkroom.Tests" />
-    </ItemGroup>
-
     <ItemGroup Label="Rhino">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
