@@ -60,7 +60,9 @@ const suites = {
         const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
         const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => NxError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
         yield* run(['cargo', 'build', '--profile', DERANG.profile, '--package', derang.name], { cwd: context.workspace });
-        const commands = Array.fromIterable((yield* fs.readFileString(join(context.workspace, COMMANDS))).matchAll(COMMAND_ROW), (hit) => hit.groups?.['command'] ?? '').filter(String.isNonEmpty);
+        const commands = Array.fromIterable((yield* fs.readFileString(join(context.workspace, COMMANDS))).matchAll(COMMAND_ROW))
+            .flatMap((hit) => Array.fromNullishOr(hit.groups?.['command']))
+            .filter(String.isNonEmpty);
         const invocation = yield* fs.readFileString(join(INPUTS, 'pre-invocation.json')).pipe(Effect.flatMap(Schema.decodeEffect(Invocation)));
         const binary = join(metadata.target_directory, DERANG.profile, derang.name);
         const guarded = {
@@ -109,9 +111,7 @@ const suites = {
                         Effect.forEach(
                             expansions,
                             ({ output }) =>
-                                answered(output, 1, Initialized, name).pipe(
-                                    Effect.flatMap(({ serverInfo }) => (serverInfo.name === derang.name && serverInfo.version === derang.version ? Effect.void : refused(name, 'serverInfo', `${derang.name} ${derang.version}`, `${serverInfo.name} ${serverInfo.version}`))),
-                                ),
+                                answered(output, 1, Initialized, name).pipe(Effect.flatMap(({ serverInfo }) => (serverInfo.name === derang.name && serverInfo.version === derang.version ? Effect.void : refused(name, 'serverInfo', `${derang.name} ${derang.version}`, `${serverInfo.name} ${serverInfo.version}`)))),
                             { discard: true },
                         ),
                 },
@@ -134,10 +134,7 @@ const suites = {
         const graph = join(INPUTS, 'graph.json');
         const { graph: snapshot } = yield* fs.readFileString(graph).pipe(Effect.flatMap(Schema.decodeEffect(Graph)));
         const nodes = Record.size(snapshot.nodes);
-        const setup = [
-            `${yield* quoted(['jq', '-c', '--argjson', 'k', '{copies}', '-f', join(INPUTS, 'scale.jq'), graph])} > graph-{copies}.json`,
-            `${yield* quoted(['jq', '-c', '-f', join(INPUTS, 'affected.jq'), 'graph-{copies}.json'])} > affected-{copies}.json`,
-        ].join(' && ');
+        const setup = [`${yield* quoted(['jq', '-c', '--argjson', 'k', '{copies}', '-f', join(INPUTS, 'scale.jq'), graph])} > graph-{copies}.json`, `${yield* quoted(['jq', '-c', '-f', join(INPUTS, 'affected.jq'), 'graph-{copies}.json'])} > affected-{copies}.json`].join(' && ');
         const plans = yield* Effect.forEach(PLANS, (plan) => fs.readFileString(join(INPUTS, `plan-${plan}.json`)).pipe(Effect.map((text) => [plan, text] as const)));
         return yield* session.measure(
             [
