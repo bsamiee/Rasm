@@ -173,7 +173,7 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                 let Translated { pattern, literals, variables, .. } = iter::chain([Ok((None, head))], pieces).try_fold(Translated::default(), |held, token| {
                     let (expression, literal) = token?;
                     let parsed = expression.map(|expression| {
-                        expression.split_at_checked(1).and_then(|(head, names)| Some((Some(head.parse::<Operator>().ok()?), names))).unwrap_or((None, expression))
+                        expression.split_at_checked(1).and_then(|(sigil, names)| Some((Some(sigil.parse::<Operator>().ok()?), names))).unwrap_or((None, expression))
                     });
                     let (segment, named) = match (expression, parsed, held.closed) {
                         (None, _, _) => Ok((String::new(), None)),
@@ -187,10 +187,10 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
                     let operator = parsed.and_then(|(operator, _)| operator);
                     let opened = matches!(operator, Some(Operator::Query | Operator::Continuation)).then_some(("", literal)).or_else(|| literal.split_once('?'));
                     Ok::<_, DeclarationError>(Translated {
-                        pattern: held.pattern + &segment + &opened.map_or(literal, |(path, _)| path).replace('}', "}}"),
+                        pattern: [held.pattern.as_str(), &segment, &opened.map_or(literal, |(path, _)| path).replace('}', "}}")].concat(),
                         literals: iter::chain(held.literals, opened.into_iter().flat_map(|(_, pairs)| form_urlencoded::parse(pairs.as_bytes()).into_owned())).collect(),
                         variables: iter::chain(held.variables, named.into_iter().flat_map(|names| names.split(',').map(str::to_owned))).collect(),
-                        closed: opened.map(|_| Operator::Query).or(operator.filter(|operator| *operator == Operator::Reserved)),
+                        closed: opened.map(|_| Operator::Query).or_else(|| operator.filter(|kind| *kind == Operator::Reserved)),
                     })
                 })?;
                 patterns.insert(&pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern, source })?;
@@ -207,9 +207,8 @@ impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
 impl<A> Resources<A> {
     pub(super) fn resolve<T>(&self, app: A, uri: &str, handler: impl FnOnce(&Route<A>) -> &(dyn Fn(A, &str, &str) -> Result<T, RouterError> + Send + Sync)) -> Result<T, McpError> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
-        let (route, variables) = match self.declared.get(uri) {
-            Some((_, route)) => (route, String::new()),
-            None => {
+        let (route, variables) = self.declared.get(uri).map_or_else(
+            || -> Result<_, McpError> {
                 let (path, query) = uri.split_once('?').map_or((uri, None), |(path, query)| (path, Some(query)));
                 let matchit::Match { value: (route, literals, names), params } = self.patterns.at(path).map_err(|matchit::MatchError::NotFound| refuse())?;
                 let pairs = query.into_iter().flat_map(|query| form_urlencoded::parse(query.as_bytes())).collect_vec();
@@ -220,9 +219,10 @@ impl<A> Resources<A> {
                     .map(|(name, value)| percent_decode_str(value).decode_utf8().map(|value| (name, value)))
                     .process_results(|path_variables| form_urlencoded::Serializer::new(String::new()).extend_pairs(path_variables).extend_pairs(query_variables).finish())
                     .map_err(|source| RouterError::Encoding { uri: uri.to_owned(), source })?;
-                (route, variables)
-            }
-        };
+                Ok((route, variables))
+            },
+            |(_, route)| Ok((route, String::new())),
+        )?;
         Ok(handler(route)(app, uri, &variables)?)
     }
 }

@@ -215,7 +215,7 @@ where A: Server
         router.set_notifier(move || drop(notifier.send(ToolListChangedNotification::default().into())));
         let listed = router.list_all();
         let previous = self.tools.swap(Some(Arc::new(router))).as_deref().map_or_default(ToolRouter::list_all);
-        drop((previous != listed).then(|| self.notifier.send(ToolListChangedNotification::default().into())));
+        _ = (previous != listed).then(|| self.notifier.send(ToolListChangedNotification::default().into()).ok());
         Ok(())
     }
 
@@ -226,7 +226,7 @@ where A: Server
     pub fn prompts(&self, router: PromptRouter<A>) {
         let listed = router.list_all();
         let previous = self.prompts.swap(Some(Arc::new(router))).as_deref().map_or_default(PromptRouter::list_all);
-        drop((previous != listed).then(|| self.notifier.send(PromptListChangedNotification::default().into())));
+        _ = (previous != listed).then(|| self.notifier.send(PromptListChangedNotification::default().into()).ok());
     }
 
     pub fn resources(&self, router: ResourceRouter<A>) -> Result<(), RouterError> {
@@ -324,7 +324,7 @@ where A: Server
         let size = self.page.get();
         let after = rows.into_iter().filter(|row| cursor.is_none_or(|cursor| key(row) > cursor));
         let ranked = after.k_smallest_by(size.saturating_add(1), |left, right| key(left).cmp(key(right))).collect_vec();
-        let next_cursor = ranked.get(size).and(ranked.get(size - 1)).map(|row| key(row).to_owned());
+        let next_cursor = ranked.get(size).and_then(|_| ranked.get(size - 1)).map(|row| key(row).to_owned());
         (ranked.into_iter().take(size).cloned().collect(), next_cursor)
     }
 }

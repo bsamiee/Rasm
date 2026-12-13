@@ -26,6 +26,7 @@ app   = ["dep:arc-swap", "dep:nonempty-collections", "dep:validated", "dep:deriv
 
 [dependencies]
 futures                            = { workspace = true, public = true }
+futures-core                       = { workspace = true, public = true }
 tokio                              = { workspace = true, features = ["macros", "rt", "sync", "time"], public = true }
 tokio-stream                       = { workspace = true, features = ["sync"] }
 tokio-util                         = { workspace = true, features = ["rt"], public = true }
@@ -41,6 +42,7 @@ strum                              = { workspace = true, optional = true }
 bytes                              = { workspace = true, optional = true, public = true }
 data-encoding                      = { workspace = true, optional = true }
 serde                              = { workspace = true, public = true }
+serde_core                         = { workspace = true, public = true }
 serde_json                         = { workspace = true, public = true }
 serde_path_to_error                = { workspace = true, optional = true, public = true }
 serde_urlencoded                   = { workspace = true, optional = true }

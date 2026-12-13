@@ -79,7 +79,7 @@ impl Instrumentation {
             span.record(attribute.key.as_str(), attribute.value.as_str().as_ref());
         });
         let call = Call::start(span, Some(&Carrier(&context.meta)), attributes);
-        call.span.follows_from(context.meta.get_traceparent().and(Span::current().id()));
+        call.span.follows_from(context.meta.get_traceparent().and_then(|_| Span::current().id()));
         Self { call, cancelled: context.ct.clone(), version: context.protocol_version(), failed: false }
     }
 

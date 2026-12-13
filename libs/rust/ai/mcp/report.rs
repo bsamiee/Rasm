@@ -57,9 +57,9 @@ impl Row {
             *used = total;
             (at == 0 || total.saturating_add(self.line("", Some(&call)).as_deref().map_or(0, width)) <= BUDGET).then_some((row, (key, call)))
         });
-        let (rows, ends): (Vec<_>, Vec<_>) = fitted.unzip();
+        let (shown, ends): (Vec<_>, Vec<_>) = fitted.unzip();
         let (kept, call) = ends.into_iter().next_back().map_or_else(|| (None, next(None)), |(key, call)| (Some(key), call));
-        (Self { rows, call: Some(call), ..self }, kept)
+        (Self { call: Some(call), rows: shown, ..self }, kept)
     }
 
     fn line(&self, indent: &str, call: Option<&Call>) -> Option<String> {
