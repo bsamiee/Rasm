@@ -1,0 +1,19 @@
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": {
+        "noEmit": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts", "package.json"],
+    "references": [
+        {
+            "path": "../../../../libs/typescript/system/process"
+        },
+        {
+            "path": "../../../../libs/typescript/developer/nx"
+        },
+        {
+            "path": "../../../support/typescript"
+        }
+    ]
+}

@@ -1,0 +1,55 @@
+{
+    "name": "@rasm/bench-commands",
+    "private": true,
+    "description": "Benchmarks of published command starts, agent hooks, and the CI planner's jq programs",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@rasm/nx": "workspace:*",
+        "@rasm/process": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "nx": {
+        "tags": [
+            "bench:headless"
+        ],
+        "metadata": {
+            "technologies": [
+                "hyperfine",
+                "jq"
+            ]
+        },
+        "targets": {
+            "bench": {
+                "executor": "nx:run-commands",
+                "cache": false,
+                "parallelism": false,
+                "options": {
+                    "command": "node {projectRoot}/cli.ts"
+                },
+                "configurations": {
+                    "update": {
+                        "args": [
+                            "--mode=update"
+                        ]
+                    },
+                    "profile": {
+                        "args": [
+                            "--mode=profile"
+                        ]
+                    },
+                    "smoke": {
+                        "args": [
+                            "--mode=smoke"
+                        ]
+                    }
+                }
+            }
+        }
+    }
+}
