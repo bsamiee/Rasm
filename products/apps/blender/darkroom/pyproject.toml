@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-darkroom"
-version         = "0.0.0"         # `blender_manifest.toml` holds the version nx release writes
-requires-python = "==3.13.*"      # Python minor Blender bundles, the one interpreter the extension and its bundled wheels load in
+name    = "rasm-darkroom"
+version = "0.0.0"         # `blender_manifest.toml` holds the version nx release writes
 
 dependencies = [
     # --- [CORE]
@@ -30,11 +29,3 @@ dependencies = [
     "opencolorio",    # Color processing, display transforms, and LUT baking
     "openimageio",    # Image IO and buffer operations for finish and particle stages
 ]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml"
-
-[tool.ruff.lint]
-ignore = ["relative-imports"] # Blender loads internal modules below bl_ext.<repository>.<id>

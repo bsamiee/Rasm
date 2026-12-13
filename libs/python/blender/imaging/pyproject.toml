@@ -4,8 +4,7 @@
 name              = "rasm-imaging"
 version           = "0.1.0"
 description       = "Image science: OCIO color, film formation, OIIO and EXR files, lenses and panoramas, sampling, and metering"
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics", "Topic :: Scientific/Engineering :: Image Processing"]
-requires-python   = ">=3.13"
+classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.imaging"]
 import-namespaces = ["rasm"]
 
@@ -37,7 +36,7 @@ dependencies = [
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling>=1.33"]
+requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]

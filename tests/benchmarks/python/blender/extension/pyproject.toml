@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-blender-bench"
-version         = "0.1.0"
-requires-python = "==3.13.*"
+name    = "rasm-blender-bench"
+version = "0.1.0"
 
 dependencies = [
     "expression",
@@ -14,8 +13,3 @@ dependencies = [
     "rasm-records",
     "rasm-testing[arrays]",
 ]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml"

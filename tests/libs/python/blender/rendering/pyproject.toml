@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-rendering-tests"
-version         = "0.1.0"
-requires-python = "==3.13.*"
+name    = "rasm-rendering-tests"
+version = "0.1.0"
 
 dependencies = [
     # --- [CORE]
@@ -27,8 +26,3 @@ dependencies = [
     "opencolorio",                # Scene-linear colorspace used by light placement
     "rasm-imaging",               # Reads lighting from scene-linear references
 ]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

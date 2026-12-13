@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-imaging-bench"
-version         = "0.1.0"
-requires-python = "==3.13.*"
+name    = "rasm-imaging-bench"
+version = "0.1.0"
 
 dependencies = [
     "colour-science",            # Published Digital SG patch chromaticities and XYZ/RGB conversion
@@ -20,8 +19,3 @@ dependencies = [
     "rasm-testing[arrays,ocio]", # Outcome settlement helpers
     "tifffile",                  # Independent TIFF pixel readback
 ]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml"

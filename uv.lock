@@ -7216,14 +7216,7 @@ arrays = [
     { name = "zarr" },
 ]
 bench = [
-    { name = "hypothesis" },
-    { name = "pytest" },
-    { name = "pytest-benchmark" },
-    { name = "pytest-memray", marker = "sys_platform != 'win32'" },
-    { name = "pytest-randomly" },
-    { name = "pytest-socket" },
-    { name = "pytest-timeout" },
-    { name = "rasm-testing" },
+    { name = "rasm-testing", extra = ["bench"] },
 ]
 core = [
     { name = "beartype" },
@@ -7521,11 +7514,6 @@ statistics = [
     { name = "skl2onnx" },
 ]
 test = [
-    { name = "hypothesis" },
-    { name = "pytest" },
-    { name = "pytest-randomly" },
-    { name = "pytest-socket" },
-    { name = "pytest-timeout" },
     { name = "rasm-testing" },
 ]
 typography = [
@@ -7765,6 +7753,9 @@ dependencies = [
     { name = "hypothesis" },
     { name = "msgspec" },
     { name = "pytest" },
+    { name = "pytest-randomly" },
+    { name = "pytest-socket" },
+    { name = "pytest-timeout" },
     { name = "rasm-records" },
 ]
 
@@ -7772,13 +7763,16 @@ dependencies = [
 arrays = [
     { name = "numpy" },
 ]
+bench = [
+    { name = "pytest-benchmark" },
+    { name = "pytest-memray", marker = "sys_platform != 'win32'" },
+]
 fonts = [
     { name = "fonttools" },
 ]
 hosting = [
     { name = "anyio" },
     { name = "hypercorn" },
-    { name = "pytest-socket" },
 ]
 ocio = []
 telemetry = [

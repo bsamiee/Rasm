@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-darkroom-bench"
-version         = "0.1.0"
-requires-python = "==3.13.*"
+name    = "rasm-darkroom-bench"
+version = "0.1.0"
 
 dependencies = [
     "expression",
@@ -15,8 +14,3 @@ dependencies = [
     "rasm-rendering",
     "rasm-testing[arrays]",
 ]
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../../pyproject.toml"

@@ -11,20 +11,20 @@ requires-python = ">=3.15"
 # --- [TOOLING]
 
 dev     = [
-    { include-group = "imaging" },            # Third-party types of the standalone imaging probes
+    { include-group = "imaging" },                            # Third-party types of the standalone imaging probes
 
     # --- [CHECKERS]
 
-    "mypy",                                   # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
-    "pydantic",                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
-    "rasm-refurb",                            # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
-    "refurb",                                 # FURB checks Ruff lacks, over a mypy build
-    "ty>=1.4.0",                              # Type checker of every project
-    "vulture",                                # Private functions, classes, methods, and attributes nothing reads
+    "mypy",                                                   # Type checker owning `exhaustive-match`, the `disallow_any_*` flags, `no-any-return`, unreachable code, and unused `type: ignore` comments
+    "pydantic",                                               # mypy plugin typing each pydantic model, whose replace signature holds explicit `Any` without it
+    "rasm-refurb",                                            # Refurb checks over mypy types Ruff lacks, loaded by refurb as a plugin
+    "refurb",                                                 # FURB checks Ruff lacks, over a mypy build
+    "ty>=1.4.0",                                              # Type checker of every project
+    "vulture",                                                # Private functions, classes, methods, and attributes nothing reads
 
     # --- [DEBUGGING]
 
-    "debugpy",                                # Debug server `debugpy.listen` starts in a running program
+    "debugpy",                                                # `import debugpy` in the Blender debugging skill template, which root ty checks
 
     # --- [STUBS]
 
@@ -35,19 +35,8 @@ dev     = [
     "types-psutil",
     "types-shapely",
 ]
-test    = [
-    "hypothesis",                             # Property-based tests
-    "pytest",                                 # Test collection, assertions, and fixtures
-    "pytest-randomly",                        # Random test order and seeds
-    "pytest-socket",                          # Block unrequested network connections
-    "pytest-timeout",                         # Per-test deadline
-    "rasm-testing",                           # Shared pytest fixtures and profiles
-]
-bench   = [
-    { include-group = "test" },
-    "pytest-benchmark==5.3.1",
-    "pytest-memray; sys_platform != 'win32'",
-]
+test    = ["rasm-testing"]
+bench   = [{ include-group = "test" }, "rasm-testing[bench]"]
 imaging = [
     "msgspec",
     "numpy",
@@ -394,7 +383,7 @@ visualization  = [
 # --- [BEHAVIOR]
 
 default-groups   = ["dev", "test"]
-preview-features = ["content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-metadata"]
+preview-features = ["content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-list", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -416,8 +405,8 @@ extra-build-dependencies = { pyroscope-io = ["cmake"] }                         
 extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" }, pyroscope-io = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" } } # libc++ 23 drops headers these sdists name types from unincluded, and its switch keeping them reaches `<langinfo.h>`, whose `ERA` macro breaks `pyicu`
 
 [tool.uv.workspace]
-members = ["libs/python/*/*", "products/cli/*", "tests/benchmarks/python/libraries", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python/*", "tests/tools/refurb", "tools/refurb"]
-exclude = ["libs/python/blender/*", "tests/libs/python/blender/*", "tests/support/python/blender_host"]
+members = ["libs/python/*/*", "products/cli/*", "tests/benchmarks/python/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/support/python/*", "tests/tools/refurb", "tools/refurb"]
+exclude = ["**/blender*"]                                                                                                                                                                     # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
 rasm-cli        = { workspace = true }
@@ -436,6 +425,7 @@ rasm-typography = { workspace = true }
 cache_dir              = "$MYPY_CONFIG_FILE_DIR/.cache/mypy"
 exclude_gitignore      = true
 explicit_package_bases = true                                # Each run names modules from its working folder, the member root
+num_workers            = "auto"
 plugins                = ["pydantic.mypy"]                   # Typed `__init__` and `model_construct` of each pydantic model, frozen models under a settings base, and no explicit `Any` in a synthesized signature
 
 # --- [STRICTNESS]
@@ -453,8 +443,8 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool"]      
 
 # --- [MODULES]
 
-overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "rubicon.*", "sqlite_vec", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "vendorize.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
-untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.exporter.otlp.proto.http.trace_exporter", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "opentelemetry.sdk._logs._internal.export.in_memory_log_exporter", "opentelemetry.test.mock_test_classes", "ots", "pvlib", "rubicon", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft", "vendorize"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
+overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
+untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.instrumentation.structlog", "opentelemetry.sdk._configuration", "ots", "pvlib", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
 init_forbid_extra             = true
@@ -467,90 +457,92 @@ warn_required_dynamic_aliases = true
 disable    = [
     # --- [RUFF_CODES]
 
-    "#pathlib",   # Ruff owns pathlib modernization. Refurb's suffix and touch rewrites can change results
-    "FURB105",    # Ruff runs FURB105
-    "FURB110",    # Ruff runs FURB110
-    "FURB116",    # Ruff runs FURB116
-    "FURB136",    # Ruff runs FURB136
-    "FURB140",    # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
-    "FURB152",    # Ruff runs FURB152
-    "FURB154",    # Ruff runs FURB154
-    "FURB156",    # Ruff runs FURB156
-    "FURB157",    # Ruff runs FURB157
-    "FURB161",    # Ruff runs FURB161
-    "FURB162",    # Ruff runs FURB162
-    "FURB163",    # Ruff runs FURB163
-    "FURB164",    # Ruff runs FURB164
-    "FURB166",    # Ruff runs FURB166
-    "FURB167",    # Ruff runs FURB167
-    "FURB168",    # Ruff runs FURB168
-    "FURB169",    # Ruff runs FURB169
-    "FURB171",    # Ruff runs FURB171
-    "FURB180",    # Ruff runs FURB180
-    "FURB188",    # Ruff runs FURB188
-    "FURB189",    # Ruff runs FURB189
-    "FURB192",    # Ruff runs FURB192
+    "#pathlib",      # Ruff owns pathlib modernization. Refurb's suffix and touch rewrites can change results
+    "FURB105",       # Ruff runs FURB105
+    "FURB110",       # Ruff runs FURB110
+    "FURB116",       # Ruff runs FURB116
+    "FURB136",       # Ruff runs FURB136
+    "FURB140",       # Starmap suggestion ignores comprehension `if` filters, Ruff's FURB140 checks them
+    "FURB152",       # Ruff runs FURB152
+    "FURB154",       # Ruff runs FURB154
+    "FURB156",       # Ruff runs FURB156
+    "FURB157",       # Ruff runs FURB157
+    "FURB161",       # Ruff runs FURB161
+    "FURB162",       # Ruff runs FURB162
+    "FURB163",       # Ruff runs FURB163
+    "FURB164",       # Ruff runs FURB164
+    "FURB166",       # Ruff runs FURB166
+    "FURB167",       # Ruff runs FURB167
+    "FURB168",       # Ruff runs FURB168
+    "FURB169",       # Ruff runs FURB169
+    "FURB171",       # Ruff runs FURB171
+    "FURB180",       # Ruff runs FURB180
+    "FURB188",       # Ruff runs FURB188
+    "FURB189",       # Ruff runs FURB189
+    "FURB192",       # Ruff runs FURB192
 
     # --- [RUFF_EQUIVALENTS]
 
-    "FURB108",    # Ruff PLR1714 reports the form
-    "FURB111",    # Ruff PLW0108 reports the form
-    "FURB112",    # Ruff C408 reports the form
-    "FURB114",    # Ruff SIM208 reports the form
-    "FURB119",    # Ruff RUF010 reports the form
-    "FURB121",    # Ruff SIM101 reports the form
-    "FURB125",    # Ruff PLR1711 reports the form
-    "FURB128",    # Ruff PLR1712 reports the form
-    "FURB130",    # Ruff SIM118 reports the form
-    "FURB134",    # Ruff UP033 reports the form
-    "FURB135",    # Ruff PERF102 reports the form
-    "FURB137",    # Ruff C400, C401, C409, and C419 report the form
-    "FURB138",    # Ruff PERF401 reports the form
-    "FURB160",    # Ruff PLW0127 reports the form
-    "FURB176",    # Ruff DTZ003 and DTZ004 report the form
+    "FURB108",       # Ruff PLR1714 reports the form
+    "FURB111",       # Ruff PLW0108 reports the form
+    "FURB112",       # Ruff C408 reports the form
+    "FURB114",       # Ruff SIM208 reports the form
+    "FURB119",       # Ruff RUF010 reports the form
+    "FURB121",       # Ruff SIM101 reports the form
+    "FURB125",       # Ruff PLR1711 reports the form
+    "FURB128",       # Ruff PLR1712 reports the form
+    "FURB130",       # Ruff SIM118 reports the form
+    "FURB134",       # Ruff UP033 reports the form
+    "FURB135",       # Ruff PERF102 reports the form
+    "FURB137",       # Ruff C400, C401, C409, and C419 report the form
+    "FURB138",       # Ruff PERF401 reports the form
+    "FURB160",       # Ruff PLW0127 reports the form
+    "FURB176",       # Ruff DTZ003 and DTZ004 report the form
 
     # --- [REJECTED_REWRITES]
 
-    "FURB107",    # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff SIM105 and S110 report swallowed exceptions
-    "FURB109",    # Rewrites to a tuple membership Ruff PLR6201 rejects
-    "FURB118",    # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
-    "FURB124",    # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
-    "FURB126",    # Dropping a trailing `case _` arm fails mypy exhaustive-match
-    "FURB173",    # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
+    "FURB107",       # Rewrites to `contextlib.suppress` `banned-api` rejects, Ruff SIM105 and S110 report swallowed exceptions
+    "FURB109",       # Rewrites to a tuple membership Ruff PLR6201 rejects
+    "FURB118",       # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
+    "FURB124",       # Chained `x is y is z` compares outer operands mypy comparison-overlap rejects when types differ
+    "FURB126",       # Dropping a trailing `case _` arm fails mypy exhaustive-match
+    "FURB173",       # Merged literal `{...} | d` infers its own value type, mypy rejects it at target parameter type
 
     # --- [CHANGED_RESULTS]
 
-    "FURB106",    # `expandtabs` differs from its replacement unless tabs lead the string
-    "FURB183",    # `str(value)` calls `__str__`, formatting calls `__format__`
-    "FURB184",    # Matches names with no type or binding check, chaining drops annotations and reused bindings
-    "FURB186",    # In-place sorting changes list identity and aliases, functional code retains `sorted`
-    "FURB187",    # In-place reversal changes list identity and aliases, Ruff's reverse-copy rule preserves a copied result
-    "FURB190",    # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
+    "FURB106",       # `expandtabs` differs from its replacement unless tabs lead the string
+    "FURB183",       # `str(value)` calls `__str__`, formatting calls `__format__`
+    "FURB184",       # Matches names with no type or binding check, chaining drops annotations and reused bindings
+    "FURB186",       # In-place sorting changes list identity and aliases, functional code retains `sorted`
+    "FURB187",       # In-place reversal changes list identity and aliases, Ruff's reverse-copy rule preserves a copied result
+    "FURB190",       # Unbound `str` methods lose receiver overrides and reject bytes accepted by an untyped lambda
 
     # --- [RECEIVER_TYPES]
 
-    "FURB113",    # Named receiver types do not prove exact builtin list mutation
-    "FURB132",    # Named receiver types do not prove exact builtin mutation, hashing, or equality
-    "FURB142",    # Named receiver types do not prove exact builtin set mutation
+    "FURB113",       # Named receiver types do not prove exact builtin list mutation
+    "FURB132",       # Named receiver types do not prove exact builtin mutation, hashing, or equality
+    "FURB142",       # Named receiver types do not prove exact builtin set mutation
 
     # --- [RASM_CHECKS]
 
-    "FURB120",    # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), RASM102 reports same-module restated defaults
-    "FURB179",    # Reports `reduce(add, ...)` over arithmetic values as list concatenation, RASM107 owns `chain` flattening per Python version
+    "FURB120",       # Crashes on argument lists the mypy cache drops (`'FuncItem' arguments undefined`), RASM102 reports same-module restated defaults
+    "FURB179",       # Reports `reduce(add, ...)` over arithmetic values as list concatenation, RASM107 owns `chain` flattening per Python version
 ]
 enable_all = true
+mypy_args  = ["-n0"] # Serial mypy build, as refurb reads each module tree from the main process and parallel workers leave none
 quiet      = true
 
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
+cache-dir   = ".cache/ruff"
 format      = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
 line-length = 200
 preview     = true
 src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.per-file-target-version]
-"plugins/shared/blender/skills/*/templates/*.py" = "py313" # Blender loads these templates with its embedded interpreter
+"{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 [tool.ruff.lint]
 select                    = ["ALL"]
@@ -636,6 +628,7 @@ ignore                    = [
 flake8-bandit             = { check-typed-exception = true }
 flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
 flake8-import-conventions = { extend-aliases = { "dask.array" = "da", "dask.dataframe" = "dd", datetime = "datetime", scipy = "sp", sympy = "sym", xarray = "xr" }, banned-from = ["builtins"] }
+flake8-self               = { extend-ignore-names = ["_PropertyDeferred"] }                                                                                                                      # Blender names deferred `bpy.props` definitions by this class alone
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
 isort                     = { combine-as-imports = true, force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
@@ -648,17 +641,19 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 [tool.ruff.lint.per-file-ignores]
 # --- [TESTS]
 
-"**/tests/**"                                         = ["assert", "implicit-namespace-package"] # pytest imports each test file by rootdir path, a test root holds no package
-"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                           # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                  # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
-"tests/tools/refurb/test_defaults.py"                 = ["eval", "exec"]                         # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
-"tests/tools/refurb/test_python_versions.py"          = ["eval"]                                 # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
-"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                           # Cases log through third-party stdlib loggers and read the logger class the scope restores
-"tests/support/python/testing/telemetry.py"           = ["banned-api"]                           # The fixture restores third-party process logging and structlog configuration
+"**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
+"tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
+"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
+"tests/tools/refurb/test_defaults.py"                 = ["eval", "exec"]                                                             # The oracle runs each case module and each reported call with and without its keyword, comparing what the call returns and prints
+"tests/tools/refurb/test_python_versions.py"          = ["eval"]                                                                     # The oracle evaluates each flagged expression and the rewrite its finding proposes over drawn rows
+"tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
+"tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
+"tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
+"tests/support/python/testing/telemetry.py"           = ["banned-api"]                                                               # The fixture restores third-party process logging and structlog configuration
 
 # --- [LIBRARIES]
 
-"{libs/python/*/*,products/cli/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
+"{libs/python/*/*,products/apps/*/*,products/cli/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring, and Blender loads extension modules below `bl_ext.<repository>.<id>`
 
 "libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
 "libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
@@ -675,9 +670,8 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 "products/ai/derang/inject.py" = ["banned-api", "debugger", "implicit-namespace-package", "import-outside-top-level"] # derang runs it in a foreign interpreter through `sys.remote_exec`, holding the standard library alone until debugpy's site joins its path
 
 [tool.ruff.lint.flake8-tidy-imports]
-ban-lazy             = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
-ban-relative-imports = "all"
-require-lazy         = [
+ban-lazy     = ["abc", "os", "sys"] # Interpreter startup loads them before any module runs
+require-lazy = [
     "adbc_driver_flightsql",
     "dataframely",
     "datafusion",
@@ -812,30 +806,23 @@ require-lazy         = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false }                              # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
 environment     = { python-platform = "all" }
-project-manager = { project = "uv", script = "uv" }                                                                                                                                                                                                                                             # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore", unused-type-ignore-comment = "ignore" }                                                                                                                                                                                           # mypy `no-any-return` owns `Any` returned through a typed boundary, `unused-ignore` unused `type: ignore` comments
-src             = { exclude = ["libs/python/blender", "products/apps/blender", "tests/benchmarks/python/blender", "tests/benchmarks/python/imaging", "tests/libs/python/blender", "tests/products/apps/blender", "tests/support/python/blender_host", "tests/support/python/testing/ocio.py"] } # Blender suites, support, and 3.13-only OCIO plugin use the Blender Python workspace
-
-[[tool.ty.overrides]]
-include  = ["libs/python/graphics/typography/faces/importing.py", "libs/python/graphics/typography/shaping/runs.py"]
-analysis = { allowed-unresolved-imports = ["uharfbuzz.**"] }                                                         # uharfbuzz re-exports its compiled extension without stubs
-
-[[tool.ty.overrides]]
-include  = ["tests/benchmarks/python/libraries/bench_typography_shaping.py"]
-analysis = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"] }       # The native comparison libraries re-export compiled extensions
+project-manager = { project = "uv", script = "uv" }                                                                                              # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore" }                                                                                   # mypy `no-any-return` owns `Any` returned through a typed boundary
+src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/support/python/testing/ocio.py"] } # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root
 
 # --- [VULTURE] --------------------------------------------------------------------------
 
 [tool.vulture]
-exclude           = [".venv/"]       # Third-party packages of a virtual environment a member folder holds
+exclude           = [".venv/"]       # Third-party packages in each uv root's `.venv`, which a bare `vulture .` from that root walks
 ignore_decorators = ["@*.register"]  # `functools.singledispatch` calls registered handlers through its dispatcher
 ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` names are hooks the runtime calls
 
 # --- [PYTEST] ---------------------------------------------------------------------------
 
 [tool.pytest]
-addopts                   = [
+addopts                          = [
     "--disable-plugin-autoload",                                                                                      # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
@@ -854,23 +841,22 @@ addopts                   = [
     "--disable-socket",
     "--allow-unix-socket",
 ]
-cache_dir                 = ".cache/pytest"
-collect_imported_tests    = false
-empty_parameter_set_mark  = "fail_at_collect"
-filterwarnings            = [
+cache_dir                        = ".cache/pytest"
+collect_imported_tests           = false
+empty_parameter_set_mark         = "fail_at_collect"
+filterwarnings                   = [
     "error",
     # opentelemetry-instrumentation 0.67b1 imports the logs module its SDK 1.46 deprecated
     "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:opentelemetry.instrumentation.log_utils",
 ]
-markers                   = [
-    "blender_ui: tests requiring a Blender UI window",
-    "blender_subprocess: tests launching an isolated Blender subprocess",
+markers                          = [
     "limit_memory: native and Python peak memory budget enforced by pytest-memray",
     "limit_leaks: native and Python leak budget enforced by pytest-memray",
 ]
-strict                    = true
-timeout                   = "30"
-tmp_path_retention_policy = "failed"                                                                                  # Keeps the folders of failed tests alone
+parametrize_long_str_id_strategy = "disallow"
+strict                           = true
+timeout                          = "30"
+tmp_path_retention_policy        = "failed"                                                                           # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

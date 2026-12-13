@@ -1,9 +1,8 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name            = "rasm-libraries-bench"
-version         = "0.1.0"
-requires-python = ">=3.15"
+name    = "rasm-libraries-bench"
+version = "0.1.0"
 
 dependencies = [
     "anyio",                                    # CLI invocation runs

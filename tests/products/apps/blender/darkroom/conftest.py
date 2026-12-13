@@ -170,7 +170,7 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
         assert Path(load(name).__file__ or "").resolve() == installed / origin
 
     workspace = Path(__file__).resolve().parents[5] / "libs/python/blender/pyproject.toml"
-    pins = dict(pin.lower().split("==", 1) for pin in tomllib.loads(workspace.read_text(encoding="utf-8"))["dependency-groups"]["blender"])
+    pins = dict(pin.lower().split("==", 1) for pin in tomllib.loads(workspace.read_text(encoding="utf-8"))["tool"]["uv"]["constraint-dependencies"])
     host_python = Path(sys.base_prefix).resolve()
     for distribution, module in (("numpy", np), ("opencolorio", PyOpenColorIO), ("openimageio", OpenImageIO)):
         assert Path(module.__file__).resolve().is_relative_to(host_python)

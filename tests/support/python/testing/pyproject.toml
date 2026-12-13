@@ -4,16 +4,17 @@
 name              = "rasm-testing"
 version           = "0.1.0"
 description       = "Shared pytest fixtures, assertions, and benchmark oracles"
-classifiers       = ["Framework :: Pytest", "Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Testing"]
+classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]
-dependencies      = ["expression", "hypothesis", "msgspec", "pytest", "rasm-records"]
+dependencies      = ["expression", "hypothesis", "msgspec", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout", "rasm-records"]
 
 [project.optional-dependencies]
 arrays    = ["numpy"]
+bench     = ["pytest-benchmark==5.3.1", "pytest-memray; sys_platform != 'win32'"]
 fonts     = ["fonttools"]
-hosting   = ["anyio", "hypercorn", "pytest-socket"]
+hosting   = ["anyio", "hypercorn"]
 ocio      = ["opencolorio; python_version == '3.13'"]
 telemetry = ["opentelemetry-test-utils", "structlog"]
 
@@ -27,7 +28,7 @@ rasm_ocio      = "rasm.testing.ocio"
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling>=1.33"]
+requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
@@ -39,7 +40,4 @@ targets.wheel.sources      = { "." = "rasm/testing" }
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
-extend = "../../../../pyproject.toml"
-
-[tool.ruff.lint.flake8-tidy-imports]
-ban-relative-imports = "parents" # Ruff sees the source directory, so the entry point names its private sibling by a relative import.
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

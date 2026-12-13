@@ -4,7 +4,7 @@
 name              = "rasm-telemetry"
 version           = "0.1.0"
 description       = "Logging and telemetry of a process or threadless host: log settings, JSON entries in rotated files, child output and unhandled exceptions as entries, and OpenTelemetry instrumentation"
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: System :: Logging", "Topic :: System :: Monitoring"]
+classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.telemetry"]
 import-namespaces = ["rasm"]
@@ -52,7 +52,7 @@ metrics       = [
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling>=1.33"]
+requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]

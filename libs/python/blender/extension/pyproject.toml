@@ -4,8 +4,7 @@
 name              = "rasm-extension"
 version           = "0.1.0"
 description       = "Blender's bpy API behind one boundary: data, nodes, render, scene, settings, interface, and commands"
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Multimedia :: Graphics :: 3D Modeling"]
-requires-python   = ">=3.13"
+classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blender"]
 import-namespaces = ["rasm"]
 
@@ -49,13 +48,10 @@ dependencies = [
     "psdtags",                            # Photoshop layer records for layered documents
 ]
 
-[project.optional-dependencies]
-host = ["bpy"] # Blender as a Python module, the host this package runs on outside a Blender installation
-
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling>=1.33"]
+requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
@@ -63,11 +59,3 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-extension"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/blender" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../pyproject.toml"
-
-[tool.ruff.lint.flake8-self]
-extend-ignore-names = ["_PropertyDeferred"] # Blender names deferred `bpy.props` definitions by this class alone

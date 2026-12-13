@@ -4,8 +4,7 @@
 name              = "rasm-refurb"
 version           = "0.1.0"
 description       = "Refurb plugin: checks over mypy types that Ruff lacks"
-readme            = "README.md"
-classifiers       = ["Intended Audience :: Developers", "Operating System :: OS Independent", "Private :: Do Not Upload", "Topic :: Software Development :: Quality Assurance"]
+classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.refurb"]
 import-namespaces = ["rasm"]
@@ -25,7 +24,7 @@ rasm = "rasm.refurb"
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling>=1.33"]
+requires      = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]
