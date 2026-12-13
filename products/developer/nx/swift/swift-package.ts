@@ -1,9 +1,9 @@
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
+import { Array, Cause, Config, Effect, FileSystem, Option, Schema, Struct } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 
@@ -64,13 +64,13 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
         }).pipe(Schema.fromJsonString),
         dumped: Dumped,
-        debug: Schema.String,
-        release: Schema.String,
     }),
 ) {
     // --- [READING]
 
     static readonly scratch = (folder: string) => join('.cache', 'swiftpm', folder, '.build');
+
+    static readonly products = (folder: string, configuration: 'Debug' | 'Release') => join(SwiftPackage.scratch(folder), 'out', 'Products', configuration);
 
     static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
@@ -101,7 +101,6 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
         const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', SwiftPackage.scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
         const dump = (file: string) => dumps.read({ file }, stampOf(file), invoke(file, 'package', 'dump-package'));
-        const bin = (file: string, ...argv: readonly string[]) => Effect.map(invoke(file, 'build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
         return {
             developer,
             installed,
@@ -123,10 +122,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
                             .filter((entry) => !entry.endsWith('/Info.plist') && !entry.endsWith('.entitlements'))
                             .toSorted(),
                     ]),
-                    Effect.gen(function* () {
-                        const { debug, described } = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: invoke(file, 'package', 'describe', '--type', 'json'), debug: bin(file) }, { concurrency: 'unbounded', mode: 'result' })));
-                        return { described, dumped, debug, release: debug.endsWith('/debug') ? `${debug.slice(0, -'/debug'.length)}/release` : yield* bin(file, '--configuration', 'release') };
-                    }),
+                    Effect.map(invoke(file, 'package', 'describe', '--type', 'json'), (described) => ({ described, dumped })),
                 );
                 return { decoded, listings };
             }),

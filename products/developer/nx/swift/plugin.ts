@@ -130,7 +130,7 @@ const usesBenchmarkPlugin = (pluginUsages: SwiftPackage['dumped']['targets'][num
 
 const describePackage = ({
     file,
-    decoded: { described, dumped, ...bins },
+    decoded: { described, dumped },
     files,
     bundled,
     builder,
@@ -211,7 +211,7 @@ const describePackage = ({
             pluginUsages: plugins,
             headers: Array.fromNullishOr(headerRoot).map((dir) => `-I${dir}`),
             compilerFlags,
-            inputs: [NxWorkspace.fileset(at, '**/*'), ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]), ...headerInputs, ...shaderInputs],
+            inputs: [NxWorkspace.fileset(at, '**/*'), ...(resources.some(({ path }) => extname(path) === '.md') ? [] : [`!${NxWorkspace.fileset(at, '**/*.md')}`]), ...excluded.flatMap((row) => [`!${NxWorkspace.fileset(row)}`, `!${NxWorkspace.fileset(row, '**/*')}`]), ...headerInputs, ...shaderInputs],
         };
     });
     const requirements = described.dependencies
@@ -220,7 +220,7 @@ const describePackage = ({
         .map(([url, { lower_bound: from }]) => ({ package: folder, url, from: SemVer.format(from) }));
     const locals = dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem).map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }));
     const inputs = ['Package.swift', 'Package@swift-*.swift', '.swiftpm/configuration/*.json'].map((entry) => NxWorkspace.fileset(folder, entry));
-    return { ...bins, file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
+    return { file, folder, name, root, title: described.name, built: builder !== undefined, isBenchmarkPackage, platforms: described.platforms, products: described.products, published: files, targets, requirements, locals, inputs };
 };
 
 const findProductTargets = ({ products, targets }: DescribedPackage, names: readonly string[]) => targets.filter(({ name }) => products.some((product) => names.includes(product.name) && product.targets.includes(name)));
@@ -235,11 +235,8 @@ const plugin = Plugin({
     options: Options,
     versionActions: true,
     hooks: {
-        preTasksExecution: (options, { affectedFiles, workspaceRoot }) => {
-            if (platform !== 'darwin' || options.metalConfig === undefined) {
-                return;
-            }
-            return Effect.gen(function* () {
+        preTasksExecution: (options, { affectedFiles, workspaceRoot }) =>
+            Effect.gen(function* () {
                 const [base, head] = yield* Effect.all([Config.withDefault(Config.String('NX_METAL_BASE'), ''), Config.withDefault(Config.String('NX_HEAD'), 'HEAD').parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))]);
                 const selected =
                     affectedFiles ??
@@ -250,8 +247,7 @@ const plugin = Plugin({
                               catch: (cause) => new Cause.UnknownError(cause, 'Failed to determine changed Metal inputs'),
                           }));
                 env[Metal.scope.env] = yield* Schema.encodeEffect(Metal.files)(selected === null ? null : Array.dedupe(selected.map((file) => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, file)))).toSorted());
-            });
-        },
+            }).pipe(Effect.when(Effect.succeed(platform === 'darwin' && options.metalConfig !== undefined)), Effect.asVoid),
     },
     dependencies: ({ projects }) => {
         const consumers = Record.collect(projects, (name, data) =>
@@ -500,7 +496,8 @@ const plugin = Plugin({
                   };
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
-                          const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, ...bins } = local;
+                          const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, inputs } = local;
+                          const [debugProducts, releaseProducts] = [SwiftPackage.products(folder, 'Debug'), SwiftPackage.products(folder, 'Release')];
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
                           const resolvedLock = NxWorkspace.fileset(folder, 'Package.resolved');
@@ -527,9 +524,9 @@ const plugin = Plugin({
                                                 executor: runExecutor,
                                                 cache: true,
                                                 inputs: buildInputs,
-                                                options: { runs: [buildCmd], outputs: listOutputs(bins.debug) },
-                                                configurations: { release: { runs: [releaseCmd], outputs: listOutputs(bins.release) } },
-                                                ...(products.some((product) => published.some((entry) => Glob.match(Glob.make(entry), relative(folder, join(bins.release, product.name))))) && { defaultConfiguration: 'release' }),
+                                                options: { runs: [buildCmd], outputs: listOutputs(debugProducts) },
+                                                configurations: { release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
+                                                ...(products.some((product) => published.some((entry) => Glob.match(Glob.make(entry), relative(folder, join(releaseProducts, product.name))))) && { defaultConfiguration: 'release' }),
                                                 metadata: {
                                                     description: `Builds ${title}, caching its products where every one is an executable and no target holds resources`,
                                                     help: { command: 'swift build --help', example: { args: ['--product', products[0]?.name ?? title] } },
@@ -651,7 +648,7 @@ const plugin = Plugin({
                                                 executor: runExecutor,
                                                 cache: true,
                                                 inputs: [
-                                                    ...bins.inputs,
+                                                    ...inputs,
                                                     ...reached.flatMap((node) => [...inputsOf(node), ...('at' in node ? (targetManifests.get(node) ?? []) : [])]),
                                                     ...Array.dedupe([target.at, ...Array.fromNullishOr(target.headerRoot).map(systemRootOf)].flatMap(NxWorkspace.ancestorsOrSelf)).map((at) => NxWorkspace.fileset(at, '.clang-tidy')),
                                                     { runtime: 'clang-tidy --version' },
@@ -688,7 +685,7 @@ const plugin = Plugin({
                                       return UndefinedOr.match(plist, {
                                           onUndefined: () => ({ ...shared, manifest: undefined, targets: [...rows, ...installRows] }),
                                           onDefined: (plistPath) => {
-                                              const productDir = options.outputPath === undefined ? bins.release : join(resolveOutput(options.outputPath, part.root, part.name), 'products', productName);
+                                              const productDir = options.outputPath === undefined ? releaseProducts : join(resolveOutput(options.outputPath, part.root, part.name), 'products', productName);
                                               const packOutput = NxWorkspace.fileset(join(productDir, `${productName}.zip`));
                                               const packRow: TargetPart = {
                                                   verb: 'pack',
@@ -699,7 +696,7 @@ const plugin = Plugin({
                                                       cache: true,
                                                       ...(part.root === root && !built && { dependsOn: [buildTarget] }),
                                                       inputs: [NxWorkspace.fileset(plistPath), ...productInputs, { env: 'ASC_API_KEY_ID' }],
-                                                      options: { products: [{ ...signed, executable: join(bins.release, productName), folder: productDir }], outputs: [packOutput] },
+                                                      options: { products: [{ ...signed, executable: join(releaseProducts, productName), folder: productDir }], outputs: [packOutput] },
                                                       configurations: { release: { release: true, outputs: [packOutput] } },
                                                       metadata: { help: { command: 'man ditto', example: { args: ['--norsrc'] } } },
                                                   },
