@@ -1,7 +1,5 @@
 # [LANGUAGE_FEATURES]
 
-Each crate root names the gates its code uses in `#![feature(..)]`, and each integration test or example file is a crate root of its own.
-
 ## [01]-[TRY_BLOCKS]
 
 `try` blocks (`try_blocks`) wrap their final expression in `Some` or `Ok`, in place of an immediately called closure or a helper function:
@@ -27,7 +25,7 @@ Outcomes paired with their key are a `try` block inside the pair, and a line wit
 - Plain `try` blocks convert no error, every `?` operand holding the block's own error type even under a typed `let`
 - Blocks whose `?` operands differ in error type are `try bikeshed Result<Stop, PickError> { .. }` under `try_blocks_heterogeneous`
 - Heterogeneous blocks convert each `?` through the error's `From` impls (`#[from]`), in place of a trailing `map_err`
-- Fallible arms ending in a unit effect are a `try` block with that effect last, as `clippy::unit_arg` refuses `Ok(effect.await)`
+- `Result<(), E>` bodies end in their unit effect inside `try { sent?; effect.await }`, as `Ok(effect.await)` passes a unit argument
 
 ## [02]-[DEFAULT_FIELD_VALUES]
 
@@ -53,9 +51,8 @@ pub struct Layout {
 - Required fields (`title`) take no default and appear in every literal, and their record derives no `Default` filling them with an empty value
 - `#[derive(Default)]` reads each declared default, and a container-level `#[serde(default)]` decodes a missing field to it
 - Field-level `#[serde(default)]` decodes a missing field to its type's `Default` (`0` for `indent`) in place of the declared value
-- Defaults are constant expressions, and text defaults through `&'static str` or `Cow::Borrowed` where `String::from` fails to compile
-- Crates writing a `..` literal of a foreign record enable `default_field_values`, and `Default::default()` needs no gate
-- Typed dependencies (a store, a layer) enter as a parameter beside the record
+- Defaults are const expressions, so a text default is a `&'static str` or `Cow::Borrowed`, as `String::from` is not const
+- `derive_more` derives refuse a record holding field defaults, as its `syn` parses none, and std and serde derives read them
 
 ## [03]-[ASSOCIATED_IMPL_TRAIT]
 
@@ -82,7 +79,7 @@ impl Service<Query> for Answering {
 
 ## [04]-[DEREF_PATTERNS]
 
-`deref_patterns` matches through `Box`, `Rc`, `Arc`, `Vec`, `String`, and `Cow` as if each were absent, in place of a nested `match` per level:
+By-value matches under `deref_patterns` move out of each `Box` they pass through, a binding at a pointer position holding the pointer:
 
 ```rust
 #[must_use]
@@ -95,8 +92,7 @@ pub fn rewritten(expr: Expr) -> Expr {
 }
 ```
 
-`Expr` holds `Lit(i64)`, `Neg(Box<Self>)`, and `Add(Box<Self>, Box<Self>)`:
-- By-value matches move out of each `Box` they pass through, a binding at a pointer position holds the pointer, and `*inner` takes its value
+`Expr` holds `Lit(i64)`, `Neg(Box<Self>)`, and `Add(Box<Self>, Box<Self>)`, and `*inner` takes the value `inner`'s box holds:
 - Matches through `Vec`, `Rc`, or `Arc` move no non-`Copy` field out, and a match over a reference to one binds each field by reference
 - String literal patterns match a `String`, a `Box<str>`, or a `Cow<str>`, and slice patterns match a `Vec`
 
@@ -127,18 +123,16 @@ pub fn improves<const SIDE: Side>(quote: &Quote<SIDE>, best: &Quote<SIDE>) -> bo
 ```
 
 `Quote<{ Side::Bid }>` names a bid, braces around the variant, and a bid passed where an ask belongs fails to compile:
-- `ConstParamTy` derives beside `PartialEq` and `Eq` over integers, `bool`, `char`, arrays, tuples, and other `ConstParamTy` types
-- Float and `Option` fields refuse the derive, and a struct under `min_adt_const_params` holds fields as visible as itself
-- Private fields take `adt_const_params`, and reference fields (`&'static str`) add `unsized_const_params`
-- Incomplete gates (`unsized_const_params`, `explicit_tail_calls`) take `#![expect(incomplete_features, reason = "..")]` at the root
+- `ConstParamTy` derives beside derived `PartialEq` and `Eq` over integers, `bool`, `char`, `()`, arrays, tuples, and other `ConstParamTy` types
+- Float and `Option` fields refuse the derive
+- Fields less visible than their struct and `#[non_exhaustive]` types take `adt_const_params`
+- Reference fields (`&'static str`) take `unsized_const_params` beside `adt_const_params`
 - Kinds holding data of their own are one struct per kind in a type parameter's position
-- Crates naming `Quote<{ Side::Bid }>` take no gate, and the crate declaring `const SIDE: Side` takes `min_adt_const_params`
 - `const FLAG: bool` read as a branch (`if FLAG`) is a `ConstParamTy` enum read by `match`, and one read as a value (`x.unwrap_or(FLAG)`) stays `bool`
-- `generic_const_exprs`, `generic_const_items`, and the other incomplete const-generic gates stay off
 
 ## [06]-[CONST_EVALUATION]
 
-Refined values built from literals evaluate in a const context, in place of a run-time constructor refusing a literal:
+Const items, field defaults, and `const { .. }` arguments run refined constructors on their literals at build time:
 
 ```rust
 #[nutype(const_fn, validate(finite, greater = 0.0, less = 1.0), derive(Debug, Clone, Copy, PartialEq, PartialOrd))]
@@ -157,81 +151,91 @@ const DEEPEST: u8 = usize::MAX.ilog(8).strict_cast::<u8>();
 ```
 
 Literals out of range fail the build at their default, constant, or table:
-- `Result::unwrap` is not const, so `try_new(..).ok().unwrap()` reads a const `Result` under `const_result_trait_fn` and `const_trait_impl`
-- Calls through `[const]` bounds (`<[T; N]>::map`, `strict_cast`, `f64::from`) take `const_trait_impl` beside their own gate
-- `[..].map(const |x| ..)` takes `const_array` and `const_closures`, and builds a table typed by its invariant
-- `as_const!` and `const_new::<N>()` take no gate, and a nutype predicate under `const_fn` is a const fn taking `&Inner`
-- Plain values are `const` items, and constructors of owned or interior-mutable state stay functions
-- `const` precedes `static`, which serves a `'static` borrow of a value needing drop or a table indexed at run time
-- `LazyLock` serves a non-const initializer, and `LazyCell` a local lazy value no parallel reader shares
+- `Result::unwrap` is not const, and a const `Result` unwraps through `.ok().unwrap()` (`const_result_trait_fn`)
+- Const calls through a `[const]` bound (`<[T; N]>::map`, `strict_cast`, `f64::from`) take `const_trait_impl` beside the callee's own gate
+- Tables built per element are `[..].map(const |x| ..)` (`const_array`, `const_closures`), each element typed by its invariant
+- `as_const!` takes any const float expression, `as_const!(<Type>, f32, <expr>)` building an `f32` value
+- Nutype predicates under `const_fn` are `const fn` items taking `&Inner`
+- State each use mutates (an atomic, a cell, a lock) is a `static` or a function's result, as each use of a `const` is a fresh copy
+- `static` holds a value a `'static` borrow reads (one needing drop, a table indexed at run time), in a `LazyLock` for a non-const initializer
+- `LazyCell` holds a local lazy value no parallel reader shares
 - Arrays repeating a non-`Copy` value are `[const { .. }; N]`
 - Module-level assertions are `const { assert!(..) }` items under `const_block_items`
-- `const_heap` builds a `Vec` from raw parts and has no const `push`
-- `impl const Trait` and `#[derive_const(..)]` serve a trait a const context calls
+- `const_heap` makes `Vec::with_capacity` and `push` const, and `const_make_global` turns the built `Vec` into the `&'static [T]` a `const` holds
+- Traits a const context calls are `const trait` items, implemented by `const impl Trait for T` or `#[derive_const(..)]`
+
+Literals refused at run time rebuild to their build-time form, and counts read at run time decode once into the type their work reads:
+
+| [INDEX] | [FOUND]                                                     | [REBUILD]                                                       |
+| :-----: | :---------------------------------------------------------- | :-------------------------------------------------------------- |
+|  [01]   | `fn tolerance() -> Result<StrictlyPositiveFinite, Failure>` | `const TOLERANCE: StrictlyPositiveFinite = as_const!(..)`       |
+|  [02]   | `NonZero::new(10).ok_or(Missing::NonZero)?`                 | `const { NonZero::new(10).unwrap() }` at its argument           |
+|  [03]   | `(extra > 0).then(\|\| grown(extra)).transpose()`           | `NonZero::new(extra).map(grown).transpose()`, `grown` taking it |
+|  [04]   | `use typed_floats::tf64::<Type>;` read by `as_const!` alone | Import deleted, as `as_const!` resolves `$crate::<Type>`        |
 
 ## [07]-[DECLARATIVE_MACROS]
 
 Table macros state a row per member, and internal arms default a part most rows share:
 
 ```rust
-macro_rules! unit {
+macro_rules! length_unit {
     (@scale) => { 1.0 };
     (@scale $scale:expr) => { $scale };
     ($($variant:ident $(= $code:literal)? => $system:ident $unit:ident $(* $scale:expr)?),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::FromRepr)]
         #[repr(i16)]
-        pub enum Unit { $($variant $(= $code)?),+ }
+        pub enum LengthUnit { $($variant $(= $code)?),+ }
 
-        impl Unit {
+        impl LengthUnit {
             #[must_use]
             pub const fn measurement(self) -> Measurement { match self { $(Self::$variant => Measurement::$system),+ } }
         }
 
-        impl From<Unit> for Length {
-            fn from(value: Unit) -> Self { match value { $(Unit::$variant => Self::new::<$unit>(unit!(@scale $($scale)?))),+ } }
+        impl From<LengthUnit> for Length {
+            fn from(value: LengthUnit) -> Self { match value { $(LengthUnit::$variant => Self::new::<$unit>(length_unit!(@scale $($scale)?))),+ } }
         }
     };
 }
 
-unit! {
+length_unit! {
     Inches = 1 => English inch,
     Feet => English foot,
     Millimeters => Metric millimeter,
-    UsSurveyFeet => English meter * (1200.0 / 3937.0),
+    UsSurveyInches => English meter * (100.0 / 3937.0),
 }
 ```
 
 One row list emits the enum and each mapping, and a row missing from a mapping cannot exist:
-- `${concat(get_, $name)}` (`macro_metavar_expr_concat`) joins idents, string literals, and unsuffixed integers into an ident with no case change
-- `paste` stays only where a generated name changes case
+- `${concat(get_, $name)}` (`macro_metavar_expr_concat`) joins idents, string literals, and unsuffixed integers into one ident
+- Generated names changing case take `paste`, as `${concat}` keeps each part's case
 - `${count}`, `${index}`, `${len}`, `${ignore}`, and `$$` take `macro_metavar_expr`
-- `attr()` rules (`macro_attr`) replace impls each stating one per-type fact with one attribute stating only that fact
 - `derive()` rules (`macro_derive`) take no helper attributes, so a derive selecting fields stays a proc macro
-- `$g:guard` (`macro_guard_matcher`) forwards a match guard, and a macro never emits bare match arms
+- `$g:guard` (`macro_guard_matcher`) forwards a match guard into an arm the macro writes whole, as a macro call expands to no bare arm
 - Internal arms default in expression position alone, as a variant list cannot default through an arm
 - Macros restating a struct's fields destructure it with no `..`, so a missing field fails to compile
-- Generated type parameters are UpperCamel, as `non_camel_case_types` checks them
-- `#[macro_export]` macros reach items by `$crate::`, crate-local macros are imported by `pub(crate) use`, and `decl_macro` stays unused
+- `#[macro_export]` macros reach items by `$crate::`, and crate-local macros are imported by `pub(crate) use`
 
 ## [08]-[RESTRICTIONS]
 
-`mut_restriction` (`pub mut(self) field`) and `impl_restriction` (`pub impl(crate) trait`) narrow one capability of an item that stays visible:
-- Struct literals of a `mut(self)` field compile only inside its module, so the constructor stays the one path in
-- Parsers built on `syn` refuse `mut(..)` and `impl(..)`, and records carrying such a derive keep private fields
-- Trait aliases take no `impl(..)`, and traits a blanket impl already closes need no restriction
+Restrictions narrow one capability of an item that stays visible:
+- Struct literals naming a `mut(..)` field compile only inside the restriction's scope, so the module's constructor stays the one path in
 - `final fn` (`final_associated_functions`) marks a provided trait method no implementor overrides
 
 ## [09]-[GATES]
 
-Gates follow the calls in each crate root, and a gate whose last use goes fails `unused_features`. `let_chains`, `if_let_guard`, `bool_to_result`, `debug_closure_helpers`, `fmt_from_fn`, and `int_format_into` are stable and take no gate:
+Each crate root names in `#![feature(..)]` the gates its own code uses, and each integration test, bench, or example file is a crate root:
+- Edits removing a gated construct's last use delete its gate in the same change, as `unused_features` reports an orphan gate
+- Incomplete gates (`unsized_const_params`, `explicit_tail_calls`) take `#![expect(incomplete_features, reason = "<cause>")]` at their root
+- `syn`-parsed attribute macros (`#[property_test]`) refuse `gen` and `try bikeshed` blocks and drop the item, so a plain fn it calls holds them
 
-| [INDEX] | [GATE]                                  | [STATE]                                 |
-| :-----: | :-------------------------------------- | :-------------------------------------- |
-|  [01]   | `deref_patterns`                        | Gate, also over `&Vec` slice patterns   |
-|  [02]   | `gen_blocks`                            | Gate, `gen` blocks and `gen fn`         |
-|  [03]   | `integer_casts`                         | Gate, `strict_cast` and `checked_cast`  |
-|  [04]   | `nonpoison_mutex`, `sync_nonpoison`     | Gate, with `lock_value_accessors`       |
-|  [05]   | `guard_patterns`                        | Off, MIR treats a nested guard as total |
-|  [06]   | `postfix_match`                         | Unused, prefix `match` reads first      |
-|  [07]   | `box_patterns`, `string_deref_patterns` | Removed, `deref_patterns` covers both   |
-|  [08]   | `specialization`, `min_specialization`  | Off, layering through local traits      |
+Gates no named call decides take these states:
+
+| [INDEX] | [GATE]                 | [STATE]                                                           |
+| :-----: | :--------------------- | :---------------------------------------------------------------- |
+|  [01]   | `deref_patterns`       | On for a slice or string literal pattern over a `Vec` or `String` |
+|  [02]   | `default_field_values` | On in each crate writing a `..` literal of a foreign record       |
+|  [03]   | `macro_attr`           | On in each crate applying a foreign `attr()` rule                 |
+|  [04]   | `min_adt_const_params` | On in each crate deriving `ConstParamTy`                          |
+|  [05]   | `guard_patterns`       | Off, MIR lowers a nested guard pattern as matching every value    |
+|  [06]   | `postfix_match`        | Off, prefix `match` reads first                                   |
+|  [07]   | `decl_macro`           | Off, `macro_rules!` serves every macro                            |

@@ -33,15 +33,15 @@ where T: Deserialize<'de>
 pub fn decoded<'de, T>(text: &'de [u8]) -> Result<T, Error<serde_json::Error>>
 where T: Deserialize<'de> {
     let json = &mut serde_json::Deserializer::from_slice(text);
-    let track = &mut Track::new();
-    Object::<T>::deserialize_as(serde_path_to_error::Deserializer::new(&mut *json, &mut *track)).and_then(|value| json.end().map(|()| value)).map_err(|source| Error::new(track.path(), source))
+    let mut track = Track::new();
+    Object::<T>::deserialize_as(serde_path_to_error::Deserializer::new(&mut *json, &mut track)).and_then(|value| json.end().map(|()| value)).map_err(|source| Error::new(track.path(), source))
 }
 ```
 
 Derived `Deserialize` accepts a record as a JSON list of its fields in order, and `Object` reads a map alone (`["a", []]` is refused):
 - Fields holding a record take `#[serde_as(as = "Object<Line>")]`, a list of records `Vec<Object<Line>>`
-- `Deserializer::end` refuses text after the document, which `serde_path_to_error::deserialize` alone accepts
-- Documents decode into their record, and `serde_json::Value` stays inside a decoder in place of keys read through `Value::pointer`
+- `Deserializer::end` refuses text after the document, which `serde_path_to_error::deserialize` accepts as it never calls `end`
+- Keys a program reads are record fields, as a read from `serde_json::Value` (`pointer`, indexing) skips every type and path check
 
 Forms serde reads in one pass keep the path, and forms it buffers report an enclosing position:
 
@@ -80,7 +80,7 @@ pub struct Band {
 }
 
 impl Band {
-    pub fn new(low: u16, high: u16) -> Result<Self, Inverted> { (low < high).ok_or(Inverted { low, high }).map(|()| Self { low, high }) }
+    pub fn new(low: u16, high: u16) -> Result<Self, Failure> { (low < high).ok_or(Failure::Inverted { low, high }).map(|()| Self { low, high }) }
 }
 
 impl<'de> Deserialize<'de> for Band {
@@ -92,7 +92,7 @@ impl<'de> Deserialize<'de> for Band {
 }
 ```
 
-`remote = "Self"` derives an inherent `deserialize` that `Self::deserialize` calls ahead of the trait's, and `Inverted` is the crate error naming both fields:
+`remote = "Self"` derives an inherent `deserialize` that `Self::deserialize` calls ahead of the trait's, and `Failure` is the crate error, its `Inverted` variant naming both fields:
 - Refused members keep their whole path (`band.low`), and an inverted pair reports the field holding the band
 - Types decoding from another shape take `#[serde(try_from = "<Wire>")]` over a type of that shape (`[u16; 2]`)
 
@@ -102,7 +102,7 @@ Records borrow text from a buffer that outlives them:
 
 ## [02]-[TAGGED_UNIONS]
 
-Enums crossing a boundary keep serde's external tag, the one tag form keeping every path, and shared fields go in a record holding the enum:
+Enums crossing a boundary keep serde's external tag, the one tag form keeping every path whatever the key order, and shared fields go in a record holding the enum:
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -131,7 +131,7 @@ pub enum Change {
 - `#[serde(other)]` on a unit variant takes a string no variant names, and an unknown key holding fields stays refused
 - Closed protocols omit `#[serde(other)]`, refusing an unknown string at decode
 - Tag forms another party fixes take serde's matching attribute
-- Enums holding an `untagged` variant report a refused known variant as `data did not match any variant`
+- Untagged lines of mixed kinds decode once into an `untagged` enum of the kinds, as a decode per kind drops a path error per miss
 - Types a program encodes and never decodes take the tag form their consumer reads, path loss being a cost of decode alone
 - Encoded outcomes are an enum of their cases in place of `Result`, which encodes as `{"Ok": ..}`
 
@@ -144,6 +144,8 @@ enum LevelText {
     Error,
     Warn,
     Info,
+    Debug,
+    Trace,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -153,11 +155,11 @@ pub struct Filter {
 }
 ```
 
-Derives check the mirror against `Level` variant by variant, and a variant the foreign enum adds fails to compile until the mirror names it.
+Derives check the mirror against `log::Level` variant by variant, and a variant the foreign enum adds fails to compile until the mirror names it.
 
 ## [03]-[FIELD_CONVERSIONS]
 
-Encodings belong to a field, and the field keeps its domain type. Adapters go in `#[serde_as(as = "<adapter>")]` under one `#[serde_as]` on the type:
+Fields hold their domain type (`Timestamp`, `[u8; 1]`, `Uuid`) and name its encoding in `#[serde_as(as = "<adapter>")]` under one `#[serde_as]` on the type, as text a field holds before encode (`format!`, `to_string`, a `FormatTime` writer) drops the type for every reader:
 
 | [INDEX] | [WIRE]                             | [DECLARATION]                                     |
 | :-----: | :--------------------------------- | :------------------------------------------------ |
@@ -176,9 +178,10 @@ Encodings belong to a field, and the field keeps its domain type. Adapters go in
 - `Option` fields decode an absent key as `None`, adapted ones included
 - Attributes repeated across fields are one `#[serde_with::apply(<type> => #[serde(..)])]`, and a case rule for variant fields one `rename_all_fields`
 - Plain maps keep the last of equal keys, and `MapPreventDuplicates` refuses a second at the map's path
-- `deny_unknown_fields` beside `flatten` refuses a key no member reads, naming its record in place of the key
+- `deny_unknown_fields` beside `flatten` refuses a key no member reads at its record's path, the key named in the message alone
 - `Base64` and `Hex` take serde_with's `base64` and `hex` features, jiff types its `jiff_1` feature, and `RawValue` serde_json's `raw_value` feature
 - Foreign types no adapter covers take one marker implementing `SerializeAs` and `DeserializeAs` in place of a `with` function per field
+- Hand-written `Serialize` writes composed text through `serializer.collect_str(&format_args!(..))`, with no `String` built first
 
 ## [04]-[BINARY]
 
@@ -200,16 +203,14 @@ pub struct Frame {
 }
 ```
 
-`Quantity` is a `nutype` over `u32`, and `Frame::read(&mut Cursor::new(bytes))` names the stream position of a bad magic or a refused quantity:
+`Quantity` is a `Copy` `nutype` over `u32`, as `bw` maps receive a reference, and `Frame::read(&mut Cursor::new(bytes))` names the stream position of a bad magic or a refused quantity:
 - Length prefixes are `temp` on read and computed from the collection on write, `#[binrw]` preceding the derives to remove each `temp` field
-- `count` grows a list of wider items as they arrive, `Vec<u8>` reserves the whole count at once, and a count past the stream's end fails there
-- `try_map` and `try_calc` box their error through `as _`, and a crate denying `clippy::as_underscore` expects it on the module
-- Hand-written readers take a peer's length through `reader.take(length)`, reading what arrives in place of allocating `length` bytes ahead
-- Reads over `take` return fewer bytes than `length` at the stream's end, and the reader refuses that count as a truncation
+- Peer counts of a `Vec<u8>` take `#[br(assert(count <= <limit>))]`, as `count` reserves every byte at once and grows wider items as they arrive
+- Hand-written readers read a peer's length through `reader.take(length)` with nothing allocated ahead, refusing a short read as a truncation
 
 ## [05]-[CONFIGURATION]
 
-Each setting has one source, `clap` decoding arguments and environment variables into the type each consumer reads and settings files the rest:
+Each setting has one source: arguments and environment variables decode through one `clap` `Parser` into the type each consumer reads, and settings files hold the rest:
 
 ```rust
 #[derive(Debug, Parser)]
@@ -227,15 +228,14 @@ pub struct Args {
 ```
 
 `Retention` derives `ValueEnum` and `Default`, and `TOKEN=<token> <program> --settings a.toml run -x` decodes every field:
-- Variables a dependency names take its constant (`env = EnvFilter::DEFAULT_ENV`)
+- Variables the program reads under a dependency's name take its constant (`env = EnvFilter::DEFAULT_ENV`)
+- Variables a dependency reads itself (`OTEL_EXPORTER_OTLP_ENDPOINT`) stay out of `Args` and reach it untouched
 - Help states a field's purpose alone, as clap prints each default from `default_value_t`
 - `hide_env_values` keeps a secret out of `--help`, `SecretString` redacts `Debug`, and `expose_secret` reads it at the call sending it
-- `value_parser` refuses at parse a value the type's `FromStr` accepts and its consumer refuses (an address without a port)
+- Fields take the type their consumer reads (`SocketAddr`), and one whose `FromStr` passes a value the consumer refuses takes a `value_parser`
 - Repeatable paths omit `value_delimiter`, a comma staying part of a path
 - Child command lines are one trailing `Vec<OsString>`, and every word after the first positional reaches the child, flags included
-- Variables a dependency reads itself (`OTEL_EXPORTER_OTLP_ENDPOINT`) stay out of `Args` and reach it untouched
 - Flags selecting a fixed value are that value's `Option` (`#[arg(long, num_args = 0..=1, default_missing_value = "6")] level: Option<u8>`)
-- Optional overrides fall back to the package's own default constant or builder (`WriterProperties::builder()`), never a restated literal
 
 Settings files layer over field defaults, a later file replacing a value and merging a table by key, and one decode of the merge names a refused key:
 
@@ -268,29 +268,34 @@ Each file parses through `toml::from_str::<Table>`, and a syntax error names its
 - `settings(Vec::new())` returns each field's default
 - `timeout = "5m"` decodes through `SignedDuration`'s own format, and `timeout = 5` reports `timeout`
 
-## [06]-[ENTRY_POINT]
+## [06]-[ADDRESSES]
+
+Addresses resolve from their whole text, and each resolved address keeps every field its family holds:
+- `Authority::host()` keeps IPv6 brackets (`[::1]`) `getaddrinfo` refuses in a `(host, port)` pair, and `lookup_host` takes `format!("{host}:{port}")`
+- Ports an authority omits come from `port_u16().unwrap_or(port)`, the caller passing the scheme's or service's port
+- Port changes take `set_port` on the owned address, as `SocketAddr::new(ip, port)` drops an IPv6 address's `flowinfo` and `scope_id`
+
+## [07]-[ENTRY_POINT]
 
 `main` parses arguments, builds a runtime, runs the composed effect once, and reports its failure:
 
 ```rust
 fn main() -> ExitCode {
-    let args = Args::parse();
-    let runtime = Builder::new_current_thread().enable_all().build().map_err(Failure::Runtime);
-    match runtime.and_then(|runtime| runtime.block_on(run(args))) {
-        Ok(()) => ExitCode::Ok,
-        Err(error) => writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()),
+    match (Args::parse(), Builder::new_current_thread().enable_all().build()) {
+        (args, Ok(runtime)) => runtime.block_on(run(args)),
+        (_, Err(source)) => Err(Failure::Runtime(source)),
     }
+    .map_or_else(|error| writeln!(io::stderr().lock(), "{}", Report::new(&error)).map_or_else(ExitCode::from, |()| error.into()), |()| ExitCode::Ok)
 }
 ```
 
 `ExitCode` is `sysexits::ExitCode`, `run` returns `Result<(), Failure>`, and `Failure` is the crate error converting into `ExitCode`:
-- `Args::parse` exits 2 on a usage error and 0 after `--help` or `--version`, before any thread starts
-- `Builder` builds the runtime from parsed arguments, where `#[tokio::main]` starts one before the parse
+- `Args::parse` exits 2 on a usage error and 0 after `--help` or `--version` before the runtime builds, where `#[tokio::main]` builds it first
 - Failed report writes exit with their own status through `sysexits`'s `From<io::Error>`
-- Raw mode and alternate screen end in a `Drop` guard and in a panic hook, the hook alone running under `panic = "abort"`
+- Terminal modes a program sets (raw, alternate screen) end in a `Drop` guard and a panic hook, the hook alone running under `panic = "abort"`
 - `panic::update_hook(|previous, info| { <release>; previous(info) })` (`panic_update_hook`) runs `<release>` ahead of the previous hook
 
-## [07]-[OUTPUT]
+## [08]-[OUTPUT]
 
 Stdout holds what another program reads through `Serialize`, text a person reads renders through `Display`, and records stream as JSON Lines:
 
@@ -313,18 +318,18 @@ where
 - `serde_json::to_writer` writes a refused record's prefix before it fails, and `to_string` refuses a record before any of it is written
 - `Stdout` flushes at each newline even into a pipe, and bulk output wraps its lock in `BufWriter` and calls `flush`, a dropped one losing its error
 - `serde_json::Error` converts through `io::Error::from`, an I/O cause returning its own `io::Error` and a refused value `InvalidData`
-- Hand-written `Serialize` writes composed text through `serializer.collect_str(&format_args!(..))`, with no `String` built first
 
-## [08]-[FILES]
+## [09]-[FILES]
 
 Files replaced whole are written beside their target and renamed over it, and a reader sees one whole file, old or new:
 
 ```rust
 pub fn replaced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let target = path::absolute(path)?;
+    let folder = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
     NamedTempFile::new_in(folder)
         .and_then(|staged| staged.as_file().write_all(bytes).and_then(|()| staged.as_file().sync_all()).map(|()| staged))
-        .and_then(|staged| staged.persist(path).map_err(io::Error::from))
+        .and_then(|staged| staged.persist(&target).map_err(io::Error::from))
         .and_then(|_| cfg_select! {
             unix => fs_err::File::open(folder).and_then(|folder| folder.sync_all()),
             _ => Ok(()),
@@ -332,7 +337,7 @@ pub fn replaced(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 ```
 
-`new_in(folder)` keeps the rename on one filesystem, and a target names its folder (`./a.json`), `a.json` holding an empty parent `new_in` refuses:
+`new_in(folder)` keeps the rename on one filesystem, and `path::absolute` gives a bare name (`a.json`) its working folder, where `parent` yields an empty path the folder sync fails to open:
 - `sync_all` before `persist` keeps a crash from leaving an empty file under the target's name
 - Folder syncs keep the rename on Unix, and `File::open` refuses a folder on Windows
 - `fs_err` names the path in each `io::Error`, where `std::fs` names none
@@ -357,3 +362,7 @@ Dropping a file releases its lock, and `truncate(false)` keeps a second opener f
 - Each open `File` holds its own lock, and a second open in one process meets `WouldBlock` as another process does
 - `lock` blocks until its holder releases, and async code runs it in `spawn_blocking`
 - Locks are advisory on Unix (`flock`), and a process opening the file without a lock reads and writes it freely
+
+Indexed containers rewritten with one member replaced find that member once through the container's index (`ZipArchive::index_for_name`), in place of a name match per entry, reading its `options()` once beside it:
+- Copy passes walk indices, writing the replacement at the found index and copying every other entry through `by_index_raw` and `raw_copy_file`
+- `raw_copy_file` moves an entry's compressed bytes with no decompression, and the replacement alone compresses under the options read

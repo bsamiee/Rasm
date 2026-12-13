@@ -1,70 +1,68 @@
 ---
 name: debugging
-description: "Use when debugging a Rust program, test, or proc macro at runtime, covering debug info profiles, CodeLLDB sessions, panic and abort stops, values and expressions, breakpoints on Rust names, async tasks, undefined behavior checks, and optimized builds"
+description: "Use when Rust programs, tests, or proc macros misbehave or fail to compile, covering debug info, panics, values, breakpoints, async tasks, undefined behavior, and optimized builds"
 ---
 
 # [RUST_DEBUGGING]
 
-Covers Rust programs, test binaries, and code rustc loads, under CodeLLDB with rustc's formatters. Use `tool:debugging` for the method, session answers, hangs, and crash reports. Use `rust:testing` for test runs.
+Rust programs, test binaries, and code rustc loads stop under CodeLLDB.
+
+- Use `tool:debugging` for the method, sessions, hangs, and crash reports
+- Use `rust:testing` for suite runs
+- Use `rust:build` for profile settings
 
 [REFERENCES]:
-- [01]-[CHECKS](references/checks.md): Miri, sanitizers, and checked std over undefined behavior, memory errors, and races
-- [02]-[OPTIMIZED](references/optimized.md): Stops, symbols, and panic records of optimized, stripped, and installed binaries
-- [03]-[COMPILER](references/compiler.md): Build scripts, proc macros, and lint libraries Cargo and rustc run
+- [01]-[CHECKS](references/checks.md): Unsafe code, FFI, or shared state at fault, or a debug build passing where an optimized one fails
+- [02]-[OPTIMIZED](references/optimized.md): Optimized, stripped, or installed binaries reading wrong
+- [03]-[COMPILER](references/compiler.md): Compile errors cascading from one site, or build scripts, proc macros, or lint libraries misbehaving
 
 ## [01]-[BUILD]
 
-Debug info of a crate's profile decides what a stop reads, and `cargo build -v` prints the `-C debuginfo` each crate takes. Use `rust:build` for profile settings:
+Debug info of a crate decides what a stop reads:
 
-| [INDEX] | [BUILD]                                                                   | [STOP_READS]                                               |
-| :-----: | :------------------------------------------------------------------------ | :--------------------------------------------------------- |
-|  [01]   | Workspace crates under `dev` and `test`, Cargo's `debug = true`           | Locals, parameters, and types                              |
-|  [02]   | Dependencies under `[profile.dev.package."*"] debug = "line-tables-only"` | Files and lines                                            |
-|  [03]   | `release` and profiles inheriting it at `line-tables-only`                | Functions, files, and lines, see `references/optimized.md` |
+| [INDEX] | [DEBUG]                                   | [STOP_READS]                                     |
+| :-----: | :---------------------------------------- | :----------------------------------------------- |
+|  [01]   | `true`, `"full"`, or `2`                  | Locals, parameters, and types                    |
+|  [02]   | `"limited"`, `1`, or `"line-tables-only"` | Functions, files, and lines, with no `local` row |
 
-Program and test binary paths come from Cargo, as `target-dir`, `build-dir`, and profiles move them:
+- Frames naming `main` in place of `<crate>::main`, and `evaluate` answering `use of undeclared identifier`, mark a crate with no locals
+- Dependency, build script, or proc macro lacking locals -> `--config 'profile.<profile>.package.<crate>.debug="full"'` on its Cargo command
+
+Cargo prints each crate's debug level from its unit graph, which compiles nothing, and each program and test binary path where `target-dir`, `build-dir`, and profiles place it:
 
 ```bash
+cargo build -p <package> --unit-graph -Zunstable-options | jq -r '.units[] | "\(.target.name) \(.profile.debuginfo)"'
 cargo build -p <package> --bin <bin> --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable'
 cargo nextest list -p <package> --message-format json -E 'test(=<test>)' | jq '."rust-suites"[] | select(any(.testcases[]; ."filter-match".status == "matches")) | {program: ."binary-path", cwd}'
 ```
 
-Stops in a crate built without variable info read alike: frames named without their crate path (`main` in place of `<crate>::main`), no `local` row, and `evaluate` answering `Expression evaluation in Rust not supported` with `use of undeclared identifier`.
+## [02]-[SESSIONS]
 
-## [02]-[ROUTES]
+Programs launch by the path Cargo printed, `cwd` the package folder, and `env` `{"RUST_BACKTRACE": "1"}`, and sessions load std sources and formatters from the installed toolchain whose `rustc -vV` `commit-hash` matches the program's `/rustc/<hash>`:
+- Std frames naming no file, or no `Loading Rust formatters from` line naming the build's toolchain -> launch again with `settings` below
+- `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` prints `<hash>`, and `<sysroot>` comes from the toolchain whose `commit-hash` matches
 
-| [INDEX] | [QUESTION]                                                  | [ROUTE]                        |
-| :-----: | :---------------------------------------------------------- | :----------------------------- |
-|  [01]   | Why a program takes a path or holds a value                 | Launch `[03]`                  |
-|  [02]   | Why one test fails or hangs                                 | Test binary `[03]`             |
-|  [03]   | What a running program does                                 | Attach `[03]`                  |
-|  [04]   | Where a panic or abort starts                               | Launch, stop of `[04]`         |
-|  [05]   | What `Rust cannot catch foreign exceptions, aborting` hides | Objective-C throw `[04]`       |
-|  [06]   | Which task waits, or why a task never resumes               | Async `[07]`                   |
-|  [07]   | Whether unsafe code or shared state is at fault             | Read `references/checks.md`    |
-|  [08]   | Why an optimized or installed build reads wrong             | Read `references/optimized.md` |
-|  [09]   | Why a build script, proc macro, or lint library misbehaves  | Read `references/compiler.md`  |
+```json
+{
+  "_adapterSettings": { "scriptConfig": { "lang.rust.sysroot": "<sysroot>" } },
+  "sourceMap": { "/rustc/<hash>": "<sysroot>/lib/rustlib/src/rust" }
+}
+```
 
-## [03]-[SESSIONS]
-
-Programs launch by the path Cargo printed, `cwd` the package folder, and `env` `{"RUST_BACKTRACE": "1"}`:
-- Output line `Loading Rust formatters from <sysroot>/lib/rustlib/etc` names the toolchain that prints values
-- Std frames read source through a map from `/rustc/<hash>` of the project's `rustc` to its `rust-src`
-
-Test binaries launch with `program` and `cwd` from the nextest query above, and `args` `["--exact", "<test>", "--nocapture"]`:
-- Output prints `running 1 test`, and `running 0 tests` -> pass the name nextest listed
-- Failing assertions stop at `rust_panic`, the test's frame named `<crate>::<module>::<test>`, and output holds `left:` and `right:`
-- Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, as it lifts capture and time limits for one test:
+Test binaries launch with `program` and `cwd` from the nextest query, and `args` `["--exact", "<test>", "--nocapture"]`:
+- `running 0 tests` in output -> `<test>` takes the full name nextest listed
+- Failing assertions stop as panics, the test's frame named `<crate>::<module>::<test>`
+- Tests reading nextest variables (setup scripts, `NEXTEST_*`) run under nextest's wrapper, which lifts capture and time limits for one test:
 
 ```bash
 cargo nextest run -p <package> -E 'test(=<test>)' --debugger "rust-lldb --batch -o 'breakpoint set -n rust_panic' -o run -o 'thread backtrace -c 30' --"
 ```
 
-`PASS` or `FAIL` there reports the debugger's exit.
+Wrapper runs print `PASS` or `FAIL` from the debugger's exit code, and the backtrace in output holds the test's outcome.
 
-Attaches take the program's own pid, a child of `cargo` or the runner that `ps -o pid,ppid,command` lists, and `resume` `pause` stops it with system frames above the program's.
+Attaches take the program's own pid, a child of `cargo` or the test runner that `ps -o pid,ppid,command` lists.
 
-## [04]-[PANICS]
+## [03]-[PANICS]
 
 Sessions arm exception filter `rust_panic`:
 - Panics stop in `__rustc::rust_panic`, the hook's message already in `output`
@@ -72,50 +70,39 @@ Sessions arm exception filter `rust_panic`:
 - Unwinding continues past the stop into `catch_unwind`, a test harness, or a task runtime, and a returned `Err` never stops
 - `breakpoints` `exceptions` `[]` lets a panic unwind to exit code 101
 - Non-unwinding panics (`unsafe precondition(s) violated`) print `thread caused non-unwinding panic. aborting.` and stop on `signal SIGABRT`
-- Backtraces in output cover the panicking thread, and `read` `threads` lists other threads
-- `RUST_BACKTRACE` (`1`, `full`) governs panic output, `RUST_LIB_BACKTRACE` overrides it for `Backtrace::capture`, and each process reads them once
+- Backtraces in output cover the panicking thread alone
+- `RUST_BACKTRACE` (`1`, `full`) sets panic output, `RUST_LIB_BACKTRACE` overrides it for `Backtrace::capture`, and each process reads both once
 
-Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launch with `function` `objc_exception_throw`, and at the stop `repl` `po $x0` prints the exception's reason (`$rdi` on x86_64), frame 1 names its method, and a `<crate>::` frame below called it.
+Objective-C exceptions abort a Rust program with `fatal runtime error: Rust cannot catch foreign exceptions, aborting` and no Rust frame naming them. Launches with `function` `objc_exception_throw` stop at the throw, where `repl` `po $arg1` prints the exception's reason, frame 1 its method, and a `<crate>::` frame below its caller.
 
-## [05]-[VALUES]
+## [04]-[VALUES]
 
-Locals print through rustc's formatters: `size=<n>` for collections, `strong=<n>, weak=<n>` for `Rc` and `Arc`, `Some(<value>)` and `<Variant>(<fields>)` for enums. Reads past a summary take these calls:
-- `read` `value` opens one: `[<index>]` entries of a collection, child `value` of a smart pointer, `[raw]` its own layout
+Locals print through the toolchain's formatters, `size=<n>` for collections, `strong=<n>, weak=<n>` for `Rc` and `Arc`, and an enum's variant name before its payload (`Some(<value>)`). Reads past a summary take these calls:
+- `read` `value` opens `[<index>]` entries, `[raw]` layout, and a smart pointer's child `value`, where `*<rc>` answers `<error: invalid value object>`
+- Enum payloads and tuples open as children `0`, `1`, and `evaluate` `/py $<local>[0][0]` reaches nested ones
 - `evaluate` takes CodeLLDB's simple expressions: paths, fields, indexing (`names[1]`), arithmetic, comparisons
-- For `note = Some((3, 4))`, `read` `value` opens child `0` at each level and `evaluate` `/py $note[0][0]` returns `3`
-- Method calls answer `Syntax error`, members `Attribute '<name>' is not defined`, and `*<rc>` `<error: invalid value object>`
+- Simple expressions answer `Syntax error` to method calls and `Attribute '<name>' is not defined` to names no field holds
 - `/nat <expression>` runs LLDB's C++ evaluator over fields and casts, and Rust syntax beyond them fails
+- `repl` `?<expression>` runs one CodeLLDB expression beside LLDB commands
 - Breakpoint conditions and logpoint `{<expression>}` holes take simple expressions, and logpoint text arrives as `[console]` output
 - `step_out` answers the returned value as `local [return value]`
 
-`repl` takes `?<expression>` for one CodeLLDB expression beside LLDB commands.
-
-## [06]-[BREAKPOINTS]
+## [05]-[BREAKPOINTS]
 
 Rust names and lines bind as frames print them:
 - Function breakpoints take a frame's path: `<crate>::<module>::<fn>`, or an instantiation (`<crate>::<fn>::<u32>`)
-- `/re ^<crate>::<fn>` binds every instantiation and closure of a function
+- Function breakpoint `pending` with `Resolved locations: 0` -> `/re ^<crate>::<fn>`, which binds every instantiation and closure of the function
 - `main` binds the C entry point first, and `<crate>::main` binds the Rust one alone
 - Macro lines (`println!`, `format!`, `vec!`) bind a location per expansion part and stop at each, and `next` leaves the line
 - `async fn` lines stop where a caller builds the future, and body statements stop when a task polls it
 - `step_in` skips `std`, `core`, and `alloc` frames until `repl` `settings set target.process.thread.step-avoid-regexp ''` clears CodeLLDB's filter
 
-## [07]-[ASYNC]
+## [06]-[ASYNC]
 
 Async code runs as futures a runtime polls:
 - Stops after an `.await` land in `<crate>::<fn>::{closure#0}` on a runtime worker thread, with locals kept across the await and `_task_context`
 - Frames below are the runtime's poll chain (`tokio::runtime::task::harness::poll_future`), and the program's frames are the top ones of one thread
 - Suspended tasks hold no frame on any thread and resume on any worker, and a breakpoint after the `.await` replaces a step over it
-- Tokio's `Handle::dump`, awaited inside its runtime under `tokio::time::timeout`, lists every task with its await chain for the program to print
-- `Handle::dump` exists on Linux in builds with `--cfg tokio_unstable`, tokio feature `taskdump`, and `split-debuginfo = "off"`
-
-## [08]-[BRANCHES]
-
-- Formatter line names another toolchain, or `Could not find LLDB data formatters` -> launch again under the program's toolchain
-    - `"settings": {"_adapterSettings": {"scriptConfig": {"lang": {"rust": {"toolchain": "<toolchain>"}}}}}`
-- Std frames name no file -> check the session's `source map:` row for a missing `rust-src` component
-    - `strings <program> | rg -o -m1 '/rustc/[0-9a-f]{40}'` finds the build's compiler hash, matched against `rustc -Vv`
-    - To override the map, launch with `"settings": {"sourceMap": {"/rustc/<hash>": "<matching sysroot>/lib/rustlib/src/rust"}}`
-- Function breakpoint `pending` with `Resolved locations: 0` -> name differs from the printed path, take the `/re` form
-- Dependency frame lists no `local` row -> `[profile.dev.package.<crate>] debug = "full"` for a dependency whose locals a stop needs, rebuild
-- Debug build behaves and optimized build does not -> read `references/checks.md`, as undefined behavior shows there first
+- Tokio's `Handle::dump` lists each spawned task with its await chain, and tasks a `FuturesUnordered` or `LocalSet` polls can be missing
+- Programs await `Handle::dump` inside the dumped runtime under `tokio::time::timeout`, as a worker blocked past 250 ms leaves it pending
+- `Handle::dump` builds on Linux with `--cfg tokio_unstable`, tokio feature `taskdump`, and `split-debuginfo = "off"`

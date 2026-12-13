@@ -1,8 +1,17 @@
 # [TRAITS]
 
-## [01]-[CAPABILITIES]
+## [01]-[IMPLEMENTATIONS]
 
-`#[auto_impl]` forwards a trait from each listed pointer type to its pointee, and `where Self: Sized` keeps a generic default off the vtable:
+Hand-written impls follow their trait's declaration, keeping its parameter names (`value`, `f`, `other`, `state`) over role names and doing the work its contract states alone:
+
+| [INDEX] | [FOUND]                                                   | [REBUILD]                                                           |
+| :-----: | :-------------------------------------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `fn from(error: E)`, `fn fmt(&self, formatter: ..)`       | `fn from(value: E)`, `fn fmt(&self, f: ..)`, body reading new name  |
+|  [02]   | Body working past its contract (`Clone` evicting a cache) | Contract alone (derived `Clone`), extra work a named fn caller runs |
+
+## [02]-[CAPABILITIES]
+
+Capability traits consumers hold behind a pointer take `#[auto_impl]`, forwarding each method from every listed pointer type to its pointee, and a generic default takes `where Self: Sized` to stay off the vtable:
 
 ```rust
 #[auto_impl(&, Arc, Box)]
@@ -23,14 +32,13 @@ pub trait Codec {
 }
 ```
 
-`keep_default_for` runs the default body on each listed proxy in place of forwarding it to the pointee:
-- Generated impls take `T: ?Sized` unless a method they forward takes `self`, returns `Self`, or bounds `Self: Sized`
-- `Box<dyn Codec<Value = Reading, Error = CodecError> + Send + Sync>` implements `Codec` through that relaxation and runs `decode_all` itself
-- `Fn` proxies let a closure implement a trait of one method and no associated item, and `&` or `Box` beside `Fn` overlap it
+`keep_default_for` runs the default body on each listed proxy in place of forwarding it, exempting that method from the `Sized` test:
+- Generated impls take `T: ?Sized`, reaching `Box<dyn Codec<..>>`, unless a forwarded method takes `self`, returns `Self`, or bounds `Self: Sized`
+- `Fn` proxies serve a one-method trait with no associated item, and a `&` or `Box` proxy beside one overlaps a closure's own `Fn` impls
 
-## [02]-[ASSOCIATED_TYPE_BOUNDS]
+## [03]-[ASSOCIATED_TYPE_BOUNDS]
 
-Bounds fix one associated type and constrain another in one clause, with no type parameter naming it:
+Bounds fix one associated type and constrain another in one clause, in `where` clauses, generic parameters, and `impl Trait`, with no type parameter naming it:
 
 ```rust
 pub fn stored<C>(codec: &C, frames: &[Vec<u8>]) -> Result<Vec<Reading>, NEVec<StoreError>>
@@ -39,11 +47,9 @@ where C: Codec<Value = Reading, Error: Into<StoreError>> {
 }
 ```
 
-`StoreError` converts from each codec's error, and a boxed, shared, or borrowed codec passes `C` through the proxy impls:
-- `Item: AsRef<[u8]>` and `Error: Into<StoreError>` hold in `where` clauses, generic parameters, and `impl Trait` in either position
-- `dyn` types refuse an associated type bound, and a `dyn` holder names the type with `=`
+`dyn` types refuse an associated type bound, and a `dyn` holder names the type with `=`.
 
-## [03]-[ASYNC_CAPABILITIES]
+## [04]-[ASYNC_CAPABILITIES]
 
 `dynosaur` gives a trait returning futures a dynamic type, boxing each future with the bounds its method states:
 
@@ -59,37 +65,30 @@ pub async fn mirrored(primary: &(impl Archive + ?Sized), replica: &(impl Archive
 }
 ```
 
-One `mirrored` serves a concrete archive, a `&DynArchive<'_>`, and a `Box<DynArchive<'_>>`, its future `Send` in each case:
-- Traits whose dynamic values reach spawned tasks state `Send + Sync` as supertraits and `+ Send` on each future
-- `new_box`, `new_arc`, and `new_rc` erase an owned value, and `from_box`, `from_ref`, and `from_mut` an existing pointer, with no implicit coercion
+Consumers take `&(impl Archive + ?Sized)`, so one `mirrored` serves a concrete archive, a `&DynArchive<'_>`, and a `Box<DynArchive<'_>>`, its future `Send` in each case:
+- Traits whose dynamic values reach spawned tasks take `Send + Sync` supertraits and `impl Future<..> + Send` returns over `async fn`
+- `new_<pointer>` erases an owned value and `from_<pointer>` an existing pointer, as no pointer coerces to the dynamic type
 - Bridge impls cover `Box<T>`, `&mut T` where every receiver borrows, and `&T` where each is `&self`, all over `T: ?Sized`
 - `bridge(dyn)` or `bridge(none)` replaces the bridge impls where a crate's own impl overlaps them
-- `where Self: Sized` fails to compile under `dynosaur`, and a generic default method belongs to an `auto_impl` trait
-- `dynosaur` copies a public trait into a private module, and crates denying `unreachable_pub` set its `#[expect]` on the declaring module
+- `dynosaur` refuses `where Self: Sized`, a by-value `self`, and type-generic methods, which sit on the trait's `<Trait>Ext`
 
-## [04]-[BOUND_SETS]
+## [05]-[BOUND_SETS]
 
-Trait aliases (`trait_alias`) name a conjunction of two or more bounds that recurs, and a single bound is written at each use:
-
-```rust
-pub trait Objective<E> = FnMut(&[f64], Option<&mut [f64]>) -> Result<f64, E>;
-pub trait Network = IntoNodeIdentifiers + IntoEdgeReferences + NodeIndexable + GraphProp<EdgeType = Undirected>;
-```
-
-`Objective` renames one bound and goes, and `Network` stays:
-- Projection aliases (`type Failure<G> = NetworkError<G::NodeId>`) are written out at each use
-- Where-clauses on a type other than `Self` (`for<'v> &'v V: VectorRef<V>`) stay written out, as an alias implies none
-
-## [05]-[DELEGATION]
-
-Trait impls forwarding two or more methods to one field's impl of the same trait take one `reuse` item (`fn_delegation`):
+Trait aliases (`trait_alias`) name a conjunction of bounds more than one item states:
 
 ```rust
-impl Write for Session {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> { Write::write(&mut self.stream, bytes) }
-    fn flush(&mut self) -> io::Result<()> { Write::flush(&mut self.stream) }
-}
+pub trait Network = IntoNodeIdentifiers + IntoEdgeReferences + NodeIndexable + GraphBase<NodeId: Ord + Hash, EdgeId: Ord + Hash>;
 ```
+
+Aliases imply bounds on `Self` and its associated types (`NodeId: Ord`), and a where-clause on another type (`for<'v> &'v V: VectorRef<V>`) is written at each use:
+
+| [INDEX] | [FOUND]                                                                      | [REBUILD]                                          |
+| :-----: | :--------------------------------------------------------------------------- | :------------------------------------------------- |
+|  [01]   | Alias of one bound (`trait Objective<E> = FnMut(&[f64]) -> Result<f64, E>;`) | `impl FnMut(&[f64]) -> Result<f64, E>` at each use |
+
+## [06]-[DELEGATION]
+
+Trait methods whose body calls the same method on one field's impl of the trait are one `reuse` item per field (`fn_delegation`):
 
 ```rust
 impl Write for Session {
@@ -97,33 +96,47 @@ impl Write for Session {
 }
 ```
 
-Target blocks yield the exact receiver (`&mut self.stream`, `&*self.boxed`), and `reuse` lowers to a path call with no autoref:
+Target blocks yield the exact receiver (`&mut self.stream`, `&*self.boxed`), as `reuse` lowers to a path call with no autoref:
 - Methods returning `impl Trait` or declared `async` stay hand-written, as the inherited signature names the impl's own opaque type
 - Forwarders to inherent methods stay hand-written, as the inherited signature names the callee type
-- Single forwarders, bodies adding logic, and glob `reuse Trait::*` over methods left at their defaults stay out
+- Glob `reuse Trait::*` forwards provided methods too, replacing each default the impl kept
 
-## [06]-[LAYERING]
+## [07]-[LAYERING]
 
-Overlapping impls layer through a local primitive trait and a blanket bridge, with `specialization` off:
+Impls overlapping a blanket impl layer through a local primitive trait and a blanket bridge, in place of `specialization`:
 
 ```rust
-pub trait Simple: Sized {
-    fn encode(&self) -> String;
-    fn decode(text: &str) -> Result<Self, CodecError>;
+pub trait Field: Sized {
+    fn encode(&self) -> Option<String>;
+    fn decode(text: Option<&str>) -> Result<Self, FieldError>;
 }
 
-impl<T> Codec for T where T: Simple { .. }
-impl Codec for () { .. }
-impl<T> Codec for Option<T> where T: Codec { .. }
+pub trait Scalar: Sized {
+    fn encode(&self) -> String;
+    fn decode(text: &str) -> Result<Self, FieldError>;
+}
+
+impl<T> Field for T
+where T: Scalar
+{
+    fn encode(&self) -> Option<String> { Some(Scalar::encode(self)) }
+    fn decode(text: Option<&str>) -> Result<Self, FieldError> { text.ok_or(FieldError::Missing).and_then(<T as Scalar>::decode) }
+}
+
+impl<T> Field for Option<T>
+where T: Field
+{
+    fn encode(&self) -> Option<String> { self.as_ref().and_then(Field::encode) }
+    fn decode(text: Option<&str>) -> Result<Self, FieldError> { text.map(|held| T::decode(Some(held))).transpose() }
+}
 ```
 
-Coherence reasons negatively over local traits inside the crate, so `()` and `Option<T>` implement `Codec` beside the bridge:
-- Primitive impls on foreign types (a quantity, a color) write their own `encode`, as `Simple: Display` fails for them
-- Default methods under `where Self: Display` are uncallable from a `T: Simple` caller
+Coherence reasons negatively over local traits, as no downstream crate implements `Scalar` for `Option<T>`, so `Option<T>` implements `Field` beside the bridge:
+- `encode` stays required, as a `Display` supertrait shuts out foreign types (a quantity) and a `Self: Display` default fails `T: Scalar` callers
 
-## [07]-[DIAGNOSTICS]
+## [08]-[DIAGNOSTICS]
 
-`#[diagnostic::on_unimplemented]` names the bound a consumer meets where E0277 would name a bridge trait it never implements:
-- Exported open traits a consumer implements directly already appear in E0277, and take no message
-- `#[diagnostic::do_not_recommend]` on a blanket impl hides a bound chain that misleads
-- Both attributes are stable, and `on_const`, `on_move`, `on_unknown`, and `on_type_error` stay gated
+Diagnostic attributes steer E0277 toward the trait a consumer implements:
+- `#[diagnostic::on_unimplemented]` on a trait consumers never implement (a bridge, a sealed trait) names the trait they implement in its place
+- `#[diagnostic::do_not_recommend]` on a blanket impl stops E0277 from naming a bound inside it that the consumer cannot meet
+- Open traits a consumer implements directly take no message, as E0277 already names them

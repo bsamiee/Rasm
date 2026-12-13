@@ -4,22 +4,23 @@
 
 ## [01]-[ASSERTIONS]
 
-Named file snapshots run under settings that fix what the test cannot:
+Assertions name their snapshot and bind settings rewriting text the test cannot fix:
 
 ```rust
 const SIZE: &str = env!("CARGO_BIN_FILE_SIZE_size");
 
-#[test]
-fn unreadable_size_file_exits_66_naming_its_path() -> io::Result<()> {
-    let folder = tempfile::TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    insta::with_settings!({ filters => vec![(r"(cannot read \S+): .+", "$1: [os error]")], prepend_module_to_snapshot => false }, {
-        assert_cmd_snapshot!("unreadable-size-file", Command::new(SIZE).env_clear().current_dir(folder.path()).args(["--file", "absent.size"]));
-    });
-    Ok(())
+#[tokio::test]
+async fn unreadable_size_file_exits_66_naming_its_path() -> Result<(), Scope> {
+    scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| {
+        insta::with_settings!({ filters => vec![(r"(cannot read \S+): .+", "$1: [os error]")] }, {
+            assert_cmd_snapshot!("unreadable-size-file", Command::new(SIZE).env_clear().current_dir(folder).args(["--file", "absent.size"]));
+        });
+    })
+    .await
 }
 ```
 
-`SIZE` is the binary an artifact dependency builds, and the body of the accepted `snapshots/unreadable-size-file.snap` reads:
+`SIZE` is the binary an artifact dependency builds, `scoped` the support crate's test folder, and the body of the accepted `snapshots/<target>__<module>__unreadable-size-file.snap` reads:
 
 ```text
 success: false
@@ -30,16 +31,27 @@ exit_code: 66
 error: cannot read absent.size: [os error]
 ```
 
-- `assert_snapshot!` takes `Display` text and `assert_json_snapshot!` a `Serialize` value, each with its name before the value
+- `assert_snapshot!` takes `Display` text and `assert_json_snapshot!` (feature `json`) a `Serialize` value, each with its name before the value
 - Inline snapshots take no name, `assert_snapshot!(<value>, @"<literal>")`, and a leading name there is snapshotted as the value
-- Names come from the row (an `rstest` column or `context.description`), and unnamed ones their function's name, with a counter from the second on
-- `prepend_module_to_snapshot => false` writes `snapshots/<snapshot>.snap` beside the asserting file, `<snapshot>` the assertion's name
+- Snapshots write `snapshots/<target>__<module>__<name>.snap` beside the asserting file, the module path keeping apart modules sharing that folder
+- Unnamed assertions take their function's name less a `test_` prefix, `-2` onward for later assertions in one process
+- `rstest` tests of one function share its name and nextest restarts the count per process, so each takes a column or `context.description` as name
 - Inputs a test controls stay fixed at their source: a working folder and relative paths, an instant passed as a parameter, a seed
-- `filters` (feature `filters`) rewrite text a test cannot fix (an OS error's wording, a version) through regex replacements over every snapshot kind
+- `filters` (feature `filters`) rewrite text a test cannot fix (an OS error's wording, a run's folder) by regex in every text snapshot
 - Redactions (feature `redactions`) replace fields of serde snapshots by selector, `assert_json_snapshot!("quota-body", body, { ".id" => "[id]" })`
-- `insta-cmd` writes the program, its arguments, and each `Command::env` pair into the header's `info`
-- `info` takes its values anew on each accept, and `--require-full-match` alone compares it
+- `sort_maps => true` orders `HashMap` keys in serde snapshots, whose iteration order changes between processes
+- `insta-cmd` writes program file name, arguments, `Command::env` pairs, and stdin into header `info`, which `require_full_match` alone compares
+- Folders in `info` take a redaction bound around the assertion (`.env.HOME`), as filters skip `info` and each accept commits it
 - Settings bind to the current thread, and an async body takes them through `Settings::bind_async`
+
+Each form on the left hides a defect or pins a value a source states:
+
+| [INDEX] | [FOUND]                                             | [REBUILD]                                                                      |
+| :-----: | :-------------------------------------------------- | :----------------------------------------------------------------------------- |
+|  [01]   | `.replace(<path>, ..)` on a snapshot value          | Whole value, `filters` `&str` pair from a bound `regex::escape(<path>)`        |
+|  [02]   | `prepend_module_to_snapshot => false` at call sites | Default names, unique across modules sharing one `snapshots/` folder           |
+|  [03]   | Typed assertion and snapshot over one value         | `assert_eq!` for a fact a source states, snapshot for rendered text as product |
+|  [04]   | One transcript `.snap` per variant of a run         | `assert_eq!` on facts each variant's source states, one `#[case]` per variant  |
 
 ## [02]-[CHECK]
 
@@ -60,19 +72,18 @@ Checks before merge run every test and every snapshot through nextest:
 cargo insta test --workspace --check
 ```
 
-- `update: "no"` keeps plain test runs from writing `.snap.new` or `.pending-snap` files beside sources
-- `cargo insta test` sets `INSTA_UPDATE` for its own test process, so its runs still collect pending snapshots for review
-- `runner: nextest` replaces `cargo test`, and `disable_nextest_doctest` drops the doctest pass a separate `cargo test --doc` runs
+- `update: "no"` keeps plain runs from writing `.snap.new` or `.pending-snap` files, and `cargo insta test` sets `INSTA_UPDATE` to collect them
+- `runner: nextest` replaces `cargo test`, and `disable_nextest_doctest` drops the `cargo test --doc` pass `cargo insta test` adds after nextest
 - `--check` fails each changed or missing snapshot, where a run without it passes each mismatch and exits 1 with snapshots to review
-- `unreferenced: reject` fails on a `.snap` no assertion named, and runs over the whole suite, as a filtered run rejects each snapshot it skipped
-- Snapshots asserted only in a package `default-filter` drops fail that reject, and tests against real services hold none
+- `unreferenced: reject` fails a passing run on each `.snap` no assertion reached, a skipped test (doctest, `#[ignore]`, filter) leaving its own
 - Arguments after `--` reach nextest's test-binary slot, where a substring selects tests and an `-E` filterset fails
-- `cargo-mutants` runs with `INSTA_UPDATE=no` and `INSTA_FORCE_PASS=0`, where a snapshot catches mutants
-- Snapshots every source edit changes (a metrics ratchet) stay out of mutation runs through their filterset
+- Snapshots of a value every source edit moves (a line-count ratchet) catch every mutant, and mutation runs drop their tests by `-E` filterset
 
 ## [03]-[REVIEW]
 
 New and changed snapshots are written as `.snap.new` files and `.pending-snap` entries, accepted one at a time:
 1. Run `cargo insta test`, which writes each pending snapshot
 2. Run `cargo insta pending-snapshots`, which lists each by `.snap` path, or by `file:line` for an inline snapshot
-3. Read each `.snap.new` against its input, then run `cargo insta accept --snapshot <path>` or `reject`, `<path>` as step 2 prints it
+3. Run `cargo insta review --snapshot <path>`, `<path>` as step 2 prints it, which prints the old and new value when no terminal is attached
+4. Read the new value against its input, where a value it does not state (`59.99999999999999` for 60°) sends the fix to code and the run to step 1
+5. Run `cargo insta accept --snapshot <path>` or `reject`

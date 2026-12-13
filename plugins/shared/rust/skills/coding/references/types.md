@@ -1,23 +1,8 @@
 # [TYPES]
 
-## [01]-[CARDINALITY]
+## [01]-[KEY_TABLES]
 
-`Payment` holds one variant per state an order's payment reaches:
-
-```rust
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Payment {
-    Unpaid,
-    Paid { at: Timestamp },
-    Refunded { at: Timestamp, refund: Refund },
-}
-```
-
-`T` counts instants and `R` refunds:
-- `Payment` counts `1 + T + T × R` values, each one a state
-- `paid: bool` beside an `Option` instant and an `Option` refund counts `2 × (1 + T) × (1 + R)`, a paid order with no instant among them
-
-Key sets are an enum deriving `Enum`, and `EnumMap::try_from_fn` builds a table holding a value for every key or names the key its source lacks:
+Tables keyed by an enum deriving `Enum` and filled from a partial source come from `EnumMap::try_from_fn`, holding a value for every key or refusing with the key the source lacks:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Enum)]
@@ -27,14 +12,14 @@ pub enum Zone {
     Overseas,
 }
 
-pub fn tariff(quotes: &BTreeMap<Zone, Decimal>) -> Result<EnumMap<Zone, Decimal>, TariffError> { EnumMap::try_from_fn(|zone| quotes.get(&zone).copied().ok_or(TariffError::Unquoted { zone })) }
+pub fn tariff(quotes: &BTreeMap<Zone, Decimal>) -> Result<EnumMap<Zone, Decimal>, OrderError> { EnumMap::try_from_fn(|zone| quotes.get(&zone).copied().ok_or(OrderError::Unquoted { zone })) }
 ```
 
 Indexing a built table (`tariff[zone]`) has no absent case, and values no input decides are one `match` over the key with no table.
 
 ## [02]-[CONSTRAINED_VALUES]
 
-Rules beyond a literal integer range take `nutype`, and a literal range is its `bounded_integer` type at each use (`rating: BoundedU8<1, 5>`):
+Integer ranges with literal bounds are a `bounded_integer` type written at each use (`rating: BoundedU8<1, 5>`), and rules no `bounded_integer` or `typed_floats` type states take `nutype`:
 
 ```rust
 #[nutype(
@@ -47,9 +32,9 @@ pub struct Email(String);
 
 `nutype` and `bounded_integer` generate each constructor and its refusal:
 - `Email::try_new` and derived `FromStr` trim and lowercase before they validate
-- `EmailError` holds one variant per validator (`NotEmptyViolated`, `LenCharMaxViolated`, `PredicateViolated`)
-- `BoundedU8::<1, 5>::new` returns `Option`, and `BoundedU8::<1, 5>::const_new::<6>()` fails to compile
-- `serde1` refuses an out-of-range value on decode, and `schemars1` writes both bounds into a derived schema
+- `EmailError` holds one `<Validator>Violated` variant per validator (`LenCharMaxViolated`)
+- `BoundedU8::<1, 5>::new` returns `Option` for a run-time value
+- `bounded_integer`'s `serde1` feature refuses an out-of-range value on decode, and `schemars1` writes both bounds into a derived schema
 
 ## [03]-[IDENTITIES]
 
@@ -69,8 +54,8 @@ pub struct Id<T>(NonZero<u64>, PhantomData<fn() -> T>);
 Identities printing their kind are one type over a `ConstParamTy` enum, and one `Display` and `FromStr` serve every kind:
 
 ```rust
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ConstParamTy, strum::Display, IntoStaticStr)]
-#[strum(serialize_all = "lowercase", const_into_str)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ConstParamTy, strum::Display, EnumString)]
+#[strum(serialize_all = "lowercase")]
 pub enum Kind {
     Order,
     Customer,
@@ -83,19 +68,21 @@ pub struct Handle<const KIND: Kind> {
 }
 
 impl<const KIND: Kind> FromStr for Handle<KIND> {
-    type Err = HandleError;
+    type Err = OrderError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.split_once(':') {
-            Some((kind, name)) if kind == KIND.into_str() => Ok(Self { name: Name::try_new(name)? }),
-            _ => Err(HandleError::Kind { expected: KIND, found: s.to_owned() }),
+        let (kind, name) = s.split_once(':').ok_or(OrderError::Unkinded)?;
+        match kind.parse::<Kind>()? {
+            found if found == KIND => Name::try_new(name).map(|name| Self { name }).map_err(OrderError::from),
+            found => Err(OrderError::Kind { expected: KIND, found }),
         }
     }
 }
 ```
 
-`Name` is a `nutype` over `String` refusing an empty name or one holding `:`, and `HandleError` holds its `NameError` through `#[from]`:
-- `order:a1` read as `Handle<{ Kind::Customer }>` is refused with the kind it expected and the text it found
+`Name` is a `nutype` over `String` refusing an empty name or one holding `:`, and crate error `OrderError` takes `NameError` and strum's `ParseError` through `#[from]`:
+- `order:a1` read as `Handle<{ Kind::Customer }>` is refused as `Kind { expected: Customer, found: Order }`, both sides typed
+- One `serialize_all` rule states the text `Display` writes and `EnumString` reads
 - `SerializeDisplay` and `DeserializeFromStr` write a handle as its text and read it through `from_str`
 
 UUID identities are `TypedUuid<T>` of `newtype-uuid`, each entity stating its tag:
@@ -110,6 +97,10 @@ impl TypedUuidKind for Parcel {
 - `Debug` text and parse refusals print the tag, and `Display` and `serde` write the UUID alone
 - `TypedUuid::<Parcel>::new_v7` takes the `uuid::Timestamp` that `from_unix(&context, seconds, nanos)` builds from a caller's instant
 - `ContextV7` of the caller orders identifiers created within one millisecond
+
+| [INDEX] | [FOUND]                                                         | [REBUILD]                                                            |
+| :-----: | :-------------------------------------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | `impl_typed_uuid_kinds!` emitting `<Name>Kind` and `<Name>Uuid` | Entity implementing `TypedUuidKind`, `TypedUuid<Parcel>` at each use |
 
 ## [04]-[STAGE_TYPES]
 
@@ -150,14 +141,18 @@ pub struct Order<S = State> {
 }
 
 impl<S> Order<S> {
-    pub fn advanced<E, T>(self, event: E) -> Order<T>
+    #[must_use]
+    pub fn advanced<T, E>(self, event: E) -> Order<T>
     where T: From<(S, E)> {
         Order { state: (self.state, event).into(), ..self }
     }
 
-    pub fn narrowed<T>(self) -> Result<Order<T>, T::Error>
-    where T: TryFrom<S> {
-        Ok(Order { state: self.state.try_into()?, ..self })
+    pub fn narrowed<T>(self) -> Result<Order<T>, Self>
+    where T: TryFrom<S, Error = TryIntoError<S>> {
+        match T::try_from(self.state) {
+            Ok(state) => Ok(Order { state, ..self }),
+            Err(refused) => Err(Order { state: refused.input, ..self }),
+        }
     }
 }
 
@@ -166,9 +161,9 @@ impl From<(Placed, Receipt)> for Paid {
 }
 ```
 
-`Placed { at }` and `Paid { placed, receipt }` are the state records, and `stored.narrowed::<Placed>()?.advanced(receipt)` returns an `Order<Paid>`:
+`Placed { at }` and `Paid { placed, receipt }` are the state records, and `stored.narrowed::<Placed>().map(|placed| placed.advanced::<Paid, _>(receipt))` returns an `Order<Paid>`, or the stored order unchanged:
 - `advanced` accepts each pair an impl joins, and a paid order has no successor
-- `narrowed` refuses an order in another state with `derive_more`'s `TryIntoError`, its `input` the state it held
+- `narrowed` returns an order in another state whole as its `Err`, its state read back from the `input` field of `derive_more`'s `TryIntoError`
 - Operations valid in one state take its type alone (`fn refund(order: &Order<Paid>, ..)`)
 - Stores and consumers reading the state at each use hold `Order`, its default `State` matched once
 
@@ -188,7 +183,6 @@ pub fn retotal(total: Decimal, before: &OrdMap<Sku, Decimal>, after: &OrdMap<Sku
 ```
 
 `diff` skips each subtree both versions share by pointer, and a total, index, or view updates at the cost of changed entries alone:
-- Versions sharing a root diff empty
 - `alter` passes a key's present value to its closure and returns a successor in one call, a `None` from the closure removing the key
 - Versions kept in a `Vector` hold an undo history at the cost of changed paths
 
@@ -203,14 +197,12 @@ new_key_type! {
 
 #[must_use]
 pub fn network(hubs: &SlotMap<HubKey, Hub>) -> DiGraphMap<HubKey, &Link> {
-    let edges = hubs.iter().flat_map(|(from, hub)| hub.links.iter().map(move |(to, link)| (from, *to, link)));
-    DiGraphMap::from_edges(edges.filter(|(_, to, _)| hubs.contains_key(*to)))
+    DiGraphMap::from_edges(hubs.iter().flat_map(|(from, hub)| hub.links.iter().filter(|(to, _)| hubs.contains_key(*to)).map(move |(to, link)| (from, *to, link))))
 }
 ```
 
 `Hub` holds its outgoing `links` as `(HubKey, Link)` pairs:
 - Keys outliving their hub fail `get` and `contains_key` in place of naming a hub that reused their slot
-- `network` leaves out links to removed hubs, and edges borrow each `Link` from the arena with no record copied
-- `Bfs::new(&graph, origin).iter(&graph)` walks hubs reachable from `origin` through `Walker`
+- `network` leaves out links to removed hubs and hubs with no link, and edges borrow each `Link` from the arena with no record copied
 - `toposort(&graph, None)` orders linked hubs or returns a `Cycle` naming a hub on one
-- `SecondaryMap<HubKey, V>` holds a column computed later (a layout, a load) without widening `Hub`
+- `SecondaryMap<HubKey, V>` holds a column a stage computes over a borrowed arena (a layout, a load), and one its owner keeps is a `Hub` field

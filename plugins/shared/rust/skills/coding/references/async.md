@@ -3,12 +3,13 @@
 ## [01]-[CANCELLATION]
 
 `select!`, `timeout`, and `run_until_cancelled` drop each losing future, and effects it finished and tasks it spawned remain:
-- `mpsc::Receiver::recv`, `watch::Receiver::changed`, `TcpListener::accept`, `StreamExt::next`, and `AsyncReadExt::read` lose nothing on drop
-- `Lines::next_line` keeps a partial line in its own buffer and loses nothing on drop
-- `read_exact`, `read_line`, and `write_all` lose partial progress on drop, and races repeated over one pin it once and poll `as_mut()`
+- Futures holding progress outside themselves (`recv`, `changed`, `accept`, `StreamExt::next`, `read`, `Lines::next_line`) lose nothing on drop
+- Futures holding progress in their own state (`read_exact`, `read_line`, `write_all`) lose it on drop, and repeated races pin one and poll `as_mut()`
+- Fixed-width integers take their typed read (`read_u8`, `read_u32_le`), one-byte reads losing nothing on drop and wider ones their partial bytes
 - `mpsc::Sender::send` loses its message on drop, and a raced send awaits `reserve()` and sends through the `Permit` it returns
-- `Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, and `Sender::reserve` lose their queue position on drop
-- Futures raced or replaced in one scope pin on the stack through `pin!`, swapped by `Pin::set`, and `left_future`/`right_future` join two types
+- Queued waits (`Mutex::lock`, `Semaphore::acquire`, `Notify::notified`, `Sender::reserve`) lose their queue position on drop
+- Futures raced or replaced in one scope pin on the stack through `pin!` and swap through `Pin::set`
+- Arms returning differing future types meet as one `Either` through `left_future` and `right_future`
 - `Box::pin` serves recursion, a future `clippy::large_futures` flags, and a registry erasing future types
 
 ## [02]-[TASKS]
@@ -49,7 +50,7 @@ Accepting ends when `stop` fires or an accept fails, and `close` on that end wit
 - `drop_guard` (`drop_guard_ref` while a scope reads the token) cancels a scope's token and each child on every exit path
 - `child_token` hands a consumer a token that cancels with its parent and never cancels the parent
 - `JoinQueue` joins in spawn order and `JoinSet` in completion order, each spawns the futures it collects, and a drop aborts every task
-- `join_all` resumes a task's panic, and awaited `JoinHandle` and `spawn_blocking` results resume theirs through `panic::resume_unwind(error.into_panic())`
+- `JoinSet::join_all` resumes a task's panic, and an awaited `JoinHandle` resumes its own through `panic::resume_unwind(error.into_panic())`
 - `From<JoinError> for io::Error` erases the panic payload, so no join result converts through `io::Error::from`
 - Tasks many holders share go in an `Arc<AbortOnDropHandle<T>>`, and the last holder's drop aborts the task
 - Blocking threads read a stream as an iterator through `executor::block_on_stream`
@@ -78,24 +79,27 @@ where F: Future {
 
 ## [04]-[FAN_OUT]
 
-`removed` runs every removal to its outcome under the caller's bound and returns each failure:
+Batches run one call per held item (a session, a peer, a replica), each call reaching its outcome:
 
 ```rust
-pub async fn removed<S>(store: &S, bound: NonZero<usize>, keys: Vec<Key>) -> Result<(), NEVec<StoreError>>
-where S: Store {
-    NEVec::try_from_vec(stream::iter(keys).map(|key| store.remove(key)).buffer_unordered(bound.get()).filter_map(async |outcome| outcome.err()).collect().await).map_or(Ok(()), Err)
+pub async fn closed<S>(sessions: &[S]) -> Result<Vec<Summary>, NEVec<SessionError>>
+where S: Session {
+    future::join_all(sessions.iter().map(Session::close)).await.into_iter().collect::<Validated<Vec<_>, _>>().ok()
 }
 ```
 
-`Store::remove` deletes one key, and `NonZero` keeps out the bound that stalls or panics:
-- `buffered(0)` and `buffer_unordered(0)` pull no future and never end, and `ready_chunks(0)` panics
+`Session::close` ends one session with its `Summary`:
+- Bounds are `NonZero<usize>`, as `buffered(0)` and `buffer_unordered(0)` pull no future and never end, and `ready_chunks(0)` panics
 - Phases acting on what an earlier phase left run one fan-out each, `?` ending the run after the first phase holding a failure
 - Worklists growing as items finish unfold over a `FuturesUnordered`, each step filling free slots up to the bound before awaiting one
-- Fixed joins under one deadline are `timeout(limit, future::join(a, b))`, an `async` block around `join!` adding nothing
+
+| [INDEX] | [FOUND]                                                                                | [REBUILD]                                |
+| :-----: | :------------------------------------------------------------------------------------- | :--------------------------------------- |
+|  [01]   | Batch outcomes reduced by a `Result` collect, `process_results`, `fold`, or `try_fold` | `collect::<Validated<Vec<_>, _>>().ok()` |
 
 ## [05]-[STREAMS]
 
-Values arriving over time are a `Stream` with each failure one item, `tokio_stream::wrappers` adapting tokio's receivers, listeners, and intervals:
+`tokio_stream::wrappers` adapt tokio's receivers, listeners, and intervals into streams:
 
 ```rust
 pub fn sample<S>(sensor: &S, ticks: Interval) -> impl Stream<Item = Result<Reading, SensorError>>
@@ -134,23 +138,24 @@ where C: Catalog {
 - `try_unfold` fetches a page only when the consumer polls past the previous one, and `take(n)` stops paging
 - Failed pages end the stream after their `Err`
 
-## [06]-[LOOPS]
+## [06]-[COMBINATORS]
 
-Loops holding `.await` are streams, the loop body naming the form:
+Loops holding `.await` are streams, and `async` blocks that only await futures already built and combine their outputs are the future combinator, the body naming the form:
 
 | [INDEX] | [BODY]                            | [FORM]                                                                                             |
 | :-----: | :-------------------------------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | One await per item, in order      | `stream::iter(items).then(step)`, `try_for_each`, `buffered(n)` when free                          |
+|  [01]   | One await per item, in order      | `stream::iter(items).then(step)`, `try_for_each` for fallible steps                                |
 |  [02]   | Rounds threading state by value   | `stream::unfold(state, async \|state\| ..)`                                                        |
 |  [03]   | Round loop ending with a value    | Rounds yielding `ControlFlow`, `try_filter_map(\|flow\| ready(Ok(flow.break_value()))).try_next()` |
 |  [04]   | Poll on an interval               | `IntervalStream::new(interval).then(probe)` under `time::timeout_at`                               |
-|  [05]   | Two sockets read together         | `stream::select` of both readers, each chained with an end marker                                  |
+|  [05]   | Sources read together (`select!`) | `stream::select` of end-marked sources, then `try_fold` over state holding every sink              |
 |  [06]   | One effect repeated on a schedule | `stream::once(ready(first)).chain(stream::repeat(period)).then(time::sleep)`                       |
+|  [07]   | `join!` of built futures          | `future::join(a, b)`, `join_all` over a collection                                                 |
+|  [08]   | Await, effect, return the value   | `future.inspect(\|_\| effect())`                                                                   |
 
-Repeated waits and checks are items of one stream in place of the same call in several arms:
-- `select!` loops over two sockets become one `try_fold` over the merged stream, its by-value state holding both sinks
+Waits and checks every arm repeats are items of one stream, each arm returning its outcome alone:
+- Arms each ending in `sleep(period).await` give their wait to the schedule stream, its `then(round)` running one round per tick
 - `watch::Receiver::wait_for(predicate)` replaces a loop polling a watched value
-- Effects running after an awaited value and before its return are `FutureExt::inspect` on that future
 
 ## [07]-[SHARED_STATE]
 
@@ -162,10 +167,10 @@ Shared state takes the construct its access pattern names, and values changing t
 |  [02]   | Latest value observed by many tasks           | `watch` channel                                 |
 |  [03]   | Every event delivered to many tasks           | `broadcast` channel                             |
 |  [04]   | Commands serialized against one owner         | Task owning the state, `mpsc` in, `oneshot` out |
-|  [05]   | Single-key edits in constant time             | `std::sync::nonpoison::Mutex`                   |
+|  [05]   | Short edits no `.await` interrupts            | `std::sync::nonpoison::Mutex`                   |
 |  [06]   | Keyed reads many threads run at once          | `papaya::HashMap`, `papaya::HashSet`            |
-|  [07]   | Keyed guard held across `.await`              | `papaya` `pin_owned`                            |
-|  [08]   | One-shot latch threads block on               | `OnceLock<()>`, `set(())` and `wait()`          |
+|  [07]   | Value set once, threads blocking on it        | `OnceLock<T>`, `set` and `wait`                 |
+|  [08]   | Value set once, tasks awaiting it             | `tokio::sync::SetOnce<T>`, `set` and `wait`     |
 |  [09]   | Keyed results with expiry and coalesced loads | `moka::future::Cache`                           |
 |  [10]   | Reusable connections and handles              | `deadpool` pool                                 |
 
@@ -176,7 +181,7 @@ pub async fn owned<S, C, R>(transition: impl Fn(S, C) -> (S, R), initial: S, req
     ReceiverStream::new(requests)
         .fold(initial, |state, (command, reply)| {
             let (next, answer) = transition(state, command);
-            future::ready(next).inspect(|_| _ = reply.send(answer))
+            ready(next).inspect(|_| _ = reply.send(answer))
         })
         .await
 }
@@ -190,12 +195,12 @@ Transitions return the next state beside the reply, and a refused command keeps 
 Other constructs go through their own API:
 - `ArcSwap::load` borrows a snapshot for a read with no `.await`, `load_full` returns an `Arc` held across one, and `store` replaces the whole value
 - `ArcSwap::rcu` reruns its closure whenever another writer stores first, and the closure computes the next value alone
-- `send_modify` edits a `watch` value in place, and `send_replace` sets a new value
-- `send_if_modified` notifies only on a `true` from its closure and returns it, in place of a captured `let mut` flag
+- `send_modify` edits a `watch` value in place and notifies on every call, and `send_replace` sets a new value
+- `send_if_modified` notifies on a `true` closure return alone and returns that `bool`, which holds whether the edit changed the value
 - `watch::Sender::send` discards its value while no receiver exists, and `send_replace` or `send_modify` keeps it for a later `subscribe`
 - `broadcast::Receiver::recv` returns `RecvError::Lagged(n)` once `n` values passed unread, and a consumer needing each value resyncs from the owner
 - `nonpoison::Mutex` state goes through `set`, `replace`, `get_cloned`, or `with_mut(mem::take)` (`lock_value_accessors`)
-- Edits of several statements run in one `with_mut`, one call on the guard stays `lock().call()`, and `nonpoison::RwLock` reads through `with`
+- Edits reading and writing the state run in one `with_mut`, one guard call stays `lock().call()`, and `nonpoison::RwLock` reads through `with`
 - Counters sharded per thread index `thread::current_id().as_u64().get().wrapping_cast::<usize>() % N` into `CachePadded` cells
 - `papaya::HashMap::pin` returns a guard that drops before the next `.await`, `pin_owned` a `Send` guard held across it
 - `moka::future::Cache::try_get_with(key, load)` runs one load for concurrent callers of a missing key and caches only an `Ok`
@@ -221,8 +226,8 @@ Spans, events, metrics, and log fields read crate key constants (`ACCOUNT`, `BAL
 - Failures a program continues past record `%Report::new(error)` under `EXCEPTION_MESSAGE` through `unwrap_or_else(|error| tracing::debug!(..))`
 - Trace context crosses a wire through a propagator over the carrier itself (`HeaderExtractor(&headers)`, an `Injector` over a JSON object)
 - Forwarded requests inject the current `Context` into the outgoing carrier
-- Spans take a parent only where their carrier holds one
-- `skip_all` keeps arguments out of a span unless a field names them
+- Received spans take the extracted context as parent only where their carrier holds one
+- Instrumented functions take `skip_all` and name each argument a span records in `fields`
 - Spawned tasks start outside the caller's span, `in_current_span()` entering it and `instrument(span)` giving the task its own
 - Pure functions emit nothing, and the boundary calling them records what they returned
 
@@ -239,10 +244,10 @@ where S: Source {
 
 `when` names the failures that repeat, `retry_after` holds a server's `Retry-After` delay, and `adjust` replaces only a planned delay:
 - `adjust` returning `Some` where the schedule gave `None` retries past its end
-- `with_jitter`, `with_max_times`, `with_max_delay`, and `with_total_delay` reshape the schedule, and `with_jitter_seed` fixes a test's jitter
 - `ExponentialBuilder` multiplies each delay as `f32` seconds, and a first delay `f32` cannot hold exactly (100 ms) drifts by nanoseconds each step
 - `retry` takes any `Duration` iterator as schedule, and exact delays a test or protocol fixes step by `iter::successors` over `checked_mul`
-- `notify` records each retried failure with its delay, waits run on the runtime clock, and cancellation drops each wait
+- `notify` records each retried failure with the delay before its retry
+- Waits sleep on the runtime clock, and dropping the retry future cancels its pending wait
 - `TryFutureExt::or_else` runs a lower-priority fallback after the preferred effect fails, each policy reading only the result it wraps
 - One `timeout` bounds every step of the future it wraps, and steps in separate calls share one deadline `Instant` through `timeout_at`
 - Served routes take the same policies as `tower` layers on one `ServiceBuilder` (`load_shed`, `concurrency_limit`, `timeout`), outermost first

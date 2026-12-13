@@ -2,32 +2,31 @@
 
 ## [01]-[PIPELINES]
 
-Pipeline steps take these members, top to bottom in order of work:
+Pipeline steps take the member named for them:
 
-| [INDEX] | [STEP]                                 | [FORM]                                                              |
-| :-----: | :------------------------------------- | :------------------------------------------------------------------ |
-|  [01]   | Read each fixed window of a slice      | `<[T]>::array_windows::<N>()`, binding `&[before, after]`           |
-|  [02]   | Read each fixed window of an iterator  | `Itertools::array_windows`, `circular_array_windows` to wrap        |
-|  [03]   | Merge adjacent items a rule joins      | `coalesce`                                                          |
-|  [04]   | Keep items through the first refused   | `take_while_inclusive`                                              |
-|  [05]   | Join keys across a sorted pair         | `merge_join_by`                                                     |
-|  [06]   | Merge many sorted sequences            | `kmerge_by`                                                         |
-|  [07]   | Keep the `k` least by a key            | `k_smallest_relaxed_by_key`                                         |
-|  [08]   | Take the one item a filter leaves      | `exactly_one`, `collect_array::<N>` for `N`                         |
-|  [09]   | Chain iterables passed as arguments    | `iter::chain`                                                       |
-|  [10]   | Group items into `[T; N]` and back     | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`     |
-|  [11]   | Split items into a collection each     | `collect::<(Vec<_>, BTreeSet<_>)>()`, `multiunzip`, `partition_map` |
-|  [12]   | Collect at least one item or none      | `try_into_nonempty_iter`                                            |
-|  [13]   | Join items into text                   | `format`, `format_with` where each item writes its own layout       |
-|  [14]   | Build a `Vec` from each index          | `Vec::from_fn`                                                      |
-|  [15]   | Join arms yielding different iterators | `Either::Left(iter::once(x))`, `Either::Right(items.into_iter())`   |
-|  [16]   | Apply one step to a fixed set          | `[left, right].map`, `try_map`                                      |
-|  [17]   | Pair each item with every later one    | `array_combinations::<2>`                                           |
-|  [18]   | Walk iterables in lockstep             | `izip!` yielding one flat tuple                                     |
-|  [19]   | Number items in a target integer type  | `iter::zip(0_u32.., items)`                                         |
-|  [20]   | Treat the first or last item apart     | `with_position`                                                     |
-|  [21]   | Take the first match, else the first   | `find_or_first`                                                     |
-|  [22]   | Draw seeded random values              | `StdRng::seed_from_u64(seed).random_iter::<T>()`                    |
+| [INDEX] | [STEP]                                 | [FORM]                                                            |
+| :-----: | :------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | Read each fixed window of a slice      | `<[T]>::array_windows::<N>()`, binding `&[before, after]`         |
+|  [02]   | Read each fixed window of an iterator  | `Itertools::array_windows`, `circular_array_windows` to wrap      |
+|  [03]   | Merge adjacent items a rule joins      | `coalesce`                                                        |
+|  [04]   | Keep items through the first refused   | `take_while_inclusive`                                            |
+|  [05]   | Join keys across a sorted pair         | `merge_join_by`                                                   |
+|  [06]   | Merge many sorted sequences            | `kmerge_by`                                                       |
+|  [07]   | Keep the `k` least by a key            | `k_smallest_relaxed_by_key`                                       |
+|  [08]   | Take the one item a filter leaves      | `exactly_one`, `collect_array::<N>` for `N`                       |
+|  [09]   | Join or pair 2 iterables               | `iter::chain(kept, added)`, `iter::zip(left, right)`              |
+|  [10]   | Group items into `[T; N]` and back     | `array_chunks`, `as_chunks`, `Vec::into_chunks`, `as_flattened`   |
+|  [11]   | Split items into a collection each     | `collect::<(Vec<_>, BTreeSet<_>)>()`, `partition_map`             |
+|  [12]   | Collect at least one item or none      | `try_into_nonempty_iter`                                          |
+|  [13]   | Build a `Vec` from each index          | `Vec::from_fn`                                                    |
+|  [14]   | Join arms yielding different iterators | `Either::Left(iter::once(x))`, `Either::Right(items.into_iter())` |
+|  [15]   | Apply one step to a fixed set          | `[left, right].map`, `try_map` (`array_try_map`)                  |
+|  [16]   | Pair each item with every later one    | `array_combinations::<2>`                                         |
+|  [17]   | Walk 3 or more iterables in lockstep   | `izip!` yielding one flat tuple                                   |
+|  [18]   | Number items in a target integer type  | `iter::zip(0_u32.., items)`                                       |
+|  [19]   | Treat the first or last item apart     | `with_position`                                                   |
+|  [20]   | Take the first match, else the first   | `find_or_first`                                                   |
+|  [21]   | Draw random values a seed reproduces   | `ChaCha8Rng::seed_from_u64(seed).random_iter::<T>()`              |
 
 Gaps in a sorted series are the instants each window expects before its next reading:
 
@@ -37,7 +36,7 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 }
 ```
 
-`Step` is a `nutype` over a positive `Span`, as `Timestamp::series` over an empty one repeats its instant without end:
+`Step` is a `Copy` `nutype` over a positive `Span`, as `Timestamp::series` over an empty or negative one never passes `after`:
 - Slice `array_windows` borrows each window and keeps `ExactSizeIterator`, and `Itertools::array_windows` clones each item into its windows
 - `map_windows` (`iter_map_windows`) lends each window of an iterator of non-`Clone` items to a closure, cloning none
 - `coalesce` compares each merged item with the next, and ranges sorted by start merge every overlap in one pass
@@ -46,78 +45,56 @@ pub fn missing(step: Step, readings: &[Reading]) -> impl Iterator<Item = Timesta
 - `Vec::into_chunks` (`vec_into_chunks`) drops the remainder, and a domain that keeps or refuses one takes `as_chunks`
 - `k_smallest_relaxed_by_key` holds at most `2k` items
 - Unstable selection orders equal keys arbitrarily, and ties that keep input order key on `(key, index)`
-- Array `try_map` takes `array_try_map`
 
-`try_collect` (`iterator_try_collect`) states the collection a fallible pipeline builds where nothing else does, and a signature fixing the result takes `.collect()`:
+Forms restating a step rebuild to its member:
 
-```rust
-let rows = lines.map(Row::from_str).collect::<Result<Vec<_>, _>>()?;
-```
+| [INDEX] | [FOUND]                                                      | [REBUILD]                                                   |
+| :-----: | :----------------------------------------------------------- | :---------------------------------------------------------- |
+|  [01]   | `try_collect::<C>()`, ambiguous beside an `Itertools` import | `collect::<Result<C, _>>()`, `collect::<Option<C>>()`       |
+|  [02]   | `Iterator::try_collect::<C>(&mut items)` and its gate        | `collect::<Result<C, _>>()`, with no gate or `&mut` binding |
+|  [03]   | `try_collect` over `par_iter` or `NonEmptyIterator` items    | `collect::<Result<Vec<_>, _>>()`, `Result<NEVec<_>, _>`     |
+|  [04]   | `process_results(\|items\| items.collect())`                 | `collect::<Result<C, _>>()`                                 |
+|  [05]   | `tuple_windows`, `circular_tuple_windows` binding `(a, b)`   | `array_windows`, `circular_array_windows` binding `[a, b]`  |
+|  [06]   | `items.clone()` of a pipeline walked twice                   | `let items = \|\| <pipeline>;`, each walk calling `items()` |
 
-```rust
-let rows = lines.map(Row::from_str).try_collect::<Vec<_>>()?;
-```
+## [02]-[TRAVERSALS]
 
-- `collect::<Validated<..>>()` joins every failure, and `try_collect` stops at the first
-- `Itertools::try_collect(self)` outranks `Iterator::try_collect(&mut self)` in method probing, and a turbofish on it fails with E0107
-- Modules importing `Itertools` call `Iterator::try_collect::<C>(&mut <iter>)` by path, or scope the import inside bodies reading its methods
+Traversals take the adapter their per-item work names:
 
-## [02]-[LOOPS]
+| [INDEX] | [WORK]                                | [FORM]                                                            |
+| :-----: | :------------------------------------ | :---------------------------------------------------------------- |
+|  [01]   | Each item into a foreign bulk sink    | `Extend`, `extend`, or the sink's batch entry, with no closure    |
+|  [02]   | Foreign effect per item               | `for_each`, `try_for_each` where an effect fails                  |
+|  [03]   | Stop with a value                     | `find_map`, `position`, `any`, `try_fold` over `ControlFlow`      |
+|  [04]   | State each item reads and yields      | `scan`                                                            |
+|  [05]   | Cursor advanced from the last value   | `iter::successors(Some(first), step)`                             |
+|  [06]   | Pull while the source has more        | `iter::from_fn(move \|\| source.more().then(\|\| source.next()))` |
+|  [07]   | Pull once, then while a flag allows   | `iter::chain([first], iter::from_fn(\|\| (!stop()).then(poll)))`  |
+|  [08]   | Nodes reached from starts in a graph  | `Dfs::from_parts(starts, graph.visit_map()).iter(&graph)`         |
+|  [09]   | Nodes reached through successor calls | `pathfinding` `dfs_reach(start, successors)`                      |
 
-Loop statements become the adapter their body names:
-
-| [INDEX] | [BODY]                              | [FORM]                                                           |
-| :-----: | :---------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | Each item into a foreign bulk sink  | `Extend`, `extend`, or the sink's batch entry, with no closure   |
-|  [02]   | Foreign effect per item             | `for_each`, `try_for_each` where the body uses `?`               |
-|  [03]   | Items gathered into a local         | `collect`, `unzip`, `partition_map`, `multiunzip`, `counts`      |
-|  [04]   | Exit with a value                   | `find_map`, `position`, `any`, `try_fold` over `ControlFlow`     |
-|  [05]   | Running state                       | `scan`, `fold` over a by-value state record                      |
-|  [06]   | Cursor advanced from the last value | `iter::successors(Some(first), step)`                            |
-|  [07]   | Poll a flag gates                   | `iter::chain([first], iter::from_fn(\|\| (!stop()).then(poll)))` |
-|  [08]   | Explicit stack over a tree          | Recursion by depth bound, or a `gen` walk yielding each node     |
-|  [09]   | Mask over indices                   | `indices.collect::<FixedBitSet>()`, read by `contains`           |
-
-```rust
-for property in defaults.into_iter().flatten() {
-    builder.push_default(property);
-}
-```
-
-```rust
-defaults.into_iter().flatten().for_each(|property| builder.push_default(property));
-```
-
-Statement loops stand in a `gen` body and in `Drop::drop`:
-- `Drop::drop` walks a deep tree through a worklist, as a recursive drop of nested `Arc` children overflows the stack
-- `gen fn walk(..) -> T` replaces a function whose body is one `gen move` block, and a struct implementing `Iterator` built at one site
-- Worklist walks yielding each node are `gen` bodies over `while let Some(node) = pending.pop()`, seeded with the first item
-- Loops lending one `&mut` capture to an inner loop stay one `gen` body, as `flat_map` cannot lend it
-- `gen` bodies hold no `?`, report a `size_hint` of `(0, None)`, and implement `FusedIterator`
-- Pipelines over a sized source stay adapters, keeping `size_hint`, `TrustedLen`, `DoubleEndedIterator`, and exact `collect` reservation
-- `async gen` feeds no `futures` `Stream`, and async loops take the forms of async streams
+Iterators built by hand take the std constructor over the state they carry:
+- Structs implementing `Iterator` built at one site are `iter::from_fn` or `iter::successors` over the state the struct held
+- Adapters over a sized source keep `size_hint`, `TrustedLen`, `DoubleEndedIterator`, and exact `collect` reservation, which `iter::from_fn` drops
 
 ## [03]-[ACCUMULATION]
 
-Results built across items come from the collect family or a by-value fold, and a closure pushing into a local `Vec` restates `collect`:
-
-```rust
-let kept = runs.fold(Vec::new(), |mut kept, run| { kept.push(run.clipped(bounds)); kept });
-```
-
-```rust
-let kept = runs.map(|run| run.clipped(bounds)).collect::<Vec<_>>();
-```
-
-Each accumulation takes the form its reads decide:
+Results built across items come from the collect family or a by-value fold, the form decided by what later steps read:
 - Records grown across items fold by value (`fold(init, |state, item| State { count: state.count + 1, ..state })`)
 - Sequences threaded through a fold take `imbl::Vector` (`kept + Vector::unit(run)`, `split_at`), each step sharing structure
 - Fields read from one collected set derive one by one after it (`reduce(f64::min)`, `sum`)
 - Owned buffers the size of the output fold in place (`fold(limits, |mut limits, row| { Zip::from(&mut limits).and(row).for_each(..); limits })`)
-- Scratch space reused per item is `for_each_init(Vec::new, ..)`, and index scatter writes into a preallocated buffer
-- Foreign handles mutable alone through `&mut` (path builders, union-find, writers, graph builders) take their calls in a `for_each` or fold
-- Adjacent runs group borrowed parts through slice `chunk_by` and flatten lazily, never rebuilding the merged run per step through `coalesce`
-- `collect` per item then `concat` adds one allocation per item, and serves only where each item's own work dominates
+- Scatters to computed indices fold into one buffer allocated before the fold
+- Foreign handles with no iterator constructor and `&mut` writes alone (path builders, union-find, writers) take their calls in a `for_each` or fold
+- Graphs build from their element iterator (`StableDiGraph::from_elements`), in place of a `for_each` adding each node and edge
+- Cheap per-item outputs `flat_map` into one `collect`, and `concat` of per-item vectors serves items whose work (a solver step) dwarfs an allocation
+
+| [INDEX] | [FOUND]                                                   | [REBUILD]                                                                |
+| :-----: | :-------------------------------------------------------- | :----------------------------------------------------------------------- |
+|  [01]   | Fold pushing each item into an owned `Vec`                | `map(..).collect::<Vec<_>>()`                                            |
+|  [02]   | `coalesce` collecting the merged run anew each step       | Slice `chunk_by` over borrowed parts, each run flattened lazily          |
+|  [03]   | Fold returning a new buffer each step (`par_map_collect`) | Fold writing its owned buffer (`Zip::from(&mut limits)`, `par_for_each`) |
+|  [04]   | Every step's output collected, then grouped and reshaped  | `try_fold` adding each step into its output (`column_mut(c).scaled_add`) |
 
 ## [04]-[FIXED_FIELDS]
 
@@ -190,10 +167,10 @@ pub fn fingerprints(blobs: &[Blob]) -> Validated<Vec<Fingerprint>, StoreError> {
 ```
 
 Every blob runs to its outcome under the `rayon` feature of `validated`, successes in source order and failures in completion order:
-- Ordered failures, several outputs, keyed maps, and partial summaries (a t-digest) collect one `Vec` in parallel, then build on one thread
+- Ordered failures, split outputs, keyed maps, and partial summaries (a t-digest) collect one `Vec` in parallel, then build on one thread
 - Functions reading order bound `IntoParallelIterator<Iter: IndexedParallelIterator>`
 - Independent computations run through `rayon::join` or a parallel iterator, where each `rayon::scope` spawn heap-allocates its job
-- `map_init` builds a non-`Sync` handle once per rayon job, and one thread runs many jobs
+- `map_init` and `for_each_init` build a non-`Sync` handle or a scratch buffer once per rayon job, and one thread runs many jobs
 - `par_bridge` serves a source that cannot split and yields in no input order, and a slice takes `par_iter`
 - `flat_map_iter` keeps short inner work sequential inside each parallel job
 - Accumulations fold per job (`fold(Vec::new, ..)`) and merge once through `reduce`, and buffer-sized partials fold in place
@@ -201,4 +178,4 @@ Every blob runs to its outcome under the `rayon` feature of `validated`, success
 - Floating sums reproducible across runs fold fixed chunks through `fold_chunks`, collect the partials, and add them in order
 - Parallel tree walks take `walk_tree_prefix` or `walk_tree_postfix` over a function returning each node's children
 - Grid kernels take `ArrayView<'_, T, D>` with `D: Dimension`, and one `Zip::from(view).par_map_collect(..)` serves a row, a plane, and a volume
-- `ndarray` collects a new array from a `Zip` and has no in-place collect, so a buffer reused across rounds stays a `&mut` target
+- `ndarray` collects a new array from a `Zip` and has no in-place collect, and a buffer reused across rounds stays a `&mut` target

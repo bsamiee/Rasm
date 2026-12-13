@@ -1,15 +1,18 @@
 ---
 name: build
-description: "Use when configuring, building, or laying out Rust crates in a Cargo workspace, covering member manifests, the dependency catalog, profiles, unstable Cargo and rustc gates, the nightly toolchain and its Dylint pin, and the Cargo commands each workspace task runs"
+description: "Use when configuring, building, or laying out Rust crates in a Cargo workspace, covering manifests, dependency catalog, profiles, Cargo config, toolchain, and task commands"
 ---
 
 # [RUST_BUILD]
 
-Cargo workspaces on a dated nightly toolchain, every member reading one catalog, one lint table, and one `.cargo/config.toml`. Use `rust:testing` for suites and runner configuration, `rust:debugging` for what a build's debug info lets a stop read, and `rust:coding` for code.
+Cargo workspaces on a dated nightly toolchain, every member reading one catalog, one lint table, and one `.cargo/config.toml`:
+- Use `rust:testing` for suites and runner configuration
+- Use `rust:debugging` for diagnosing runtime failures and compile errors
+- Use `rust:coding` for code
 
 ## [01]-[LAYOUT]
 
-Members sit flat under field categories, each tier one glob in root `members`:
+Members sit flat under categories, each tier one glob in root `members`:
 
 | [INDEX] | [MEMBER]   | [PATH]                                                                |
 | :-----: | :--------- | :-------------------------------------------------------------------- |
@@ -19,10 +22,9 @@ Members sit flat under field categories, each tier one glob in root `members`:
 |  [04]   | Benchmarks | `<benches>/<category>`, one package per category                      |
 |  [05]   | Harness    | `<support>/<harness>`, one crate per harness kind (tests, benchmarks) |
 
-- Categories name a field its practitioners use (geometry, numerics, interchange), and a technical tier (`services`, `utils`) splits into fields
 - Suites mirror library paths, one package per library, as affected-task runners key on the package and one library change rebuilds one suite
 - Suites stay out of library packages, where `cargo install` of a library package would install its fixture binaries
-- `exclude` keeps nested workspaces a tool unpacks under the root (sdists a Python build extracts into a cache folder) out of `members` globs
+- `exclude` lists folders where a tool unpacks packages under the root (Python sdists), as Cargo inside one finds the root and refuses a non-member
 - Virtual manifests state `resolver = "3"`, as `[workspace.package] edition = "2024"` sets no resolver for them
 
 ## [02]-[MANIFESTS]
@@ -45,13 +47,18 @@ bench   = false
 
 [dependencies]
 <dependency> = { workspace = true, public = true }
+<facade>     = { workspace = true, optional = true }
+<core>       = { workspace = true, optional = true, public = true }
 tokio        = { workspace = true, features = ["rt", "time"] }
+
+[features]
+<feature> = ["dep:<facade>", "dep:<core>"]
 
 [lints]
 workspace = true
 ```
 
-`<dependency>` is a crate whose types reach `<crate>`'s public API. Suite packages hold their tests, fixture binaries, and the types both share:
+`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages hold their tests, fixture binaries, and the types both share:
 
 ```toml
 [package]
@@ -69,14 +76,16 @@ name = "<target>"
 path = "<target>/main.rs"
 
 [[bin]]
-name  = "peer"
-path  = "peer/main.rs"
+name  = "<fixture>"
+path  = "<fixture>/main.rs"
 test  = false
 bench = false
 
+[dependencies]
+<crate>.workspace = true
+
 [dev-dependencies]
-<crate>.workspace   = true
-<support>.workspace = true
+<harness>.workspace = true
 
 [lints]
 workspace = true
@@ -86,13 +95,21 @@ workspace = true
 - `publish = false` marks a versioned package kept off registries
 - Libraries set `test`, `doctest`, and `bench` false, as their tests sit in the suite package and each flag drops a harness `--all-targets` compiles
 - Every `[[bin]]` with `test = false` also sets `bench = false`, as `--all-targets` includes `--benches` and builds a bench harness per binary
-- `[[test]]` and `[[bench]]` targets with `path` declare their roots
-- `autotests` and `autobenches` matter only where `tests/` or `benches/` holds files that must not become targets
+- Targets rooted outside `src/`, `tests/`, and `benches/` declare their `path`, as Cargo infers roots in those folders alone
+- `[lib]` and `[[bin]]` targets read `[dependencies]` alone, the crates fixtures and shared types name, and tests add `[dev-dependencies]`
 - `{ workspace = true }` rows add `features`, `optional`, and `public` alone, the version staying in the catalog
-- Library rows whose types reach the public API carry `public = true`, and rustc's `exported_private_dependencies` reports each one missing
-- Each consumer of an async runtime family (`tokio`, `tokio-util`, `tokio-stream`) states the features its own sources read
-- Workspace feature unification hides a missing feature until a build selects that package alone
-- Cargo refuses member `[lints]` rows beside `workspace = true`, so a site exception is `#[expect(<lint>, reason = "<why>")]` in code
+- Rows no member source names (artifact reads of `CARGO_BIN_FILE_<DEP>`, a peer's feature) sit in `[package.metadata.cargo-shear] ignored`
+- `public = true` marks each crate defining a type the API exposes, as `exported_private_dependencies` traces re-exports and registry crates mark none
+- Each `exported_private_dependencies` finding names the defining crate, its `public = true` row beside the facade's, optional under the same feature
+- Rows sit in their table's divider block, as TOML files a row under the last table header above it whatever divider comment stands between
+- Members state every feature their sources read, as workspace feature unification supplies a missing one to every build inside the workspace
+- Cargo refuses member `[lints]` rows beside `workspace = true`, so a lint wrong for a whole target class changes once in its checker's configuration
+
+| [INDEX] | [FOUND]                                                  | [REBUILD]                                                     |
+| :-----: | :------------------------------------------------------- | :------------------------------------------------------------ |
+|  [01]   | `<facade> = { workspace = true, public = true }` alone   | `<core>` row with `public = true`, under `<facade>`'s feature |
+|  [02]   | Row appended below a later divider (`# --- [LINTS]`)     | Row in its own table's block beside related rows              |
+|  [03]   | One crate-level `#![expect]` copied across sibling roots | Checker scope set once (`clippy.toml` key, Dylint rule)       |
 
 ## [03]-[CATALOG]
 
@@ -100,24 +117,25 @@ Root `[workspace.dependencies]` holds every version once:
 
 ```toml
 [workspace.dependencies]
-tokio   = "1.54.1"
-moka    = { version = "0.12.16", features = ["future", "sync"] }
-<crate> = { path = "<libs>/<category>/<crate>", version = "0.1.0" }
-<bin>   = { path = "<products>/<product>", artifact = "bin" }
-<fork>  = { git = "<url>", rev = "<commit>" }
+<package> = "<version>"
+<core>    = "<version>"                                         # Defines <facade> types
+<library> = { version = "<version>", features = ["<feature>"] }
+<crate>   = { path = "<libs>/<category>/<crate>", version = "0.1.0" }
+<bin>     = { path = "<products>/<product>", artifact = "bin" }
+<fork>    = { git = "<url>", rev = "<commit>" }
 
 [patch.crates-io]
 <crate> = { git = "<url>", rev = "<commit>" }
 ```
 
 - Rows exist only while a member inherits them, and Cargo lint `unused_workspace_dependencies` reports dead ones
-- `cargo shear` reports member rows no source reads
 - Rows carry only features every consumer needs, and each consumer adds the rest
+- Rows of crates defining types a facade re-exports carry `# Defines <facade> types`, as no member source names them
 - Path rows of versioned crates state `version` beside `path`, which publishing reads in place of the path
 - Artifact rows (`artifact = "bin"`, `lib = true` to keep the library importable) give suites built binaries through `[unstable] bindeps`
 - Stable Cargo refuses `artifact` keys, so every tool calling `cargo metadata` on the workspace (task runners, editors) runs the nightly
-- Git rows and `[patch]` rows name in a comment the unreleased commit they need, and each upgrade checks for a release holding it
-- `cargo upgrade` skips git rows, and capped ranges (`<61`) name in a comment the peer that links that release
+- Git and `[patch]` rows, which `cargo upgrade` skips, name in a comment the unreleased commit they need until a release holds it
+- Capped ranges (`<<major>`) name in a comment the peer that links that release
 
 ## [04]-[PROFILES]
 
@@ -132,7 +150,7 @@ codegen-units = 1
 lto           = "thin"
 debug         = "line-tables-only"
 
-[profile.release.package.<lint library>]
+[profile.release.package.<lint-library>]
 debug = "full"
 
 [profile.dist]
@@ -142,13 +160,11 @@ overflow-checks = true
 ```
 
 - `dev` and `test` keep Cargo's `debug = true` for workspace crates, and the `"*"` row gives dependencies files and lines alone
-- Thin LTO drops dependency code no call reaches in less link time than fat LTO, and `line-tables-only` keeps panic backtraces naming files and lines
-- `strip = "symbols"` leaves installed panics printing bare addresses, and `strip = "debuginfo"` drops line tables while names stay
+- Thin LTO inlines and optimizes across crates in parallel, near fat LTO's code at a fraction of its link time
+- `release` sets `line-tables-only` and no `strip` key, so installed panic backtraces name files and lines
 - Lint libraries Dylint loads from their `release` build take `debug = "full"` for stops inside their passes
-- Installed binaries build under `dist`, a profile of its own as `cargo dylint` builds lint libraries under unwinding `release`
-- Code reading the panic strategy branches on `cfg!(panic = "abort")`, so one dev pass compiles both arms
-- `[profile.<profile>.build-override]` covers the build scripts and proc macros of every dependency, and pays off only for a member's own
-- Profile `rustflags` need `-Zprofile-rustflags` and repeat in every profile, so lint and unsafe exceptions stay local `#[expect]` attributes
+- Installed binaries build under `dist`, as `cargo dylint` builds lint libraries under `release`, which keeps unwinding
+- `build-override` sets every build script, proc macro, and their dependencies, so one member's macro takes `[profile.<profile>.package.<macro>]`
 
 ## [05]-[CONFIG]
 
@@ -161,6 +177,10 @@ build-dir   = "{workspace-root}/<cache>/cargo"
 rustflags   = ["-Zunstable-options", "--jobs-frontend=0"]
 fingerprint = "content"
 warnings    = "deny"
+
+[env]
+CLIPPY_CONF_DIR  = { value = "<config>", relative = true }
+DYLINT_RUSTFLAGS = "-Zflatten-format-args=no"
 
 [resolver]
 feature-unification = "workspace"
@@ -192,20 +212,27 @@ section-timings            = true
 |  [08]   | `profile-hint-mostly-unused`                    | Dependencies' `[hints] mostly-unused` defer codegen to use sites     |
 |  [09]   | `rustdoc-depinfo`, `rustdoc-mergeable-info`     | Incremental `cargo doc`, parallel runs merging shared indexes        |
 |  [10]   | `mem-stats`, `section-timings`                  | `cargo build --timings` adds peak memory and rustc sections per unit |
+|  [11]   | `CLIPPY_CONF_DIR`                               | Clippy reads `clippy.toml` from a folder relative to the config file |
+|  [12]   | `DYLINT_RUSTFLAGS`                              | Unflattened format arguments Clippy's driver sets and Dylint's lacks |
 
-- Lint levels stay `warn` under `build.warnings = "deny"`, as a deny-level lint drops the crate's rmeta and hides dependents under `--keep-going`
+- `[workspace.lints.*]` levels are `warn`, `deny` groups lowered, as a `deny` or `forbid` level drops rmeta and hides dependents under `--keep-going`
+- `build.warnings = "deny"` alone fails the command, with no `warnings` lint row or `-D` flag beside it
+- `RUSTFLAGS` or a `[target.<triple>] rustflags` row replaces `build.rustflags` whole, so flags set there repeat the build list
 - `{workspace-root}` in `build-dir` gives each nested workspace under the root its own build folder
-- Cargo turns incremental compilation off when `CI` is set, so CI needs no `CARGO_INCREMENTAL`
+- Cargo turns incremental compilation off when `CI` or `TF_BUILD` is set, so CI needs no `CARGO_INCREMENTAL`
 - `cargo -Zunstable-options config get --show-origin` prints merged configuration with the file setting each key
 
-Settings held off, each by its cause:
-- `fine-grain-locking` deadlocks concurrent Cargo commands sharing one build folder until its upstream fix
-- `resolver.lockfile-path` takes no `{workspace-root}` and reaches nested workspaces, whose builds rewrite the moved lock and fail `--locked`
-- Wild linker has no Mach-O backend, and on Linux needs target rustflags that replace `build.rustflags`
-- Cranelift `codegen-backend` forces `-Cpanic=abort` on macOS and Windows, breaking `catch_unwind` harnesses and proptest shrinking
-- `RUSTC_WRAPPER=sccache` splits task cache keys where a runner hashes the variable and CI alone sets it, and a restored build folder serves CI
-- Config-level `build-std` rebuilds std on every build and needs `--target`, so `-Zbuild-std` stays per invocation (sanitizers, checked std)
-- `[unstable] gc` adds nothing, as automatic global cache GC is stable and `cargo -Zgc clean gc` takes the flag per command
+Settings held off take the form beside each, by its cause:
+
+| [INDEX] | [FOUND]                         | [REBUILD]                                                                                         |
+| :-----: | :------------------------------ | :------------------------------------------------------------------------------------------------ |
+|  [01]   | `[unstable] fine-grain-locking` | Whole build-folder lock, the gate deadlocking concurrent commands on one folder                   |
+|  [02]   | `resolver.lockfile-path`        | Root lock, nested workspace builds rewriting a moved lock and failing `--locked`                  |
+|  [03]   | Wild linker                     | Platform linker, Wild lacking Mach-O and needing a `[target]` rustflags row on Linux              |
+|  [04]   | Cranelift `codegen-backend`     | LLVM, Cranelift forcing `-Cpanic=abort` on macOS and Windows against `catch_unwind` and shrinking |
+|  [05]   | `RUSTC_WRAPPER=sccache`         | Restored build folder, a CI-only wrapper variable splitting task cache keys                       |
+|  [06]   | `build-std` in config           | Per-command `-Zbuild-std` with `--target`, config rebuilding std on every build                   |
+|  [07]   | `[unstable] gc`                 | No key, automatic cache GC being stable and `cargo -Zgc clean gc` taking it per command           |
 
 ## [06]-[TOOLCHAIN]
 
@@ -218,32 +245,30 @@ profile    = "minimal"
 components = ["clippy", "rustfmt", "rust-src", "rust-docs-json", "llvm-tools", "rustc-dev"]
 ```
 
-- Dylint lint libraries link compiler crates through `clippy_utils` at a git `rev`, and each rev builds on one nightly alone
-- `cargo dylint upgrade` moves the `clippy_utils` rev and the channel together, picking clippy_utils version-bump commits
-- Channel and rev move only through `cargo dylint upgrade`, and a hand move of either breaks the lint library build
-- `dylint_linting` tracks the installed `cargo-dylint` release
-- `rustc-dev` and `llvm-tools` build lint libraries, `rust-src` serves `-Zbuild-std` and debugger std sources, and `rust-docs-json` gives `core`, `alloc`, and `std` rustdoc JSON under `<sysroot>/share/doc/rust/json`
+- Dylint lint libraries link compiler crates through a `clippy_utils` git `rev` building on one nightly, `dylint_linting` tracking `cargo-dylint`
+- `cargo dylint upgrade` moves channel and `clippy_utils` rev together to a version-bump commit, as a hand move of either breaks lint library builds
+- Lint code matches `Ty::kind()` (`ty::Param(_)`, `ty::Adt(..)`), as rustc drops convenience methods and renames queries between nightlies
+- Channel moves fail lint library builds at each removed or renamed compiler API, each call taking the form the new nightly's compiler source declares
+- `rustc-dev` and `llvm-tools` build lint libraries, and `rust-src` serves `-Zbuild-std` and debugger std sources
+- `rust-docs-json` writes rustdoc JSON of `core`, `alloc`, and `std` under `<sysroot>/share/doc/rust/json`
 
 ## [07]-[TASKS]
 
-Each workspace task runs one Cargo command line, compiling ones under `--locked` and lint passes under `--keep-going`:
+Each workspace task runs one Cargo command line, compiling ones under `--locked` and `--keep-going` so every crate reports in one run:
 
-| [INDEX] | [TASK]   | [COMMAND]                                                                             |
-| :-----: | :------- | :------------------------------------------------------------------------------------ |
-|  [01]   | Check    | `cargo clippy`, `cargo dylint --all`, `cargo doc` in one dev pass                     |
-|  [02]   | Panic    | `cargo clippy --profile <abort profile>` over crates installable binaries reach       |
-|  [03]   | Fix      | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                        |
-|  [04]   | Build    | `cargo build --profile <profile>`                                                     |
-|  [05]   | Test     | `cargo nextest run --message-format libtest-json-plus`, then `cargo test --doc`       |
-|  [06]   | Mutation | `cargo mutants --package <crate> --test-package <suite>`                              |
-|  [07]   | Bench    | `cargo bench --bench <kind>`                                                          |
-|  [08]   | Install  | `cargo install --path <product> --profile <abort profile>`                            |
-|  [09]   | Cache    | `cargo -Zgc clean gc --max-download-age="0 seconds"`, Dylint drivers in `DYLINT_HOME` |
-|  [10]   | Upgrade  | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`          |
-|  [11]   | Unused   | `cargo shear --deny-warnings`                                                         |
+| [INDEX] | [TASK]  | [COMMAND]                                                                                  |
+| :-----: | :------ | :----------------------------------------------------------------------------------------- |
+|  [01]   | Check   | `cargo clippy --all-targets --all-features`, `cargo dylint --all`, `cargo doc --no-deps`   |
+|  [02]   | Panic   | `cargo clippy --profile dist` over crates installable binaries reach                       |
+|  [03]   | Fix     | `cargo clippy --fix --allow-dirty`, `cargo dylint --all --fix`                             |
+|  [04]   | Build   | `cargo build --profile <profile>`                                                          |
+|  [05]   | Test    | `cargo nextest run --message-format libtest-json-plus`, `cargo test --doc` beside doctests |
+|  [06]   | Bench   | `cargo bench --bench <kind>`                                                               |
+|  [07]   | Install | `cargo install --path <product> --profile dist`                                            |
+|  [08]   | Cache   | `cargo -Zgc clean gc --max-download-age="0 seconds"`, Dylint drivers in `DYLINT_HOME`      |
+|  [09]   | Upgrade | `cargo dylint upgrade`, `cargo upgrade --incompatible allow`, `cargo update`               |
+|  [10]   | Unused  | `cargo shear --deny-warnings`                                                              |
 
-- `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`, and nextest runs no doctest
-- Mutation pairs each library with its suite from `cargo metadata`, a suite naming its library among its dependencies
-- Bench targets take `harness = false` and one measure kind each: timing (criterion), alloc, counters, paired (tango-bench), and heap (DHAT)
-- Allocator kinds need a binary each, as `#[global_allocator]` holds one allocator per binary
-- Criterion writes reports and saved baselines under `<target-dir>/criterion`, and a runner reading them takes the path from `cargo metadata`
+- `libtest-json-plus` needs `NEXTEST_EXPERIMENTAL_LIBTEST_JSON=1`
+- `--locked` commands refuse a stale `Cargo.lock`, and `cargo update --workspace` refreshes it after manifest edits, moving no pinned release
+- Bench packages take one `harness = false` `[[bench]]` per measurement profile, an allocator each, as `#[global_allocator]` binds one per binary
