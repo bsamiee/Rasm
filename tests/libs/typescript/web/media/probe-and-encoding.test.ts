@@ -9,12 +9,12 @@ import { Placeholder } from '@rasm/web-media/placeholder';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
-import { Array, ByteSize, Deferred, Duration, Effect, Exit, Fiber, Layer, Number, Option, Predicate, Ref, Schema } from 'effect';
+import { Array, ByteSize, Deferred, Duration, Effect, Exit, Fiber, Layer, Match, Number, Option, Ref, Schema } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlLocator, HtmlScene, TestHtmlHost } from 'effect/ui/html/testing';
 import { Locator, Story, TestHost } from 'effect/ui/testing';
 import { thumbHashToAverageRGBA } from 'thumbhash';
-import { expect, vi } from 'vitest';
+import { assert, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -84,19 +84,14 @@ const waveFile = (samples: readonly number[]) => {
 
 const canvasHost = (context: { readonly transferFromImageBitmap: (bitmap: ImageBitmap | null) => void } | null) => {
     const base = TestHost.makeHost();
-    const canvases = vi.fn<(node: TestHost.TestNode & { width: number; height: number }) => void>();
+    const canvases = vi.fn<(node: TestHost.TestNode & { width: number; height: number }) => TestHost.TestNode>((node) => node);
     const getContext = vi.fn<(id: string) => typeof context>((id) => (id === 'bitmaprenderer' ? context : null));
     const host: Renderer.Host<TestHost.TestNode> = {
         ...base,
         runsMounts: true,
         createElement: (tag, props, parent) => {
             const node = base.createElement(tag, props, parent);
-            if (tag !== 'canvas') {
-                return node;
-            }
-            const canvas = Object.assign(node, { width: 0, height: 0, getContext });
-            canvases(canvas);
-            return canvas;
+            return tag === 'canvas' ? canvases(Object.assign(node, { width: 0, height: 0, getContext })) : node;
         },
     };
     return { host, container: host.createElement('div', {}), canvases, getContext };
@@ -281,13 +276,9 @@ it.live('serializes concurrent fibers sharing one Encoder.Surface without racing
                 Object.assign(this, {
                     convertToBlob: (blobOptions?: ImageEncodeOptions) =>
                         Effect.gen(function* () {
-                            const callIndex = yield* Ref.getAndUpdate(invocations, Number.increment);
                             const current = yield* Ref.updateAndGet(active, Number.increment);
                             yield* Ref.update(peak, (best) => Number.max(best, current));
-                            if (callIndex === 0) {
-                                yield* Deferred.succeed(firstEntered, undefined);
-                                yield* Deferred.await(releaseFirst);
-                            }
+                            yield* Deferred.succeed(firstEntered, undefined).pipe(Effect.andThen(Deferred.await(releaseFirst)), Effect.when(Ref.getAndUpdate(invocations, Number.increment).pipe(Effect.map((index) => index === 0))));
                             const blob = yield* Effect.promise(() => toBlob(blobOptions));
                             yield* Ref.update(active, Number.decrement);
                             return blob;
@@ -326,32 +317,34 @@ it.live('serializes concurrent fibers sharing one Encoder.Surface without racing
 
 it.live('downscales cropped and uncropped captures in Encoder.transcode without decoding unscaled sources', () => {
     const close = vi.fn<() => void>();
-    const decode = vi.fn<(...args: readonly unknown[]) => Promise<unknown>>(async (source, a, b, c, d, e) => {
-        if (source instanceof Blob) {
-            const loaded = await loadImage(new Uint8Array(await source.arrayBuffer()));
-            const resizeWidth = Option.liftPredicate(a, (value) => Predicate.isObject(value) && Predicate.hasProperty(value, 'resizeWidth') && Predicate.isNumber(value.resizeWidth)).pipe(
-                Option.flatMap((value) => (Predicate.hasProperty(value, 'resizeWidth') && Predicate.isNumber(value.resizeWidth) ? Option.some(value.resizeWidth / loaded.width) : Option.none())),
-            );
-            const resizeHeight = Option.liftPredicate(a, (value) => Predicate.isObject(value) && Predicate.hasProperty(value, 'resizeHeight') && Predicate.isNumber(value.resizeHeight)).pipe(
-                Option.flatMap((value) => (Predicate.hasProperty(value, 'resizeHeight') && Predicate.isNumber(value.resizeHeight) ? Option.some(value.resizeHeight / loaded.height) : Option.none())),
-            );
-            const scale = resizeWidth.pipe(
-                Option.orElse(() => resizeHeight),
-                Option.getOrElse(() => 1),
-            );
-            const out = createCanvas(Number.max(1, Math.round(loaded.width * scale)), Number.max(1, Math.round(loaded.height * scale)));
-            out.getContext('2d').drawImage(loaded, 0, 0, out.width, out.height);
-            return Object.assign(out, { close });
-        }
-        if (source instanceof Canvas && Predicate.isNumber(a) && Predicate.isNumber(b) && Predicate.isNumber(c) && Predicate.isNumber(d)) {
-            const resizeWidth = Predicate.isObject(e) && Predicate.hasProperty(e, 'resizeWidth') && Predicate.isNumber(e.resizeWidth) ? e.resizeWidth : c;
-            const resizeHeight = Predicate.isObject(e) && Predicate.hasProperty(e, 'resizeHeight') && Predicate.isNumber(e.resizeHeight) ? e.resizeHeight : d;
-            const out = createCanvas(resizeWidth, resizeHeight);
-            out.getContext('2d').drawImage(source, a, b, c, d, 0, 0, out.width, out.height);
-            return Object.assign(out, { close });
-        }
-        throw new Error('unexpected source');
-    });
+    const resizing = Schema.decodeUnknownSync(Schema.Struct({ resizeWidth: Schema.optionalKey(Schema.Finite), resizeHeight: Schema.optionalKey(Schema.Finite) }));
+    const region = Schema.decodeUnknownSync(Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]));
+    const decode = vi.fn<(...args: readonly unknown[]) => Promise<unknown>>((source, a, b, c, d, e) =>
+        Match.value(source).pipe(
+            Match.when(Match.instanceOf(Blob), (blob) =>
+                blob
+                    .arrayBuffer()
+                    .then((bytes) => loadImage(new Uint8Array(bytes)))
+                    .then((loaded) => {
+                        const { resizeWidth, resizeHeight = loaded.height } = resizing(a);
+                        const scale = resizeWidth === undefined ? resizeHeight / loaded.height : resizeWidth / loaded.width;
+                        const out = createCanvas(Number.max(1, Math.round(loaded.width * scale)), Number.max(1, Math.round(loaded.height * scale)));
+                        out.getContext('2d').drawImage(loaded, 0, 0, out.width, out.height);
+                        return Object.assign(out, { close });
+                    }),
+            ),
+            Match.when(Match.instanceOf(Canvas), (canvas) =>
+                Promise.try(() => {
+                    const [x, y, width, height] = region([a, b, c, d]);
+                    const { resizeWidth = width, resizeHeight = height } = resizing(e);
+                    const out = createCanvas(resizeWidth, resizeHeight);
+                    out.getContext('2d').drawImage(canvas, x, y, width, height, 0, 0, out.width, out.height);
+                    return Object.assign(out, { close });
+                }),
+            ),
+            Match.orElse(() => Promise.reject(new Error('unexpected source'))),
+        ),
+    );
     vi.stubGlobal('OffscreenCanvas', Canvas);
     vi.stubGlobal('createImageBitmap', decode);
     return Effect.gen(function* () {
@@ -365,12 +358,11 @@ it.live('downscales cropped and uncropped captures in Encoder.transcode without 
         const portrait = new File([new Uint8Array(portraitCanvas.encodeSync('png'))], 'portrait.png', { type: 'image/png' });
         const offscreen = new OffscreenCanvas(4, 8);
         const offscreenContext = offscreen.getContext('2d');
-        if (offscreenContext !== null) {
-            offscreenContext.fillStyle = 'red';
-            offscreenContext.fillRect(0, 0, 4, 4);
-            offscreenContext.fillStyle = 'blue';
-            offscreenContext.fillRect(0, 4, 4, 4);
-        }
+        assert.isNotNull(offscreenContext);
+        offscreenContext.fillStyle = 'red';
+        offscreenContext.fillRect(0, 0, 4, 4);
+        offscreenContext.fillStyle = 'blue';
+        offscreenContext.fillRect(0, 4, 4, 4);
 
         const croppedLandscape = yield* Encoder.transcode(landscape, { width: 4, mime: 'image/png', colorSpace: 'srgb', crop: { aspect: 1, focus: Rendition.Focus.make({ x: 0, y: 0.5 }) }, subject: landscape.name });
         const croppedPortrait = yield* Encoder.transcode(portrait, { width: 4, mime: 'image/png', colorSpace: 'srgb', crop: { aspect: 1, focus: Rendition.Focus.make({ x: 0.5, y: 0 }) }, subject: portrait.name });
@@ -449,12 +441,9 @@ it.live('runs BitmapCanvasRendering on bitmaprenderer, cancels stale decodes via
     const decode = vi.fn<(source: ImageBitmapSource) => Promise<ImageBitmap>>((source) => {
         const index = decodeCalls.size;
         decodeCalls.add(index);
-        if (index === 0) {
-            Deferred.doneUnsafe(firstDecodeStarted, Exit.void);
-        }
-        if (index === 1) {
-            Deferred.doneUnsafe(secondDecodeStarted, Exit.void);
-        }
+        [firstDecodeStarted, secondDecodeStarted].slice(index, index + 1).forEach((started) => {
+            Deferred.doneUnsafe(started, Exit.void);
+        });
         return responses.get(source) ?? secondGate.promise;
     });
     vi.stubGlobal('createImageBitmap', decode);
