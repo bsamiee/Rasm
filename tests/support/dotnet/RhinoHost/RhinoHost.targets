@@ -39,9 +39,12 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino" Condition="'$(RhinoInProcess)' == 'true'">
-        <PackageReference Include="Rhino.Inside" />
+    <ItemGroup Label="Rhino SDK" Condition="'$(RhinoInProcess)' == 'true'">
         <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Host" Condition="'$(RhinoInProcess)' == 'true'">
+        <PackageReference Include="Rhino.Inside" />
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute> <!-- Rhino identifies the host assembly as it does a plug-in, by a GUID that follows the assembly name -->
     </ItemGroup>
 

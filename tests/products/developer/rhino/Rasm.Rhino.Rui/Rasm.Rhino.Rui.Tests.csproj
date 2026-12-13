@@ -11,7 +11,7 @@
         <EmbeddedResource Include="Localization.*.xml" WithCulture="false" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 

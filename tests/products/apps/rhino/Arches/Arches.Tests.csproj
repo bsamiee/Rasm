@@ -5,6 +5,10 @@
         <Description>Tests of the Arches Rhino plug-in</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Target Framework">
+        <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Arches loads into Rhino for Mac alone -->
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino Plug-In">

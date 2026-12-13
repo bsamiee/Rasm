@@ -5,15 +5,9 @@
         <Description>Tests of Rasm.Rhino against the installed Rhino, booted once inside the test process</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
-        <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
+    <ItemGroup Label="Rhino SDK" Condition="'$(TargetPlatformIdentifier)' == ''">
         <PackageReference Include="Grasshopper2" /> <!-- Interface suites bind their session to the Grasshopper 2 plug-in, which the shared fixture loads -->
     </ItemGroup>
 

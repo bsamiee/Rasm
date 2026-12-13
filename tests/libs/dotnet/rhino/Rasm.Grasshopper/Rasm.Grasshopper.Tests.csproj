@@ -5,15 +5,9 @@
         <Description>Tests of Rasm.Grasshopper against the installed Rhino and Grasshopper 2, booted once inside the test process</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
-        <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper2" />
     </ItemGroup>
 

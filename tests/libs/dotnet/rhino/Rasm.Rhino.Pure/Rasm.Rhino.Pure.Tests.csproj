@@ -7,7 +7,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 

@@ -5,15 +5,9 @@
         <Description>Benchmarks of Rasm.Rhino, Rasm.Rhino.Modeling, and Rasm.Grasshopper inside Rhino and Grasshopper 2, covering interop, modeling, document, Grasshopper, and display workflows</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
-        <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper2" />
     </ItemGroup>
 

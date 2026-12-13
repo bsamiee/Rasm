@@ -5,12 +5,6 @@
         <Description>Tests of Rasm.Rhino.Modeling against the installed Rhino, booted once inside the test process</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework">
-        <TargetFramework />
-        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
-        <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Mathematics">

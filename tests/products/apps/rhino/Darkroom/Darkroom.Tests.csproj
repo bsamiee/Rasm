@@ -17,7 +17,7 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 

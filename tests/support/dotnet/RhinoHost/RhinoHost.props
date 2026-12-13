@@ -6,6 +6,12 @@
         <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
+    <PropertyGroup Label="Target Framework" Condition="'$(RhinoInProcess)' == 'true'">
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
+        <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    </PropertyGroup>
+
     <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <_UserRhinoApplication>$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Applications/Rhino $(RhinoSdkMajor).app</_UserRhinoApplication>
         <RhinoApplication Condition="Exists('$(_UserRhinoApplication)')">$(_UserRhinoApplication)</RhinoApplication>
@@ -29,8 +35,8 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Benchmark Selection" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true' and '$(RhinoMode)' == 'Interface'">
-        <NxBenchArguments>--anyCategories Interface</NxBenchArguments>
-        <NxBenchSuite>Interface</NxBenchSuite>
+        <NxBenchArguments>--anyCategories $(RhinoMode)</NxBenchArguments>
+        <NxBenchSuite>$(RhinoMode)</NxBenchSuite>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->

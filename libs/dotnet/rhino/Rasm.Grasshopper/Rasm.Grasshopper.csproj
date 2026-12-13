@@ -8,7 +8,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper2" />
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
