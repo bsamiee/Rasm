@@ -22,18 +22,22 @@ public enum BenchmarkProfile: Sendable {
         }
     }
 
-    public func configuration(
-        tags: [String: String] = [:], scalingFactor: BenchmarkScalingFactor = .one, warmupIterations: Int = 3, maxDuration: Duration = .seconds(1), maxIterations: Int = 1_000,
-        extraMetrics: [BenchmarkMetric] = []
-    ) -> Benchmark.Configuration {
-        Benchmark.Configuration(metrics: metrics + extraMetrics, tags: tags, warmupIterations: warmupIterations, scalingFactor: scalingFactor, maxDuration: maxDuration, maxIterations: maxIterations)
+    public var budgets: [BenchmarkMetric: Int] {
+        switch self {
+        case .cpu, .alloc, .async: [:]
+        case .gpu: [GPUMetric.frameTimeMicroseconds: Int(GPUMetric.frameBudget / .microseconds(1))]
+        }
+    }
+
+    public func configuration(tags: [String: String], warmupIterations: Int = 3, maxIterations: Int = 1_000) -> Benchmark.Configuration {
+        Benchmark.Configuration(metrics: metrics, tags: tags, warmupIterations: warmupIterations, maxIterations: maxIterations)
     }
 }
 
 public enum GPUMetric: Sendable {
     public static let frameTimeMicroseconds: BenchmarkMetric = .custom("gpuFrameTimeMicroseconds", polarity: .prefersSmaller, useScalingFactor: false)
     public static let counterTimeMicroseconds: BenchmarkMetric = .custom("gpuCounterTimeMicroseconds", polarity: .prefersSmaller, useScalingFactor: false)
-    public static let frameBudgetMilliseconds: Double = 2.0
+    public static let frameBudget: Duration = .milliseconds(2)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -76,15 +80,22 @@ public struct DeterministicPRNG: RandomNumberGenerator, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public func register<Variant: Sendable, Input: Sendable>(
-    _ baseName: String, over axis: BenchmarkAxis<Variant>, profile: BenchmarkProfile, maxIterations: Int, scalingFactor: BenchmarkScalingFactor = .one,
+    _ baseName: String, over axis: BenchmarkAxis<Variant>, profile: BenchmarkProfile, maxIterations: Int,
     build: @escaping @Sendable (Variant) async throws -> Input, measure: @escaping @Sendable (Input, (BenchmarkMetric, Int) -> Void) async throws -> Int
 ) {
     axis.variants.forEach { variant in
         let name = "\(baseName)/\(axis.prefix)\(variant)"
-        let configuration = profile.configuration(tags: [axis.tag: "\(variant)"], scalingFactor: scalingFactor, maxIterations: maxIterations)
+        let budgets = profile.budgets
+        let configuration = profile.configuration(tags: [axis.tag: "\(variant)"], maxIterations: maxIterations)
         Benchmark(name, configuration: configuration) { (benchmark: Benchmark, fixture: (input: Input, digest: Int)) async throws in
             benchmark.startMeasurement()
-            let digest = try await measure(fixture.input) { metric, value in benchmark.measurement(metric, value) }
+            let digest = try await measure(fixture.input) { metric, value in
+                benchmark.measurement(metric, value)
+                switch budgets[metric] {
+                case let budget? where value > budget: benchmark.error("\(name) measured \(metric) at \(value), over its budget of \(budget)")
+                default: break
+                }
+            }
             blackHole(digest)
             benchmark.stopMeasurement()
             precondition(digest == fixture.digest, "Correctness digest mismatch for \(name): expected \(fixture.digest), got \(digest)")
