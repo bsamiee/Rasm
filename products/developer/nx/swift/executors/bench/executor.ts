@@ -87,7 +87,7 @@ const bench = executor(
     }).annotate({ description: 'Runs Release ordo-one/benchmark targets, decodes histogram sample exports into one Suite per target, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable' }),
     function* ({ packagePath, mode, target, executable, outputDir, dryRun, __unparsed__: words, ...gating }, { root, project }) {
         const cwd = join(root, packagePath);
-        const scratch = join(root, SwiftPackage.scratch(packagePath));
+        const scratch = resolve(root, (yield* SwiftPackage.scratch)(packagePath));
         const spawn = (argv: readonly [string, ...string[]]) => (dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : Effect.asVoid(runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })));
         const benchmark = (...flags: readonly string[]) => ['swift', 'package', '--disable-sandbox', '--scratch-path', scratch, '--force-resolved-versions', 'benchmark', ...flags, ...Array.fromNullishOr(target).flatMap((pattern) => ['--target', pattern]), ...words] as const;
         const gate = (suite: string) => BenchGate.open({ root, ecosystem: 'swift', suite, diagnostic: mode !== 'bench', words, ...(outputDir !== undefined && { artifact: resolve(root, outputDir, `${suite}.json`) }), ...gating });

@@ -3,7 +3,7 @@
         "bench": {
             "implementation": "./dist/executors/bench/executor#bench",
             "schema": "./executors/bench/schema.json",
-            "description": "Runs Release Swift benchmarks via ordo-one/benchmark with threshold ratchet validation or runs a companion benchmark executable"
+            "description": "Runs Release ordo-one/benchmark targets, decodes histogram sample exports into one Suite per target, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable"
         },
         "codegen": {
             "implementation": "./dist/executors/codegen/executor#codegen",
@@ -28,7 +28,7 @@
         "upgrade": {
             "implementation": "./dist/executors/upgrade/executor#upgrade",
             "schema": "./executors/upgrade/schema.json",
-            "description": "Moves each remote requirement of Package.swift with a range up to the next major to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
+            "description": "Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository, updates Package.resolved via swift package update, and resolves Xcode container package dependencies"
         }
     }
 }

@@ -587,7 +587,7 @@ const plugin = Plugin({
                                                 cache: false,
                                                 parallelism: false,
                                                 inputs: buildInputs,
-                                                options: { packagePath: folder, ...committed },
+                                                options: { packagePath: folder, ...(options.outputPath !== undefined && { outputDir: resolveOutput(options.outputPath, root, name) }), ...committed },
                                                 configurations: {
                                                     ...Record.fromIterableWith(
                                                         targets.filter((target) => target.type === 'executable' && !usesBenchmarkPlugin(target.pluginUsages)),
