@@ -176,8 +176,8 @@ it.effect('interns a returned synthetic clipboard reference against the target p
         const payload = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' } });
         const { run } = yield* fixture({ client: { pasteboard: () => Effect.succeed(payload), intern: (given) => Ref.update(requests, (held) => [...held, given]).pipe(Effect.as([44])) } });
         yield* run(Target.set({ row, instance: live.instance }));
-        const { value } = yield* run(Inspect.run({ in: 'clipboard' }));
-        assert.deepStrictEqual('clipboard' in value ? value.clipboard : undefined, { locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
+        const { value } = yield* run(Inspect.clipboard());
+        assert.deepStrictEqual(value.clipboard, { locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: live.instance, locators: ['clipboard'] }]);
     }),
 );
