@@ -45,6 +45,12 @@
         "resolved": "3.0.354",
         "contentHash": "YNLhRctGEHazSMLbG9mwHjt4Tyl7r2Qd/dZl4OclI0NO2t25M+ZrH/93rDfKKLcWhOGrUjYpBKJYazihnPeMDg=="
       },
+      "Microsoft.Bcl.HashCode": {
+        "type": "Direct",
+        "requested": "[6.0.0, )",
+        "resolved": "6.0.0",
+        "contentHash": "GI4jcoi6eC9ZhNOQylIBaWOQjyGaR8T6N3tC1u8p3EXfndLCVNNWa+Zp+ocjvvS3kNBN09Zma2HXL0ezO0dRfw=="
+      },
       "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
         "type": "Direct",
         "requested": "[5.6.0, )",
@@ -74,6 +80,15 @@
         "requested": "[5.0.1, )",
         "resolved": "5.0.1",
         "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
+      },
+      "System.Security.Permissions": {
+        "type": "Direct",
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "bAQLt/Rsl5KJuIxHgEipYvG9EKN+g756IOn8qEOnQ40+uhnRBf3dlwQH4nZtgjCqt8i4j20ihmyWO1KAAexLDg==",
+        "dependencies": {
+          "System.Windows.Extensions": "11.0.1"
+        }
       },
       "TinyEXR.NET": {
         "type": "Direct",
@@ -196,6 +211,11 @@
           "System.IO.Pipelines": "11.0.1",
           "System.Text.Encodings.Web": "11.0.1"
         }
+      },
+      "System.Windows.Extensions": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "oA59gp+3iIxmn7ShG8W0AuyG9iQ3FHL/Tzm5MPwuNJrCZboIuGlCD/8M2MV7xA4uL1fzhDxvsm7QGOQ0GBJKTA=="
       },
       "Thinktecture.Runtime.Extensions.Analyzers": {
         "type": "Transitive",
@@ -510,6 +530,11 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "v392Ljqdp5GlxJocaEJ+h0md6vf/7aBhSAYki0rMXw4KzZDkhFT6QdVy8njfdrl8T5Xy48GDa0QB0UTgYYzG8g=="
+      },
+      "System.Windows.Extensions": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "oA59gp+3iIxmn7ShG8W0AuyG9iQ3FHL/Tzm5MPwuNJrCZboIuGlCD/8M2MV7xA4uL1fzhDxvsm7QGOQ0GBJKTA=="
       }
     }
   }

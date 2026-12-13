@@ -53,7 +53,7 @@ static inline auto display_curve(const float3 rgb, const bool decode) -> float3 
                 .offset = packed_float3(uniforms.secondary.rgb),
                 .power = packed_float3(uniforms.params0.rgb),
                 .saturation = uniforms.params0.w,
-                .luma = packed_float3(0.2126F, 0.7152F, 0.0722F)});
+                .luma = packed_float3(rec709_luma_weights)});
     });
 }
 

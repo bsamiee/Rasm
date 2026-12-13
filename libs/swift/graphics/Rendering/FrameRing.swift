@@ -66,12 +66,9 @@ struct FrameSlot: ~Copyable, Sendable {
 
     fileprivate init(index: Int, queue: any MTL4CommandQueue, label: String, scratch: ScratchArena.Configuration) throws(RenderingError) {
         let device = queue.device
-        let allocator =
-            switch device.makeCommandAllocator() {
-            case let allocator?: allocator
-            case nil: throw .init(.unavailable(.commandAllocator(index)))
-            }
-        allocator.label = "\(label).Allocator.\(index)"
+        let descriptor = MTL4CommandAllocatorDescriptor()
+        descriptor.label = "\(label).Allocator.\(index)"
+        let allocator = try RenderingError.catching(as: { _ in .unavailable(.commandAllocator(index)) }, { try device.makeCommandAllocator(descriptor: descriptor) })
         let commandBuffer =
             switch device.makeCommandBuffer() {
             case let buffer?: buffer
@@ -633,13 +630,15 @@ public final class FrameRing: Sendable {
                 let completed = (0..<readyCount).map { _ in
                     let entry = held.inFlight.removeFirst()
                     let outcome = entry.completion(faultedAt: fault?.firstSubmission)
-                    _ = outcome.map { _ in
+                    switch outcome {
+                    case .success:
                         entry.signals.forEach { signal in
                             switch signal.event.signaledValue {
                             case let current where current < signal.value: signal.event.signaledValue = signal.value
                             default: ()
                             }
                         }
+                    case .failure: ()
                     }
                     residency.retireTransient(entry.retentions.allocations, inFlightCount: held.inFlight.count)
                     return CompletionResolution(submission: entry, releasedSlot: held.offerSlot(entry.slotIndex), outcome: outcome)
