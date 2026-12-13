@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Shared BenchmarkDotNet 0.16 configurations, GPU/native memory diagnosers, anti-mirage validators, and deterministic procedural fixtures for Rasm</Description>
+        <Description>Shared BenchmarkDotNet configurations, GPU/native memory diagnosers, anti-mirage validators, and deterministic procedural fixtures for Rasm</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">

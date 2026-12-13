@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless .NET 10 BenchmarkDotNet 0.16 suites for Rasm.Geometry, Rasm.Drafting, Rasm.Imaging, Rasm.UI, and Rasm.Telemetry</Description>
+        <Description>Headless BenchmarkDotNet suites for Rasm.Geometry, Rasm.Drafting, Rasm.Imaging, Rasm.UI, and Rasm.Telemetry</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">

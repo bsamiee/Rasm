@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Apple Silicon Metal GPU BenchmarkDotNet 0.16 suites for Rasm.Metal</Description>
+        <Description>Apple Silicon Metal GPU BenchmarkDotNet suites for Rasm.Metal</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Host">

@@ -67,8 +67,5 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup>
-        <_ClangSharpTargetsImported Condition="'$(_ClangSharpTargetsImported)' == ''">false</_ClangSharpTargetsImported>
-    </PropertyGroup>
     <Import Project="$(MSBuildThisFileDirectory)ClangSharp.targets" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(_ClangSharpTargetsImported)' != 'true' and Exists('$(MSBuildThisFileDirectory)ClangSharp.targets')" />
 </Project>
