@@ -9,10 +9,13 @@
             "path": "../../../../support/typescript"
         },
         {
+            "path": "../../../../../products/developer/nx/pulumi"
+        },
+        {
             "path": "../../../../../products/developer/nx/docker"
         },
         {
-            "path": "../../../../../products/developer/nx/pulumi"
+            "path": "../../../../../libs/typescript/developer/nx"
         }
     ]
 }
