@@ -195,7 +195,7 @@ Tools keep their own member names in code, and each decoder maps them:
 - Google Benchmark `total_allocated_bytes` and `net_heap_growth` divided by `memory_iterations` -> `alloc_bytes`, `live_bytes`
 - Google Benchmark user counters take canonical names with `kAvgIterations` (`instructions`, `cycles`, `footprint_bytes`)
 - BenchmarkDotNet `Workload` `Actual` measurements -> `wall_ns`, `BytesAllocatedPerOperation` -> `alloc_bytes`
-- BenchmarkDotNet `Gen0Collections` per 1,000 operations divided by 1,000 -> `gen0_collections`
+- BenchmarkDotNet Full JSON `Memory.Gen0Collections` divided by `Memory.TotalOperations` -> `gen0_collections`
 - Rasm diagnosers give `IMetricDescriptor.Id` the canonical name (`instructions`, `footprint_bytes`, `gpu_ns`)
 - `package-benchmark` `wallClock` -> `wall_ns`, `cpuTotal` -> `cpu_ns`, `mallocCountTotal` -> `alloc_count`, `mallocBytesCount` -> `alloc_bytes`
 - `package-benchmark` `memoryLeakedBytes` -> `live_bytes`, `peakMemoryResident` -> `resident_peak_bytes`, `contextSwitches` -> `context_switches`

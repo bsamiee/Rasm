@@ -195,7 +195,6 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 Profile rules:
 - `proxy` and `analysis` on `metal` and `rhino` take the same-thread in-process toolchain, as a macOS app TFM builds no launchable `gen.csproj`
 - `simd` sets `DOTNET_Enable*` variables, which only a launched process reads, so hosted projects hold no `simd` configuration
-- Rhino reads its job from `--job`, as `RhinoBenchHost` ignores `BENCH_PROFILE`
 - Diagnostic profiles refuse `-c update`, and a partial run filters under one (`nx bench <project> -c proxy -- --filter <glob>`)
 - Ecosystem follows `BenchHost` (`dotnet`, `metal`, `rhino`), and host checks of each profile read it
 
@@ -209,11 +208,11 @@ Run sequence:
 Raw samples and their canonical names:
 - Full JSON `Measurements` rows with `IterationMode` `Workload` and `IterationStage` `Actual` -> `wall_ns`, grouped by `LaunchIndex` into rounds
 - Full JSON `Memory.BytesAllocatedPerOperation` -> `alloc_bytes`
-- `Memory.Gen0Collections` to `Gen2Collections` per 1,000 operations ÷ 1,000 -> `gen0_collections` to `gen2_collections`
+- Full JSON `Memory.Gen0Collections` to `Gen2Collections` ÷ `Memory.TotalOperations` -> `gen0_collections` to `gen2_collections`, as `Memory` holds raw `GcStats` counts
 - `ThreadingDiagnoser` `CompletedWorkItemCount`, `LockContentionCount` -> `work_items`, `lock_contentions`
 - `ExceptionDiagnoser` `ExceptionFrequency` -> `exceptions`
-- Rasm diagnosers give `IMetricDescriptor.Id` the canonical name and write per-iteration samples to `<artifacts>/results/<case>-samples.json`
-- `Allocated Memory` and `Gen*Collects` in `Metrics` repeat Full JSON `Memory`, so the decoder drops them
+- Rasm diagnosers give `IMetricDescriptor.Id` the canonical name and write per-iteration samples to `<artifacts>/results/<title>-samples-<diagnoser>.json`, keyed by full name with `series` and a `host` value of `p_core_ratio`
+- `Metrics` ids `Allocated Memory` and `Gen0Collects` to `Gen2Collects` (per 1,000 operations) repeat Full JSON `Memory`, so the decoder drops them
 - `HostEnvironmentInfo` supplies toolchain identity: `RuntimeVersion`, `BenchmarkDotNetVersion`, and SDK version
 - Metal runs record `MTLDevice.name` and `gpu-core-count` as GPU identity
 
