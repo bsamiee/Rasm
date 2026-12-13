@@ -100,10 +100,9 @@ public struct SurfaceLumaSensor: Sendable {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
-        let raster = PixelColorSpace.extendedLinearSRGB.cgColorSpace.flatMap { space in
-            let bitmap = CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
-            return unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 32, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, space: space, bitmapInfo: bitmap)
-        }
+        let raster = unsafe CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 32, bytesPerRow: width * MemoryLayout<SIMD4<Float>>.stride, space: PixelColorSpace.extendedLinearSRGB.cgColorSpace,
+            bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little))
         let (context, pixels, texture) =
             switch unsafe (raster, raster?.data, frameRing.device.makeTexture(descriptor: descriptor)) {
             case (let context?, let pixels?, let texture?): unsafe (context, pixels, texture)
