@@ -68,20 +68,20 @@ const inlineTestSelector = /^-(?:only|skip)-testing(?=:)/u;
 const buildSetting = /^[A-Za-z_]\w*=/u;
 
 const xcodeTestSteps = (args: readonly string[], archive: string) => {
-    const options = Array.unfold(0, (at) => {
-        const word = args[at];
-        if (word === undefined) {
-            return Option.none();
-        }
-        const inline = inlineTestSelector.exec(word)?.[0];
-        const name = inline ?? word;
-        const option = testOptions.get(name);
-        const takesValue = option?.takesValue === true && inline === undefined;
-        const value = takesValue ? args[at + 1] : undefined;
-        const width = value === undefined ? 1 : 2;
-        const phase = takesValue && (value === undefined || value.startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
-        return Option.some([{ name, phase, args: args.slice(at, at + width) }, at + width]);
-    });
+    const options = Array.unfold(0, (at) =>
+        Option.fromUndefinedOr(args[at]).pipe(
+            Option.map((word) => {
+                const inline = inlineTestSelector.exec(word)?.[0];
+                const name = inline ?? word;
+                const option = testOptions.get(name);
+                const takesValue = option?.takesValue === true && inline === undefined;
+                const value = takesValue ? args[at + 1] : undefined;
+                const width = value === undefined ? 1 : 2;
+                const phase = takesValue && (value === undefined || value.startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
+                return [{ name, phase, args: args.slice(at, at + width) }, at + width] as const;
+            }),
+        ),
+    );
     const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase === 'build');
     const selected = options.filter(({ name, phase }, index) => name !== '-testPlan' || phase !== 'build' || index === plan);
     return selected.some(({ phase }) => phase === 'native') || !selected.some(({ name }) => name === '-workspace')

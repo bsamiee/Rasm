@@ -131,9 +131,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
               const close = events.at(end);
               const [currentEntriesXml, nextEntriesXml] = yield* open !== undefined && close !== undefined ? Effect.all([serializeEvents(events.slice(start - 1, end + 1)), serializeEvents([open, ...restated, ...trail, close])], { concurrency: 'unbounded' }) : Effect.succeed(['', 'next'] as const);
               const stale = currentEntriesXml !== nextEntriesXml;
-              if (stale) {
-                  yield* serializeEvents(schemed).pipe(Effect.map((next) => tree.write(file, next)));
-              }
+              yield* stale ? serializeEvents(schemed).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
               updates.forEach(({ at, next }) => updateJson(tree, at, (raw: object) => ({ ...raw, testTargets: next })));
               return [...(stale ? [file] : []), ...updates.map(Struct.get('at'))];
           })

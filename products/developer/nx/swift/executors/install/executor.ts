@@ -45,9 +45,7 @@ const install = executor(
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
     function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {
-        if (dryRun) {
-            return yield* Effect.forEach([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)], (line) => Console.log(line), { discard: true });
-        }
+        yield* dryRun ? Cause.done([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)].join('\n')) : Effect.void;
         const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
         const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const commands = yield* Effect.forEach(
@@ -78,34 +76,39 @@ const install = executor(
                               Effect.flatMap(Schema.decodeUnknownEffect(Archive)),
                               Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined),
                           );
-                          const path = manifest?.ApplicationProperties?.ApplicationPath;
-                          if (path !== undefined) {
-                              if (!NxWorkspace.isContained(normalize(path)) || !path.endsWith('.app')) {
-                                  return yield* new Cause.UnknownError(path, `Invalid archive application path in ${archive}`);
-                              }
-                              return [{ source: join(archive, 'Products', path), destination: join('/', path), debug: join(archive, 'dSYMs', `${basename(path)}.dSYM`) }];
-                          }
-                          const { stdout } = yield* runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root });
-                          const rows = yield* Schema.decodeEffect(Settings)(stdout);
-                          const apps = rows.filter(({ buildSettings }) => buildSettings.PRODUCT_TYPE === 'com.apple.product-type.application' && buildSettings.SKIP_INSTALL !== 'YES');
-                          if (Array.isReadonlyArrayEmpty(apps)) {
-                              return yield* new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`);
-                          }
-                          return apps.map(({ action, buildSettings }) => ({
-                              source: join(action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR, buildSettings.FULL_PRODUCT_NAME),
-                              destination: join(buildSettings.INSTALL_PATH, buildSettings.FULL_PRODUCT_NAME),
-                              debug:
-                                  action === 'archive'
-                                      ? join(archive, 'dSYMs', `${buildSettings.FULL_PRODUCT_NAME}.dSYM`)
-                                      : Option.all({
-                                            format: Option.liftPredicate(buildSettings.DEBUG_INFORMATION_FORMAT, (format) => format === 'dwarf-with-dsym'),
-                                            folder: Option.liftPredicate(buildSettings.DWARF_DSYM_FOLDER_PATH ?? '', String.isNonEmpty),
-                                            file: Option.liftPredicate(buildSettings.DWARF_DSYM_FILE_NAME ?? '', String.isNonEmpty),
-                                        }).pipe(
-                                            Option.map(({ folder, file }) => join(folder, file)),
-                                            Option.getOrUndefined,
-                                        ),
-                          }));
+                          return yield* UndefinedOr.match(manifest?.ApplicationProperties?.ApplicationPath, {
+                              onDefined: (path) =>
+                                  Effect.succeed(path).pipe(
+                                      Effect.filterOrFail(
+                                          (application) => NxWorkspace.isContained(normalize(application)) && application.endsWith('.app'),
+                                          (application) => new Cause.UnknownError(application, `Invalid archive application path in ${archive}`),
+                                      ),
+                                      Effect.map((application) => [{ source: join(archive, 'Products', application), destination: join('/', application), debug: join(archive, 'dSYMs', `${basename(application)}.dSYM`) }]),
+                                  ),
+                              onUndefined: () =>
+                                  runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root }).pipe(
+                                      Effect.flatMap(({ stdout }) => Schema.decodeEffect(Settings)(stdout)),
+                                      Effect.map((rows) => rows.filter(({ buildSettings }) => buildSettings.PRODUCT_TYPE === 'com.apple.product-type.application' && buildSettings.SKIP_INSTALL !== 'YES')),
+                                      Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
+                                      Effect.map((apps) =>
+                                          apps.map(({ action, buildSettings }) => ({
+                                              source: join(action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR, buildSettings.FULL_PRODUCT_NAME),
+                                              destination: join(buildSettings.INSTALL_PATH, buildSettings.FULL_PRODUCT_NAME),
+                                              debug:
+                                                  action === 'archive'
+                                                      ? join(archive, 'dSYMs', `${buildSettings.FULL_PRODUCT_NAME}.dSYM`)
+                                                      : Option.all({
+                                                            format: Option.liftPredicate(buildSettings.DEBUG_INFORMATION_FORMAT, (format) => format === 'dwarf-with-dsym'),
+                                                            folder: Option.liftPredicate(buildSettings.DWARF_DSYM_FOLDER_PATH ?? '', String.isNonEmpty),
+                                                            file: Option.liftPredicate(buildSettings.DWARF_DSYM_FILE_NAME ?? '', String.isNonEmpty),
+                                                        }).pipe(
+                                                            Option.map(({ folder, file }) => join(folder, file)),
+                                                            Option.getOrUndefined,
+                                                        ),
+                                          })),
+                                      ),
+                                  ),
+                          });
                       }),
                   );
                   const bundles = yield* Effect.forEach(
@@ -115,10 +118,13 @@ const install = executor(
                           const agents = yield* Effect.forEach(
                               (yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')),
                               Effect.fnUntraced(function* (name) {
-                                  const { Label, BundleProgram } = yield* plist(join(directory, name)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Agent)));
-                                  if (!NxWorkspace.isContained(normalize(BundleProgram))) {
-                                      return yield* new Cause.UnknownError(BundleProgram, `Invalid program path for ${Label}`);
-                                  }
+                                  const { Label, BundleProgram } = yield* plist(join(directory, name)).pipe(
+                                      Effect.flatMap(Schema.decodeUnknownEffect(Agent)),
+                                      Effect.filterOrFail(
+                                          (agent) => NxWorkspace.isContained(normalize(agent.BundleProgram)),
+                                          (agent) => new Cause.UnknownError(agent.BundleProgram, `Invalid program path for ${agent.Label}`),
+                                      ),
+                                  );
                                   yield* fs.access(join(source, BundleProgram));
                                   return { label: Label, program: join(destination, BundleProgram) };
                               }),
@@ -145,10 +151,7 @@ const install = executor(
                                   const current = yield* activate();
                                   const { pid, executable, started } = Equal.equals(prior.get(current.pid), current.started) ? yield* activate('-k') : current;
                                   const installed = yield* fs.realPath(program);
-                                  if (Equal.equals(prior.get(pid), started) || !Option.contains(executable, installed)) {
-                                      return yield* new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`);
-                                  }
-                                  yield* Console.log(`${label}: pid ${pid} runs ${installed}`);
+                                  yield* Equal.equals(prior.get(pid), started) || !Option.contains(executable, installed) ? Effect.fail(new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`)) : Console.log(`${label}: pid ${pid} runs ${installed}`);
                               }),
                               { discard: true },
                           );
@@ -156,9 +159,7 @@ const install = executor(
                       { discard: true },
                   );
                   const stale = bundles.filter(({ agents, destination }) => agents.length === 0 && folders.has(join(destination, 'Contents', 'MacOS'))).map(({ destination }) => basename(destination, '.app'));
-                  if (Array.isReadonlyArrayNonEmpty(stale)) {
-                      yield* Console.log(`stale until relaunch: ${stale.join(', ')}`);
-                  }
+                  yield* Array.isReadonlyArrayNonEmpty(stale) ? Console.log(`stale until relaunch: ${stale.join(', ')}`) : Effect.void;
               })
             : delivery.install(executables, signProduct);
         yield* Effect.forEach(commands, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });

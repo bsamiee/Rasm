@@ -7,7 +7,7 @@ import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { spawn } from '@rasm/process/child/spawn';
 import { ExitError } from '@rasm/process/errors';
-import { Array, Console, Effect, Match, Option, Order, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Console, Effect, Match, Option, Order, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 import { SwiftPackage } from '#/swift-package';
@@ -179,35 +179,34 @@ const bench = Object.assign(
         function* ({ packagePath, mode, subcommand, thresholdsPath, target, executable, dryRun, __unparsed__: words }, { root }) {
             const cwd = join(root, packagePath);
             const scratch = join(root, SwiftPackage.scratch(packagePath));
-            if (mode === 'executable') {
-                const companion = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
-                const argv = ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const;
-                return yield* dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-            }
             const directory = join(cwd, thresholdsPath);
-            const recorded = (yield* NxWorkspace.list(directory)).some((name) => name.endsWith(THRESHOLD_SUFFIX));
-            const operation = subcommand === 'check' && !recorded ? 'update' : subcommand;
-            if (operation === 'update' && !recorded && (target !== undefined || words.length > 0)) {
-                return yield* NxError.of({ _tag: 'Refused', detail: 'the first benchmark thresholds cover one complete run, not a partial one' }, directory);
-            }
-            const argv = benchmarkArgv({ subcommand: operation, scratch, thresholdsPath, target, words });
-            if (dryRun) {
-                return yield* Console.log(`would run: ${CommandLine.display(argv)}`);
-            }
-            const measure = runBenchmark({ argv, cwd, subcommand: operation });
-            return yield* operation === 'update'
-                ? new Ratchet({ root }).guardDirectory({
-                      directory,
-                      suffix: THRESHOLD_SUFFIX,
-                      decode: (text, subject) => Schema.decodeEffect(ThresholdFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject))),
-                      validate: ({ committed, prior, updated }) =>
-                          validateRatchet(
-                              Record.union(prior, committed, (held, guarded) => ({ ...held, ...guarded })),
-                              updated,
-                          ),
-                      update: measure,
-                  })
-                : measure;
+            return yield* mode === 'executable'
+                ? Effect.fromNullishOr(executable).pipe(
+                      Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)),
+                      Effect.map((companion) => ['swift', 'run', '--scratch-path', scratch, '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const),
+                      Effect.flatMap((argv) => (dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }))),
+                  )
+                : Effect.gen(function* () {
+                      const recorded = (yield* NxWorkspace.list(directory)).some((name) => name.endsWith(THRESHOLD_SUFFIX));
+                      const operation = subcommand === 'check' && !recorded ? 'update' : subcommand;
+                      yield* operation === 'update' && !recorded && (target !== undefined || words.length > 0) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'the first benchmark thresholds cover one complete run, not a partial one' }, directory)) : Effect.void;
+                      const argv = benchmarkArgv({ subcommand: operation, scratch, thresholdsPath, target, words });
+                      yield* dryRun ? Cause.done(`would run: ${CommandLine.display(argv)}`) : Effect.void;
+                      const measure = runBenchmark({ argv, cwd, subcommand: operation });
+                      return yield* operation === 'update'
+                          ? new Ratchet({ root }).guardDirectory({
+                                directory,
+                                suffix: THRESHOLD_SUFFIX,
+                                decode: (text, subject) => Schema.decodeEffect(ThresholdFile)(text).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [subject] }, subject))),
+                                validate: ({ committed, prior, updated }) =>
+                                    validateRatchet(
+                                        Record.union(prior, committed, (held, guarded) => ({ ...held, ...guarded })),
+                                        updated,
+                                    ),
+                                update: measure,
+                            })
+                          : measure;
+                  });
         },
     ),
     { benchmarkArgv, classifyExit, validateRatchet },

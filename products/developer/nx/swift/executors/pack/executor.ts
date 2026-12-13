@@ -78,10 +78,7 @@ const pack = executor(
                   const staging = yield* fs.makeTempDirectoryScoped();
                   const keyPath = join(staging, 'AuthKey.p8');
                   const generated = join(staging, 'ExportOptions.plist');
-                  const submitArgs = notary._tag === 'Ready' ? Option.some(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', notary.id, '--issuer', notary.issuer] as const) : Option.none();
-                  if (notary._tag === 'Ready') {
-                      yield* fs.writeFileString(keyPath, notary.secret, { mode: 0o600 });
-                  }
+                  const submitArgs = yield* notary._tag === 'Ready' ? Effect.as(fs.writeFileString(keyPath, notary.secret, { mode: 0o600 }), Option.some(['xcrun', 'notarytool', 'submit', '--wait', '--key', keyPath, '--key-id', notary.id, '--issuer', notary.issuer] as const)) : Effect.succeedNone;
                   const missingNotary = notary._tag === 'Missing' ? notary.missing.join(', ') : '';
                   const inherit = (argv: Array.NonEmptyReadonlyArray<string>) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' });
                   const exportPlist = yield* release && exports.length > 0
@@ -140,9 +137,7 @@ const pack = executor(
                           yield* run(['ditto', resolve(root, executable), signed], { cwd: root });
                           yield* inherit([...sign, '--sign', ...(Option.isNone(submitArgs) ? (['Apple Development'] as const) : (['Developer ID Application', '--timestamp'] as const)), signed]);
                           yield* inherit(['ditto', '-c', '-k', signed, zip, ...words]);
-                          if (release) {
-                              yield* submitArgs.pipe(Option.match({ onNone: () => Console.log(`skipped notarization of ${zip}: ${missingNotary} not set`), onSome: (submit) => inherit([...submit, zip]) }));
-                          }
+                          yield* release ? Option.match(submitArgs, { onNone: () => Console.log(`skipped notarization of ${zip}: ${missingNotary} not set`), onSome: (submit) => inherit([...submit, zip]) }) : Effect.void;
                       }),
                       { discard: true },
                   );

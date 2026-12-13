@@ -111,12 +111,8 @@ const SwiftVersionActions = versionActions({
             }),
             { concurrency: 'unbounded' },
         );
-        return edits.map(({ file, text, updated }) => {
-            if (updated !== text) {
-                tree.write(file, updated);
-            }
-            return `Updated ${file}`;
-        });
+        edits.filter(({ text, updated }) => updated !== text).forEach(({ file, updated }) => tree.write(file, updated));
+        return edits.map(({ file }) => `Updated ${file}`);
     }),
 });
 
