@@ -3,10 +3,10 @@ import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { Format } from '@rasm/format/format';
-import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { Host } from 'effect/net';
-import { Ffi, ffiLayer } from '#/ffi';
-import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
+import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -179,10 +179,6 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const launchdLayer = Layer.effect(Launchd, Launchd.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Launchd, launchdLayer };
+export { Launchd };

@@ -1,5 +1,8 @@
-import { Vision, visionLayer } from '@rasm/darwin/frameworks/vision';
-import { Processes, processesLayer } from '@rasm/darwin/processes';
+import { Ffi } from '@rasm/darwin/ffi';
+import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Vision } from '@rasm/darwin/frameworks/vision';
+import { Notifications } from '@rasm/darwin/notifications';
+import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
@@ -7,6 +10,7 @@ import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Array, Effect, Layer, Option, Struct } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -17,10 +21,14 @@ const LANGUAGES = [new Intl.Locale('en-US')];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const ffi = Layer.effect(Ffi, Ffi.make);
+const coreFoundation = Layer.effect(CoreFoundation, CoreFoundation.make);
+const processes = Layer.effect(Processes, Processes.make).pipe(Layer.provide(coreFoundation));
+
 describe('@rasm/darwin', () => {
     it('unified log writes through darwin_unified_log_write', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runSyncWith(yield* Layer.build(UnifiedLog));
+            const run = Effect.runSyncWith(yield* Layer.build(UnifiedLog.pipe(Layer.provide(ffi))));
             const write = run(SystemLog.use((log) => log.open('com.rasm.bench')));
             const rows = Array.map(RECORDS, (count) => {
                 const lines = Array.makeBy(count, (index) => `record ${index} of ${count}`);
@@ -36,8 +44,8 @@ describe('@rasm/darwin', () => {
 
     it('process table snapshot through proc_listallpids, proc_pidinfo, and proc_pid_rusage', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(processesLayer));
-            const snapshot = Processes.use((processes) => processes.list.pipe(Effect.flatMap((listed) => Effect.forEach(listed, (process) => Effect.option(processes.resourceUsage(process))))));
+            const run = Effect.runPromiseWith(yield* Layer.build(processes.pipe(Layer.provide(ffi))));
+            const snapshot = Processes.use(({ list, resourceUsage }) => list.pipe(Effect.flatMap((listed) => Effect.forEach(listed, (process) => Effect.option(resourceUsage(process))))));
             yield* Effect.promise(() =>
                 bench.compare(
                     BenchmarkCase.async(bench, 'processes.snapshot all pids', {
@@ -51,7 +59,7 @@ describe('@rasm/darwin', () => {
 
     it('kernel statistics through sysctl ifmib and host_statistics64', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(KernelStatistics));
+            const run = Effect.runPromiseWith(yield* Layer.build(KernelStatistics.pipe(Layer.provide(processes), Layer.provide(ffi))));
             const sample = OsCounters.use(({ interfaces, memory }) => Effect.all({ interfaces: Option.fromUndefinedOr(interfaces).pipe(Effect.fromOption, Effect.flatten), memory: Option.fromUndefinedOr(memory).pipe(Effect.fromOption, Effect.flatten) }));
             yield* Effect.promise(() =>
                 bench.compare(
@@ -69,7 +77,7 @@ describe('@rasm/darwin', () => {
 
     it('Vision text recognition through CGImageCreate and darwin_vision polling', ({ bench }) =>
         Effect.gen(function* () {
-            const run = Effect.runPromiseWith(yield* Layer.build(visionLayer));
+            const run = Effect.runPromiseWith(yield* Layer.build(Layer.effect(Vision, Vision.make).pipe(Layer.provide([coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]), Layer.provide(ffi))));
             const rows = Array.map(FRAMES, ({ width, height }) => {
                 const image = { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
                 return [

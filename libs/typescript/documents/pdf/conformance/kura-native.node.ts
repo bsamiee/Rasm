@@ -1,4 +1,4 @@
-import { Array, Context, Effect, FileSystem, Layer, Match, Option, Path, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Match, Option, Path, Predicate, Record, Schema, Stream, String } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { binaryPath, type KuraOptions } from 'kura-pdf';
 import { Kura } from '#/conformance/kura';
@@ -9,8 +9,6 @@ import { PdfError } from '#/errors';
 
 type Native = NonNullable<Parameters<Kura['Service']['convert']>[2]> & Pick<KuraOptions, 'fontFolder' | 'imageMaxPpi'>;
 
-type Engine = ReturnType<typeof Kura.make<Native>>;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Line = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
@@ -19,17 +17,13 @@ const Line = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 const decodeLine = Schema.decodeOption(Line);
 
-class KuraNative extends Context.Service<KuraNative, Engine & { readonly recognize: (bytes: Uint8Array, target: Standard, options?: Native & { readonly engine?: string }) => ReturnType<Engine['convert']> }>()('@rasm/pdf/conformance/kura-native.node/KuraNative') {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layer = Layer.effectContext(
-    Effect.gen(function* () {
+class KuraNative extends Context.Service<KuraNative>()('@rasm/pdf/conformance/kura-native.node/KuraNative', {
+    make: Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const binary = Option.fromNullOr(binaryPath());
-        const engine = Kura.make<Native & Pick<KuraOptions, 'ocr' | 'ocrEngine'>>(
+        const engine = yield* Kura.make<Native & Pick<KuraOptions, 'ocr' | 'ocrEngine'>>(
             Effect.fnUntraced(function* (input, level, { vars = {}, profile, ...options }) {
                 const program = yield* Effect.fromOption(binary, () => PdfError.of({ _tag: 'Unavailable' }, 'kura binary'));
                 const staging = PdfError.from({ _tag: 'Engine', engine: 'kura' }, program);
@@ -65,15 +59,14 @@ const layer = Layer.effectContext(
                 return { ...report, ...Record.getSomes({ pdf }) };
             }),
         );
-        return Context.make(Kura, engine).pipe(
-            Context.add(KuraNative, {
-                ...engine,
-                recognize: (bytes, target, options = {}) => engine.convert(bytes, Option.some(target), { ...Struct.renameKeys(options, { engine: 'ocrEngine' }), ocr: true }),
-            }),
-        );
+        return {
+            ...engine,
+            recognize: (bytes: Uint8Array, target: Standard, { engine: ocrEngine, ...options }: Native & { readonly engine?: string } = {}) =>
+                engine.convert(bytes, Option.some(target), { ...options, ...Record.getSomes({ ocrEngine: Option.fromUndefinedOr(ocrEngine) }), ocr: true }),
+        };
     }),
-);
+}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { KuraNative, layer };
+export { KuraNative };

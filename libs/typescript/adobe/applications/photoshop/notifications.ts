@@ -1,7 +1,7 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { UxpHost } from '@rasm/uxp/host';
 import { action } from 'adobe:photoshop';
-import { Context, Effect, Function, Layer, Option, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Context, Effect, Function, Option, Record, Result, Schema, Stream, SubscriptionRef } from 'effect';
 import type { Photoshop } from '#/scripting/application';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,7 +22,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
         const entered = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, string>>({});
         const track = (name: string, descriptor: unknown) =>
             decodeModalState(descriptor).pipe(
-                Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(Option.fromUndefinedOr(kind).pipe(Option.map(Struct.get('_value')), Option.getOrUndefined) ?? title), (operation) => ({ level, operation }))),
+                Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(kind?._value ?? title), (operation) => ({ level, operation }))),
                 Option.match({ onNone: () => Effect.succeed(Result.failVoid), onSome: ({ level, operation }) => entered.pipe(SubscriptionRef.update(level > 0 ? Record.set(name, operation) : Record.remove(name)), Effect.as(Result.failVoid)) }),
             );
         const handlers: Record.ReadonlyRecord<string, typeof toEvent> = {
@@ -42,7 +42,7 @@ class Notifications extends Context.Service<Notifications>()('@rasm/photoshop/no
         return { events: Stream.filterMap(changes, Function.identity), changes, operations: entered.pipe(SubscriptionRef.get, Effect.map(Record.values)) };
     }),
 }) {
-    static readonly events = Stream.unwrap(Notifications.useSync(Struct.get('events')));
+    static readonly events = Stream.unwrap(Notifications.useSync(({ events }) => events));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,10 +56,6 @@ const toEvent = (name: string, descriptor: unknown): Effect.Effect<Result.Result
         }),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const notificationsLayer = Layer.effect(Notifications, Notifications.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Notifications, notificationsLayer };
+export { Notifications };

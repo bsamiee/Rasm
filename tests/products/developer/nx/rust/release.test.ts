@@ -147,7 +147,7 @@ describe('nx-release-publish', () => {
             })
             .committed('app@0.2.0');
         const graph = await workspace.graph(rust);
-        const receiver = vi.fn((request: HttpClientRequest.HttpClientRequest) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }))));
+        const receiver = vi.fn<(request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse>>((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }))));
         mockHttp(HttpClient.make(receiver), onTestFinished);
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
 

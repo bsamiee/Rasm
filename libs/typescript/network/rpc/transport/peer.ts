@@ -1,7 +1,7 @@
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Problem } from '@rasm/http/message/problem';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, MutableRef, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
 import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
@@ -273,37 +273,30 @@ const Peer = {
             peer === undefined
                 ? Effect.succeed(Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href)
                 : Effect.map(peer, (identity) => Url.modifyUrlParams(url, (existing) => existing.pipe(UrlParams.setAll(identity), UrlParams.remove(REQUESTS), UrlParams.appendAll(advertised))).href);
+        const delay = Schedule.isSchedule(redial) ? Option.none() : Option.some(Duration.fromInputUnsafe(redial));
+        const refusal = Schedule.toStep(Schedule.isSchedule(redial) ? redial : Schedule.spaced(redial));
+        const label = Option.match(delay, { onNone: () => 'per schedule', onSome: (duration) => `in ${Duration.format(duration)}` });
         const run = Effect.fnUntraced(
             function* <A, X, Y>(handler: (socket: Socket.Socket) => Effect.Effect<A, X, Y>) {
                 const superseded = yield* Ref.make(false);
-                const policy = Schedule.isSchedule(redial) ? { _tag: 'Scheduled' as const, step: Schedule.toStep(redial) } : { _tag: 'Fixed' as const, delay: Duration.fromInputUnsafe(redial) };
-                const label = policy._tag === 'Fixed' ? `in ${Duration.format(policy.delay)}` : 'per schedule';
                 const schedule = Schedule.fromStep(
-                    Effect.sync(() => {
-                        const current = MutableRef.make<Option.Option<Effect.Success<ReturnType<typeof Schedule.toStep<unknown, Socket.SocketError, never, never>>>>>(Option.none());
-                        return (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>): Effect.Effect<[unknown, Duration.Duration], Cause.Done<unknown>> =>
+                    Effect.map(
+                        Ref.make(Option.none<Effect.Success<typeof refusal>>()),
+                        (current) => (now: number, input: Exit.Exit<boolean, X | Socket.SocketError>) =>
                             input.pipe(
                                 Exit.findErrorOption,
-                                Option.filter(Predicate.and(Socket.isSocketError, ({ reason }) => reason._tag === 'SocketOpenError')),
+                                Option.filter(Socket.isSocketError),
+                                Option.filter(({ reason }) => reason._tag === 'SocketOpenError'),
                                 Option.match({
-                                    onNone: () => {
-                                        MutableRef.set(current, Option.none());
-                                        return Effect.succeed<[unknown, Duration.Duration]>([undefined, Duration.zero]);
-                                    },
+                                    onNone: () => Effect.as(Ref.set(current, Option.none()), [undefined, Duration.zero] satisfies [unknown, Duration.Duration]),
                                     onSome: (open) =>
-                                        policy._tag === 'Fixed'
-                                            ? Effect.succeed<[unknown, Duration.Duration]>([undefined, policy.delay])
-                                            : current.pipe(
-                                                  MutableRef.get,
-                                                  Option.match({
-                                                      onSome: Effect.succeed,
-                                                      onNone: () => policy.step.pipe(Effect.tap((next) => Effect.sync(() => MutableRef.set(current, Option.some(next))))),
-                                                  }),
-                                                  Effect.flatMap((step) => step(now, open)),
-                                              ),
+                                        Ref.get(current).pipe(
+                                            Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.tap(refusal, (step) => Ref.set(current, Option.some(step))) })),
+                                            Effect.flatMap((step) => step(now, open)),
+                                        ),
                                 }),
-                            );
-                    }),
+                            ),
+                    ),
                 );
                 const isSuperseded = (exit: Exit.Exit<boolean, X | Socket.SocketError>) => Exit.isSuccess(exit) && exit.value;
                 yield* Stream.fromEffectSchedule(

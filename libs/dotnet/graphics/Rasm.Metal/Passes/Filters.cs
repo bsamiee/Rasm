@@ -343,7 +343,7 @@ internal static class Filters {
         (from folded in edge.Kernels.Fold(
              IO.pure(Option<MPSTemporaryImage>.None),
              (held, kernel) => held.Bind(prior => Fold(target, kernel, edge.Strongest, prior)))
-         from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.Empty, edge.Key)))
+         from total in IO.lift(folded.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
          from scaled in target.Dispatch(Parameters.Of(response).Called("edge_response"), [total])
          select scaled).Bracket();
 
@@ -396,7 +396,7 @@ internal static class Filters {
         from found in stroke.Sources.Fold(
             IO.pure(Option<MPSTemporaryImage>.None),
             (held, source) => held.Bind(prior => target.Scope.Image(source.Guide).Bind(guide => Mark(target, outlines, source.Marks, guide, depth, prior))))
-        from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.Empty, stroke.Sources.Count)))
+        from marks in IO.lift(found.ToFin(Fault.Of(ImagingReason.NoSamples, stroke.Sources.Count)))
         from claims in target.Scratch
         from claimed in target.Scope.Dispatch(new Outline_claim { first = state.Claims.IsNone.Flag }, claims, [marks, state.Claims.IfNone(marks)])
         from freed in IO.lift(marks.Free)

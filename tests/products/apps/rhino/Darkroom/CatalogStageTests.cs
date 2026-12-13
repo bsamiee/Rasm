@@ -118,7 +118,7 @@ public sealed class CatalogStageTests {
     [Fact]
     public void EmptyRampHasNoColorAndCannotBuildATable() {
         Assert.True(RampStop.At([], 0.4f).IsNone);
-        ImagingFault(RampTables.Of([], Gamut.StandardRgb), ImagingReason.Empty);
+        ImagingFault(RampTables.Of([], Gamut.StandardRgb), ImagingReason.NoSamples);
     }
 
     [Fact]

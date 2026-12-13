@@ -7,7 +7,7 @@ import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpPlugin, dial } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import { Effect, Layer, Option, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 import { InDesignTools } from '#/tools';
 import { typesetting } from '#/typesetting';
@@ -19,7 +19,8 @@ const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(InDesign.s
 const described = InterfaceDescription.serve(InterfaceDescription.merge(InterfaceDescription.fromToolbar(Controls.toolbar), Controls.workspace));
 
 UxpPlugin.serve({
-    layer: dial({
+    layer: Layer.effect(InDesign, InDesign.make),
+    connect: (manifest) => UxpPeer.connect(manifest, {
         application: InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url'))),
         group: UxpPeer.Render.merge(InterfaceDescription.Rpcs, PeerTools.Rpcs),
         handlers: Layer.mergeAll(
@@ -32,6 +33,6 @@ UxpPlugin.serve({
             described.pointer,
         ),
         dialogs: scripting,
-    }).pipe(Layer.provideMerge(Layer.effect(InDesign, InDesign.make))),
+    }),
     panels: { typesetting: typesetting(scripting) },
-});
+}).pipe(Effect.runFork);

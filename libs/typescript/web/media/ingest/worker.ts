@@ -21,36 +21,28 @@ const Rpcs = RpcGroup.make(
 
 class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/ingest/worker/IngestWorker', {
     make: Effect.gen(function* () {
-        const client = yield* RpcClient.make(Rpcs);
+        const spawned = yield* Effect.acquireRelease(
+            Effect.sync(() => new Set<Worker>()),
+            (workers) => Effect.sync(() => workers.forEach((worker) => worker.terminate())),
+        );
+        const client = yield* RpcClient.make(Rpcs).pipe(
+            Effect.provide(
+                RpcClient.layerProtocolWorker({ size: 1 }).pipe(
+                    Layer.provide(layer(() => {
+                        const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
+                        spawned.add(worker);
+                        return worker;
+                    })),
+                ),
+            ),
+            Effect.orDie,
+        );
         return { probe: (...[file, options]: Parameters<typeof probe>) => client.probe({ file, ...options }).pipe(Effect.catchTag('RpcClientError', MediaError.from({ _tag: 'Unavailable' }, file.name))) };
     }),
 }) {
     static readonly Rpcs = Rpcs;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const ingestWorkerLayer = Layer.effect(IngestWorker, IngestWorker.make).pipe(
-    Layer.provide(RpcClient.layerProtocolWorker({ size: 1 })),
-    Layer.provide(
-        Layer.unwrap(
-            Effect.acquireRelease(
-                Effect.sync(() => new Set<Worker>()),
-                (spawned) => Effect.sync(() => spawned.forEach((worker) => worker.terminate())),
-            ).pipe(
-                Effect.map((spawned) =>
-                    layer(() => {
-                        const worker = new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
-                        spawned.add(worker);
-                        return worker;
-                    }),
-                ),
-            ),
-        ),
-    ),
-    Layer.orDie,
-);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { IngestWorker, ingestWorkerLayer };
+export { IngestWorker };

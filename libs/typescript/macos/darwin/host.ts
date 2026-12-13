@@ -1,8 +1,8 @@
-import { Array, Context, Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Match, Option, PlatformError, Predicate, Record, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Ffi, ffiLayer } from '#/ffi';
-import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
-import { Notifications, notificationsLayer } from '#/notifications';
+import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -124,10 +124,6 @@ class Host extends Context.Service<Host>()('@rasm/darwin/host', {
     static readonly Pressure = Pressure;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const hostLayer = Layer.effect(Host, Host.make).pipe(Layer.provide([coreFoundationLayer, notificationsLayer, ffiLayer]));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Host, hostLayer };
+export { Host };

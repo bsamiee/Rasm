@@ -3,7 +3,7 @@ import { ChatDispatchError } from '@rasm/chat/errors';
 import { FollowUp } from '@rasm/chat/follow-up';
 import { Ingress } from '@rasm/chat/ingress';
 import { TenantRouter } from '@rasm/chat/tenant-router';
-import { layerThreadRunner, ThreadRunner } from '@rasm/chat/thread-runner';
+import { ThreadRunner } from '@rasm/chat/thread-runner';
 import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Metric, Option, Ref, Schema } from 'effect';
 import { Chat, ChatError, ChatInteraction, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
@@ -154,7 +154,7 @@ it.effect(
 it.effect(
     'serializes work for one logical thread while admitting another thread concurrently',
     Effect.fnUntraced(function* () {
-        const runner = yield* ThreadRunner;
+        const runner = yield* ThreadRunner.make;
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const trace = yield* Ref.make<readonly string[]>([]);
@@ -170,13 +170,13 @@ it.effect(
         yield* Fiber.join(second);
         assert.deepStrictEqual(yield* Ref.get(trace), ['first', 'other', 'first finished', 'second']);
         assert.isFalse(yield* runner.isRunning(thread));
-    }, Effect.provide(layerThreadRunner)),
+    }),
 );
 
 it.effect(
     'cancelPrevious releases the preceding turn via its stop signal before starting the next',
     Effect.fnUntraced(function* () {
-        const runner = yield* ThreadRunner;
+        const runner = yield* ThreadRunner.make;
         const thread = ChatThread.make('test', 'turn');
         const entered = yield* Deferred.make<void>();
         const signals = yield* Ref.make<readonly boolean[]>([]);
@@ -195,16 +195,16 @@ it.effect(
         yield* Fiber.join(previous);
         assert.deepStrictEqual(yield* Ref.get(signals), [false, true, false]);
         assert.isFalse(yield* runner.stop(thread));
-    }, Effect.provide(layerThreadRunner)),
+    }),
 );
 
 it.effect(
     'cleans running state on work failure and accepts a new turn',
     Effect.fnUntraced(function* () {
-        const runner = yield* ThreadRunner;
+        const runner = yield* ThreadRunner.make;
         const thread = ChatThread.make('test', 'turn');
         assert.strictEqual(yield* Effect.flip(runner.run(thread, () => Effect.fail('refused'))), 'refused');
         assert.isFalse(yield* runner.isRunning(thread));
         assert.strictEqual(yield* runner.run(thread, () => Effect.succeed('next')), 'next');
-    }, Effect.provide(layerThreadRunner)),
+    }),
 );

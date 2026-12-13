@@ -1,14 +1,20 @@
 import 'effect/schema/SchemaJITCompiler/enable';
-import { parse } from 'node:path';
+import { homedir } from 'node:os';
+import { join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
+import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
-import { hostLayer } from '@rasm/darwin/host';
-import { Launchd, launchdLayer } from '@rasm/darwin/launchd';
+import { Ffi } from '@rasm/darwin/ffi';
+import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Launchd } from '@rasm/darwin/launchd';
+import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -20,11 +26,11 @@ import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
-import { Digest, SecureRandom } from 'effect/crypto';
+import { Digest } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { AppServers } from '#/app-servers';
-import { Applications, applicationsLayer } from '#/applications';
-import { Declarations, declarationsLayer } from '#/declarations';
+import { Applications } from '#/applications';
+import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
@@ -91,7 +97,21 @@ Effect.gen(function* () {
                         ),
                 });
             }),
-        ).pipe(Layer.provide(Layer.provideMerge(declarationsLayer, applicationsLayer)), Layer.provide(layerNodeHttpOptions({ keepAlive: true })), Layer.provideMerge(application)),
+        ).pipe(
+            Layer.provide(
+                Layer.merge(Layer.effect(Declarations, Declarations.make), Layer.effect(Applications, Applications.make)).pipe(
+                    Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make(ProductRegistry.fromInstallations))),
+                    Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]),
+                ),
+            ),
+            Layer.provide(layerNodeHttpOptions({ keepAlive: true })),
+            Layer.provideMerge(application),
+        ),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(launchdLayer, hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics, Digest.layerWebCrypto), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(
+    Effect.provide(
+        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), UnifiedLog, KernelStatistics, Digest.layerWebCrypto).pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provide(Layer.effect(Ffi, Ffi.make)), Layer.provideMerge(layer)),
+    ),
+    runMain({ teardown: NodeTelemetry.teardown }),
+);

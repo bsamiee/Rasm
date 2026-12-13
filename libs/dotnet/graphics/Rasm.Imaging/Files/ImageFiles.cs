@@ -237,7 +237,7 @@ public abstract partial record ImageFile {
     // --- [WRITING]
 
     private static Fin<PixelFrame> Canvas(Seq<PixelFrame> frames, bool windowed) =>
-        from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.Empty, frames.Count))
+        from canvas in frames.Head.ToFin(Fault.Of(ImagingReason.NoSamples, frames.Count))
         from matched in frames.Map(static (frame, index) => (Frame: frame, Index: index))
             .Traverse(entry => Fault.Unless(entry.Frame.Extent == canvas.Extent && (!windowed || entry.Frame.Window == canvas.Window), ImagingReason.Mismatch, (entry.Frame.Window, entry.Frame.Extent), entry.Index))
             .As()

@@ -2,7 +2,7 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import { action, app, constants, core } from 'adobe:photoshop';
-import { Array, Context, Deferred, Effect, Exit, Layer, Option, Record, Schema, Struct } from 'effect';
+import { Array, Context, Deferred, Effect, Exit, Option, Record, Schema, Struct } from 'effect';
 import type { ColorSampler } from 'photoshop/dom/ColorSampler';
 import type { ActionDescriptor, ExecutionContext } from 'photoshop/dom/CoreModules';
 import type { Document } from 'photoshop/dom/Document';
@@ -87,10 +87,6 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
         );
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const photoshopLayer = Layer.effect(Photoshop, Photoshop.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Photoshop, photoshopLayer };
+export { Photoshop };

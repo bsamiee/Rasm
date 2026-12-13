@@ -13,22 +13,10 @@ const TRX_REPORTS = PathFilter.select('**/*.[tT][rR][xX]', { dot: true });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Runner = Schema.Literals(['microsoft.testing.platform', 'vstest']);
-
-const Counters = Schema.Struct(Struct.Record(['total', 'executed', 'passed'], Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString))));
-
-const Identified = Schema.Struct(Struct.Record(['executionId', 'testId'], Schema.NonEmptyString));
-
-const GlobalJson = Schema.fromJsonString(
-    Schema.Struct({
-        test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })),
-    }),
-);
-
-const isRunner = Schema.is(Runner);
-const isIdentified = Schema.is(Identified);
-const decodeGlobalJson = Schema.decodeEffect(GlobalJson);
-const decodeCounters = Schema.decodeUnknownEffect(Counters);
+const isRunner = Schema.is(Schema.Literals(['microsoft.testing.platform', 'vstest']));
+const decodeCounters = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['total', 'executed', 'passed'], Schema.String.check(Schema.isPattern(/^[0-9]+$/u)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)))));
+const isIdentified = Schema.is(Schema.Struct(Struct.Record(['executionId', 'testId'], Schema.NonEmptyString)));
+const decodeGlobalJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ test: Schema.optionalKey(Schema.Struct({ runner: Schema.optionalKey(Schema.String) })) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

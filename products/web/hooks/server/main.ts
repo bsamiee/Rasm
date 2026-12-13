@@ -1,9 +1,14 @@
+import { Mount } from '@rasm/web-hosting/mount';
 import { serve } from '@rasm/web-hosting/server';
 import { Tailscale } from '@rasm/webhooks/providers/tailscale';
 import { Receiver } from '@rasm/webhooks/receiver';
-import { Cause, Effect, Layer, Predicate, Record, Schema } from 'effect';
+import { Duration, Effect, Layer, Option, Record, Schema } from 'effect';
 import { PersistedQueue } from 'effect/persistence';
 import hosting from '#/hosting.config';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const IDLE = Duration.seconds(5);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,12 +17,12 @@ const isTailscaleWarning = Tailscale.payload.value.isAnyOf(['KeyExpiry', 'Policy
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default serve(hosting, ({ DB, TAILSCALE_WEBHOOK_SECRET }) =>
+export default serve(hosting, ({ QUEUE, TAILSCALE_WEBHOOK_SECRET }) =>
     Receiver.layerRouter([
         Effect.gen(function* () {
             const queue = yield* PersistedQueue.make({ name: 'tailscale', schema: Tailscale.payload });
-            yield* queue
-                .take((events, { id }) =>
+            const drain = queue
+                .take((events, { id, attempts }) =>
                     Effect.forEach(
                         events,
                         Effect.fnUntraced(function* (event) {
@@ -28,10 +33,14 @@ export default serve(hosting, ({ DB, TAILSCALE_WEBHOOK_SECRET }) =>
                             );
                         }),
                         { discard: true },
-                    ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id }), Effect.withSpan('tailscale delivery')),
+                    ).pipe(Effect.annotateLogs({ 'webhook.sender': 'tailscale', 'webhook.id': id, 'webhook.attempt': attempts }), Effect.withSpan('tailscale delivery')),
                 )
-                .pipe(Effect.catchCauseIf(Predicate.not(Cause.hasInterruptsOnly), Effect.logWarning), Effect.forever, Effect.forkScoped);
-            return yield* Receiver.mount(Tailscale, { path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path, secrets: [TAILSCALE_WEBHOOK_SECRET], handle: ({ id, event }) => queue.offer(event, { id }) });
+                .pipe(Effect.timeoutOption(IDLE), Effect.repeat({ while: Option.isSome }));
+            return yield* Receiver.mount(Tailscale, {
+                path: hosting.env.TAILSCALE_WEBHOOK_SECRET.path,
+                secrets: [TAILSCALE_WEBHOOK_SECRET],
+                handle: ({ id, event }) => queue.offer(event, { id }).pipe(Effect.andThen(Mount.use(({ waitUntil }) => waitUntil(drain)))),
+            });
         }),
-    ]).pipe(Layer.provide(PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()))), Layer.provide(DB)),
+    ]).pipe(Layer.provide(QUEUE)),
 );

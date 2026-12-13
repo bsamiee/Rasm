@@ -7,12 +7,13 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
-import { UxpHost, uxpHostLayer } from '@rasm/uxp/host';
+import { UxpHost } from '@rasm/uxp/host';
+import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpPlugin, dial } from '@rasm/uxp/plugin';
+import { UxpPlugin } from '@rasm/uxp/plugin';
 import fs from 'adobe:fs';
 import uxp from 'adobe:uxp';
-import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Path, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
@@ -30,12 +31,15 @@ const native = vi.hoisted(() => ({
     applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app',
     stat: vi.fn<(path: string) => unknown>(),
     read: vi.fn<(path: string) => Uint8Array>(),
+    manifest: vi.fn<() => string>(),
+    setup: vi.fn<(handlers: { readonly plugin: { readonly create: () => Promise<void> } }) => void>(),
     create: vi.fn<(name: string, options: { readonly overwrite: boolean }) => Promise<{ readonly nativePath: string; readonly delete: () => Promise<void> }>>(),
 }));
+const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hostLayer = uxpHostLayer({ fs, uxp });
+const hostLayer = Layer.merge(Layer.succeed(UxpHost, { fs, uxp }), Path.layer);
 const stat = (configure: (mock: typeof native.stat) => void) =>
     Effect.acquireRelease(
         Effect.sync(() => configure(native.stat)),
@@ -96,17 +100,37 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
             Stream.fromEffect,
         ),
     });
-    const link = dial({
-        application: Effect.succeed('Suite Host'),
-        group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
-        handlers: Layer.merge(
-            UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
-            described.handlers,
-        ),
-        events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
-        dialogs: dialogs(host),
-    });
-    yield* Layer.build(link.pipe(Layer.provide(Layer.merge(Layer.succeed(UxpPlugin)({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } }), sockets))));
+    const created = yield* Deferred.make<void>();
+    const identity = yield* encodeIdentity({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } });
+    const callbacks = new EventTarget();
+    yield* UxpHostFixture.stubGlobals({ addEventListener: callbacks.addEventListener.bind(callbacks), removeEventListener: callbacks.removeEventListener.bind(callbacks) });
+    yield* Effect.acquireRelease(
+        Effect.sync(() => {
+            native.manifest.mockReturnValue(identity);
+            native.setup.mockImplementation(({ plugin }) => {
+                Deferred.doneUnsafe(created, Effect.promise(plugin.create));
+            });
+        }),
+        () =>
+            Effect.sync(() => {
+                native.manifest.mockReset();
+                native.setup.mockReset();
+            }),
+    );
+    yield* UxpPlugin.serve({
+        layer: sockets,
+        connect: (manifest) => UxpPeer.connect(manifest, {
+            application: Effect.succeed('Suite Host'),
+            group: UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs),
+            handlers: Layer.merge(
+                UxpPeer.Evaluate.layer(() => Effect.asSome(observe)),
+                described.handlers,
+            ),
+            events: Stream.mergeAll([described.pointer, ended], { concurrency: 'unbounded' }),
+            dialogs: dialogs(host),
+        }),
+    }).pipe(Effect.forkScoped);
+    yield* Deferred.await(created).pipe(Effect.timeout('20 seconds'));
     yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
     return {
         links,
@@ -122,9 +146,14 @@ vi.mock<unknown>(import('adobe:uxp'), () => ({
         host: { applicationPath: native.applicationPath },
         storage: { localFileSystem: { getTemporaryFolder: () => Promise.resolve({ nativePath: '/fixture/temp', createFile: native.create }) } },
     },
-    entrypoints: {},
+    entrypoints: { setup: native.setup },
 }));
-vi.mock<unknown>(import('adobe:fs'), () => ({ default: { lstatSync: native.stat, readFileSync: native.read } }));
+vi.mock<unknown>(import('adobe:fs'), () => ({
+    default: {
+        lstatSync: native.stat,
+        readFileSync: (path: string, encoding?: string) => (encoding === undefined ? native.read(path) : native.manifest()),
+    },
+}));
 
 it.effect('names the body line an error was built on when the body read its stack before throwing', () =>
     Effect.gen(function* () {

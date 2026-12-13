@@ -9,7 +9,7 @@ import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Requirements = KeyMap | AtomRegistry.AtomRegistry | Settle;
+type Requirements = KeyMap | AtomRegistry.AtomRegistry;
 
 type Ground = (typeof ColorScheme.Ground)['Type'];
 
@@ -107,14 +107,100 @@ const resizes = (node: BoxRenderable) =>
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Overlay extends Context.Service<
-    Overlay,
-    {
-        readonly open: <A, P, E>(spec: Spec<A, P, E>) => Effect.Effect<A>;
-        readonly settle: (id: number, value: unknown) => Effect.Effect<void>;
-        readonly close: (id: number) => Effect.Effect<boolean>;
-    }
->()('@rasm/tui/overlay') {
+class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { outcome: Outcome } }) {}
+
+const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (typeof Size)['Type']; readonly focused: () => Renderable | null }) {
+    const registry = yield* AtomRegistry.AtomRegistry;
+    const keymap = yield* KeyMap;
+    const host = yield* OpenTui.Host;
+    const events = yield* OpenTuiSubscription.GlobalEvents;
+    const counter = yield* Ref.make(0);
+    const restack = (change: (stack: readonly Entry[]) => readonly Entry[]) => {
+        registry.update(Overlay.stack, change);
+        keymap.scopes(registry.get(Overlay.stack).map(({ id, kind }) => ({ scope: id, blocks: Kind.guards.Modal(kind) })));
+    };
+    const entry = (id: number) => Effect.sync(() => Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id));
+    const finish = (id: number, value: unknown) =>
+        entry(id).pipe(Effect.flatMap((current) => current.pipe(
+            Option.map(({ done }) => Deferred.succeed(done, value)),
+            Effect.transposeOption,
+            Effect.asVoid,
+        )));
+    registry.set(Overlay.viewport, Option.some(size));
+    yield* Effect.acquireRelease(
+        Effect.sync(() =>
+            events.listen('resize', ({ width, height }) => {
+                registry.set(Overlay.viewport, Option.some({ width, height }));
+            }),
+        ),
+        (detach) => Effect.sync(detach),
+    );
+    return {
+        open: Effect.fnUntraced(function* <A, P, E>({ result, content, props, settle, close, kind = Kind.cases.Modal.make({}), placement = Placement.cases.Center.make({}), frame }: Spec<A, P, E>) {
+            const id = yield* Ref.getAndUpdate(counter, Number.increment);
+            const done = yield* Deferred.make<unknown>();
+            const scoped = Component.provide(content, Layer.succeed(KeyMap.Scope, Option.some(id)));
+            const entry: Entry = {
+                id,
+                kind,
+                placement,
+                frame,
+                done,
+                close: Option.fromUndefinedOr(close),
+                draw: (h, ground) =>
+                    scoped(h, {
+                        key: String(id),
+                        props: props({ ground }),
+                        onEmit: (event) =>
+                            settle(event).pipe(
+                                Option.map((value) => Message.Settled({ id, value })),
+                                Option.getOrUndefined,
+                            ),
+                    }),
+            };
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    const opener = Option.liftPredicate(kind, Kind.guards.Modal).pipe(Option.flatMapNullishOr(focused));
+                    Option.toArray(opener).forEach((held) => host.blur(held));
+                    restack((stack) =>
+                        pipe(
+                            Kind.guards.Notification(kind) ? Option.none() : Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
+                            Option.flatMap((band) => Array.insertAt(stack, band, entry)),
+                            Option.getOrElse(() => Array.append(stack, entry)),
+                        ),
+                    );
+                    return opener;
+                }),
+                (opener) =>
+                    Effect.sync(() => {
+                        restack(Array.filter((held) => held.id !== id));
+                        Option.toArray(opener)
+                            .filter((held) => !held.isDestroyed)
+                            .forEach((held) => host.focus(held));
+                    }),
+            );
+            return yield* Deferred.await(done).pipe(Effect.flatMap(Schema.decodeUnknownEffect(result)), Effect.orDie);
+        }, Effect.scoped),
+        settle: finish,
+        close: (id: number) =>
+            entry(id).pipe(Effect.flatMap((current) => current.pipe(
+                Option.flatMap(({ close }) => close),
+                Option.match({
+                    onNone: () => Effect.succeed(false),
+                    onSome: (request) =>
+                        Effect.flatMap(
+                            request(),
+                            Option.match({
+                                onNone: () => Effect.succeed(false),
+                                onSome: (value) => Effect.as(finish(id, value), true),
+                            }),
+                        ),
+                }),
+            ))),
+    };
+});
+
+class Overlay extends Context.Service<Overlay>()('@rasm/tui/overlay', { make }) {
     // --- [SCHEMAS]
 
     static readonly Kind = Kind;
@@ -226,7 +312,7 @@ class Overlay extends Context.Service<
 
     // --- [COMPOSITION]
 
-    static readonly Host = OpenTui.component({
+    static readonly Host = Component.provide(OpenTui.component({
         name: 'Overlay',
         model: Schema.Struct({ sizes: Schema.Record(Schema.String, Size) }),
         message: Message,
@@ -305,120 +391,14 @@ class Overlay extends Context.Service<
                 }),
             );
         },
-    });
+    }), Settle.toLayer(Overlay.useSync((overlay) => ({ outcome }) =>
+        Outcome.match(outcome, {
+            Answered: ({ id, value }) => overlay.settle(id, value),
+            Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
+        }),
+    )));
 }
-
-class Settle extends Command.Service<Settle>()('@rasm/tui/Overlay/Settle', { args: { outcome: Outcome } }) {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const overlayLayer = ({ size, focused }: { readonly size: (typeof Size)['Type']; readonly focused: () => Renderable | null }) =>
-    Settle.toLayer(
-        Overlay.useSync(
-            (overlay) =>
-                ({ outcome }: { readonly outcome: (typeof Outcome)['Type'] }) =>
-                    Outcome.match(outcome, {
-                        Answered: ({ id, value }) => overlay.settle(id, value),
-                        Dismissed: ({ id }) => Effect.asVoid(overlay.close(id)),
-                    }),
-        ),
-    ).pipe(
-        Layer.provideMerge(
-            Layer.effect(
-                Overlay,
-                Effect.gen(function* () {
-                    const registry = yield* AtomRegistry.AtomRegistry;
-                    const keymap = yield* KeyMap;
-                    const host = yield* OpenTui.Host;
-                    const events = yield* OpenTuiSubscription.GlobalEvents;
-                    const counter = yield* Ref.make(0);
-                    const restack = (change: (stack: readonly Entry[]) => readonly Entry[]) => {
-                        registry.update(Overlay.stack, change);
-                        keymap.scopes(registry.get(Overlay.stack).map(({ id, kind }) => ({ scope: id, blocks: Kind.guards.Modal(kind) })));
-                    };
-                    const finish = (id: number, value: unknown) =>
-                        Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(
-                            Option.map(({ done }) => Deferred.succeed(done, value)),
-                            Effect.transposeOption,
-                            Effect.asVoid,
-                        );
-                    registry.set(Overlay.viewport, Option.some(size));
-                    yield* Effect.acquireRelease(
-                        Effect.sync(() =>
-                            events.listen('resize', ({ width, height }) => {
-                                registry.set(Overlay.viewport, Option.some({ width, height }));
-                            }),
-                        ),
-                        (detach) => Effect.sync(detach),
-                    );
-                    return Overlay.of({
-                        open: Effect.fnUntraced(function* <A, P, E>({ result, content, props, settle, close, kind = Kind.cases.Modal.make({}), placement = Placement.cases.Center.make({}), frame }: Spec<A, P, E>) {
-                            const id = yield* Ref.getAndUpdate(counter, Number.increment);
-                            const done = yield* Deferred.make<unknown>();
-                            const scoped = Component.provide(content, Layer.succeed(KeyMap.Scope, Option.some(id)));
-                            const entry: Entry = {
-                                id,
-                                kind,
-                                placement,
-                                frame,
-                                done,
-                                close: Option.fromUndefinedOr(close),
-                                draw: (h, ground) =>
-                                    scoped(h, {
-                                        key: String(id),
-                                        props: props({ ground }),
-                                        onEmit: (event) =>
-                                            settle(event).pipe(
-                                                Option.map((value) => Message.Settled({ id, value })),
-                                                Option.getOrUndefined,
-                                            ),
-                                    }),
-                            };
-                            yield* Effect.acquireRelease(
-                                Effect.sync(() => {
-                                    const opener = Option.liftPredicate(kind, Kind.guards.Modal).pipe(Option.flatMapNullishOr(focused));
-                                    Option.toArray(opener).forEach((held) => host.blur(held));
-                                    restack((stack) =>
-                                        pipe(
-                                            Kind.guards.Notification(kind) ? Option.none() : Array.findFirstIndex(stack, (held) => Kind.guards.Notification(held.kind)),
-                                            Option.flatMap((band) => Array.insertAt(stack, band, entry)),
-                                            Option.getOrElse(() => Array.append(stack, entry)),
-                                        ),
-                                    );
-                                    return opener;
-                                }),
-                                (opener) =>
-                                    Effect.sync(() => {
-                                        restack(Array.filter((held) => held.id !== id));
-                                        Option.toArray(opener)
-                                            .filter((held) => !held.isDestroyed)
-                                            .forEach((held) => host.focus(held));
-                                    }),
-                            );
-                            return yield* Deferred.await(done).pipe(Effect.flatMap(Schema.decodeUnknownEffect(result)), Effect.orDie);
-                        }, Effect.scoped),
-                        settle: finish,
-                        close: (id) =>
-                            Array.findFirst(registry.get(Overlay.stack), (held) => held.id === id).pipe(
-                                Option.flatMap(({ close }) => close),
-                                Option.match({
-                                    onNone: () => Effect.succeed(false),
-                                    onSome: (request) =>
-                                        Effect.flatMap(
-                                            request(),
-                                            Option.match({
-                                                onNone: () => Effect.succeed(false),
-                                                onSome: (value) => Effect.as(finish(id, value), true),
-                                            }),
-                                        ),
-                                }),
-                            ),
-                    });
-                }),
-            ),
-        ),
-    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Overlay, overlayLayer };
+export { Overlay };

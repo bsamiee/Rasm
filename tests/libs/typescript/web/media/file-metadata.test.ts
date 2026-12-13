@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { it } from '@effect/vitest';
 import { createCanvas } from '@napi-rs/canvas';
-import { MetadataEngine, metadataEngineLayer } from '@rasm/web-media/ingest/file-metadata';
+import { MetadataEngine } from '@rasm/web-media/ingest/file-metadata';
 import { parseMetadata, writeMetadata, type ExifTags } from '@uswriting/exiftool';
 import { DateTime, Effect, Layer, Option, Schema } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
@@ -12,7 +12,7 @@ import { expect } from 'vitest';
 const wasmUrl = new URL(import.meta.resolve('@6over3/zeroperl-ts/zeroperl.wasm'));
 const fetchWasm = async () => new Response(new Uint8Array(await readFile(wasmUrl)));
 const base = new URL('https://example.test/app/');
-const metadata = metadataEngineLayer(base).pipe(
+const metadata = Layer.effect(MetadataEngine, MetadataEngine.make(base)).pipe(
     Layer.provide(
         Layer.succeed(
             HttpClient.HttpClient,

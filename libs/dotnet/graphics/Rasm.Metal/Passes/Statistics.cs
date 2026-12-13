@@ -120,7 +120,7 @@ internal static class Statistics {
     // --- [REDUCTIONS]
 
     private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region) =>
-        from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.Empty, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
+        from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.NoSamples, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
         from column in scope.Scratch(rows)
         from total in scope.Scratch(Bounds)
         from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
@@ -359,12 +359,12 @@ internal static class Statistics {
             scope: static (texels, scope) => new MeasuredValue.Counts(Planes(texels, scope.Kind.Planes)),
             clipping: static (texels, _) => new MeasuredValue.Clipped(Channels(texels.Span[0, 0]), Channels(texels.Span[0, 1])),
             palette: static (texels, palette) => PaletteEntry.Merge(Entries(texels, 0), palette.Working) switch {
-                { IsEmpty: true } => Fault.Of(ImagingReason.Empty, (palette.Size, palette.Region)),
+                { IsEmpty: true } => Fault.Of(ImagingReason.NoSamples, (palette.Size, palette.Region)),
                 var entries => new MeasuredValue.Palette(entries),
             },
             lighting: static (texels, lighting) => Lit(texels, lighting.Working, Clusters(lighting.PaletteSize)),
             patches: static (texels, patches) => toSeq(texels.Span.GetRowSpan(0).ToArray())
-                .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
+                .Map((texel, patch) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, patches.Placement.Chart.D50.Count, patch).Map(_ => texel.AsVector3()))
                 .Traverse(identity).As()
                 .Bind(colors => ChartSamples.Validated(patches.Placement.Chart, patches.Working, colors))
                 .Map(static MeasuredValue (samples) => new MeasuredValue.Patches(samples)),
@@ -372,7 +372,7 @@ internal static class Statistics {
             temperature: static (texels, temperature) =>
                 Counted(texels.Span[0, 0], temperature.Region).Bind(texel => temperature.Working.Temperature(texel.AsVector3() / texel.W)).Map(static MeasuredValue (value) => new MeasuredValue.Cct(value)));
 
-    private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.Empty, subject).Map(_ => texel);
+    private static Fin<Vector4> Counted(Vector4 texel, object subject) => Fault.Unless(texel.W > 0f, ImagingReason.NoSamples, subject).Map(_ => texel);
 
     private static ImmutableArray<int> Channels(Vector4 counts) => [.. Seq(counts.X, counts.Y, counts.Z).Map(static count => int.CreateSaturating(float.Round(count, MidpointRounding.ToEven)))];
 

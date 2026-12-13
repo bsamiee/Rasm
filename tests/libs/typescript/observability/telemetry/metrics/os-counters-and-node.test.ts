@@ -1,7 +1,7 @@
 import { availableParallelism, totalmem } from 'node:os';
 import process from 'node:process';
 import { describe, expect, it } from '@effect/vitest';
-import { OsCounters, linuxCountersLayer } from '@rasm/telemetry/metrics/os-counters';
+import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { ByteSize, Effect, FileSystem, Layer, Number, PlatformError } from 'effect';
 import { TestClock } from 'effect/testing';
@@ -13,7 +13,7 @@ import { Reader } from '#/reader';
 const missing = (path: string, kind: 'NotFound' | 'PermissionDenied' | 'Unknown' = 'NotFound') => PlatformError.systemError({ _tag: kind, module: 'FileSystem', method: 'readFileString', pathOrDescriptor: path });
 
 const proc = (files: Readonly<Record<string, string>>, descriptors: readonly string[] = []) =>
-    linuxCountersLayer.pipe(
+    Layer.effect(OsCounters, OsCounters.make).pipe(
         Layer.provide(
             Layer.succeed(
                 FileSystem.FileSystem,
@@ -90,7 +90,7 @@ describe('Linux procfs counters', () => {
             const probe = counters.interfaces ?? Effect.die('network probe missing');
 
             expect(yield* Effect.result(probe)).toMatchObject(kind === 'PermissionDenied' ? { _tag: 'Success', success: [] } : { _tag: 'Failure', failure });
-        }).pipe(Effect.provide(linuxCountersLayer.pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (path) => Effect.fail(missing(path, kind)) })))))),
+        }).pipe(Effect.provide(Layer.effect(OsCounters, OsCounters.make).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (path) => Effect.fail(missing(path, kind)) })))))),
     );
 });
 

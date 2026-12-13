@@ -32,7 +32,7 @@ import { noReexport } from '#/rules/modules/no-reexport';
 import { singleExport } from '#/rules/modules/single-export';
 import { errorClassName } from '#/rules/schemas/error-class-name';
 import { noCatchAllBeforeUnionMember } from '#/rules/schemas/no-catch-all-before-union-member';
-import { preferSchemaOpaque } from '#/rules/schemas/prefer-schema-opaque';
+import { noRedundantSchemaType } from '#/rules/schemas/no-redundant-schema-type';
 import { noAssertedRowType } from '#/rules/types/no-asserted-row-type';
 import { noReadonlyWrapper } from '#/rules/types/no-readonly-wrapper';
 import { noUncheckedTypePredicate } from '#/rules/types/no-unchecked-type-predicate';
@@ -78,7 +78,7 @@ const plugin = {
         ...singleExport,
         ...errorClassName,
         ...noCatchAllBeforeUnionMember,
-        ...preferSchemaOpaque,
+        ...noRedundantSchemaType,
         ...noAssertedRowType,
         ...noReadonlyWrapper,
         ...noUncheckedTypePredicate,

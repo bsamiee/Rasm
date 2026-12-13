@@ -4,7 +4,7 @@ import { Line } from '@rasm/typography/composition/line';
 import { Paragraph } from '@rasm/typography/composition/paragraph';
 import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
-import { Subset, subsetLayer } from '@rasm/typography/font/subset';
+import { Subset } from '@rasm/typography/font/subset';
 import { Variations } from '@rasm/typography/font/variations';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
 import { Outline } from '@rasm/typography/shaping/outline';
@@ -14,7 +14,7 @@ import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Context, Effect, Layer, MutableRef, Option, Record, Stream, Struct } from 'effect';
+import { Array, Effect, Layer, MutableRef, Option, Record, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { assert, describe, it } from 'vitest';
 import { TypographyCorpus } from '#/corpus';
@@ -178,8 +178,8 @@ describe('@rasm/typography', () => {
         Effect.gen(function* () {
             const data = yield* TypographyCorpus.read();
             const fonts = yield* TypographyCorpus.open(data);
-            const context = yield* Layer.build(subsetLayer);
-            const runSync = Effect.runSyncWith(context);
+            const subsetter = yield* Subset.make;
+            const runSync = Effect.runSyncWith(Subset.context(subsetter));
             const style = CharacterStyle.make({ size: 12, weight: 600 });
             const faces = MutableRef.make(yield* freshFaces);
             const run = Effect.runPromiseWith(yield* Effect.context());
@@ -210,7 +210,7 @@ describe('@rasm/typography', () => {
                 }),
                 { discard: true },
             ).pipe(Effect.provideContext(MutableRef.get(faces)));
-            const { memory } = Context.get(context, Subset).wasm;
+            const { memory } = subsetter.wasm;
             const capacity = yield* Wasm.stable(memory, () => {
                 runSync(Effect.forEach(plans, ({ face, plan }) => Subset.file(face, plan), { discard: true }));
             });

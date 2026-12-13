@@ -6,7 +6,7 @@ namespace Rasm.Imaging;
 public sealed partial class ImagingReason : IFaultReason {
     public static readonly ImagingReason Range = new("out of range");
     public static readonly ImagingReason Mismatch = new("mismatched");
-    public static readonly ImagingReason Empty = new("no samples");
+    public static readonly ImagingReason NoSamples = new("no samples");
     public static readonly ImagingReason Miscounted = new("wrong count");
     public static readonly ImagingReason Degenerate = new("degenerate");
     public static readonly ImagingReason NoInverse = new("not invertible");

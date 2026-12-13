@@ -1,10 +1,10 @@
 import process from 'node:process';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { SshClient } from '@rasm/ssh/client';
 import { Array, Effect, Fiber, Option, Path, Schema } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PeerRequest } from '#/peer';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const callers = Array.range(1, 8);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('sharing', (methods) => {
+Sshd.describe('sharing', (methods) => {
     methods.effect(
         'runs the concurrent first calls of two clients on one folder, and every call after them, over one connection',
         Effect.fnUntraced(function* () {

@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Layer, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Installation } from '#/application/installation';
 import { AutomationClient } from '#/client.node';
 
@@ -22,15 +22,6 @@ const Location: Schema.Codec<URL, string> = Schema.String.pipe(
     }),
 );
 class Application extends Schema.Opaque<Application>()(Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Schema.Literals(['release', 'beta'])), drivenBy: Installation.fields.claim })) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class ApplicationCatalog extends Context.Service<ApplicationCatalog, Effect.Success<ReturnType<typeof make<Error, never>>>>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog') {
-    static readonly fromInstallations: Lister<never, never> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() })));
-    static readonly Location = Location;
-    static readonly Application = Application;
-    static readonly lookup = <E>(request: Parameters<typeof lookup<E>>[0]) => lookup(request);
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,12 +62,14 @@ const lookup = Effect.fnUntraced(function* <E>({ rows, query, further, prefer = 
         },
     });
 });
-const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, R>) {
+const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
+    lister: Lister<E, R> = (offered) => Effect.succeed(offered.map((installation) => ({ ...installation, product: installation.identifier, channel: Option.none() }))),
+) {
     const [server, services] = yield* Effect.all([AutomationClient, Effect.context<R>()]);
     const installations = server.installed.pipe(SubscriptionRef.get, Effect.map(Struct.get('installations')));
     const offer = (base: readonly Installation[]) => (found: readonly Installation[]) =>
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
-            Effect.updateContext((current: Context.Context<never>) => Context.merge(current, services)),
+            Effect.provideContext(services),
             Effect.map((rows): readonly Application[] => {
                 const byPrefix = Array.filterMap([...base, ...found], ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
                 return rows.map((row) => ({
@@ -157,10 +150,14 @@ const make = Effect.fnUntraced(function* <E extends Error, R>(lister: Lister<E, 
     };
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
-const applicationCatalogLayer = <E extends Error, R>(lister: Lister<E, R>) => Layer.effect(ApplicationCatalog, make(lister));
+class ApplicationCatalog extends Context.Service<ApplicationCatalog>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog', { make }) {
+    static readonly Location = Location;
+    static readonly Application = Application;
+    static readonly lookup = lookup;
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ApplicationCatalog, applicationCatalogLayer };
+export { ApplicationCatalog };

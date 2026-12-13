@@ -14,7 +14,7 @@ const ProjectHost = Schema.Struct({
     tags: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 const PackageHost = Schema.Struct({ nx: ProjectHost });
-const DeclaredTarget = Schema.Struct({ executor: Schema.String });
+const decodeTarget = Schema.decodeUnknownOption(Schema.Struct({ executor: Schema.String }));
 
 class FilePatterns extends Schema.Opaque<FilePatterns>()(Schema.Struct({ include: Schema.Array(Schema.String), exclude: Schema.Array(Schema.String), includeSource: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))) })) {}
 
@@ -168,10 +168,10 @@ const plugin = Plugin({
                                   const stated = Option.orElse(readJson(posix.join(root, 'project.json'), ProjectHost), () => readJson(posix.join(root, 'package.json'), PackageHost).pipe(Option.map(Struct.get('nx'))));
                                   const host = Option.flatMapNullishOr(stated, ({ metadata }) => metadata?.host).pipe(Option.getOrUndefined);
                                   const tags = Option.match(stated, { onNone: Array.empty<string>, onSome: Struct.get('tags') });
-                                  const benchExecutor = Schema.decodeUnknownOption(DeclaredTarget)(declared[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
+                                  const benchExecutor = decodeTarget(declared[targetName('bench')]).pipe(Option.map(Struct.get('executor')));
                                   const benchmarking = benched.length > 0 || Option.isSome(benchExecutor) || tags.some((tag) => tag === 'bench:host' || tag === 'bench:headless');
                                   const testProjects = Array.dedupe((benchmarking ? tested : tests).map(Struct.get('project')));
-                                  const step = (projects: readonly string[]) => ({ config: file, projects, ...(attachmentsDir !== undefined && { attachmentsDir }) });
+                                  const step = (selected: readonly string[]) => ({ config: file, projects: selected, ...(attachmentsDir !== undefined && { attachmentsDir }) });
                                   const testStep = { executor: executor(providers.length > 0 ? 'browser' : 'test'), options: step(testProjects) };
                                   const rows = [
                                       {

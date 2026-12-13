@@ -52,12 +52,11 @@ public sealed class Shaping : IDisposable {
             .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))));
 
     internal SKTypeface Instance(SKTypeface based, TextStyle style) {
-        Tuple<Seq<SKFontVariationPositionCoordinate>, HashMap<Tag, float>, Seq<SKFontVariationAxis>> metadata;
-        lock (_gate) metadata = _variations.GetOrAdd(based, static face => {
+        using Lock.Scope locked = _gate.EnterScope();
+        (Seq<SKFontVariationPositionCoordinate> original, HashMap<Tag, float> current, Seq<SKFontVariationAxis> parameters) = _variations.GetOrAdd(based, static face => {
             Seq<SKFontVariationPositionCoordinate> position = toSeq(face.VariationDesignPosition).Strict();
             return Tuple.Create(position, toHashMap(position.Map(static at => ((Tag)(uint)at.Axis, at.Value))), toSeq(face.VariationDesignParameters).Strict());
         });
-        (Seq<SKFontVariationPositionCoordinate> original, HashMap<Tag, float> current, Seq<SKFontVariationAxis> parameters) = metadata;
         Seq<SKFontVariationPositionCoordinate> position = parameters.Map(axis => (Tag)(uint)axis.Tag switch {
             var tag => new SKFontVariationPositionCoordinate {
                 Axis = axis.Tag,
@@ -66,16 +65,16 @@ public sealed class Shaping : IDisposable {
         }).Strict();
         int palette = (style.Dark ? Some(HarfBuzzFace(based)) : None)
             .Bind(static face => Range(0, face.PaletteCount).Find(index => face.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground))).IfNone(0);
-        if (position == original && palette is 0 && style.Palette.IsEmpty) return based;
-        lock (_gate) {
-            (nint, Seq<SKFontVariationPositionCoordinate>, int, Seq<SKFontPaletteOverride>) key = (based.Handle, position, palette, style.Palette);
-            if (_clones.TryGetValue(key, out SKTypeface? kept)) return kept;
-            SKTypeface clone = based.Clone(new SKFontArguments { VariationDesignPosition = [.. position], PaletteIndex = palette, PaletteOverrides = [.. style.Palette] });
-            if (ReferenceEquals(clone, based)) return based;
-            _bases.AddOrUpdate(clone, based);
-            _clones.Add(key, clone);
-            return clone;
-        }
+        (nint, Seq<SKFontVariationPositionCoordinate>, int, Seq<SKFontPaletteOverride>) key = (based.Handle, position, palette, style.Palette);
+        return position == original && palette is 0 && style.Palette.IsEmpty ? based
+            : _clones.TryGetValue(key, out SKTypeface? kept) ? kept
+            : Some(based.Clone(new SKFontArguments { VariationDesignPosition = [.. position], PaletteIndex = palette, PaletteOverrides = [.. style.Palette] }))
+                .Filter(clone => !ReferenceEquals(clone, based))
+                .Map(clone => {
+                    _bases.AddOrUpdate(clone, based);
+                    _clones.Add(key, clone);
+                    return clone;
+                }).IfNone(based);
     }
 
     private sealed class FontMapping(Shaping shaping) : FontMapper {

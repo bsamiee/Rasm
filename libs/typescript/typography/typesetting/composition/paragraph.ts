@@ -230,7 +230,7 @@ class Paragraph extends Data.Class<{
     compose(widths: Widths) {
         const measure = this.#measure(widths);
         const reach = extent(this.#list, measure, this.style.tabs);
-        const breaking = this.style.breaking;
+        const { breaking } = this.style;
         const totalFit = ParagraphStyle.fields.breaking.schema.guards.TotalFit(breaking) && !this.#list.atoms.some(({ tab }) => Option.isSome(tab)) ? Option.some(breaking) : Option.none();
         return this.#set(
             this.#list,

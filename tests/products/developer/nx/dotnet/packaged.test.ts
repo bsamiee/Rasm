@@ -15,10 +15,6 @@ vi.mock(import('node:url'), async (actual) => {
     return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[/\\]analyzer[/\\]dist[/\\]MsbuildAnalyzer\.dll$)/u, () => analyzerTemp.path) };
 });
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const LIBRARY = '<Project Sdk="Microsoft.NET.Sdk" />\n';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('removed', { scope: 'file', auto: true }, ({}, { onCleanup }) => {
@@ -33,8 +29,8 @@ describe('packaged analyzer', () => {
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
         Workspace.replacePath(analyzer.folder, { dotnet: `echo launched >> ${analyzer.folder}/launches.log\nexec /bin/cat ${analyzer.report}` });
 
-        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);
+        const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);
 
-        expect([graph.nodes, existsSync(join(analyzer.folder, 'launches.log')) && readFileSync(join(analyzer.folder, 'launches.log'), 'utf-8'), logged.mock.calls.filter((call) => /MsbuildAnalyzer\.dll absent$/u.test(call.join(' '))).length]).toStrictEqual([{}, false, 1]);
+        expect([graph.nodes, existsSync(join(analyzer.folder, 'launches.log')) && readFileSync(join(analyzer.folder, 'launches.log'), 'utf-8'), logged.mock.calls.filter((call) => call.join(' ').endsWith('MsbuildAnalyzer.dll absent')).length]).toStrictEqual([{}, false, 1]);
     });
 });

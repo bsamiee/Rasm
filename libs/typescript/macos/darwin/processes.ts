@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
-import { Ffi, ffiLayer } from '#/ffi';
-import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Option, PlatformError, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -273,10 +273,6 @@ function decodeFlags<const Name extends string>(group: Record.ReadonlyRecord<Nam
     ];
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const processesLayer = Layer.effect(Processes, Processes.make).pipe(Layer.provide([coreFoundationLayer, ffiLayer]));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Processes, processesLayer };
+export { Processes };

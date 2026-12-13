@@ -1,12 +1,12 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { ExitError } from '@rasm/process/errors';
 import { Forward } from '@rasm/ssh/forward';
 import { Effect, FileSystem, Option, Path, pipe, Schema, Struct } from 'effect';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('commands', (methods) => {
+Sshd.describe('commands', (methods) => {
     methods.effect.each([
         { status: 255, env: {}, reported: 'Exit 255' },
         { status: 255, env: { SENT: 'sent' }, reported: 'Exit 255' },

@@ -4,13 +4,13 @@ import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Schema } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, type Predicate, Record, Schema } from 'effect';
 import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
-import { RateLimiter } from 'effect/persistence';
+import { PersistedQueue, RateLimiter } from 'effect/persistence';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
-import { fileSystemRendererLayer } from '#/html/renderer';
+import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -22,13 +22,14 @@ const serve = Function.flow(
         Effect.gen(function* () {
             const [fs, path, cacheControl] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Effect.all(Record.map(app.cache, (policy) => encodePolicy(policy))).pipe(Effect.orDie)]);
             const root = path.resolve(options.assetsRoot ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
+            const sqlite = (variable: string) =>
+                Effect.map(
+                    Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
+                    ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, fs))),
+                );
             return {
                 runtime: {
-                    sqlite: (variable: string) =>
-                        Effect.map(
-                            Effect.promise(() => import('@rasm/database/dialects/sqlite/node')),
-                            ({ SqliteNode }) => SqliteNode.layerConfig(Config.all({ filename: Config.NonEmptyString(variable) })).pipe(Layer.provide(Layer.succeed(FileSystem.FileSystem, fs))),
-                        ),
+                    sqlite,
                     bucket: (variable: string) => Effect.all([Config.NonEmptyString(variable), Effect.promise(() => import('@rasm/object-storage/providers/s3'))]).pipe(Effect.map(([bucket, { S3 }]) => S3.env(bucket))),
                     postgres: Config.Redacted,
                     rateLimit: (variable: string, { limit, period }: { readonly limit: number; readonly period: number }) =>
@@ -36,8 +37,12 @@ const serve = Function.flow(
                             Effect.provide(RateLimiter.layerStoreMemory),
                             Effect.map((limiter) => (key: string) => limiter.consume({ key, limit, window: Duration.seconds(period), onExceeded: 'fail' }).pipe(Effect.mapError(HostingError.from({ _tag: 'Limited' }, variable)), Effect.asVoid)),
                         ),
+                    cluster: (binding: Predicate.Refinement.Out<typeof App.clustered>, variable: string) =>
+                        App.Binding.$is('Queue')(binding)
+                            ? Effect.map(sqlite(variable), (database) => PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()), Layer.provide(database)))
+                            : Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`)),
                 },
-                services: Layer.merge(fileSystemRendererLayer(root, options.renderer), layerNodeHttpOptions({ keepAlive: true })),
+                services: Layer.merge(Layer.effect(Renderer, Renderer.make({ root, fileSystem: fs, path }, options.renderer)), layerNodeHttpOptions({ keepAlive: true })),
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: Mount }>()(Mount.pipe(Effect.map((tasks) => (effect) => Effect.provideService(effect, Mount, tasks))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),

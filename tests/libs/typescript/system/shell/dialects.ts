@@ -1,9 +1,10 @@
+import { layer } from '@effect/platform-node/NodeServices';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Context, Effect, Layer, Option, Record } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { inject } from 'vitest';
-import { Oracle, oracleLayer } from '#/oracle';
+import { Oracle } from '#/oracle';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,6 +42,11 @@ const rehydrate = (payload: DialectPayload): Dialect =>
         variables: new Map(Array.from(payload.variables, ([key, value]) => [key, Option.fromUndefinedOr(value)])),
     });
 
+const probe = (shell: Shell['Service'], oracle: Oracle['Service']) => (program: string, given: Readonly<Record<string, string>> = {}, source?: string) =>
+    oracle.located(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes', ...(source === undefined ? {} : { source }) })));
+
+const host = Layer.mergeAll(Layer.effect(Shell, Shell.make({ processor })), Layer.effect(Oracle, Oracle.make)).pipe(Layer.provideMerge(layer));
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', {
@@ -48,25 +54,27 @@ class Dialects extends Context.Service<Dialects>()('@rasm/test-shell/dialects', 
         const [shell, oracle] = yield* Effect.all([Shell, Oracle]);
         const snapshot = inject('dialects');
         return {
-            probed: (program: string, given: Readonly<Record<string, string>> = {}, source?: string) => Effect.flatMap(oracle.located(program), (binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes', ...(source === undefined ? {} : { source }) })),
+            probed: probe(shell, oracle),
             named: Record.map(snapshot.named, rehydrate),
             localized: Record.map(snapshot.localized, (group) => Record.map(group, rehydrate)),
         };
     }),
 }) {
+    static readonly open = Effect.gen(function* () {
+        const context = yield* Layer.build(host);
+        const dialects = yield* Effect.provideContext(Dialects.make, context);
+        return Context.add(context, Dialects, dialects);
+    });
+
     static readonly probe = Effect.gen(function* () {
         const [shell, oracle] = yield* Effect.all([Shell, Oracle]);
-        const probed = (program: string, given: Readonly<Record<string, string>>) => Effect.flatMap(oracle.located(program), (binary) => shell.dialect({ shell: binary, environment: { ...oracle.environment, ...given }, timeout: '2 minutes' }));
+        const probed = probe(shell, oracle);
         const named = (given: Readonly<Record<string, string>>) => Effect.all({ sh: probed('sh', given), '/bin/sh': probed('/bin/sh', given), bash: probed('bash', given), zsh: probed('zsh', given), dash: probed('dash', given) }, { concurrency: 'unbounded' });
         const [inherited, localized] = yield* Effect.all([named({}), Effect.all(Record.map(Oracle.charsets, named), { concurrency: 'unbounded' })], { concurrency: 'unbounded' });
         return { named: Record.map(inherited, dehydrate), localized: Record.map(localized, (group) => Record.map(group, dehydrate)) };
-    });
+    }).pipe(Effect.provide(host));
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const dialectsLayer = Dialects.make.pipe(Layer.effect(Dialects), Layer.provideMerge(Shell.make({ processor }).pipe(Layer.effect(Shell), Layer.provideMerge(oracleLayer))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Dialects, dialectsLayer };
+export { Dialects };

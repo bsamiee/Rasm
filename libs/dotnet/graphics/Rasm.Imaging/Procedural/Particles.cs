@@ -14,7 +14,7 @@ public sealed record PointCells(ShortSideLength Spacing, float Density, float Si
     public const float Randomness = 0.5f;
     public const float Largest = (1f - Randomness) / 2f;
 
-    public bool Empty => Size is 0f || Density is 0f;
+    public bool IsEmpty => Size is 0f || Density is 0f;
 
     public double Reach => (double)(float)Spacing * Size * Largest;
 }

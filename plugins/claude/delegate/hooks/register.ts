@@ -1,9 +1,8 @@
 import { mount } from '@rasm/claude-harness/mount';
-import { Bash, bashLayer } from '@rasm/claude-harness/session/bash';
+import { Bash } from '@rasm/claude-harness/session/bash';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Format } from '@rasm/format/format';
 import { ProcessTree } from '@rasm/process/tree';
-import { Shell } from '@rasm/shell/shell';
 import type { AgentReportResult, On, SessionMessage, ToolCallResult } from 'claude-code';
 import { Array, ByteSize, Cache, Channel, Config, Context, Data, DateTime, Duration, Effect, Equal, Exit, Fiber, FileSystem, Filter, Layer, Match, Option, Path, Predicate, Record, Result, Schedule, Schema, Stream, Struct } from 'effect';
 
@@ -74,8 +73,7 @@ class Runner extends Context.Service<
 
 const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<string>) {
     const opened = yield* Bash.use((bash) => bash.shell(agent));
-    const { dialect, cwd } = yield* opened.environment;
-    const script = yield* Shell.use((shell) => shell.read(command, { dialect, cwd }));
+    const script = yield* opened.read(command);
     const top = (yield* script.invocations).filter(({ within }) => Array.isReadonlyArrayEmpty(within));
     const { stmts } = script.tree.syntax;
     const isSimpleCall = Predicate.isTupleOf(stmts, 1) && !stmts[0].background && !stmts[0].negated && stmts[0].cmd?.type === 'CallExpr';
@@ -90,7 +88,7 @@ const read = Effect.fnUntraced(function* (command: string, agent: Option.Option<
     ].flatMap(({ reason, holds }) => (holds ? [reason] : []));
     const files = Array.dedupe(top.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))].flatMap(({ text }) => text.pipe(Option.map(opened.path.resolve), Option.toArray))));
     const invoked = Option.flatMap(Array.head(top), (invocation) => Option.map(invocation.name, (program) => Command.make({ program, words: Array.filterMap(Array.drop(invocation.words, 1), Filter.fromPredicateOption(Struct.get('text'))) })));
-    return { script, exec: opened.exec, cwd, refused, files, command: Array.isReadonlyArrayEmpty(refused) ? invoked : Option.none() };
+    return { script, exec: opened.exec, cwd: opened.path.resolve(), refused, files, command: Array.isReadonlyArrayEmpty(refused) ? invoked : Option.none() };
 });
 const sample = Effect.fnUntraced(function* (pid: number) {
     const tree = yield* ProcessTree.read;
@@ -133,7 +131,7 @@ const layer = Layer.effect(
                 ),
         };
     }),
-).pipe(Layer.provideMerge(bashLayer));
+).pipe(Layer.merge(Layer.effect(Bash, Bash.make())));
 
 function register(on: On) {
     mount(on, {

@@ -5,21 +5,19 @@ import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
 import { memoryFork } from '#/hooks/memory-fork';
 import { promptRecall } from '#/hooks/prompt-recall';
-import { Activity, activityLayer } from '#/hooks/state/activity';
-import { Memories, memoriesLayer } from '#/hooks/state/memories';
-import { recallIndexLayer } from '#/hooks/state/recall-index';
-import { Settings, settingsLayer } from '#/hooks/state/settings';
+import { Activity } from '#/hooks/state/activity';
+import { Memories } from '#/hooks/state/memories';
+import { RecallIndex } from '#/hooks/state/recall-index';
+import { Settings } from '#/hooks/state/settings';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layer = memoriesLayer.pipe(Layer.provideMerge(activityLayer), Layer.provideMerge(settingsLayer), Layer.merge(recallIndexLayer));
 
 function register(on: On, options?: PluginOptions) {
     mount(
         on,
         {
             options,
-            layer,
+            layer: Layer.mergeAll(Layer.effect(Memories, Memories.make), Layer.effect(Activity, Activity.make), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
             tools: indexGuard.tools,
             commands: dreamPass.commands,
             render: {

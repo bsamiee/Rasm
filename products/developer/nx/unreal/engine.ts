@@ -90,10 +90,7 @@ class Engine extends Data.Class<{
         const launcher = join(epic, 'UnrealEngineLauncher', 'LauncherInstalled.dat');
         const chain = NxWorkspace.ancestors(project);
         const registry = Effect.all(
-            [
-                NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
-                fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(decodeRegistry), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
-            ],
+            [NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)), fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(decodeRegistry), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>))],
             { concurrency: 'unbounded' },
         ).pipe(Effect.map(([launched, installed]) => ({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed })));
         const { located, searched } = yield* Match.value(association).pipe(

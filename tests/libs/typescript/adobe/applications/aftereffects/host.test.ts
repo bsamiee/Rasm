@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { render } from '@rasm/aftereffects/render';
-import { AfterEffects, afterEffectsLayer } from '@rasm/aftereffects/scripting/application';
+import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { toolbar } from '@rasm/aftereffects/toolbar';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
@@ -84,7 +84,7 @@ const hosted = () => {
         other,
         folder,
         footage,
-        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(afterEffectsLayer), UxpHostFixture.withHostRequire({ aftereffects: module })),
+        run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(AfterEffects, AfterEffects.make), UxpHostFixture.withHostRequire({ aftereffects: module })),
     };
 };
 

@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { render } from '@rasm/illustrator/render';
 import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.es5';
-import { Illustrator, illustratorLayer } from '@rasm/illustrator/scripting/application';
+import { Illustrator } from '@rasm/illustrator/scripting/application';
 import { toolbar } from '@rasm/illustrator/workspace/toolbar';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
@@ -119,7 +119,7 @@ describe(Illustrator, () => {
                     const reference = containment.reference(pageItem);
                     assert.strictEqual(Option.map(reference, (held) => held.specifier).pipe(Option.getOrThrow), '/document[@fullName="/art/B.ai"]/pageItem[@uuid="item-b"]');
                 }),
-            ).pipe(Effect.provide(illustratorLayer));
+            ).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make));
         }),
     );
 
@@ -129,7 +129,7 @@ describe(Illustrator, () => {
             yield* hosted();
             const target = '/document[0]/pageItem[@uuid="item-b"]';
             const specifier = yield* requested(target);
-            const error = yield* Effect.flip(Illustrator.use(({ containment }) => containment.resolve(specifier)).pipe(Effect.provide(illustratorLayer)));
+            const error = yield* Effect.flip(Illustrator.use(({ containment }) => containment.resolve(specifier)).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make)));
             assert.instanceOf(error, SearchError);
             assert.deepStrictEqual([error.reason._tag, error.subject, error.query], ['Missing', 'pageItem', Option.some(target)]);
         }),
@@ -144,7 +144,7 @@ describe(render, () => {
         'captures $target into the requested file at its exact bounds',
         Effect.fnUntraced(function* ({ target, document, bounds }) {
             const { documents } = yield* hosted();
-            yield* render(yield* requested(target), written).pipe(Effect.provide(illustratorLayer));
+            yield* render(yield* requested(target), written).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make));
             const captures = Array.flatMap(documents, (owner) => owner.imageCapture.mock.calls.map((call) => ({ owner, call })));
             assert.deepStrictEqual(captures, [{ owner: documents[document], call: [written, bounds, new ImageCaptureOptions({ resolution: 72, transparency: true, antiAliasing: true })] }]);
         }),
@@ -154,7 +154,7 @@ describe(render, () => {
         'refuses capture of non-bounded or non-document target %s',
         Effect.fnUntraced(function* (target) {
             const { documents } = yield* hosted();
-            const error = yield* Effect.flip(render(yield* requested(target), written).pipe(Effect.provide(illustratorLayer)));
+            const error = yield* Effect.flip(render(yield* requested(target), written).pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make)));
             assert.instanceOf(error, SearchError);
             assert.deepStrictEqual([error.reason._tag, error.subject, error.query], ['Missing', 'document, artboard, or page item', Option.some(target)]);
             assert.deepStrictEqual(
@@ -171,7 +171,7 @@ describe('Illustrator toolbar', () => {
         Effect.fnUntraced(function* () {
             const { app } = yield* hosted();
             app.selectedTool = '';
-            const error = yield* Effect.flip(toolbar.current.pipe(Effect.provide(illustratorLayer)));
+            const error = yield* Effect.flip(toolbar.current.pipe(Effect.provideServiceEffect(Illustrator, Illustrator.make)));
             assert.instanceOf(error, Schema.SchemaError);
         }),
     );

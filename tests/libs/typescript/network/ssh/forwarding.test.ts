@@ -1,11 +1,11 @@
 import { BoundSocket } from 'node:net';
 import process from 'node:process';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { Forward } from '@rasm/ssh/forward';
 import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Scope } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PeerRequest } from '#/peer';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const readBanner = Option.map((text: string) => text.slice(0, banner.length));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('forwarding', (methods) => {
+Sshd.describe('forwarding', (methods) => {
     methods.effect(
         'forwards a local port to an address the server dials, and stops listening on it with its scope',
         Effect.fnUntraced(function* () {

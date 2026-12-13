@@ -11,8 +11,8 @@ import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type View } from 'effect/ui';
 import { type Case, type Play, TestHost } from 'effect/ui/testing';
 import { TuiHost } from '#/host';
-import { keyMapLayer } from '#/keymap';
-import { Overlay, overlayLayer } from '#/overlay';
+import { KeyMap } from '#/keymap';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,12 +61,12 @@ const stage = Effect.fnUntraced(function* <Model, Msg, Events, Props, R>(start: 
     const live = yield* keymap;
     const context = yield* Layer.build(
         Layer.mergeAll(
-            overlayLayer({ size: { width, height }, focused: () => null }),
+            Layer.effect(Overlay, Overlay.make({ size: { width, height }, focused: Function.constNull })),
             themed({ theme, depth, colors }).pipe(
                 Effect.flatMap((value) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(Theme.atom, value))),
                 Layer.effectDiscard,
             ),
-        ).pipe(Layer.provideMerge(keyMapLayer({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions })), Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)), Layer.provideMerge(TestHost.layer(scheduler))),
+        ).pipe(Layer.provideMerge(Layer.effect(KeyMap, KeyMap.make({ keymap: live.keymap, typing: { get: Function.constFalse, subscribe: () => Function.constVoid }, actions }))), Layer.provideMerge(Layer.mergeAll(TestOpenTuiEvents.layer, AtomRegistry.layer)), Layer.provideMerge(TestHost.layer(scheduler))),
     );
     const host = Context.get(context, TestOpenTuiEvents.TestOpenTuiHost);
     host.rect({ x: 0, y: 0, width, height });

@@ -54,7 +54,7 @@ public sealed class FilteringGradeToneTests {
         _ = Expect.FailedReason(Video.Echo(-0.5d, 1d, 0.2f), ImagingReason.Range);
 
         Assert.Equal(25L, TelevisionSystem.Pal.Frame(1d));
-        _ = Expect.FailedReason(Video.Halation(new PixelPass.Frame(), []), ImagingReason.Empty);
+        _ = Expect.FailedReason(Video.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
     }
 
     // --- [GRADING]
@@ -83,7 +83,7 @@ public sealed class FilteringGradeToneTests {
         Assert.Equal([0f, 0.5f, 1f], RampSampling.Endpoint.Positions(3).ThrowIfFail());
         Assert.Equal([0.25f, 0.75f], RampSampling.Midpoint.Positions(2).ThrowIfFail());
         _ = Expect.FailedReason(RampSampling.Endpoint.Positions(1), ImagingReason.Range);
-        _ = Expect.FailedReason(ColorRamp.From(RampSampling.Endpoint, []), ImagingReason.Empty);
+        _ = Expect.FailedReason(ColorRamp.From(RampSampling.Endpoint, []), ImagingReason.NoSamples);
     }
 
     // --- [TONE_AND_VIEWS]

@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { closeSync } from 'node:fs';
 import { Socket } from 'node:net';
-import { Array, Context, Effect, Layer, PlatformError, Result, Stream } from 'effect';
-import { Ffi, ffiLayer } from '#/ffi';
+import { Array, Context, Effect, PlatformError, Result, Stream } from 'effect';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -116,10 +116,6 @@ class Notifications extends Context.Service<Notifications>()('@rasm/darwin/notif
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const notificationsLayer = Layer.effect(Notifications, Notifications.make).pipe(Layer.provide(ffiLayer));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Notifications, notificationsLayer };
+export { Notifications };

@@ -7,13 +7,13 @@ import { TerminalCapabilities } from 'effect/cli';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Renderer, type Router, RouterStack, type View } from 'effect/ui';
 import { TuiError } from '#/errors';
-import { keyMapLayer } from '#/keymap';
-import { Overlay, overlayLayer } from '#/overlay';
+import { KeyMap } from '#/keymap';
+import { Overlay } from '#/overlay';
 import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Options = Pick<OpenTuiHost.MakeHostOptions, 'renderables' | 'clipboard'> & Pick<NonNullable<Parameters<typeof keyMapLayer>[0]>, 'actions'>;
+type Options = Pick<OpenTuiHost.MakeHostOptions, 'renderables' | 'clipboard'> & Pick<Parameters<typeof KeyMap.make>[0], 'actions'>;
 
 type RunOptions<V extends View.Elements, RF, Events> = OpenTuiHost.MountOptions<V, RF, Events> & Pick<Options, 'actions'> & { readonly theme?: NonNullable<Parameters<typeof Theme.detect>[1]> | undefined };
 
@@ -21,13 +21,14 @@ type RunOptions<V extends View.Elements, RF, Events> = OpenTuiHost.MountOptions<
 
 const TuiHost = {
     layer: <E, R>(renderer: CliRenderer, theme: Effect.Effect<Theme, E, R>, { actions, ...options }: Options = {}) =>
-        Layer.mergeAll(Theme.layer(renderer, theme), overlayLayer({ size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable })).pipe(
+        Layer.mergeAll(Theme.layer(renderer, theme), Layer.effect(Overlay, Overlay.make({ size: { width: renderer.width, height: renderer.height }, focused: () => renderer.currentFocusedRenderable }))).pipe(
             Layer.provideMerge(
-                Layer.unwrap(
-                    Effect.sync(() => {
-                        const keymap = createDefaultOpenTuiKeymap(renderer);
+                Layer.effect(
+                    KeyMap,
+                    Effect.gen(function* () {
+                        const keymap = yield* Effect.sync(() => createDefaultOpenTuiKeymap(renderer));
                         registerBaseLayoutFallback(keymap);
-                        return keyMapLayer({
+                        return yield* KeyMap.make({
                             keymap,
                             actions,
                             typing: {

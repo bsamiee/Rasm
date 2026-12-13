@@ -1,5 +1,5 @@
 import { type Client, SchemaRegistryClient } from '@confluentinc/schemaregistry';
-import { Config, Context, Duration, Effect, Layer, Schema, SchemaGetter } from 'effect';
+import { Context, Duration, Effect, Schema, SchemaGetter } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpServerResponse } from 'effect/http';
 import { SchemaRegistryError } from '#/errors';
 
@@ -42,6 +42,7 @@ const encodeConfig = Schema.encodeEffect(RegistryConfig);
 class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-registry/client/SchemaRegistry', {
     make: Effect.fnUntraced(function* (config: RegistryConfig) {
         const context = yield* Effect.context<never>();
+        const dispatch = Effect.runPromiseWith(context);
         const http = yield* HttpClient.HttpClient;
         const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, config.baseURLs[0]);
         const encoded = yield* Effect.mapError(encodeConfig(config), configuration);
@@ -55,9 +56,11 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
                             env: {
                                 fetch: (input, init) => {
                                     const request = new Request(input, init);
-                                    return Effect.runPromiseWith(context)(
-                                        Effect.promise(() => request.bytes()).pipe(
-                                            Effect.flatMap((body) => http.execute(HttpClientRequest.setBody(HttpClientRequest.fromWeb(request), body.byteLength === 0 ? HttpBody.empty : HttpBody.uint8Array(body, request.headers.get('content-type') ?? undefined)))),
+                                    const outgoing = HttpClientRequest.fromWeb(request);
+                                    const { body } = outgoing;
+                                    return dispatch(
+                                        (body._tag === 'Empty' ? Effect.succeed(outgoing) : Effect.promise(() => request.bytes()).pipe(Effect.map((bytes) => HttpClientRequest.setBody(outgoing, bytes.byteLength === 0 ? HttpBody.empty : HttpBody.uint8Array(bytes, body.contentType))))).pipe(
+                                            Effect.flatMap((prepared) => http.execute(prepared)),
                                             Effect.map((response) => HttpServerResponse.toWeb(HttpServerResponse.fromClientResponse(response), { context, signal: request.signal })),
                                             Effect.catch((error) => Effect.die(new TypeError('fetch failed', { cause: error }))),
                                         ),
@@ -78,12 +81,6 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerSchemaRegistry = (config: RegistryConfig) => Layer.effect(SchemaRegistry, SchemaRegistry.make(config));
-const layerSchemaRegistryConfig = (config: Config.Wrap<RegistryConfig>) => Layer.effect(SchemaRegistry, Config.unwrap(config).pipe(Effect.flatMap(SchemaRegistry.make)));
-const layerMockSchemaRegistry = layerSchemaRegistry({ baseURLs: ['mock://'] });
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerMockSchemaRegistry, layerSchemaRegistry, layerSchemaRegistryConfig, SchemaRegistry };
+export { SchemaRegistry };

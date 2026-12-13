@@ -99,16 +99,19 @@ const CommandSession = {
                 const indexed = remaining.map((round) => Map.groupBy(round, ({ name }) => name));
                 return yield* Effect.forEach(first, ({ name, metrics }) => {
                     const later = indexed.map((round) => round.get(name)?.[0]);
-                    const keys = Record.keys(metrics).toSorted().join(',');
-                    return later.every((held) => held !== undefined && Record.keys(held.metrics).toSorted().join(',') === keys)
+                    const keys = Record.keys(metrics);
+                    return later.every((held) => held !== undefined && Record.size(held.metrics) === keys.length && keys.every((key) => Record.has(held.metrics, key)))
                         ? Effect.succeed({
                               name,
                               metrics: Record.map(metrics, ({ samples, ...meta }, key) => {
-                                  const series = Array.prepend(Array.filterMap(later, (held) => Result.fromNullishOr(held?.metrics[key]?.samples, Function.constVoid)), samples);
+                                  const series = Array.prepend(
+                                      Array.filterMap(later, (held) => Result.fromNullishOr(held?.metrics[key]?.samples, Function.constVoid)),
+                                      samples,
+                                  );
                                   return { ...meta, samples: Array.flatten(series), ...(series.length > 1 && { rounds: series }) };
                               }),
                           })
-                        : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `metrics of ${name}`, expected: keys, actual: 'a round with another metric set' }, subject));
+                        : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `metrics of ${name}`, expected: keys.toSorted().join(','), actual: 'a round with another metric set' }, subject));
                 });
             }),
         };

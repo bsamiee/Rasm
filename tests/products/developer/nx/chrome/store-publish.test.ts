@@ -4,7 +4,7 @@ import chrome from '@rasm/nx-chrome';
 import { publish } from '@rasm/nx-chrome/executors/publish/executor';
 import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Clock, Deferred, Effect, Fiber, Formatter, Scheduler, Stream } from 'effect';
+import { Chunk, Clock, Deferred, Effect, Fiber, Formatter, MutableRef, Scheduler, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
@@ -64,17 +64,20 @@ const prepareClipper = async (workspace: Workspace, stated: { readonly item?: st
 const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({ onTestFinished }) => {
-        const asked = new Array<string>();
+        const asked = MutableRef.make(Chunk.empty<string>());
+        const requests = new Map<string, number>();
         const answers = new Map<string, readonly Response[]>();
         const waiters = new Map<number, Deferred.Deferred<void>>();
         transport.client = HttpClient.make((request, url) =>
             Effect.sync(() => {
                 const said = `${request.method} ${url.href}`;
-                asked.push([said, request.headers['authorization'] ?? ''].join(' ').trim());
+                const seen = MutableRef.updateAndGet(asked, Chunk.append([said, request.headers['authorization'] ?? ''].join(' ').trim()));
+                const count = (requests.get(said) ?? 0) + 1;
+                requests.set(said, count);
                 const queue = answers.get(said) ?? [];
-                const picked = queue.at(Math.min(asked.filter((line) => line.startsWith(said)).length, queue.length) - 1);
+                const picked = queue.at(Math.min(count, queue.length) - 1);
                 Deferred.doneUnsafe(
-                    waiters.getOrInsertComputed(asked.length, () => Deferred.makeUnsafe<void>()),
+                    waiters.getOrInsertComputed(seen.length, () => Deferred.makeUnsafe<void>()),
                     Effect.void,
                 );
                 return HttpClientResponse.fromWeb(request, picked?.clone() ?? Response.json({ error: `${said} is unknown` }, { status: 404 }));
@@ -86,7 +89,7 @@ const test = Workspace.it
             transport.scheduler = undefined;
         });
         return {
-            asked: () => [...asked],
+            asked: () => Chunk.toReadonlyArray(MutableRef.get(asked)),
             awaitRequest: (count: number) => waiters.getOrInsertComputed(count, () => Deferred.makeUnsafe<void>()),
             answer: (said: string, ...responses: readonly Response[]) => answers.set(said, responses),
         };

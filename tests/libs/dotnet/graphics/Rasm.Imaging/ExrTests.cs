@@ -179,13 +179,13 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         await using MemoryStream sink = new();
 
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.UInt16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Unsupported);
-        _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Empty);
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.NoSamples);
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([new("a", frame, ExrChannels.Rgba), new("b", other, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, sink), ImagingReason.Mismatch);
 
         string path = Path.Combine(_folder.FullName, "single.exr");
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, None, Multipart: false).Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
-        _ = await Expect.FailReasonAsync(ImageFile.Read(path, "nonexistent"), ImagingReason.Empty);
+        _ = await Expect.FailReasonAsync(ImageFile.Read(path, "nonexistent"), ImagingReason.NoSamples);
     }
 
     // --- [FIXTURES]

@@ -31,13 +31,14 @@ const plugin = Plugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (_missed, context) {
         const { workspaceRoot, options, isProject, readJson, readProjectName, targetName } = context;
-        const members = yield* Effect.cached(
-            Effect.map(context.glob(['**/package.json']), ([files = []]) =>
+        const members = yield* context.glob(['**/package.json']).pipe(
+            Effect.map(([files = []]) =>
                 files
                     .map(posix.dirname)
                     .filter(isProject)
                     .flatMap((root) => Option.toArray(readJson(posix.join(root, 'package.json'), PackageSummary)).map((summary) => ({ root, projectName: readProjectName(root), names: NxWorkspace.Dependencies.names(summary) }))),
             ),
+            Effect.cached,
         );
         return Effect.fnUntraced(function* (file: string) {
             const root = posix.dirname(file);

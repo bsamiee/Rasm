@@ -8,7 +8,6 @@ import { TypeScale } from '@rasm/typography/scale';
 import { Appearance } from '@rasm/web-ui/appearance';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
-import { browserKeyboardLayout, KeyboardLayout, keyboardLayoutFromMap } from '@rasm/web-ui/interaction/keyboard-layout';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
 import { Messages } from '@rasm/web-ui/messages';
@@ -493,16 +492,16 @@ describe('keyboard session fsm and layout service', () => {
             const elapsed = yield* Fiber.join(fiber);
             assert.strictEqual(elapsed._tag, 'ArmElapsed');
 
-            const azerty = yield* KeyboardLayout.use((layout) => Effect.all([layout.character('KeyQ'), layout.character('KeyZ'), layout.character('Digit1')])).pipe(Effect.provide(keyboardLayoutFromMap(new Map([['KeyQ', 'a']]))));
+            const azerty = yield* Effect.flatMap(KeyboardSession.layout(new Map([['KeyQ', 'a']])), ({ character }) => Effect.all([character('KeyQ'), character('KeyZ'), character('Digit1')]));
             assert.deepStrictEqual(azerty, [Option.some('a'), Option.some('z'), Option.some('1')]);
 
-            const fallback = yield* KeyboardLayout.use((layout) => Effect.all([layout.character('KeyA'), layout.character('Digit9'), layout.character('UnknownKey')])).pipe(Effect.provide(browserKeyboardLayout));
+            const fallback = yield* Effect.flatMap(KeyboardSession.layout(), ({ character }) => Effect.all([character('KeyA'), character('Digit9'), character('UnknownKey')]));
             assert.deepStrictEqual(fallback, [Option.some('a'), Option.some('9'), Option.none()]);
         }),
     );
 
     it.effect(
-        'caches navigator.keyboard.getLayoutMap inside the browser keyboard layer and refreshes on layoutchange',
+        'caches the keyboard layout and refreshes it on layoutchange',
         Effect.fnUntraced(function* () {
             const target = new EventTarget();
             const refreshed = yield* Deferred.make<void>();
@@ -521,23 +520,15 @@ describe('keyboard session fsm and layout service', () => {
                     return layouts[Math.min(index, layouts.length - 1)]?.() ?? Promise.resolve(new Map<string, string>());
                 },
             });
-            yield* Effect.acquireRelease(
-                Effect.sync(() => vi.stubGlobal('navigator', { keyboard: fakeKeyboard })),
-                () => Effect.sync(() => vi.unstubAllGlobals()),
-            );
-            const result = yield* KeyboardLayout.use((layout) =>
-                Effect.gen(function* () {
-                    const first = yield* layout.character('KeyQ');
-                    const second = yield* layout.character('KeyQ');
-                    const countBeforeChange = calls.size;
-                    target.dispatchEvent(new Event('layoutchange'));
-                    yield* Deferred.await(refreshed);
-                    yield* Effect.yieldNow;
-                    const after = yield* layout.character('KeyQ');
-                    return { first, second, countBeforeChange, after };
-                }),
-            ).pipe(Effect.provide(browserKeyboardLayout));
-            assert.deepStrictEqual(result, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
+            const { character } = yield* KeyboardSession.layout(fakeKeyboard);
+            const first = yield* character('KeyQ');
+            const second = yield* character('KeyQ');
+            const countBeforeChange = calls.size;
+            target.dispatchEvent(new Event('layoutchange'));
+            yield* Deferred.await(refreshed);
+            yield* Effect.yieldNow;
+            const after = yield* character('KeyQ');
+            assert.deepStrictEqual({ first, second, countBeforeChange, after }, { first: Option.some('a'), second: Option.some('a'), countBeforeChange: 1, after: Option.some('q') });
             assert.strictEqual(calls.size, 2);
         }, Effect.scoped),
     );

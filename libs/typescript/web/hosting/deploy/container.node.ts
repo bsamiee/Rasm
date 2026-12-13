@@ -1,6 +1,6 @@
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Match, Record, Result, Schema, SemVer, String } from 'effect';
+import { Config, Duration, Effect, Match, Predicate, Record, Result, Schema, SemVer, String } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
@@ -53,12 +53,12 @@ const planContainer = Effect.fn('planContainer')(function* ({
               );
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
-    const sqliteEntries = Record.filter(app.env, App.Binding.$is('Sqlite'));
+    const sqliteEntries = Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue')));
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
                 Match.tag('Postgres', 'Secret', 'Webhook', () => Result.succeed(Config.Redacted(variable))),
-                Match.tag('Kv', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
+                Match.tag('Kv', 'Workflow', 'DurableObject', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.when({ _tag: 'Bucket', infrequentAccess: (ages) => !Record.isEmptyRecord(ages) }, () => HostingError.of({ _tag: 'Unsupported', fields: ['infrequentAccess'] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.orElse(() => Result.failVoid),
             ),

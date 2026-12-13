@@ -1,7 +1,7 @@
 import { Containment } from '@rasm/object-model/containment';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
-import { Context, Effect, Layer, Path, Predicate, Schema, Struct } from 'effect';
+import { Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -22,10 +22,11 @@ const Globals = Schema.Struct({ UserInteractionLevel: Schema.Struct({ DONTDISPLA
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+const readGlobals = Schema.decodeUnknownEffect(Globals);
 const isDocument = Schema.is(Document)<object>;
 const isPageItem = Schema.is(PageItem)<object>;
 class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/scripting/application/Illustrator', {
-    make: Effect.map(Effect.all([UxpHost.require('illustrator', Module), Effect.suspend(() => Schema.decodeUnknownEffect(Globals)(globalThis))]), ([{ app }, globals]) => ({
+    make: Effect.map(Effect.all([UxpHost.require('illustrator', Module), Effect.suspend(() => readGlobals(globalThis))]), ([{ app }, globals]) => ({
         ...globals,
         app,
         containment: new Containment(app, {
@@ -42,10 +43,6 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/scri
     static readonly execute = (code: string) => Illustrator.use(({ containment }) => UxpHost.execute(containment, code));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const illustratorLayer = Layer.effect(Illustrator, Illustrator.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Illustrator, illustratorLayer };
+export { Illustrator };

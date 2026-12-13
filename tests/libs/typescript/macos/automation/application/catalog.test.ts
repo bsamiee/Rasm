@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest';
-import { ApplicationCatalog, applicationCatalogLayer } from '@rasm/macos-automation/application/catalog.node';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import type { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { Array, Cause, Context, Effect, HashSet, Layer, Logger, Option, Queue, Record, References, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cause, Effect, HashSet, Layer, Logger, Option, Queue, Record, References, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
@@ -39,8 +39,8 @@ const catalog = Effect.fnUntraced(function* (initial: typeof Installation.Listin
         ),
     );
     const server = Layer.mock(AutomationClient, { installed: offered, running, ...found });
-    const context = yield* Layer.build(applicationCatalogLayer(ApplicationCatalog.fromInstallations).pipe(Layer.provide(server))).pipe(Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
-    return { catalog: Context.get(context, ApplicationCatalog), offered, logs };
+    const service = yield* ApplicationCatalog.make().pipe(Effect.provide(server), Effect.provideService(References.MinimumLogLevel, 'Warn'), Effect.provideService(Logger.CurrentLoggers, new Set([Logger.make((log) => Queue.offerUnsafe(logs, log))])));
+    return { catalog: service, offered, logs };
 });
 
 const warning = (log: Logger.Options<unknown>) => ({
@@ -142,7 +142,7 @@ describe(ApplicationCatalog.lookup, () => {
     );
 });
 
-describe(applicationCatalogLayer, () => {
+describe('Application catalog synchronization', () => {
     const editor = installed('Canvas', 'example.canvas');
     const palette = installed('Palette', 'example.palette', { activationPolicy: 'accessory' });
     const claim = { prefixes: ['example.canvas.'], server: 'canvas-provider', scope: 'drawing' };

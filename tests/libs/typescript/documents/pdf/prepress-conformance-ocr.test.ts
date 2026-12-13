@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assert, describe, it, vi } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
-import { Kura, layerWasm } from '@rasm/pdf/conformance/kura';
+import { Kura } from '@rasm/pdf/conformance/kura';
 import { Preflight } from '@rasm/pdf/conformance/preflight';
 import { Standard } from '@rasm/pdf/conformance/standard';
 import { Validation } from '@rasm/pdf/conformance/validation';
@@ -22,7 +22,7 @@ import { Marks } from '@rasm/pdf/prepress/marks';
 import { Encryption } from '@rasm/pdf/protection/encryption';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Chunk, DateTime, Effect, Layer, MutableRef, Option, Order, Predicate, Result, Schema } from 'effect';
+import { Array, Chunk, DateTime, Effect, MutableRef, Option, Order, Predicate, Result, Schema } from 'effect';
 import { verifyPassword } from 'kura-pdf-wasm';
 import { type DocumentBlock, type DocumentItem, PaddleOcrService, type QuarterTurn, type RecognitionResult } from 'ppu-paddle-ocr';
 import { Fixtures } from '#/fixtures';
@@ -63,7 +63,11 @@ const MOVED_TABLE_SCHEMA = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rejectedKura = (errorCode: string, suggestedLevel?: string) => Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) }));
+const refused = (errorCode: string, { password, suggestedLevel, target = '2b' }: { readonly password?: string; readonly suggestedLevel?: string; readonly target?: Standard } = {}) =>
+    Kura.make(() => Effect.succeed({ ok: false, errorCode, error: errorCode, ...(suggestedLevel === undefined ? {} : { suggestedLevel }) })).pipe(
+        Effect.flatMap(({ check }) => check(new Uint8Array(), Option.some(target), password === undefined ? {} : { password })),
+        Effect.flip,
+    );
 
 const member = (value: unknown, key: string): unknown => (Predicate.isObject(value) && key in value ? Reflect.get(value, key) : undefined);
 
@@ -269,44 +273,41 @@ describe('Standard bijection, Kura WASM, Preflight, and Validation', () => {
 
             const validated = yield* Validation.validate(converted.pdf, '2b');
             assert.isTrue(validated.compliant);
-        }, Effect.provide(layerWasm)),
+        }, Effect.provideServiceEffect(Kura, Kura.make())),
     );
 
     it.effect(
         'maps Kura error codes cleanly to PdfError reasons and filters Preflight reports by page',
         Effect.fnUntraced(function* () {
-            const malformed = yield* rejectedKura('PARSE_ERROR').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
+            const malformed = yield* refused('PARSE_ERROR');
             assert.strictEqual(malformed.reason._tag, 'Malformed');
 
-            const pwRequired = yield* rejectedKura('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b')).pipe(Effect.flip);
+            const pwRequired = yield* refused('PASSWORD_REQUIRED');
             assert.strictEqual(pwRequired.reason._tag, 'PasswordRequired');
 
-            const pwRejected = yield* rejectedKura('PASSWORD_REQUIRED').check(new Uint8Array(), Option.some('2b'), { password: 'bad' }).pipe(Effect.flip);
+            const pwRejected = yield* refused('PASSWORD_REQUIRED', { password: 'bad' });
             assert.strictEqual(pwRejected.reason._tag, 'PasswordRejected');
 
-            const nonconforming = yield* rejectedKura('NOT_PDFA', '2b').check(new Uint8Array(), Option.some('1b')).pipe(Effect.flip);
+            const nonconforming = yield* refused('NOT_PDFA', { suggestedLevel: '2b', target: '1b' });
             assert.deepStrictEqual(nonconforming.reason, { _tag: 'Nonconforming', engine: 'kura', suggested: '2b' });
 
-            const preflightLayer = Layer.succeed(
-                Kura,
-                Kura.make(() =>
-                    Effect.succeed({
-                        ok: true,
-                        compliant: false,
-                        issues: [
-                            { code: 'P1_WARN', detail: 'Page 1 warning', severity: 2, pages: [1] },
-                            { code: 'P2_ERR', detail: 'Page 2 error', severity: 3, pages: [2] },
-                        ],
-                        analysis: [{ code: 'DOC_INFO', detail: 'Doc info', severity: 1, pages: [] }],
-                    }),
-                ),
+            const kura = yield* Kura.make(() =>
+                Effect.succeed({
+                    ok: true,
+                    compliant: false,
+                    issues: [
+                        { code: 'P1_WARN', detail: 'Page 1 warning', severity: 2, pages: [1] },
+                        { code: 'P2_ERR', detail: 'Page 2 error', severity: 3, pages: [2] },
+                    ],
+                    analysis: [{ code: 'DOC_INFO', detail: 'Doc info', severity: 1, pages: [] }],
+                }),
             );
             const profile = Preflight.Profile.make({ 'kura-profile': 1, name: 'Test' });
-            const page0Report = yield* Preflight.run(new Uint8Array(), profile, { pages: [0] }).pipe(Effect.provide(preflightLayer));
+            const page0Report = yield* Preflight.run(new Uint8Array(), profile, { pages: [0] }).pipe(Effect.provideService(Kura, kura));
             assert.isTrue(page0Report.passed());
             assert.deepStrictEqual(page0Report.summary(), { Info: 1, Warn: 1, Error: 0 });
 
-            const fullReport = yield* Preflight.run(new Uint8Array(), profile).pipe(Effect.provide(preflightLayer));
+            const fullReport = yield* Preflight.run(new Uint8Array(), profile).pipe(Effect.provideService(Kura, kura));
             assert.isFalse(fullReport.passed());
             assert.deepStrictEqual(fullReport.summary(), { Info: 1, Warn: 1, Error: 1 });
         }),

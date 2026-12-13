@@ -1,10 +1,12 @@
 import { Buffer } from 'node:buffer';
 import { assert, expect, it } from '@effect/vitest';
-import { Ffi, ffiLayer } from '@rasm/darwin/ffi';
+import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { Vision, visionLayer } from '@rasm/darwin/frameworks/vision';
+import { Vision } from '@rasm/darwin/frameworks/vision';
 import { VisionRecognizer } from '@rasm/darwin/frameworks/vision-recognizer';
-import { Host, hostLayer } from '@rasm/darwin/host';
+import { Host } from '@rasm/darwin/host';
+import { Notifications } from '@rasm/darwin/notifications';
+import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
@@ -50,18 +52,16 @@ const renderedText = Effect.gen(function* () {
     return yield* Raster.bitmap(decoded);
 }).pipe(Effect.scoped);
 
-const withFfi = Effect.fnUntraced(function* <A, E>(layer: Layer.Layer<A, E>, change: (native: Ffi['Service']) => Effect.Effect<Ffi['Service']>) {
-    const native = yield* Ffi.make;
-    const fake = yield* change(native);
-    const scope = yield* Effect.scope;
-    const memo = yield* Layer.makeMemoMap;
-    yield* memo.getOrElseMemoize(ffiLayer, scope, () => Effect.succeed(Context.make(Ffi, fake)));
-    return yield* Layer.buildWithMemoMap(layer, memo, scope);
-});
+const withFfi = <A, E, R>(layer: Layer.Layer<A, E, R>, change: (native: Ffi['Service']) => Effect.Effect<Ffi['Service']>) =>
+    Layer.build(layer.pipe(Layer.provide(Layer.effect(Ffi, Effect.flatMap(Ffi.make, change)))));
+
+const coreFoundation = Layer.effect(CoreFoundation, CoreFoundation.make);
+const notifications = Layer.mergeAll(coreFoundation, Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto);
+const vision = Layer.effect(Vision, Vision.make).pipe(Layer.provide(notifications));
 
 const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown, request: unknown) =>
     withFfi(
-        VisionRecognizer(options),
+        VisionRecognizer(options).pipe(Layer.provide(vision)),
         Effect.fnUntraced(function* (native) {
             const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
             const run = Object.assign(
@@ -104,7 +104,7 @@ const recognizing = (options: typeof Recognizer.VisionOptions.Type, raw: unknown
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(visionLayer)('Vision native image boundary', (suite) => {
+it.layer(vision.pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))))('Vision native image boundary', (suite) => {
     suite.effect(
         'recognizes rendered PNG text at its original image coordinates',
         Effect.fnUntraced(function* () {
@@ -243,7 +243,7 @@ it.effect(
             fields,
             units: { vm_kernel_page_size: pages },
         } = sdk.structs.vm_statistics64;
-        const context = yield* withFfi(KernelStatistics, (native) =>
+        const context = yield* withFfi(KernelStatistics.pipe(Layer.provide(Layer.effect(Processes, Processes.make)), Layer.provide(coreFoundation)), (native) =>
             Effect.succeed({
                 ...native,
                 ffi: { ...native.ffi, getUint64: (pointer, offset = 0) => (pointer === 0n ? 4096n : native.ffi.getUint64(pointer, offset)) },
@@ -325,7 +325,7 @@ it.effect(
     'combines native memory pressure and thermal level with the current power mode and load advisories',
     Effect.fnUntraced(function* () {
         const context = yield* withFfi(
-            hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+            Layer.effect(Host, Host.make).pipe(Layer.provide(notifications)),
             Effect.fnUntraced(function* (native) {
                 const cf = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native), Effect.orDie);
                 const { functions } = native;

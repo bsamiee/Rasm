@@ -29,13 +29,17 @@ const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node
         return typeof operand === 'number' ? { value: -operand } : undefined;
     },
     Identifier: (sourceCode, node, seen) => {
-        const variable = Scopes.resolve(sourceCode, node);
-        const definition = Scopes.definition(variable);
-        const declarator = definition?.node.type === 'VariableDeclarator' && definition.node.parent.type === 'VariableDeclaration' && definition.node.parent.kind === 'const' ? definition.node : undefined;
-        const init = declarator?.init ?? undefined;
-        const bound = init === undefined ? undefined : evaluate(sourceCode, init, seen);
-        return variable === undefined && Nodes.isUndefined(node) ? { value: undefined } : bound;
+        const init = Scopes.initializer(sourceCode, node);
+        return init !== undefined
+            ? evaluate(sourceCode, init, seen)
+            : Scopes.isGlobal(sourceCode, node, 'undefined')
+              ? { value: undefined }
+              : Scopes.isGlobal(sourceCode, node, 'Infinity')
+                ? { value: Number.POSITIVE_INFINITY }
+                : undefined;
     },
+    MemberExpression: (sourceCode, node) =>
+        node.type === 'MemberExpression' && Nodes.key(node) === 'POSITIVE_INFINITY' && Scopes.isGlobal(sourceCode, node.object, 'Number') ? { value: Number.POSITIVE_INFINITY } : undefined,
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -46,6 +50,27 @@ const Scopes = {
     declared: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Variable | undefined => (node?.type === 'Identifier' ? sourceCode.getScope(node).set.get(node.name) : undefined),
     reads: (variable: Variable | undefined): readonly ESTree.Node[] => (variable?.references ?? []).filter(({ init }) => !init).map(({ identifier }) => identifier),
     definition: (variable: Variable | undefined): Definition | undefined => variable?.defs.find(({ node }) => node.type !== 'TSTypeAliasDeclaration' && node.type !== 'TSInterfaceDeclaration') ?? variable?.defs[0],
+    initializer: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node | undefined => {
+        const held = Scopes.definition(Scopes.resolve(sourceCode, node))?.node;
+        return held?.type === 'VariableDeclarator' && held.id.type === 'Identifier' && held.parent.type === 'VariableDeclaration' && held.parent.kind === 'const' ? (held.init ?? undefined) : undefined;
+    },
+    imported: (sourceCode: SourceCode, node: ESTree.Node): { readonly source: string; readonly name: string } | undefined => {
+        const definition = Scopes.definition(Scopes.resolve(sourceCode, node.type === 'MemberExpression' ? node.object : node));
+        const specifier = definition?.type === 'ImportBinding' ? definition.node : undefined;
+        const declaration = specifier?.parent;
+        const name =
+            node.type === 'MemberExpression'
+                ? specifier?.type === 'ImportNamespaceSpecifier' || specifier?.type === 'ImportDefaultSpecifier'
+                    ? Nodes.key(node)
+                    : undefined
+                : specifier?.type === 'ImportSpecifier' && specifier.importKind !== 'type'
+                  ? specifier.imported.type === 'Identifier'
+                      ? specifier.imported.name
+                      : specifier.imported.value
+                  : undefined;
+        return declaration?.type === 'ImportDeclaration' && declaration.importKind !== 'type' && name !== undefined ? { source: declaration.source.value, name } : undefined;
+    },
+    isGlobal: (sourceCode: SourceCode, node: ESTree.Node, name: string): boolean => node.type === 'Identifier' && node.name === name && (Scopes.resolve(sourceCode, node)?.defs.length ?? 0) === 0,
     value: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Static | undefined => (node === null || node === undefined ? undefined : evaluate(sourceCode, node, new Set())),
     isModuleLevel: ({ scope }: Variable): boolean => scope.type === 'module' || scope.type === 'global',
     isClosed: (sourceCode: SourceCode, node: ESTree.Node): boolean => !Nodes.isSuspended(sourceCode, node) && Scopes.references(sourceCode, node).every(({ resolved }) => resolved === null || Scopes.isModuleLevel(resolved) || resolved.identifiers.every((identifier) => Nodes.contains(node, identifier))),

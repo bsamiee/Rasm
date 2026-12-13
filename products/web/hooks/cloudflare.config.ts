@@ -5,7 +5,7 @@ import hosting from '#/hosting.config';
 
 export default cloudflareConfig(hosting, {
     compatibilityDate: '2026-11-27',
-    entrypoint: './server/main.ts',
+    entrypoint: './server/worker.ts',
     observability: { enabled: true, traces: { enabled: true } },
     workersDev: true,
 });

@@ -1,6 +1,5 @@
-import { layer } from '@effect/platform-node/NodeServices';
 import { Invocation } from '@rasm/shell/analysis/invocation';
-import { Array, Cause, Config, Context, Effect, FileSystem, Layer, Option, Path, Redacted, Schema, String, Struct } from 'effect';
+import { Array, Cause, Config, Context, Effect, FileSystem, Option, Path, Redacted, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -128,10 +127,6 @@ class Oracle extends Context.Service<Oracle>()('@rasm/test-shell/oracle', {
     static readonly charsets = { ascii: { LC_ALL: 'C' }, utf8: { LC_ALL: 'C.UTF-8' } } as const;
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const oracleLayer = Oracle.make.pipe(Layer.effect(Oracle), Layer.provideMerge(layer));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Oracle, oracleLayer };
+export { Oracle };

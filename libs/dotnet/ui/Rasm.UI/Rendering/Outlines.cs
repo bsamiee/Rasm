@@ -57,7 +57,7 @@ internal abstract class Outline : IDisposable {
         internal override bool Contains(SKPoint at) => _path.Value.Contains(at.X, at.Y);
 
         public override void Dispose() {
-            if (_path.IsValueCreated) _path.Value.Dispose();
+            (_path.IsValueCreated ? _path.Value : null)?.Dispose();
             shape.Dispose();
         }
     }
@@ -84,7 +84,7 @@ internal abstract class Outline : IDisposable {
         internal override bool Contains(SKPoint at) => Path.Contains(at.X, at.Y);
 
         public override void Dispose() {
-            if (_inverted.IsValueCreated) _inverted.Value.Dispose();
+            (_inverted.IsValueCreated ? _inverted.Value : null)?.Dispose();
             Path.Dispose();
         }
     }
@@ -94,11 +94,11 @@ internal abstract class Outline : IDisposable {
     private static Fin<SKPath> Lowered(OutlineKey key) =>
         key.Shape.Switch(
             key,
-            rounded: static (held, _) => Built(path => {
+            rounded: static (held, _) => {
                 using SKRoundRect radii = Radii(held.Corners, held.Frame, held.Offset);
-                if (held.Smoothing <= 0f) path.AddRoundRect(radii, SKPathDirection.Clockwise);
-                else Continuous(path, radii, held.Smoothing);
-            }),
+                using SKPathBuilder path = new();
+                return (held.Smoothing <= 0f ? path.AddRoundRect(radii, SKPathDirection.Clockwise) : Continuous(path, radii, held.Smoothing)).Detach();
+            },
             capsule: static (held, _) => Lowered(held with { Shape = new Shape.Rounded() }),
             outlined: static (held, outlined) => {
                 SKPath parsed = outlined.Path;
@@ -125,18 +125,19 @@ internal abstract class Outline : IDisposable {
             });
 
     private static SKPath Turned(SKPath path, OutlineKey key) {
-        if (key.Turn is 0f) return path;
-        using SKPath held = path;
-        SKMatrix turn = SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY);
-        return Built(builder => builder.AddPath(held, in turn));
+        using SKPath? turned = key.Turn is 0f ? null : path;
+        return turned is null ? path : Built(builder => builder.AddPath(turned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)));
     }
 
     private static Fin<SKPath> Offset(SKPath path, float by) {
-        if (by is 0f) return path;
-        using SKPath owned = path;
-        using SKPaint rim = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
-        using SKPath edge = rim.GetFillPath(owned);
-        return Joined(owned, edge, by > 0f ? SKPathOp.Union : SKPathOp.Difference);
+        using SKPath? owned = by is 0f ? null : path;
+        using SKPaint? rim = owned is null ? null : new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 2f * MathF.Abs(by), StrokeJoin = SKStrokeJoin.Round };
+        using SKPath? edge = rim?.GetFillPath(path);
+        return (owned, edge) switch {
+            (null, _) => path,
+            (_, { } stroked) => Joined(path, stroked, by > 0f ? SKPathOp.Union : SKPathOp.Difference),
+            _ => Fault.Of(UIReason.Refused, (path.Bounds, by)),
+        };
     }
 
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op) =>
@@ -158,25 +159,24 @@ internal abstract class Outline : IDisposable {
 
     private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
 
-    private static void Continuous(SKPathBuilder path, SKRoundRect shape, float smoothing) {
+    private static SKPathBuilder Continuous(SKPathBuilder path, SKRoundRect shape, float smoothing) {
         (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X));
         Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
         Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => Smoothed(radius,
             float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))), float.Min(smoothing, 1f)));
-        path.MoveTo(vertices[0] - (SKPoint)(s_directions[0] * shapes[0].P));
         shapes.Iter((corner, shape) => {
             float radius = radii[corner];
-            if (radius > 0f) {
-                SKPoint origin = vertices[corner] - (SKPoint)(s_directions[corner] * shape.P);
-                (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
+            (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
+            SKPoint origin = vertices[corner] - (SKPoint)(along * shape.P);
+            _ = corner is 0 ? path.MoveTo(origin) : path.LineTo(origin);
+            (radius > 0f ? Some(radius) : None).Iter(arc => {
                 SKPoint At(float u, float v) => origin + (SKPoint)((along * u) + (turned * v));
-                path.CubicTo(At(shape.A, 0f), At(shape.A + shape.B, 0f), At(shape.A + shape.B + shape.C, shape.D));
-                path.ArcTo(new SKPoint(radius, radius), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(shape.A + shape.B + shape.C + shape.Arc, shape.D + shape.Arc));
-                path.CubicTo(At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.C), At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.B + shape.C), At(shape.P, shape.P));
-            }
-            if (corner < 3) path.LineTo(vertices[corner + 1] - (SKPoint)(s_directions[corner + 1] * shapes[corner + 1].P));
+                path.CubicTo(At(shape.A, 0f), At(shape.A + shape.B, 0f), At(shape.A + shape.B + shape.C, shape.D))
+                    .ArcTo(new SKPoint(arc, arc), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(shape.A + shape.B + shape.C + shape.Arc, shape.D + shape.Arc))
+                    .CubicTo(At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.C), At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.B + shape.C), At(shape.P, shape.P));
+            });
         });
-        path.Close();
+        return path.Close();
     }
 
     private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget, float smoothing) {

@@ -1,6 +1,6 @@
 import { Engine } from '@rasm/claude-harness/session/engine';
 import type { ModelEffort } from 'claude-code';
-import { Config, ConfigProvider, Context, Effect, Layer, Option, Ref, Schema, Struct } from 'effect';
+import { Config, ConfigProvider, Context, Effect, Option, Ref, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -65,10 +65,6 @@ class Settings extends Context.Service<Settings>()('@rasm/dreamweave/hooks/state
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const settingsLayer = Layer.effect(Settings, Settings.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Settings, settingsLayer };
+export { Settings };

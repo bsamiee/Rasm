@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { render } from '@rasm/photoshop/render';
-import { photoshopLayer } from '@rasm/photoshop/scripting/application';
+import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { SearchError } from '@rasm/search/errors';
 import { Duration, Effect, Option } from 'effect';
@@ -366,7 +366,7 @@ describe('PNG render', () => {
             assert.deepStrictEqual(host.context.hostControl.registerAutoCloseDocument.mock.calls, [[209]]);
             assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 0);
             assert.strictEqual(host.doc.saveAs.png.mock.calls.length, 0);
-        }).pipe(Effect.provide(photoshopLayer)),
+        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
     );
 
     it.effect('exports an entire document without cropping or hiding layers', () =>
@@ -379,7 +379,7 @@ describe('PNG render', () => {
             assert.deepStrictEqual([copied.group.visible, copied.inner.visible, copied.target.visible, copied.sibling.visible, copied.uncle.visible, copied.outside.visible], [true, true, true, true, true, true]);
             assert.strictEqual(duplicate.crop.mock.calls.length, 0);
             assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[FILE, undefined, true]]);
-        }).pipe(Effect.provide(photoshopLayer)),
+        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
     );
 
     it.effect('closes the duplicate without saving if auto-close registration fails and never exports it', () =>
@@ -394,6 +394,6 @@ describe('PNG render', () => {
             assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 1);
             assert.strictEqual(duplicate.saveAs.png.mock.calls.length, 0);
             assert.strictEqual(host.doc.closeWithoutSaving.mock.calls.length, 0);
-        }).pipe(Effect.provide(photoshopLayer)),
+        }).pipe(Effect.provideServiceEffect(Photoshop, Photoshop.make)),
     );
 });

@@ -97,8 +97,16 @@ describe('@rasm/nx-chrome version actions', () => {
     test('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned, onTestFinished }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        const answers = new Map([[`https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus Bearer access-9`, Response.json({ publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') })]]);
-        transport.client = HttpClient.make((request, url) => Effect.succeed(HttpClientResponse.fromWeb(request, answers.get(`${url.href} ${request.headers['authorization']}`)?.clone() ?? Response.json({ error: 'unexpected' }, { status: 404 }))));
+        transport.client = HttpClient.make((request, url) =>
+            Effect.succeed(
+                HttpClientResponse.fromWeb(
+                    request,
+                    request.method === 'GET' && url.href === `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus` && request.headers['authorization'] === 'Bearer access-9'
+                        ? Response.json({ publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') })
+                        : Response.json({ error: 'unexpected' }, { status: 404 }),
+                ),
+            ),
+        );
         onTestFinished(() => {
             transport.client = undefined;
         });

@@ -54,7 +54,6 @@ class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
 class Indexes extends Schema.Opaque<Indexes>()(Schema.Struct({ name: Schema.String, 'publish-url': Schema.String }).mapFields(Struct.map(Schema.optionalKey)).pipe(Schema.Array)) {}
 const Patterns = Schema.Struct({ python_files: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])), timeout: Schema.optionalKey(Schema.Unknown) });
 const Settings = Patterns.mapFields(Struct.assign({ ini_options: Schema.optionalKey(Patterns), pytest: Schema.optionalKey(Patterns) }));
-const DevModeDirs = Schema.Array(Schema.NonEmptyString);
 const Links = Schema.Struct({ name: Schema.String, id: Schema.String }).pipe(Schema.Array, Schema.optionalKey);
 
 class Metadata extends Schema.Opaque<Metadata>()(
@@ -75,7 +74,12 @@ class Metadata extends Schema.Opaque<Metadata>()(
     }),
 ) {}
 
-const MetadataJson = Schema.fromJsonString(Metadata.mapFields(Struct.assign({ schema: Schema.Struct({ version: Schema.Literal(METADATA_VERSION) }) })));
+const decodeMetadata = Schema.decodeEffect(Schema.fromJsonString(Metadata.mapFields(Struct.assign({ schema: Schema.Struct({ version: Schema.Literal(METADATA_VERSION) }) }))));
+const decodeProject = Schema.decodeUnknownOption(ProjectManifest);
+const decodeEditables = Schema.decodeUnknownOption(Schema.Array(Schema.NonEmptyString));
+const decodeIndexes = Schema.decodeUnknownOption(Indexes);
+const decodeRange = Schema.decodeUnknownOption(Schema.String);
+const decodePytest = Schema.decodeUnknownOption(Settings);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -121,7 +125,7 @@ const plugin = Plugin({
                 const lockFolder = join(context.workspaceRoot, posix.dirname(lock));
                 const reply = yield* Effect.result(run([...uv, 'metadata', '--project', '.', '--frozen', '--output-version', METADATA_VERSION, '--quiet'], { cwd: lockFolder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } }));
                 const metadata: Metadata = yield* Result.match(reply, {
-                    onSuccess: ({ stdout }) => Schema.decodeEffect(MetadataJson)(stdout),
+                    onSuccess: ({ stdout }) => decodeMetadata(stdout),
                     onFailure: (refusal) =>
                         Effect.mapBoth(Effect.all({ names: run([...uv, 'list', '--project', '.'], { cwd: lockFolder }), locations: run([...uv, 'list', '--project', '.', '--paths'], { cwd: lockFolder }) }, { concurrency: 'unbounded' }), {
                             onFailure: () => refusal,
@@ -162,8 +166,8 @@ const plugin = Plugin({
                 const manifests = Record.map(locals, (at) => {
                     const manifest = posix.join(at, MANIFEST);
                     return {
-                        project: Option.getOrUndefined(Schema.decodeUnknownOption(ProjectManifest)(read(manifest, ['project']))),
-                        editables: Option.getOrElse(Schema.decodeUnknownOption(DevModeDirs)(read(manifest, ['tool', 'hatch', 'build', 'dev-mode-dirs'])), Array.empty)
+                        project: Option.getOrUndefined(decodeProject(read(manifest, ['project']))),
+                        editables: Option.getOrElse(decodeEditables(read(manifest, ['tool', 'hatch', 'build', 'dev-mode-dirs'])), Array.empty)
                             .map((directory) => context.relativize(resolve(context.workspaceRoot, at, directory)))
                             .filter(NxWorkspace.isWorkspacePath),
                     };
@@ -215,8 +219,8 @@ const plugin = Plugin({
                 const memberRoots = new Set(members.map(Struct.get('root')));
                 const parents = new Set(roots.flatMap(NxWorkspace.ancestors));
                 const rootManifest = posix.join(root, MANIFEST);
-                const publishIndex = option('--index', Option.getOrElse(Schema.decodeUnknownOption(Indexes)(read(rootManifest, ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name);
-                const rootRange = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.String)(read(rootManifest, ['project', 'requires-python'])));
+                const publishIndex = option('--index', Option.getOrElse(decodeIndexes(read(rootManifest, ['tool', 'uv', 'index'])), Array.empty<Indexes[number]>).find((row) => row['publish-url'] !== undefined)?.name);
+                const rootRange = Option.getOrUndefined(decodeRange(read(rootManifest, ['project', 'requires-python'])));
                 return {
                     sources,
                     environment: context.options.environmentPath === undefined ? DISCOVERY_ENVIRONMENT : UV_ENVIRONMENT,
@@ -227,7 +231,7 @@ const plugin = Plugin({
                         const ancestors = NxWorkspace.ancestorsOrSelf(member.root);
                         const entryIds = [member.id, ...(owner ? members.map(Struct.get('id')) : [])].flatMap(extras);
                         const declaredClosure = reachDeclared(entryIds);
-                        const pytestSettings = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => Schema.decodeUnknownOption(Settings)(read(posix.join(at, file), keys))).pipe(Option.map(({ pytest, ini_options, ...settings }) => ({ ...pytest, ...ini_options, ...settings })));
+                        const pytestSettings = Array.findFirst(Array.cartesian(ancestors, Record.toEntries(PYTEST)), ([at, [file, keys]]) => decodePytest(read(posix.join(at, file), keys))).pipe(Option.map(({ pytest, ini_options, ...settings }) => ({ ...pytest, ...ini_options, ...settings })));
                         const patterns = pytestSettings.pipe(Option.flatMapNullishOr(Struct.get('python_files')), Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }));
                         const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version: declared, 'requires-python': range = rootRange } = manifests[member.id]?.project ?? {};
                         const packaged = source?.directory !== undefined || source?.editable !== undefined;
@@ -407,8 +411,13 @@ const plugin = Plugin({
                                         (at) => at !== member.root && NxWorkspace.isContained(posix.relative(member.root, at)),
                                     ),
                                 );
-                                const checked = Array.getSomes(steps.map((step) => step.plan(hits, excluded)));
-                                const planned = Record.map(tasks, (task) => Option.flatMap(Result.getSuccess(task), (step) => step.plan(hits, excluded)));
+                                const checked = Array.filterMap(steps, (step) => Result.fromOption(step.plan(hits, excluded), Function.constVoid));
+                                const planned = Record.map(tasks, (task) =>
+                                    task.pipe(
+                                        Result.getSuccess,
+                                        Option.flatMap((step) => step.plan(hits, excluded)),
+                                    ),
+                                );
                                 const checkSteps = [...(owner ? [{ entry: { command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }, inputs: locking }] : []), ...checked];
                                 const cachePatterns = [
                                     ...leaves.map((leaf) => posix.join(Glob.escape(leaf), '**', '__pycache__')),
@@ -491,14 +500,15 @@ const plugin = Plugin({
                                                   help: 'uv publish --help',
                                               })
                                             : undefined,
-                                        Option.getOrUndefined(
-                                            Option.map(planned.test, (task) => ({
+                                        planned.test.pipe(
+                                            Option.map((task) => ({
                                                 verb: 'test',
                                                 target: { executor: 'nx:run-commands', cache: true, options: task.entry, inputs: Array.dedupe(task.inputs), metadata: { help: task.help } } satisfies TargetConfiguration,
                                             })),
+                                            Option.getOrUndefined,
                                         ),
-                                        Option.getOrUndefined(
-                                            Option.map(planned.bench, (task) => ({
+                                        planned.bench.pipe(
+                                            Option.map((task) => ({
                                                 verb: 'bench',
                                                 target: {
                                                     executor: context.executor('bench'),
@@ -524,6 +534,7 @@ const plugin = Plugin({
                                                     metadata: { help: task.help },
                                                 } satisfies TargetConfiguration,
                                             })),
+                                            Option.getOrUndefined,
                                         ),
                                     ].filter(Predicate.isNotUndefined),
                                 };

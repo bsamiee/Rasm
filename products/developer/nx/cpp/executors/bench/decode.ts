@@ -2,7 +2,7 @@ import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Function, Option, Record, Result, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -73,35 +73,25 @@ const GoogleBenchmarkJson = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unscaled = (value: number) => value;
-
-const refusedConditions = (context: (typeof GoogleBenchmarkJson.Type)['context']) =>
-    context?.dry_run === 'true'
-        ? []
-        : Record.toEntries(CONDITIONS).flatMap(([key, refuses]) =>
-              Option.fromUndefinedOr(context?.[key]).pipe(
-                  Option.filter(refuses),
-                  Option.map((value) => `${key}=${value}`),
-                  Option.toArray,
-              ),
-          );
-
-const seriesOf = (metric: string) => {
-    const suffix = /(?<!_per)_(?<unit>[a-z]+)$/u.exec(metric)?.groups?.['unit'];
-    return { polarity: Suite.inferPolarity(metric), budget: /(?:^|_)instructions(?:_|$)/u.test(metric) ? 'instructions' : 'latency', ...(suffix !== undefined && METRICS[suffix]), ...METRICS[metric] } as const;
-};
-
 const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string): Effect.Effect<Suite, NxError> =>
     NxWorkspace.decode(
         GoogleBenchmarkJson,
         subject,
     )(text).pipe(
-        Effect.flatMap((decoded) =>
-            Array.match(refusedConditions(decoded.context), {
+        Effect.flatMap((decoded) => {
+            const { context } = decoded;
+            const refusals =
+                context?.dry_run === 'true'
+                    ? []
+                    : Record.toEntries(CONDITIONS).flatMap(([key, refuses]) => {
+                          const value = context?.[key];
+                          return value !== undefined && refuses(value) ? [`${key}=${value}`] : [];
+                      });
+            return Array.match(refusals, {
                 onEmpty: () => Effect.succeed(decoded),
                 onNonEmpty: (findings) => Effect.fail(NxError.of({ _tag: 'Refused', detail: 'a measured run needs nominal thermal state, external power, and Low Power Mode off', findings }, subject)),
-            }),
-        ),
+            });
+        }),
         Effect.map(({ benchmarks, context }) => {
             const grouped = Array.groupBy(
                 benchmarks.filter((entry) => entry.error_occurred === true || entry.skipped === true || entry.run_type !== 'aggregate'),
@@ -116,11 +106,14 @@ const decodeGoogleBenchmark = (text: string, suiteName: string, subject: string)
                         onNone: () => {
                             const reported = Array.groupBy(
                                 rows.flatMap(({ time_unit: unit = 'ns', memory_iterations: memoryIterations = 1, ...row }) =>
-                                    Record.toEntries(Record.filterMap(row, (value, key) => (finite(value) && !RUN_FIELDS.has(key) ? Result.succeed((SCALES[key] ?? unscaled)(value, { unit, memoryIterations })) : Result.failVoid))),
+                                    Record.toEntries(Record.filterMap(row, (value, key) => (finite(value) && !RUN_FIELDS.has(key) ? Result.succeed((SCALES[key] ?? Function.identity)(value, { unit, memoryIterations })) : Result.failVoid))),
                                 ),
                                 ([metric]) => metric,
                             );
-                            const metrics = Record.map(reported, (series, metric) => ({ ...seriesOf(metric), samples: Array.map(series, ([, value]) => value) }));
+                            const metrics = Record.map(reported, (series, metric) => {
+                                const suffix = /(?<!_per)_(?<unit>[a-z]+)$/u.exec(metric)?.groups?.['unit'];
+                                return { polarity: Suite.inferPolarity(metric), budget: /(?:^|_)instructions(?:_|$)/u.test(metric) ? ('instructions' as const) : ('latency' as const), ...(suffix !== undefined && METRICS[suffix]), ...METRICS[metric], samples: Array.map(series, ([, value]) => value) };
+                            });
                             const incomplete = Record.keys(Record.filter(metrics, ({ samples }) => samples.length !== rows.length));
                             return { metrics, ...(Array.isReadonlyArrayNonEmpty(incomplete) && { error: `incomplete repetitions for ${incomplete.join(', ')}` }) };
                         },

@@ -736,7 +736,7 @@ internal static class Descriptors {
     internal static readonly SuppressionDescriptor GeneratedStatic = new(
         "TRZS1000",
         "CA1000",
-        "Thinktecture generates static factories and members on its generic types, which callers reach through the type's arguments.");
+        "Thinktecture generates static factories on generic types and calls the public static implementation of its validation error contract.");
 
     internal static readonly SuppressionDescriptor CoveredEnumSwitch = new(
         "TRZS8524",

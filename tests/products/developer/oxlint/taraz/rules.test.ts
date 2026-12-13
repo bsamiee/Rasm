@@ -11,7 +11,7 @@ const CASES: Record.ReadonlyRecord<
     string,
     {
         readonly valid: readonly string[];
-        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number])[]; readonly output?: string }[];
+        readonly invalid: readonly { readonly code: string; readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string }[];
     }
 > = {
     'no-aliased-binding': {
@@ -299,15 +299,41 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-forwarded-member': {
-        valid: [`const a = (n: number): number => (n > 0 ? a(n - 1) : 0); const X = { a, b: Owner.b } as const; export { X };`, `const a = 1; const X = { a, twice: a * 2 } as const; export { X };`, `const { A, B } = make(); const c: Set<number> = new Set(); const X = { A, B, c }; export { X };`],
+        valid: [
+            `const a = (n: number): number => (n > 0 ? a(n - 1) : 0); const X = { a, b: Owner.b } as const; export { X };`,
+            `const a = 1; const X = { a, twice: a * 2 } as const; export { X };`,
+            `const { A, B } = make(); const c: Set<number> = new Set(); const X = { A, B, c }; export { X };`,
+            `export class Transform { readonly #device = open(); get inputChannels() { return this.#device.inputChannels; } }`,
+            `export class Transform { private readonly input = open(); protected readonly output = open(); get inputChannels() { return this.input.inputChannels; } get outputChannels() { return this.output.outputChannels; } }`,
+            `export class Transform { constructor(private readonly device: Device) {} get inputChannels() { return this.device.inputChannels; } }`,
+            `export class Device { protected static inputChannels = 4; } export class Transform extends Device { static get inputChannels() { return Device.inputChannels; } }`,
+            `const owner = open(); export const facade = { inputChannels: owner.inputChannels };`,
+            `const inputChannels = readChannels(); updateProfile(); export const transform = { inputChannels };`,
+            `const inputChannels = readChannels(); export const transform = { profile: updateProfile(), inputChannels };`,
+            `const inputChannels = readChannels(); export class Transform { get inputChannels() { return inputChannels; } }`,
+            `declare function mode<T extends 'read' | 'write' = 'read'>(): T; const access = mode(); export const X = { access } satisfies { access: 'read' | 'write' };`,
+            `const __proto__ = () => 0; export const X = { __proto__ };`,
+        ],
         invalid: [
             {
                 code: `import { b, Owner } from 'x';\nconst a = () => 1;\nconst X = {\n    a,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };`,
                 errors: [
-                    ['local', 4],
+                    ['local', 4, [{ messageId: 'inline', output: `import { b, Owner } from 'x';\n\nconst X = {\n    a: () => 1,\n    b,\n    c: Owner.c,\n} as const;\nexport { X };` }]],
                     ['imported', 5],
                     ['forwarded', 6],
                 ],
+            },
+            {
+                code: `export class Transform { readonly device = open();\nget inputChannels() { return this.device.inputChannels; } }`,
+                errors: [['forwarded', 2, null]],
+            },
+            {
+                code: `export class Transform { constructor(readonly device: Device) {}\nget inputChannels() { return this.device.inputChannels; } }`,
+                errors: [['forwarded', 2, null]],
+            },
+            {
+                code: `const inputChannels = readChannels();\nexport const transform = { inputChannels, profile: updateProfile() };`,
+                errors: [['local', 2, [{ messageId: 'inline', output: `\nexport const transform = { inputChannels: readChannels(), profile: updateProfile() };` }]]],
             },
         ],
     },
@@ -320,7 +346,19 @@ const CASES: Record.ReadonlyRecord<
         invalid: [{ code: `import { Effect } from 'effect';\nEffect.logInfo('started', { port });`, errors: [['field', 2]] }],
     },
     'no-fold-over-run-collect': {
-        valid: [`import { Effect, Stream } from 'effect'; Effect.map(Stream.runCollect(s), (rows) => rows.map(read));`],
+        valid: [
+            `import { Effect, Stream } from 'effect'; Effect.map(Stream.runCollect(s), (rows) => rows.map(read));`,
+            `import { Stream } from 'effect'; import { Buffer } from 'node:buffer'; function* f() { return Buffer.from(yield* Stream.runCollect(s)); }`,
+            `import { Stream } from 'effect'; function* f(Array) { return Array.from(yield* Stream.runCollect(s)); }`,
+            `import { Stream } from 'effect'; Stream.tick(0).pipe(Stream.take(10), Stream.runCollect);`,
+            `import { Schedule, Stream } from 'effect'; Stream.make(1).pipe(Stream.repeat(Schedule.recurs(3)), Stream.runCollect);`,
+            `import { Stream } from 'effect'; Stream.fromQueue(queue).pipe(Stream.runCollect);`,
+            `import { Stream } from 'effect'; Stream.fromEventListener(target, 'change', { once: true }).pipe(Stream.runCollect);`,
+            `import { Stream } from 'effect'; Stream.runCollect(Stream.timeout(Stream.tick(1000), 50));`,
+            `import { Stream } from 'effect'; const ticks = Stream.tick(10); function f(ticks) { return Stream.runCollect(ticks); }`,
+            `import { Stream } from 'effect'; const options = { once: false }; start(options); Stream.fromEventListener(target, 'change', options).pipe(Stream.runCollect);`,
+            `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.timeout(10));`,
+        ],
         invalid: [
             {
                 code: `import { Array, Effect, Stream } from 'effect';\nEffect.map(Stream.runCollect(s), (rows) => rows.length);\ns.pipe(Stream.runCollect, Effect.map(Array.join('')));\nfunction* f() { return [...(yield* Stream.runCollect(s))]; }`,
@@ -328,6 +366,15 @@ const CASES: Record.ReadonlyRecord<
                     ['folded', 2],
                     ['folded', 3],
                     ['copied', 4],
+                ],
+            },
+            {
+                code: `import { Stream as S, pipe } from 'effect';\nconst ticks = S.tick(10);\npipe(ticks, S.map(read), S.take(Infinity), S.runCollect);\nS.runCollect(S.take(S.iterate(1, next), Number.POSITIVE_INFINITY));\nS.fromEventListener(target, 'change').pipe(S.takeWhile(() => true), S.runCollect);\nfunction* f() { return Array.from(yield* rows.pipe(S.runCollect)); }`,
+                errors: [
+                    ['unbounded', 3],
+                    ['unbounded', 4],
+                    ['unbounded', 5],
+                    ['copied', 6],
                 ],
             },
         ],
@@ -424,15 +471,25 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Schema } from 'effect';\nexport const encode = () => Schema.encodeTo(Schema.Number)(Schema.Int);`, errors: [['rebuilt', 2]] },
         ],
     },
-    'prefer-schema-opaque': {
-        valid: [`import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const read = (row: Row) => row;`, `import { Schema } from 'effect'; const Port = Schema.Int.pipe(Schema.brand('Port')); type Port = typeof Port.Type;`],
+    'no-redundant-schema-type': {
+        valid: [
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const read = (row: Row) => row;`,
+            `import { Schema } from 'effect'; const Port = Schema.Int.pipe(Schema.brand('Port')); type Port = typeof Port.Type;`,
+            `import { Schema } from 'effect'; export class Owner { static readonly Names = Schema.Struct({ key: Schema.String }); static read(names: typeof Owner.Names.Type) { return names.key; } }`,
+            `import { Schema } from 'effect'; const Row = Schema.Struct({}); const read = (row: typeof Row.Type) => row;`,
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row, { readonly row: unique symbol }>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }`,
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) { static empty() { return Row.make({}); } } export class Owner { static readonly Row = Row; }`,
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} const rows = Schema.Array(Row); export class Owner { static readonly Row = Row; }`,
+            `import { Schema } from 'other'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }`,
+        ],
         invalid: [
             {
-                code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;\nclass Owner { static readonly Item = Schema.Struct({}); }\nconst read = (item: typeof Owner.Item.Type) => item;`,
-                errors: [
-                    ['paired', 3],
-                    ['paired', 5],
-                ],
+                code: `import { Schema } from 'effect';\nconst Row = Schema.Struct({}).annotate({});\ntype Row = typeof Row.Type;`,
+                errors: [['paired', 3]],
+            },
+            {
+                code: `import { Schema } from 'effect';\nclass Names extends Schema.Opaque<Names>()(Schema.Struct({ key: Schema.String })) {}\nexport class Owner { static readonly Names = Names; static read(names: Names) { return names.key; } }`,
+                errors: [['forwarded', 3]],
             },
         ],
     },
@@ -536,7 +593,7 @@ Record.toEntries(
     Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({
         rule,
         valid: [...valid],
-        invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line]) => ({ messageId, line })) })),
+        invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions === undefined ? {} : { suggestions }) })) })),
     })),
 ).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
 

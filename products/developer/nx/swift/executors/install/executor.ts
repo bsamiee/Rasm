@@ -3,7 +3,7 @@ import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Context, Effect, Equal, FileSystem, Layer, Option, Schema, String, UndefinedOr } from 'effect';
+import { Array, Cause, Console, Effect, Equal, FileSystem, Option, Schema, String, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
@@ -65,11 +65,12 @@ const install = executor(
         const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
         yield* Array.isReadonlyArrayNonEmpty(runs)
             ? Effect.gen(function* () {
-                  const [{ CoreFoundation, coreFoundationLayer }, { Processes, processesLayer }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
-                  const darwin = yield* Layer.build(Layer.mergeAll(coreFoundationLayer, processesLayer));
+                  const [{ Ffi }, { CoreFoundation }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/ffi'), import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
+                  const native = yield* Ffi.make;
+                  const coreFoundation = yield* CoreFoundation.make.pipe(Effect.provideService(Ffi, native));
+                  const processes = yield* Processes.make.pipe(Effect.provideService(CoreFoundation, coreFoundation), Effect.provideService(Ffi, native));
                   const fs = yield* FileSystem.FileSystem;
-                  const plist = (file: string) => fs.readFile(file).pipe(Effect.flatMap(Context.get(darwin, CoreFoundation).decodePropertyList));
-                  const processes = Context.get(darwin, Processes);
+                  const plist = (file: string) => fs.readFile(file).pipe(Effect.flatMap(coreFoundation.decodePropertyList));
                   const stage = yield* fs.makeTempDirectoryScoped();
                   const builds = yield* Effect.forEach(
                       runs,

@@ -55,6 +55,8 @@ public sealed partial class LutFormat {
     private const string Csp3D = "3D";
     private const string MetadataBegin = "BEGIN METADATA";
     private const string MetadataEnd = "END METADATA";
+    private const int IndexedRowWidth = 6;
+    private const int IndexedHeaderRows = 2;
     private static readonly (Vector3 Low, Vector3 High) s_unitDomain = (Vector3.Zero, Vector3.One);
 
     public string Extension { get; }
@@ -64,11 +66,13 @@ public sealed partial class LutFormat {
     public Func<ColorTransform, string, FileMetadata, Fin<Func<Stream, IO<Unit>>>> Encode { get; }
 
     public static IO<ColorTransform> Read(string path) =>
-        (from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
-         from table in IO.lift(toSeq(Items).Filter(format => string.Equals(format.Extension, Path.GetExtension(path), StringComparison.OrdinalIgnoreCase)).Fold(
-             Fin.Fail<ColorTransform>(Fault.Of(ImagingReason.UnknownFormat, path)),
-             (held, format) => held.BindFail(_ => format.Decode(bytes))))
-         select table)
+        IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token)).Bind(bytes => {
+            string extension = Path.GetExtension(path);
+            return IO.lift(toSeq(Items).Filter(format => string.Equals(format.Extension, extension, StringComparison.OrdinalIgnoreCase)).FoldWhile(
+                Fin.Fail<ColorTransform>(Fault.Of(ImagingReason.UnknownFormat, path)),
+                (_, format) => format.Decode(bytes),
+                static step => step.State.IsFail));
+        })
             | @catch(
                 static error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>(),
                 error => IO.fail<ColorTransform>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
@@ -159,8 +163,8 @@ public sealed partial class LutFormat {
         from scan in Scan.Of(text, [SpiLut])
         from header in Fault.Unless(scan.Keywords.ContainsKey(SpiLut), ImagingReason.Missing, SpiLut)
         from size in (scan.Row(0) is [3f, 3f] ? Sized(scan.Row(1), 3) : None).ToFin(Fault.Of(ImagingReason.Malformed, SpiLut, scan.Line(1)))
-        from _ in scan.Table(2, 6, Cubed(size))
-        from samples in Placed(scan, size)
+        from rows in scan.Table(IndexedHeaderRows, IndexedRowWidth, Cubed(size))
+        from samples in Placed(rows.Span, size, scan)
         from table in Lattice(size, samples, s_unitDomain)
         select table;
 
@@ -269,17 +273,20 @@ public sealed partial class LutFormat {
             _ => None,
         };
 
-    private static Fin<float[]> Placed(Scan scan, int size) {
-        float[] samples = GC.AllocateUninitializedArray<float>(3 * (int)Cubed(size));
-        bool[] filled = new bool[samples.Length / 3];
+    private static Fin<float[]> Placed(ReadOnlySpan<float> rows, int size, Scan scan) {
+        ReadOnlySpan2D<float> records = rows.AsSpan2D(rows.Length / IndexedRowWidth, IndexedRowWidth);
+        float[] samples = GC.AllocateUninitializedArray<float>(3 * records.Height);
+        bool[] filled = new bool[records.Height];
         Span2D<float> nodes = new(samples, filled.Length, 3);
-        for (int row = 2; row < scan.Rows.Count; row++) {
-            Vector3 index = new(scan.Row(row));
-            if (Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index && ((((int)index.Z * size) + (int)index.Y) * size) + (int)index.X is var node && !filled[node]) {
+        Vector3 limit = new(size - 1);
+        for (int row = 0; row < records.Height; row++) {
+            ReadOnlySpan<float> record = records.GetRowSpan(row);
+            Vector3 index = new(record);
+            if (Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, limit) == index && ((((int)index.Z * size) + (int)index.Y) * size) + (int)index.X is var node && !filled[node]) {
                 filled[node] = true;
-                scan.Row(row)[3..].CopyTo(nodes.GetRowSpan(node));
+                record[3..].CopyTo(nodes.GetRowSpan(node));
             } else
-                return Fault.Of(ImagingReason.Malformed, index, scan.Line(row));
+                return Fault.Of(ImagingReason.Malformed, index, scan.Line(row + IndexedHeaderRows));
         }
         return samples;
     }

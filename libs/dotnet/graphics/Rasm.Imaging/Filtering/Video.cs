@@ -66,7 +66,7 @@ public static class Video {
             from row in Gaussian.Kernel(lobe.Sigma.X)
             from column in Gaussian.Kernel(lobe.Sigma.Y)
             select (PixelPass)new PixelPass.Filtered(input.Straight, new ImageFilter.Separable([.. row.Select(tap => tap * lobe.Weight)], column, WrapMode.Clamp))).As()
-        from first in blurred.Head.ToFin(Fault.Of(ImagingReason.Empty, lobes))
+        from first in blurred.Head.ToFin(Fault.Of(ImagingReason.NoSamples, lobes))
         select input.Recolored(blurred.Tail.Fold(first, static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
     public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed) =>

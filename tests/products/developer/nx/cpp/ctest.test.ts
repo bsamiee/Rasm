@@ -5,9 +5,9 @@ import { Record } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const tree = {
+const test = Fixtures.withConfigured({
     'CMakeLists.txt': 'cmake_minimum_required(VERSION 4.5)\nproject(Fixture LANGUAGES CXX)\nenable_testing()\nadd_subdirectory(passing)\nadd_subdirectory(failing)\nadd_subdirectory(untested)\n',
     'passing/CMakeLists.txt': 'project(passing LANGUAGES CXX)\nadd_executable(passing_test test.cpp)\nadd_test(NAME passing_test COMMAND passing_test)\n',
     'passing/test.cpp': 'int twice(int value) { return value * 2; }\n\nint main() { return twice(2) == 4 ? 0 : 1; }\n',
@@ -15,11 +15,8 @@ const tree = {
     'failing/test.cpp': 'int main() { return 1; }\n',
     'untested/CMakeLists.txt': 'project(untested LANGUAGES CXX)\nadd_library(untested STATIC untested.cpp)\n',
     'untested/untested.cpp': 'int two() { return 2; }\n',
-};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const test = Fixtures.withConfigured({ ...tree, 'CMakePresets.json': Fixtures.presets({ default: {} }) });
+    'CMakePresets.json': Fixtures.presets({ default: {} }),
+});
 
 describe('test', () => {
     test('runs for each project holding tests after that project builds, building no other project', ({ configured: { graph } }) => {

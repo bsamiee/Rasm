@@ -7,9 +7,8 @@ import { Specifier } from '@rasm/object-model/specifier';
 import type fs from 'adobe:fs';
 import type uxp from 'adobe:uxp';
 import type { File } from 'adobe:uxp';
-import { Clock, Context, Duration, Effect, Function, flow, Inspectable, Layer, Logger, Option, Path, Predicate, Queue, Random, Record, Schema, SchemaGetter, Stream, Struct } from 'effect';
+import { Clock, Context, Effect, Function, flow, Inspectable, Option, Path, Predicate, Queue, Random, Record, Schema, SchemaGetter, Stream, Struct } from 'effect';
 import { Url } from 'effect/http';
-import { Socket } from 'effect/socket';
 import { imageSize } from 'image-size';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -121,30 +120,6 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp; reado
     };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const uxpHostLayer = (modules: UxpHost['Service']) =>
-    Layer.mergeAll(
-        Effect.map(Clock.Clock, (base) => {
-            const nanos = {
-                currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()),
-                monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()),
-            };
-            return {
-                ...nanos,
-                currentTimeMillisUnsafe: base.currentTimeMillisUnsafe.bind(base),
-                currentTimeMillis: base.currentTimeMillis,
-                sleep: base.sleep.bind(base),
-                currentTimeNanos: Effect.sync(nanos.currentTimeNanosUnsafe),
-                monotonicTimeNanos: Effect.sync(nanos.monotonicTimeNanosUnsafe),
-            };
-        }).pipe(Layer.effect(Clock.Clock)),
-        Layer.succeed(UxpHost, modules),
-        Layer.succeed(Logger.LogToStderr, true),
-        Path.layer,
-        Socket.layerWebSocketConstructorGlobal,
-    );
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { UxpHost, uxpHostLayer };
+export { UxpHost };

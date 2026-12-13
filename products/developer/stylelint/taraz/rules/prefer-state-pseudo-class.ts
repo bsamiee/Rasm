@@ -3,18 +3,18 @@ import { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
+import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STATES: ReadonlyMap<string, { readonly pseudo: string; readonly elements: ReadonlySet<string> }> = new Map([
-    ['open', { pseudo: ':open', elements: new Set(['details', 'dialog', 'select']) }],
-    ['disabled', { pseudo: ':disabled', elements: new Set(['button', 'input', 'select', 'textarea', 'fieldset', 'optgroup', 'option']) }],
-    ['checked', { pseudo: ':checked', elements: new Set(['input', 'option']) }],
-    ['required', { pseudo: ':required', elements: new Set(['input', 'select', 'textarea']) }],
+    ['open', { pseudo: ':open', elements: new Set(['details', 'dialog']) }],
+    ['required', { pseudo: ':required', elements: new Set(['select', 'textarea']) }],
 ]);
 const MATCHES = new Set([':is', ':where']);
 const SAME_ELEMENT = new Set([':is', ':where', ':not']);
+const isNamespace = Sheet.at('namespace');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ const alternatives = (items: readonly selectorParser.Selector[], scope: Option.O
 
 const simple = Match.type<selectorParser.Node>().pipe(
     Match.withReturnType<(scope: Option.Option<ReadonlySet<string>>) => Option.Option<ReadonlySet<string>>>(),
-    Match.when(selectorParser.isTag, (tag) => () => Option.some(new Set([tag.value.toLowerCase()]))),
+    Match.when(selectorParser.isTag, (tag) => () => Option.some(new Set([tag.qualifiedName(tag.value).toLowerCase()]))),
     Match.when(selectorParser.isNesting, () => Function.identity),
     Match.when(
         (node): node is selectorParser.Pseudo => selectorParser.isPseudo(node) && MATCHES.has(node.value.toLowerCase()),
@@ -63,7 +63,7 @@ const states = (rule: Rule, ast: selectorParser.Root): readonly { readonly attri
         Array.filterMap(
             Selector.nodes(ast),
             Filter.fromPredicateOption((node: selectorParser.Node) =>
-                Option.liftPredicate(node, (item): item is selectorParser.Attribute => selectorParser.isAttribute(item) && item.operator === undefined).pipe(
+                Option.liftPredicate(node, (item): item is selectorParser.Attribute => selectorParser.isAttribute(item) && item.operator === undefined && item.namespace === undefined).pipe(
                     Option.bindTo('attribute'),
                     Option.bind('state', ({ attribute }) => Option.fromUndefinedOr(STATES.get(attribute.attribute.toLowerCase()))),
                 ),
@@ -93,25 +93,29 @@ const preferStatePseudoClass = LintRule.make({
     options: {},
     compile: Function.constVoid,
     check: ({ sheet }) =>
-        sheet.rules.flatMap((rule) =>
-            Option.match(Selector.parse(rule), {
-                onNone: Array.empty,
-                onSome: (ast) =>
-                    states(rule, ast).map(({ attribute, pseudo }) => ({
-                        node: rule,
-                        message: 'rejected' as const,
-                        args: [attribute.attribute, pseudo] as const,
-                        ...(rule.raws.selector === undefined && { span: { start: attribute.sourceIndex, end: attribute.sourceIndex + attribute.toString().trim().length } }),
-                        fix: () =>
-                            rule.assign({
-                                selector: Selector.parse(rule).pipe(
-                                    Option.flatMap((current) => Option.map(Array.head(states(rule, current)), (head) => Selector.replace(current, head.attribute, head.pseudo))),
-                                    Option.getOrElse(() => rule.selector),
-                                ),
-                            }),
-                    })),
-            }),
-        ),
+        sheet.atRules.some((rule) => isNamespace(rule) && !Option.exists(Array.head(Value.significant(Value.of(rule))), (node) => Option.isSome(Value.ident(node))))
+            ? []
+            : sheet.rules.flatMap((rule) =>
+                  Option.match(Selector.parse(rule), {
+                      onNone: Array.empty,
+                      onSome: (ast) =>
+                          states(rule, ast)
+                              .toSorted((left, right) => right.attribute.sourceIndex - left.attribute.sourceIndex)
+                              .map(({ attribute, pseudo }) => {
+                                  const start = attribute.sourceIndex;
+                                  const end = start + attribute.toString().trim().length;
+                                  return {
+                                      node: rule,
+                                      message: 'rejected' as const,
+                                      args: [attribute.attribute, pseudo] as const,
+                                      ...(rule.raws.selector === undefined && {
+                                          span: { start, end },
+                                          fix: () => rule.assign({ selector: `${rule.selector.slice(0, start)}${pseudo}${rule.selector.slice(end)}` }),
+                                      }),
+                                  };
+                              }),
+                  }),
+              ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

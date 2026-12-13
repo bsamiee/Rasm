@@ -1,6 +1,6 @@
 import { layerNet } from '@effect/platform-node/NodeSocket';
 import { make } from '@effect/platform-node/NodeSocketServer';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { Endpoint } from '@rasm/rpc/endpoint';
 import { RpcError } from '@rasm/rpc/errors';
@@ -11,7 +11,7 @@ import { Host, NetAddress } from 'effect/net';
 import { ChildProcess } from 'effect/process';
 import { Rpc, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,7 +50,7 @@ const clientHandlers = ClientRpcs.toLayer({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('RPC over SSH', (methods) => {
+Sshd.describe('RPC over SSH', (methods) => {
     methods.effect(
         'runs end-to-end @rasm/rpc over @rasm/ssh via ssh.dial (TCP & Unix), ssh.spawner (Subprocess), and ssh.tunnel',
         Effect.fnUntraced(function* () {

@@ -1,11 +1,11 @@
 import { make } from '@effect/platform-node/NodeSocketServer';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { SshError } from '@rasm/ssh/errors';
 import { SshKey } from '@rasm/ssh/key';
 import { Array, DateTime, Duration, Effect, Exit, FileSystem, Path, Redacted, Schema, Scope, Struct } from 'effect';
 import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const forkScope = Effect.flatMap(Effect.scope, Scope.fork);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('login', (methods) => {
+Sshd.describe('login', (methods) => {
     methods.effect.each([
         { preferred: ['answering'], env: {}, taken: 'preferred' },
         { preferred: ['refusing'], env: { SENT: 'sent' }, taken: 'stated' },

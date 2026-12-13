@@ -3,7 +3,7 @@
     "compilerOptions": {
         "types": ["@cloudflare/workers-types"]
     },
-    "include": ["server/worker.ts", "cloudflare/telemetry.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts"],
+    "include": ["server/worker.ts", "cloudflare/cluster.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts"],
     "references": [
         {
             "path": "./tsconfig.lib.json"

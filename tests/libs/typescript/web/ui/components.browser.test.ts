@@ -6,7 +6,7 @@ import { assertValidHtml } from '@rasm/testing/web/html';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { Field } from '@rasm/web-ui/form/field';
-import { browserKeyboardLayout, KeyboardLayout } from '@rasm/web-ui/interaction/keyboard-layout';
+import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
@@ -422,14 +422,8 @@ describe('keyboard session', () => {
     it.live(
         'resolves live navigator.keyboard entries',
         Effect.fnUntraced(function* () {
-            const resolved = yield* KeyboardLayout.use((layout) =>
-                Effect.all({
-                    map: layout.map,
-                    keyA: layout.character('KeyA'),
-                    digit1: layout.character('Digit1'),
-                    unknown: layout.character('NotAKey'),
-                }),
-            ).pipe(Effect.provide(browserKeyboardLayout));
+            const { map, character } = yield* KeyboardSession.layout();
+            const resolved = yield* Effect.all({ map, keyA: character('KeyA'), digit1: character('Digit1'), unknown: character('NotAKey') });
 
             assert.isAbove(resolved.map.size, 0);
             assert.isTrue(Option.exists(resolved.keyA, (ch) => ch.length > 0));

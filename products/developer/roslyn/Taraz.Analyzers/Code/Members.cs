@@ -1,6 +1,9 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Text;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -12,20 +15,93 @@ namespace Taraz.Analyzers.Code;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrySiblingAnalyzer() : RuleAnalyzer(Descriptors.TrySibling) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        static IMethodSymbol? Sibling(IMethodSymbol method, string name) => (
-            from candidate in method.ContainingType.GetMembers(name).OfType<IMethodSymbol>()
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
+        INamedTypeSymbol? binary = types.GetOrCreateTypeByMetadataName("System.Buffers.Binary.BinaryPrimitives");
+        INamedTypeSymbol? settings = types.GetOrCreateTypeByMetadataName("Rhino.PersistentSettings");
+        ImmutableArray<INamedTypeSymbol> indexed = types.Present(
+            "System.Collections.Generic.Dictionary`2", "System.Collections.Generic.IDictionary`2", "System.Collections.Generic.IReadOnlyDictionary`2",
+            "System.Collections.Generic.SortedDictionary`2", "System.Collections.Generic.SortedList`2", "System.Collections.ObjectModel.ReadOnlyDictionary`2",
+            "System.Collections.Concurrent.ConcurrentDictionary`2", "System.Collections.Immutable.ImmutableDictionary`2", "System.Collections.Immutable.IImmutableDictionary`2",
+            "System.Collections.Immutable.ImmutableSortedDictionary`2", "System.Collections.Frozen.FrozenDictionary`2", "LanguageExt.HashMap`2",
+            "LanguageExt.HashMap`3", "LanguageExt.Map`2", "LanguageExt.Map`3", "Rhino.Collections.ArchivableDictionary");
+        ConcurrentDictionary<IMethodSymbol, IMethodSymbol?> siblings = new(SymbolEqualityComparer.Default);
+        static IMethodSymbol? Sibling(IMethodSymbol method) => (
+            from candidate in method.ContainingType.GetMembers(method.MethodKind is MethodKind.PropertyGet ? "TryGetValue" : $"Try{method.Name}").OfType<IMethodSymbol>()
             where candidate.Arity == method.Arity && candidate.IsStatic == method.IsStatic && candidate.Parameters.Length == method.Parameters.Length + 1
             let tried = candidate.IsGenericMethod ? candidate.Construct([.. method.TypeArguments]) : candidate
             where tried is { ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [.., { RefKind: RefKind.Out, Type: var result }] }
                 && SymbolEqualityComparer.Default.Equals(result, method.ReturnType)
-                && method.Parameters.Zip(tried.Parameters, static (held, other) => other.RefKind is RefKind.None && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same)
+                && method.Parameters.Zip(tried.Parameters, static (held, other) => held.RefKind == other.RefKind && SymbolEqualityComparer.Default.Equals(held.Type, other.Type)).All(static same => same)
             select tried).FirstOrDefault();
-        return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.PropertyReference], static (operation, analysis) =>
+        bool Incoming(IOperation operation, CancellationToken token) =>
+            ControlFlow.Trace<ControlFlow.Value, bool>([ControlFlow.At(Stripped(operation))], current => current.Operation switch {
+                IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.Constructor } } => ([], [true]),
+                ILocalReferenceOperation or IConversionOperation { OperatorMethod: null } or IFlowCaptureReferenceOperation =>
+                    (flow.Sources(current, token).Where(static held => held.HasValue).Select(static held => held.Value), []),
+                _ => ([], []),
+            }, depthFirst: false, token).Any();
+        static bool SameOperand(IOperation first, IOperation second) =>
+            (Stripped(first), Stripped(second)) switch {
+                ({ ConstantValue: { HasValue: true, Value: var a }, Type: var firstType }, { ConstantValue: { HasValue: true, Value: var b }, Type: var secondType }) =>
+                    SymbolEqualityComparer.Default.Equals(firstType, secondType) && Equals(a, b),
+                (var a, var b) => Same(Variable(a), Variable(b)),
+            };
+        bool GuardedIndex(IPropertyReferenceOperation read, IOperation receiver, IOperation key) =>
+            Chain(read.Parent, static operation => operation is IConversionOperation { OperatorMethod: null, IsImplicit: true } ? (operation.Parent) : null)
+                .LastOrDefault() is IConditionalOperation { Condition: IInvocationOperation { Instance: { } checkedMap, Arguments: [var checkedKey, ..] } call, WhenTrue: var yes }
+            && (Same(call.TargetMethod.ContainingType, read.Property.ContainingType) && call.TargetMethod.Name is "ContainsKey" or "TryGetValue")
+            && Stripped(yes) == read && SameOperand(receiver, checkedMap) && SameOperand(key, checkedKey.Value);
+        int Width(ITypeSymbol result) => result.SpecialType switch {
+            SpecialType.System_Byte or SpecialType.System_SByte => sizeof(byte),
+            SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char => sizeof(short),
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => sizeof(int),
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => sizeof(long),
+            _ when Same(result, types.GetOrCreateTypeByMetadataName("System.Half")) => sizeof(short),
+            _ when Among(result, types.Present("System.Int128", "System.UInt128")) => 2 * sizeof(long),
+            _ => 0,
+        };
+        bool ShortRead(IInvocationOperation read, IMethodSymbol method, CancellationToken token) =>
+            read.Arguments is [var source] && Width(method.ReturnType) is > 0 and var width && Stripped(source.Value) switch {
+                IUtf8StringOperation literal => Encoding.UTF8.GetByteCount(literal.Value) < width,
+                IArrayCreationOperation { DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int length } }] } => length < width,
+                ICollectionExpressionOperation literal when literal.Elements.All(static item => item is not ISpreadOperation) => literal.Elements.Length < width,
+                var supplied => Incoming(supplied, token) && !flow.Guarded(read, (condition, holds) => condition.Operation is IBinaryOperation { LeftOperand: IPropertyReferenceOperation { Instance: { } measured, Property.Name: "Length" }, OperatorKind: var test, RightOperand.ConstantValue: { HasValue: true, Value: int limit } }
+                    && SameOperand(supplied, measured) && (test, holds) switch {
+                        (BinaryOperatorKind.GreaterThanOrEqual, true) or (BinaryOperatorKind.LessThan, false) => limit >= width,
+                        (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => limit >= width - 1,
+                        (BinaryOperatorKind.Equals, true) or (BinaryOperatorKind.NotEquals, false) => limit >= width,
+                        _ => false,
+                    }, token),
+            };
+        ConcurrentDictionary<IMethodSymbol, bool> delegated = new(SymbolEqualityComparer.Default);
+        bool RefusesWith(IMethodSymbol method, IMethodSymbol sibling, CancellationToken token) =>
+            delegated.GetOrAdd(method.OriginalDefinition, definition => definition.DeclaringSyntaxReferences
+                .Select(reference => reference.GetSyntax(token)).OfType<MethodDeclarationSyntax>()
+                .Select(static syntax => syntax.ExpressionBody?.Expression ?? (syntax.Body?.Statements is [ReturnStatementSyntax returned] ? returned.Expression : null))
+                .OfType<ExpressionSyntax>().Any(expression => compilation.GetSemanticModel(expression.SyntaxTree).GetOperation(expression, token) is IConditionalOperation {
+                    Condition: IInvocationOperation { TargetMethod: var tried, Arguments: [.., var output] } condition,
+                    WhenTrue: { } result, WhenFalse: { } refusal,
+                } && Same(tried, sibling) && Stripped(refusal) is IThrowOperation
+                    && Same(Variable(Stripped(result)), Variable(output.Value is IDeclarationExpressionOperation declared ? declared.Expression : output.Value))
+                    && condition.Arguments.Take(definition.Parameters.Length).All(argument => Stripped(argument.Value) is IParameterReferenceOperation held && held.Parameter.Ordinal == argument.Parameter?.Ordinal)));
+        return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.PropertyReference], (operation, analysis) =>
             (operation switch {
-                IInvocationOperation { TargetMethod: { ReturnsVoid: false, MethodKind: MethodKind.Ordinary } method } => Sibling(method.ReducedFrom ?? method, $"Try{method.Name}"),
-                IPropertyReferenceOperation { Property: { IsIndexer: true, GetMethod: { } getter } } read when !Written(read) => Sibling(getter, "TryGetValue"),
+                IInvocationOperation { TargetMethod: { ReturnsVoid: false, MethodKind: MethodKind.Ordinary } method } => method.ReducedFrom ?? method,
+                IPropertyReferenceOperation { Property: { IsIndexer: true, GetMethod: { } getter }, Instance: not null } read when !Written(read) && Among(getter.ContainingType, indexed) => getter,
                 _ => null,
-            }) is { } sibling && !Same(Enclosing(analysis.ContainingSymbol), sibling)
+            }) is { } method && siblings.GetOrAdd(method, Sibling) is { } sibling
+            && !Same(Enclosing(analysis.ContainingSymbol), sibling)
+            && compilation.IsSymbolAccessibleWithin(sibling, analysis.ContainingSymbol.ContainingType ?? (ISymbol)compilation.Assembly)
+            && (operation switch {
+                IPropertyReferenceOperation { Instance: { } receiver, Arguments: [var key] } read =>
+                    Incoming(receiver, analysis.CancellationToken) && !GuardedIndex(read, receiver, key.Value),
+                IInvocationOperation read when Same(method.ContainingType, binary) => ShortRead(read, method, analysis.CancellationToken),
+                IInvocationOperation read when Same(method.ContainingType, settings) =>
+                    read.Instance is { } receiver && Incoming(receiver, analysis.CancellationToken),
+                IInvocationOperation => RefusesWith(method, sibling, analysis.CancellationToken),
+                _ => false,
+            })
                 ? [Diagnostic.Create(Descriptors.TrySibling, operation.Syntax.GetLocation(), operation.Syntax, sibling.Name)]
                 : [])];
     }

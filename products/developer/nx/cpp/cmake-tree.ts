@@ -9,7 +9,7 @@ import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Data, Effect, Exit, FileSystem, identity, Match, Option, Order, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Cause, Data, Effect, Exit, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
 import { CMakeLists } from '#/cmake-lists';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,7 +29,6 @@ const OVERLAYS = { 'overlay-ports': 'VCPKG_OVERLAY_PORTS', 'overlay-triplets': '
 const HOST_SYSTEM = '${hostSystemName}';
 const SYSTEMS: Record.ReadonlyRecord<string, typeof NxWorkspace.Platform.Type> = { Darwin: 'darwin', Linux: 'linux', Windows: 'win32' };
 const BENCHMARK_TARGETS = new Set(['benchmark::benchmark', 'benchmark::benchmark_main']);
-const GPU_HOST = 'metal';
 const GPU_PACKAGES = new Set(['Vulkan', 'CUDA', 'OpenCL', 'OpenGL']);
 const GPU_LINK = /(?:-framework\s+(?:Metal(?:FX)?|AppKit|UIKit)\b|\.app\/Contents\/(?:Frameworks|MacOS)\b)/u;
 
@@ -78,6 +77,7 @@ class Presets extends Schema.Opaque<Presets>()(
 ) {}
 
 const RecordFile = Schema.fromJsonString(Schema.Struct({ preset: Schema.String, folder: Schema.String, ...Struct.Record(['index', 'failed', 'runID'], Schema.optionalKey(Schema.String)), rejected: Schema.optionalKey(Schema.Boolean) }));
+const encodeRecord = Schema.encodeEffect(RecordFile);
 
 const Index = Schema.fromJsonString(Schema.Struct({ reply: Schema.Struct({ [CLIENT]: Schema.optionalKey(Schema.Struct(Struct.Record(KINDS, Schema.Struct({ jsonFile: Schema.String })))) }) }));
 
@@ -138,7 +138,7 @@ const CMakeFiles = Schema.fromJsonString(
 
 const Toolchains = Schema.fromJsonString(Schema.Struct({ toolchains: Schema.Array(Schema.Struct({ language: Schema.String })) }));
 const Cache = Schema.fromJsonString(Schema.Struct({ entries: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })) }));
-const Trace = Schema.fromJsonString(Schema.Struct({ file: Schema.String }));
+const decodeTrace = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ file: Schema.String })));
 const Overlays = Schema.Struct(Record.map(OVERLAYS, () => Schema.String.pipe(Schema.Array, Schema.optionalKey)));
 const Registries = Schema.fromJsonString(Schema.Struct({ ...Overlays.fields, ...Struct.Record(['configuration', 'vcpkg-configuration'], Schema.optionalKey(Overlays)) }));
 const Port = Schema.fromJsonString(Schema.Struct({ name: Schema.String }));
@@ -179,14 +179,21 @@ const compared = (lhs: string, rhs: string) =>
         Array.findFirst([[lhs, rhs] as const, [rhs, lhs] as const], ([macro, name]) => (macro === HOST_SYSTEM ? Record.get(SYSTEMS, name) : Option.none())),
         Array.of,
     );
-const searched = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.getSomes(list.map((name) => Record.get(SYSTEMS, name))))) : Option.none());
+const searched = (string: string, list: readonly string[]) => (string === HOST_SYSTEM ? Option.some(Array.dedupe(Array.filterMap(list, (name) => Result.fromOption(Record.get(SYSTEMS, name), Function.constVoid)))) : Option.none());
 const enabledPlatforms: (condition: Condition) => Option.Option<readonly (typeof NxWorkspace.Platform.Type)[]> = Condition.matchOrElse(
     {
         equals: ({ lhs, rhs }) => compared(lhs, rhs),
         notEquals: ({ lhs, rhs }) => Option.map(compared(lhs, rhs), complement),
         inList: ({ string, list }) => searched(string, list),
         notInList: ({ string, list }) => Option.map(searched(string, list), complement),
-        allOf: ({ conditions }) => Option.map(Option.liftPredicate(Array.getSomes(conditions.map(enabledPlatforms)), Array.isArrayNonEmpty), (sets) => sets.reduce((left, right) => Array.intersection(left, right))),
+        allOf: ({ conditions }) =>
+            Option.map(
+                Option.liftPredicate(
+                    Array.filterMap(conditions, (each) => Result.fromOption(enabledPlatforms(each), Function.constVoid)),
+                    Array.isArrayNonEmpty,
+                ),
+                (sets) => sets.reduce((left, right) => Array.intersection(left, right)),
+            ),
         anyOf: ({ conditions }) => Option.map(Option.all(conditions.map(enabledPlatforms)), (sets) => Array.dedupe(sets.flat())),
         not: ({ condition }) => Option.map(enabledPlatforms(condition), complement),
     },
@@ -425,18 +432,18 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                     linked.flatMap((target) => [...(target.dependencies ?? []), ...(target.linkLibraries ?? []), ...(target.interfaceLinkLibraries ?? [])].flatMap(({ id = '' }) => Array.fromNullishOr(byId.get(id))).map((dependency) => [target, dependency] as const)),
                                 );
                                 const reachable = (seeds: Predicate.Predicate<(typeof linked)[number]>) => new Set(graph.reach(linked.filter(seeds), 'incoming'));
-                                const packaged = (target: (typeof linked)[number], stated: Predicate.Predicate<string>) => Option.exists(String.indexOf('::')(target.name), (end) => stated(target.name.slice(0, end)));
+                                const packaged = (target: (typeof linked)[number], accepts: Predicate.Predicate<string>) => Option.exists(String.indexOf('::')(target.name), (end) => accepts(target.name.slice(0, end)));
                                 const benchmarked = reachable((target) => target.imported === true && BENCHMARK_TARGETS.has(target.name));
                                 const hosts = [
-                                    ...Array.dedupe(Record.values(hostPackages)).map((host) => ({ host, reached: reachable((target) => packaged(target, (stated) => hostPackages[stated] === host)) })),
+                                    ...Array.dedupe(Record.values(hostPackages)).map((host) => ({ host, reached: reachable((target) => packaged(target, (dependency) => hostPackages[dependency] === host)) })),
                                     {
-                                        host: GPU_HOST,
-                                        reached: reachable((target) => target.files.some((at) => posix.extname(at) === '.metal') || packaged(target, (stated) => GPU_PACKAGES.has(stated)) || GPU_LINK.test((target.link?.commandFragments ?? []).map(Struct.get('fragment')).join(' '))),
+                                        host: 'metal',
+                                        reached: reachable((target) => target.files.some((at) => posix.extname(at) === '.metal') || packaged(target, (dependency) => GPU_PACKAGES.has(dependency)) || GPU_LINK.test((target.link?.commandFragments ?? []).map(Struct.get('fragment')).join(' '))),
                                     },
                                 ];
                                 return Array.groupBy(
                                     defined
-                                        .filter(({ type, abstract }) => type === 'EXECUTABLE' && abstract !== true)
+                                        .filter((target) => target.type === 'EXECUTABLE' && target.abstract !== true)
                                         .map((target) => ({ root: target.root, artifacts: target.artifacts ?? [], benchmark: benchmarked.has(target), host: Array.findFirst(hosts, ({ reached }) => reached.has(target)).pipe(Option.map(Struct.get('host')), Option.getOrUndefined) })),
                                     Struct.get('root'),
                                 );
@@ -522,7 +529,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                                                 ...triplets,
                                                 ...traces
                                                     .flatMap(({ stderr }) => stderr.split('\n'))
-                                                    .flatMap((line) => Option.toArray(Schema.decodeOption(Trace)(line)))
+                                                    .flatMap((line) => Option.toArray(decodeTrace(line)))
                                                     .map(Struct.get('file')),
                                             ]).map(source),
                                             ports: Record.values(Array.groupBy(owned, Struct.get('root'))).map((group) => ({
@@ -614,7 +621,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             }).pipe(
                 Effect.onExit((exit) =>
                     locate(record).pipe(
-                        Effect.flatMap((located) => Schema.encodeEffect(RecordFile)({ preset, ...located, ...(runID !== undefined && { runID, rejected: Exit.isFailure(exit) }) })),
+                        Effect.flatMap((located) => encodeRecord({ preset, ...located, ...(runID !== undefined && { runID, rejected: Exit.isFailure(exit) }) })),
                         Effect.flatMap((encoded) => fs.writeFileString(`${record}.tmp`, encoded)),
                         Effect.andThen(fs.rename(`${record}.tmp`, record)),
                         Effect.ignore,
@@ -629,9 +636,9 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
             return {
                 installPrefix,
                 fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
-                build: (held: readonly string[], words: readonly string[]) =>
+                build: (held: readonly string[], arguments_: readonly string[]) =>
                     Effect.fromOption(Option.liftPredicate(Array.dedupe(own.map(Struct.get('name'))), Array.isArrayNonEmpty), () => new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)).pipe(
-                        Effect.flatMap((names) => run(['cmake', '--build', ...held, '--target', ...names, ...words], { cwd: join(workspaceRoot, tree), stdout: 'inherit', stderr: 'inherit' })),
+                        Effect.flatMap((names) => run(['cmake', '--build', ...held, '--target', ...names, ...arguments_], { cwd: join(workspaceRoot, tree), stdout: 'inherit', stderr: 'inherit' })),
                     ),
             };
         });

@@ -1,19 +1,15 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
-import { ProductRegistry } from '@rasm/adobe-installation/product-registry';
 import { readToolCatalog } from '@rasm/adobe-installation/tool-catalog';
 import { Target } from '@rasm/automation-tools/target';
 import { readIllustratorShortcuts } from '@rasm/illustrator/workspace/shortcuts.node';
 import { readInDesignShortcuts } from '@rasm/indesign/workspace/shortcuts.node';
-import { ApplicationCatalog, applicationCatalogLayer } from '@rasm/macos-automation/application/catalog.node';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Server } from '@rasm/mcp/server';
 import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node';
 import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Layer, Option, Predicate, Record } from 'effect';
+import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Option, Predicate, Record } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
@@ -21,6 +17,8 @@ import { Flag, GlobalFlag } from 'effect/cli';
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
+
+const disjunction = new Intl.ListFormat('en', { type: 'disjunction' });
 
 // --- [TABLES] --------------------------------------------------------------------------
 
@@ -67,8 +65,10 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
                     Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),
                 );
-                const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
-                return yield* Effect.fromOption(target, () => McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${new Intl.ListFormat('en', { type: 'disjunction' }).format(names)}` }));
+                return yield* Effect.fromOption(target, () => {
+                    const names = Array.dedupe(peers.map(({ application }) => (Predicate.isString(application) ? application : Option.match(Record.get(known, application.href), { onNone: () => application.href, onSome: ({ name }) => name }))));
+                    return McpSchema.InvalidParams.make({ message: `target runs no plugin serving this call, served in ${disjunction.format(names)}` });
+                });
             }),
         };
     }),
@@ -78,10 +78,6 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
     });
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const applicationsLayer = Layer.effect(Applications, Applications.make).pipe(Layer.provideMerge(applicationCatalogLayer(ProductRegistry.fromInstallations)), Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Applications, applicationsLayer };
+export { Applications };

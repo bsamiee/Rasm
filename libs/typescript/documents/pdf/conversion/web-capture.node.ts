@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Layer, Option, Record, Schema, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Option, Record, Schema, UndefinedOr } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import type { Page } from 'playwright-core';
 import type { Standard } from '#/conformance/standard';
@@ -34,21 +34,12 @@ const navigate = (page: Page, url: string, subject: string) =>
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class WebCapture extends Context.Service<WebCapture, { readonly print: (source: typeof Source.Type, options?: Omit<NonNullable<Parameters<Page['pdf']>[0]>, 'path' | 'tagged' | 'outline'> & { readonly standard?: Extract<Standard, 'ua1'> }) => Effect.Effect<Uint8Array, PdfError> }>()(
-    '@rasm/pdf/conversion/web-capture.node/WebCapture',
-) {
-    static readonly Source = Source;
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerChromium = Layer.effect(
-    WebCapture,
-    Effect.gen(function* () {
+class WebCapture extends Context.Service<WebCapture>()('@rasm/pdf/conversion/web-capture.node/WebCapture', {
+    make: Effect.gen(function* () {
         const { chromium } = yield* Effect.tryPromise({ try: () => import('playwright-core'), catch: PdfError.from({ _tag: 'Unavailable' }, 'playwright-core') });
         const browser = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => chromium.launch(), catch: PdfError.from({ _tag: 'Unavailable' }, 'Chromium') }));
         return {
-            print: Effect.fn('WebCapture.print')(function* (source, { standard, ...options } = {}) {
+            print: Effect.fn('WebCapture.print')(function* (source: typeof Source.Type, { standard, ...options }: Omit<NonNullable<Parameters<Page['pdf']>[0]>, 'path' | 'tagged' | 'outline'> & { readonly standard?: Extract<Standard, 'ua1'> } = {}) {
                 const page = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => browser.newPage(), catch: PdfError.from(ENGINE, 'page') }));
                 yield* Source.match(source, {
                     Url: ({ url }) => navigate(page, url.href, url.href),
@@ -82,8 +73,10 @@ const layerChromium = Layer.effect(
             }, Effect.scoped),
         };
     }),
-);
+}) {
+    static readonly Source = Source;
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { WebCapture, layerChromium };
+export { WebCapture };

@@ -29,14 +29,17 @@ internal static class Fills {
     // --- [FILLS]
 
     internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape) =>
-        material is Material.Glass glass
-            ? Some<Action<SKCanvas>>(canvas => Glass(canvas, held, glass, shape))
-            : held.Pass.Cache.Brushes.GetOrAdd(held.Key(material is Material.Drawn { Timed: false, Pointing: false } ? held.Context.Scale : 0f, material.Timed, material.Pointing), () => Brush(held, material))
+        material.SwitchPartially(
+            (Held: held, Shape: shape),
+            glass: static (state, glass) => Some<Action<SKCanvas>>(canvas => Glass(canvas, state.Held, glass, state.Shape)),
+            @default: static (state, material) => state.Held.Pass.Cache.Brushes.GetOrAdd(
+                    state.Held.Key(material is Material.Drawn { Timed: false, Pointing: false } ? state.Held.Context.Scale : 0f, material.Timed, material.Pointing),
+                    () => Brush(state.Held, material))
                 .Map(paint => material.SwitchPartially<(Outline Shape, SKPaint Paint, SKRect Frame), Action<SKCanvas>>(
-                    (shape, paint, held.Frame),
-                    @default: static (state, _) => canvas => state.Shape.Draw(canvas, state.Paint),
-                    hatch: static (state, _) => Clipped(state.Shape, canvas => state.Shape.Draw(canvas, state.Paint)),
-                    skin: static (state, skin) => Clipped(state.Shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, state.Frame, SKFilterMode.Linear, state.Paint))));
+                    (state.Shape, paint, state.Held.Frame),
+                    @default: static (draw, _) => canvas => draw.Shape.Draw(canvas, draw.Paint),
+                    hatch: static (draw, _) => Clipped(draw.Shape, canvas => draw.Shape.Draw(canvas, draw.Paint)),
+                    skin: static (draw, skin) => Clipped(draw.Shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, draw.Frame, SKFilterMode.Linear, draw.Paint)))));
 
     private static Option<SKPaint> Brush(FillContext held, Material material) =>
         material.SwitchPartially(

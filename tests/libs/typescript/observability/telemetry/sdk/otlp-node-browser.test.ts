@@ -6,7 +6,7 @@ import { diag, logs } from '@opentelemetry/api';
 import type { Instrumentation } from '@opentelemetry/browser-api';
 import { InMemoryLogRecordExporter, LoggerProvider, type LogRecordProcessor, SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { BrowserTelemetry, browserTelemetryLayer } from '@rasm/telemetry/sdk/browser';
+import { BrowserTelemetry } from '@rasm/telemetry/sdk/browser';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Array, ConfigProvider, Deferred, Effect, Exit, FileSystem, Layer, Logger, Metric, Option, Predicate, Record, Tracer } from 'effect';
 import { HttpClient, HttpClientResponse, HttpTraceContext } from 'effect/http';
@@ -216,7 +216,7 @@ describe('browser telemetry SDK', () => {
 
                     expect(yield* telemetry.sessionId).toStrictEqual(Option.none());
                 }),
-            ).pipe(Effect.provide(browserTelemetryLayer({ resource: { serviceName: 'ssr' }, baseUrl: 'https://collector.test', extraInstrumentations: [instrumentation] })));
+            ).pipe(Effect.provide(Layer.effectContext(BrowserTelemetry.install({ resource: { serviceName: 'ssr' }, baseUrl: 'https://collector.test', extraInstrumentations: [instrumentation] }))));
 
             expect(enabled).not.toHaveBeenCalled();
             expect(disabled).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe('browser telemetry SDK', () => {
             const enabled = vi.fn<Instrumentation['enable']>();
             yield* BrowserTelemetry.use((telemetry) => telemetry.enable).pipe(
                 Effect.provide(
-                    browserTelemetryLayer({
+                    Layer.effectContext(BrowserTelemetry.install({
                         resource: { serviceName: 'invalid' },
                         baseUrl: 'file:///tmp/unwanted',
                         logs: { url: 'mailto:collector@example.test' },
@@ -238,7 +238,7 @@ describe('browser telemetry SDK', () => {
                         traces: false,
                         sinks,
                         extraInstrumentations: [{ instrumentationName: 'invalid', enable: enabled, disable: vi.fn<Instrumentation['disable']>(), isEnabled: () => false }],
-                    }),
+                    })),
                 ),
             );
 
@@ -286,7 +286,7 @@ describe('browser telemetry SDK', () => {
                     return telemetry;
                 }).pipe(
                     Effect.provide(
-                        browserTelemetryLayer({
+                        Layer.effectContext(BrowserTelemetry.install({
                             resource: { serviceName: 'browser' },
                             enabled: false,
                             setGlobals: false,
@@ -298,7 +298,7 @@ describe('browser telemetry SDK', () => {
                             metrics: false,
                             extraInstrumentations: [instrumentation],
                             sinks: [],
-                        }),
+                        })),
                     ),
                 ),
             );

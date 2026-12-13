@@ -27,14 +27,16 @@ class Control extends Schema.Opaque<Control>()(
     }),
 ) {}
 
-const decodeAnswer = Schema.decodeEffect(Schema.fromJsonString(
-    Schema.Struct({
-        extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-        pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
-        extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
-        snapshot: Schema.optionalKey(Control),
-    }),
-));
+const decodeAnswer = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+            pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
+            extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
+            snapshot: Schema.optionalKey(Control),
+        }),
+    ),
+);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

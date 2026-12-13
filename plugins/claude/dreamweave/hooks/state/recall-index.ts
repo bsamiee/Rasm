@@ -1,5 +1,5 @@
 import { stopwords } from '@orama/stopwords/english';
-import { Array, Context, Effect, FileSystem, Function, HashMap, HashSet, Layer, Number, Option, Order, type Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Function, HashMap, HashSet, Number, Option, Order, type Record, Ref, Result, Schema, Semaphore, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { stem } from 'porter2';
 import type { Memories } from '#/hooks/state/memories';
@@ -120,140 +120,134 @@ const scoreTerm = ({ corpus, average, total, logTotal }: RankContext, doc: Index
         }),
     );
 
+const terms = (text: string): readonly Group[] =>
+    [...text.normalize('NFKD').replaceAll(MARKS, '').replaceAll('’', "'").matchAll(GROUP)]
+        .map(([group]) => {
+            const raw = group.split(CONNECTOR);
+            const standalone = raw.length === 1;
+            return Array.filterMap(raw, (segment) => {
+                const rawLower = segment.toLowerCase();
+                const clean = rawLower.replaceAll("'", '');
+                const whole = !(standalone && HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
+                const split = whole.length >= 2 ? segment.replaceAll("'", '').split(CAMEL) : Array.empty<string>();
+                const parts =
+                    split.length <= 1
+                        ? Array.empty<string>()
+                        : Array.dedupe(
+                              split
+                                  .map((part) => part.toLowerCase())
+                                  .filter((part) => part.length >= 2 && SIGNIFICANT.test(part) && !HashSet.has(STOPWORDS, part))
+                                  .map(normalizeTerm)
+                                  .filter((part) => part.length >= 2 && part !== whole),
+                          );
+                return whole.length >= 2 ? Result.succeed({ whole, parts }) : Result.failVoid;
+            });
+        })
+        .filter(Array.isReadonlyArrayNonEmpty);
+
+const scoreWindow = (context: RankContext, slice: readonly KeyedGroup[]): readonly RankedMemory[] => {
+    const unique = [...HashMap.values(HashMap.fromIterable(slice))];
+    const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
+    const candidates = (unique.length < 2 ? Array.empty<Group>() : unique).reduce(
+        ({ once, twice }, group) => {
+            const hits = group
+                .flatMap(({ whole, parts }) => [whole, ...parts])
+                .reduce(
+                    (stems, term) =>
+                        context.corpus.postings.pipe(
+                            HashMap.get(term),
+                            Option.filter((found) => HashSet.size(found) <= context.maxInformativeDf),
+                            Option.match({ onNone: () => stems, onSome: (found) => HashSet.union(stems, found) }),
+                        ),
+                    HashSet.empty<string>(),
+                );
+            return { once: HashSet.union(once, hits), twice: HashSet.union(twice, HashSet.intersection(once, hits)) };
+        },
+        { once: HashSet.empty<string>(), twice: HashSet.empty<string>() },
+    );
+    return Array.filterMap(candidates.twice, (candidate) =>
+        context.corpus.files.pipe(
+            HashMap.get(candidate),
+            Result.fromOption(Function.constVoid),
+            Result.flatMap((doc) => {
+                const scored = unique.reduce(
+                    (tally, group) => {
+                        const segs = group.map(({ whole, parts }) => {
+                            const base = scoreTerm(context, doc, whole);
+                            const sub = parts.map((part) => scoreTerm(context, doc, part));
+                            const subMean = Number.divide(Number.sumAll(sub.map(Struct.get('value'))), sub.length).pipe(Option.getOrElse(() => 0));
+                            return {
+                                value: Math.max(base.value, subMean),
+                                curated: base.curated || sub.some(Struct.get('curated')),
+                            };
+                        });
+                        const groupScore = Number.sumAll(segs.map(Struct.get('value'))) / group.length;
+                        return groupScore === 0 ? tally : { score: tally.score + groupScore, curated: tally.curated + (segs.some(Struct.get('curated')) ? 1 : 0) };
+                    },
+                    { score: 0, curated: 0 },
+                );
+                return scored.curated >= context.minCurated && scored.score >= floor ? Result.succeed({ file: doc.file, description: doc.description, score: scored.score }) : Result.failVoid;
+            }),
+        ),
+    );
+};
+
+const rank = (corpus: Corpus, text: string): readonly RankedMemory[] => {
+    const total = HashMap.size(corpus.files);
+    const bounded = text.length <= LIMITS.chars ? text : `${text.slice(0, LIMITS.chars / 2)} ${text.slice(-LIMITS.chars / 2)}`;
+    const groups = total === 0 ? Array.empty<Group>() : terms(bounded);
+    const context: RankContext = {
+        corpus,
+        total,
+        logTotal: Math.log(Math.max(1, total)),
+        minCurated: total <= BM25.smallCorpus ? 2 : 1,
+        maxInformativeDf: total <= 1 ? 1 : Math.floor(Math.sqrt(total)),
+        average: {
+            stem: Math.max(1, corpus.lengths.stem / Math.max(1, total)),
+            description: Math.max(1, corpus.lengths.description / Math.max(1, total)),
+            body: Math.max(1, corpus.lengths.body / Math.max(1, total)),
+        },
+    };
+    const keyed: readonly KeyedGroup[] = groups.length < 2 ? Array.empty() : groups.map((group) => [HashSet.fromIterable(group.map(Struct.get('whole'))), group] as const);
+    const lastStart = Math.max(0, keyed.length - BM25.window);
+    const windowSlices =
+        keyed.length <= BM25.window
+            ? [keyed]
+            : Array.makeBy(Math.ceil(lastStart / BM25.stride) + 1, (index) => {
+                  const start = Math.min(index * BM25.stride, lastStart);
+                  return keyed.slice(start, start + BM25.window);
+              });
+    const windows = keyed.length < 2 ? Array.empty<readonly KeyedGroup[]>() : windowSlices;
+    const best = windows.reduce(
+        (acc, slice) =>
+            scoreWindow(context, slice).reduce(
+                (inner, hit) =>
+                    inner.pipe(
+                        HashMap.get(hit.file.stem),
+                        Option.exists((prev) => prev.score >= hit.score),
+                    )
+                        ? inner
+                        : HashMap.set(inner, hit.file.stem, hit),
+                acc,
+            ),
+        HashMap.empty<string, RankedMemory>(),
+    );
+    return best.pipe(
+        HashMap.toValues,
+        Array.sort(Order.Struct({ score: Order.flip(Order.Number), file: Order.Struct({ stem: Order.String }) })),
+        Array.match({
+            onEmpty: Array.empty,
+            onNonEmpty: (all) => all.filter((hit) => hit.score >= all[0].score / 2),
+        }),
+    );
+};
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class RecallIndex extends Context.Service<RecallIndex, { readonly refresh: (folder: string, files: readonly TopicFile[]) => Effect.Effect<Corpus> }>()('@rasm/dreamweave/hooks/state/recall-index/RecallIndex') {
-    static readonly terms = (text: string): readonly Group[] =>
-        [...text.normalize('NFKD').replaceAll(MARKS, '').replaceAll('’', "'").matchAll(GROUP)]
-            .map(([group]) => {
-                const raw = group.split(CONNECTOR);
-                const standalone = raw.length === 1;
-                return Array.filterMap(raw, (segment) => {
-                    const rawLower = segment.toLowerCase();
-                    const clean = rawLower.replaceAll("'", '');
-                    const whole = !(standalone && HashSet.has(STOPWORDS, rawLower)) && clean.length >= 2 && SIGNIFICANT.test(clean) ? normalizeTerm(clean) : '';
-                    const split = whole.length >= 2 ? segment.replaceAll("'", '').split(CAMEL) : Array.empty<string>();
-                    const parts =
-                        split.length <= 1
-                            ? Array.empty<string>()
-                            : Array.dedupe(
-                                  split
-                                      .map((part) => part.toLowerCase())
-                                      .filter((part) => part.length >= 2 && SIGNIFICANT.test(part) && !HashSet.has(STOPWORDS, part))
-                                      .map(normalizeTerm)
-                                      .filter((part) => part.length >= 2 && part !== whole),
-                              );
-                    return whole.length >= 2 ? Result.succeed({ whole, parts }) : Result.failVoid;
-                });
-            })
-            .filter(Array.isReadonlyArrayNonEmpty);
-
-    static readonly scoreWindow = (context: RankContext, slice: readonly KeyedGroup[]): readonly RankedMemory[] => {
-        const unique = [...HashMap.values(HashMap.fromIterable(slice))];
-        const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
-        const candidates = (unique.length < 2 ? Array.empty<Group>() : unique).reduce(
-            ({ once, twice }, group) => {
-                const hits = group
-                    .flatMap(({ whole, parts }) => [whole, ...parts])
-                    .reduce(
-                        (stems, term) =>
-                            context.corpus.postings.pipe(
-                                HashMap.get(term),
-                                Option.filter((found) => HashSet.size(found) <= context.maxInformativeDf),
-                                Option.match({ onNone: () => stems, onSome: (found) => HashSet.union(stems, found) }),
-                            ),
-                        HashSet.empty<string>(),
-                    );
-                return { once: HashSet.union(once, hits), twice: HashSet.union(twice, HashSet.intersection(once, hits)) };
-            },
-            { once: HashSet.empty<string>(), twice: HashSet.empty<string>() },
-        );
-        return Array.filterMap(candidates.twice, (candidate) =>
-            context.corpus.files.pipe(
-                HashMap.get(candidate),
-                Result.fromOption(Function.constVoid),
-                Result.flatMap((doc) => {
-                    const scored = unique.reduce(
-                        (tally, group) => {
-                            const segs = group.map(({ whole, parts }) => {
-                                const base = scoreTerm(context, doc, whole);
-                                const sub = parts.map((part) => scoreTerm(context, doc, part));
-                                const subMean = Number.divide(Number.sumAll(sub.map(Struct.get('value'))), sub.length).pipe(Option.getOrElse(() => 0));
-                                return {
-                                    value: Math.max(base.value, subMean),
-                                    curated: base.curated || sub.some(Struct.get('curated')),
-                                };
-                            });
-                            const groupScore = Number.sumAll(segs.map(Struct.get('value'))) / group.length;
-                            return groupScore === 0 ? tally : { score: tally.score + groupScore, curated: tally.curated + (segs.some(Struct.get('curated')) ? 1 : 0) };
-                        },
-                        { score: 0, curated: 0 },
-                    );
-                    return scored.curated >= context.minCurated && scored.score >= floor ? Result.succeed({ file: doc.file, description: doc.description, score: scored.score }) : Result.failVoid;
-                }),
-            ),
-        );
-    };
-
-    static readonly rank = (corpus: Corpus, text: string): readonly RankedMemory[] => {
-        const total = HashMap.size(corpus.files);
-        const bounded = text.length <= LIMITS.chars ? text : `${text.slice(0, LIMITS.chars / 2)} ${text.slice(-LIMITS.chars / 2)}`;
-        const groups = total === 0 ? Array.empty<Group>() : RecallIndex.terms(bounded);
-        const context: RankContext = {
-            corpus,
-            total,
-            logTotal: Math.log(Math.max(1, total)),
-            minCurated: total <= BM25.smallCorpus ? 2 : 1,
-            maxInformativeDf: total <= 1 ? 1 : Math.floor(Math.sqrt(total)),
-            average: {
-                stem: Math.max(1, corpus.lengths.stem / Math.max(1, total)),
-                description: Math.max(1, corpus.lengths.description / Math.max(1, total)),
-                body: Math.max(1, corpus.lengths.body / Math.max(1, total)),
-            },
-        };
-        const keyed: readonly KeyedGroup[] = groups.length < 2 ? Array.empty() : groups.map((group) => [HashSet.fromIterable(group.map(Struct.get('whole'))), group] as const);
-        const lastStart = Math.max(0, keyed.length - BM25.window);
-        const windowSlices =
-            keyed.length <= BM25.window
-                ? [keyed]
-                : Array.makeBy(Math.ceil(lastStart / BM25.stride) + 1, (index) => {
-                      const start = Math.min(index * BM25.stride, lastStart);
-                      return keyed.slice(start, start + BM25.window);
-                  });
-        const windows = keyed.length < 2 ? Array.empty<readonly KeyedGroup[]>() : windowSlices;
-        const best = windows.reduce(
-            (acc, slice) =>
-                RecallIndex.scoreWindow(context, slice).reduce(
-                    (inner, hit) =>
-                        inner.pipe(
-                            HashMap.get(hit.file.stem),
-                            Option.exists((prev) => prev.score >= hit.score),
-                        )
-                            ? inner
-                            : HashMap.set(inner, hit.file.stem, hit),
-                    acc,
-                ),
-            HashMap.empty<string, RankedMemory>(),
-        );
-        return best.pipe(
-            HashMap.toValues,
-            Array.sort(Order.Struct({ score: Order.flip(Order.Number), file: Order.Struct({ stem: Order.String }) })),
-            Array.match({
-                onEmpty: Array.empty,
-                onNonEmpty: (all) => all.filter((hit) => hit.score >= all[0].score / 2),
-            }),
-        );
-    };
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const recallIndexLayer = Layer.effect(
-    RecallIndex,
-    Effect.gen(function* () {
+class RecallIndex extends Context.Service<RecallIndex>()('@rasm/dreamweave/hooks/state/recall-index/RecallIndex', {
+    make: Effect.gen(function* () {
         const [fs, held, lock] = yield* Effect.all([FileSystem.FileSystem, Ref.make(Option.none<Corpus>()), Semaphore.make(1)]);
-        return {
-            refresh: Effect.fnUntraced(function* (folder: string, files: readonly TopicFile[]) {
+        const refresh = Effect.fnUntraced(function* (folder: string, files: readonly TopicFile[]) {
                 const current = yield* Ref.get(held);
                 const matched = Option.filter(current, (corpus) => corpus.folder === folder);
                 const base = Option.getOrElse(matched, () => buildCorpus(folder, HashMap.empty()));
@@ -293,11 +287,11 @@ const recallIndexLayer = Layer.effect(
                                           Option.map((value) => value.replaceAll(/\s+/gu, ' ').slice(0, LIMITS.description).trimEnd()),
                                           Option.getOrElse(() => ''),
                                       );
-                                      const stemCounts = countField(RecallIndex.terms(file.stem));
-                                      const descCounts = countField(RecallIndex.terms(description));
-                                      const bodyCounts = countField(RecallIndex.terms(body));
-                                      const terms = Array.dedupe([...HashMap.keys(stemCounts.map), ...HashMap.keys(descCounts.map), ...HashMap.keys(bodyCounts.map)]);
-                                      const frequencies = HashMap.fromIterable(terms.map((term) => [term, { stem: countOf(stemCounts.map, term), description: countOf(descCounts.map, term), body: countOf(bodyCounts.map, term) }] as const));
+                                      const stemCounts = countField(terms(file.stem));
+                                      const descCounts = countField(terms(description));
+                                      const bodyCounts = countField(terms(body));
+                                      const termsInFile = Array.dedupe([...HashMap.keys(stemCounts.map), ...HashMap.keys(descCounts.map), ...HashMap.keys(bodyCounts.map)]);
+                                      const frequencies = HashMap.fromIterable(termsInFile.map((term) => [term, { stem: countOf(stemCounts.map, term), description: countOf(descCounts.map, term), body: countOf(bodyCounts.map, term) }] as const));
                                       return { file, description, frequencies, lengths: { stem: stemCounts.length, description: descCounts.length, body: bodyCounts.length } };
                                   }),
                               ),
@@ -312,11 +306,11 @@ const recallIndexLayer = Layer.effect(
                           Effect.tap((next) => Ref.set(held, Option.some(next))),
                       )
                     : Effect.succeed(base);
-            }, Semaphore.withPermit(lock)),
-        };
+        }, Semaphore.withPermit(lock));
+        return { search: (folder: string, { files, query }: { readonly files: readonly TopicFile[]; readonly query: string }) => Effect.map(refresh(folder, files), (corpus) => rank(corpus, query)) } as const;
     }),
-);
+}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { RecallIndex, recallIndexLayer };
+export { RecallIndex };

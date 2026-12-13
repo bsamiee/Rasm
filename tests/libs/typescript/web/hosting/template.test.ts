@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { assertValidHtml } from '@rasm/testing/web/html';
-import { fetcherRendererLayer, fileSystemRendererLayer, Renderer, rendererLayer } from '@rasm/web-hosting/html/renderer';
+import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, PlatformError, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpEffect, HttpServerResponse } from 'effect/http';
@@ -48,7 +48,7 @@ const renderPage = Effect.fn('renderPage')(
         );
         return { headers: response.headers, html: yield* Effect.promise(() => response.text()) };
     },
-    Effect.provide([fetcherRendererLayer({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) }), SecureRandom.layerWebCrypto]),
+    Effect.provide([Layer.effect(Renderer, Renderer.make({ fetch: HttpEffect.toWebHandler(Effect.succeed(HttpServerResponse.html(SHELL))) })), SecureRandom.layerWebCrypto]),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -158,7 +158,7 @@ it.effect(
                 fetch.mock.calls.map(([request]) => request.url),
                 ['http://localhost/plans/', 'http://localhost/plans/'],
             );
-        }).pipe(Effect.provide(fetcherRendererLayer({ fetch })));
+        }).pipe(Effect.provide(Layer.effect(Renderer, Renderer.make({ fetch }))));
     }),
 );
 
@@ -170,7 +170,7 @@ it.effect(
             const renderer = yield* Renderer;
             assert.strictEqual(yield* renderer.shell('/plans/'), 'first revision');
             assert.strictEqual(yield* renderer.shell('/plans/'), 'second revision');
-        }).pipe(Effect.provide(fetcherRendererLayer({ fetch }, { cache: false })));
+        }).pipe(Effect.provide(Layer.effect(Renderer, Renderer.make({ fetch }, { cache: false }))));
     }),
 );
 
@@ -181,7 +181,11 @@ it.effect.each([
 ])(
     'resolves a $template shell to $file',
     Effect.fnUntraced(function* ({ template, file }) {
-        const shell = yield* Renderer.use((renderer) => renderer.shell(template)).pipe(Effect.provide(fileSystemRendererLayer('/shell').pipe(Layer.provide([Path.layer, FileSystem.layerNoop({ readFileString: (path) => (path === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${path}`)) })]))));
+        const renderer = yield* Path.Path.pipe(
+            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => requested === file ? Effect.succeed(SHELL) : Effect.die(`Unexpected shell path: ${requested}`) }) })),
+            Effect.provide(Path.layer),
+        );
+        const shell = yield* renderer.shell(template);
         assert.strictEqual(shell, SHELL);
     }),
 );
@@ -189,11 +193,11 @@ it.effect.each([
 it.effect(
     'reports a missing template as unavailable at its requested route',
     Effect.fnUntraced(function* () {
-        const failure = yield* Effect.flip(
-            Renderer.use((renderer) => renderer.shell('/missing.html')).pipe(
-                Effect.provide(fileSystemRendererLayer('/shell').pipe(Layer.provide([Path.layer, FileSystem.layerNoop({ readFileString: (path) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: path })) })]))),
-            ),
+        const renderer = yield* Path.Path.pipe(
+            Effect.flatMap((path) => Renderer.make({ root: '/shell', path, fileSystem: FileSystem.makeNoop({ readFileString: (requested) => Effect.fail(PlatformError.systemError({ _tag: 'NotFound', module: 'FileSystem', method: 'readFileString', pathOrDescriptor: requested })) }) })),
+            Effect.provide(Path.layer),
         );
+        const failure = yield* Effect.flip(renderer.shell('/missing.html'));
         assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Unavailable', subject: '/missing.html' });
     }),
 );
@@ -203,7 +207,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const props: DrawingsProps = { title: 'Drawings', sheet: 'A-103' };
         const options = { status: 202, tags: ['drawing-3', 'plans'], cookies: Cookies.setUnsafe(Cookies.empty, 'layout', 'grid', { path: '/' }) };
-        const renderer = rendererLayer({ readTemplate: () => Effect.succeed(SHELL), cacheControl: { public: true, 'max-age': Duration.minutes(2) } });
+        const renderer = Layer.effect(Renderer, Renderer.make(() => Effect.succeed(SHELL), { cacheControl: { public: true, 'max-age': Duration.minutes(2) } }));
         const normalResponse = yield* Renderer.render(DrawingsPage, props, options).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
         const overriddenResponse = yield* Renderer.render(DrawingsPage, props, { ...options, tags: [], headers: { 'Cache-Control': 'no-store' } }).pipe(Effect.provide([renderer, SecureRandom.layerWebCrypto]));
         const normal = HttpServerResponse.toWeb(normalResponse);

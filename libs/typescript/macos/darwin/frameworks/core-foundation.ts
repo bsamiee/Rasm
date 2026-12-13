@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { X509Certificate } from 'node:crypto';
-import { Array, Context, DateTime, Effect, Filter, Layer, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
-import { Ffi, ffiLayer } from '#/ffi';
+import { Array, Context, DateTime, Effect, Filter, Match, Option, PlatformError, Predicate, Record, Result } from 'effect';
+import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -224,10 +224,6 @@ class CoreFoundation extends Context.Service<CoreFoundation>()('@rasm/darwin/fra
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const coreFoundationLayer = Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(ffiLayer));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { CoreFoundation, coreFoundationLayer };
+export { CoreFoundation };

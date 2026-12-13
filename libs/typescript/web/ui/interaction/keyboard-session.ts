@@ -1,4 +1,12 @@
-import { Clock, Duration, Effect, Option, Schema } from 'effect';
+import { Array, Clock, Duration, Effect, Option, Record, Ref, Schema, Stream } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ASCII_LAYOUT: ReadonlyMap<string, string> = new Map([
+    ...Array.makeBy(26, (offset) => [`Key${String.fromCharCode(65 + offset)}`, String.fromCharCode(97 + offset)] as const),
+    ...Array.makeBy(10, (digit) => [`Digit${digit}`, `${digit}`] as const),
+    ...Record.toEntries({ Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/', Space: ' ' }),
+]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -95,6 +103,18 @@ const KeyboardSession = {
             Effect.andThen(Clock.currentTimeMillis),
             Effect.map((at) => Event.cases.ArmElapsed.make({ at })),
         ),
+    layout: Effect.fnUntraced(function* (source: ReadonlyMap<string, string> | Keyboard = (typeof navigator === 'undefined' ? undefined : navigator.keyboard) ?? ASCII_LAYOUT) {
+        const map = 'getLayoutMap' in source
+            ? yield* Effect.gen(function* () {
+                const read = Effect.tryPromise(() => source.getLayoutMap()).pipe(Effect.orElseSucceed(() => ASCII_LAYOUT));
+                const cached = yield* Ref.make(yield* read);
+                yield* Stream.fromEventListener(source, 'layoutchange').pipe(Stream.runForEach(() => Effect.flatMap(read, (next) => Ref.set(cached, next))), Effect.forkScoped);
+                yield* Effect.yieldNow;
+                return Ref.get(cached);
+            })
+            : Effect.succeed(source);
+        return { map, character: (code: string) => Effect.map(map, (resolved) => Option.fromUndefinedOr(resolved.get(code) ?? ASCII_LAYOUT.get(code))) };
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

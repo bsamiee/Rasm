@@ -31,8 +31,7 @@ const promptRecall = {
                               folder,
                               Effect.fnUntraced(function* (dir) {
                                   const [files, canCue] = yield* Effect.all([memories.listFiles(dir), memories.canCue]);
-                                  const corpus = yield* index.refresh(dir, files);
-                                  const hits = Array.take(RecallIndex.rank(corpus, query).filter(canCue), LIMITS.cues);
+                                  const hits = Array.take((yield* index.search(dir, { files, query })).filter(canCue), LIMITS.cues);
                                   return Option.liftPredicate(hits, Array.isReadonlyArrayNonEmpty).pipe(Option.map((cued) => ({ dir, hits: cued })));
                               }),
                           ).pipe(Effect.transposeOption, Effect.map(Option.flatten));

@@ -1,6 +1,5 @@
-import { Shell } from '@rasm/shell/shell';
 import type { Frozen, ToolCallInput, ToolCallResult } from 'claude-code';
-import { Array, Context, Data, DateTime, Effect, Function, HashMap, Layer, Match, Option, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Data, DateTime, Effect, Function, HashMap, Match, Option, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { Bash } from '#/session/bash';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,14 +42,14 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
                     (owned) =>
                         owned
                             ? Effect.gen(function* () {
-                                  const [end, answer, bash, shell] = yield* Effect.all([DateTime.now, Ref.get(captured), Effect.serviceOption(Bash), Effect.serviceOption(Shell)]);
+                                  const [end, answer, bash] = yield* Effect.all([DateTime.now, Ref.get(captured), Effect.serviceOption(Bash)]);
                                   const ran = Option.filter(answer, ({ deny }) => deny === undefined);
-                                  const parsed: Facts = yield* Option.match(Option.all({ text: command, ran, bash, shell }), {
+                                  const parsed: Facts = yield* Option.match(Option.all({ text: command, ran, bash }), {
                                       onNone: () => Effect.succeed({}),
                                       onSome: Effect.fnUntraced(
-                                          function* (reached) {
-                                              const { environment } = yield* reached.bash.shell(use.agent);
-                                              const script = yield* reached.shell.read(reached.text, yield* environment);
+                                          function* ({ bash, text }) {
+                                              const context = yield* bash.shell(use.agent);
+                                              const script = yield* context.read(text);
                                               const invocations = (yield* script.invocations).flatMap(Struct.get('leaves'));
                                               return {
                                                   programs: Array.filterMap(invocations, (invocation) =>
@@ -95,10 +94,6 @@ class Ledger extends Context.Service<Ledger>()('@rasm/claude-harness/session/led
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const ledgerLayer = Layer.effect(Ledger, Ledger.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ledger, ledgerLayer };
+export { Ledger };

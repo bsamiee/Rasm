@@ -5,7 +5,7 @@ import { isCI, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, Config, Duration, Effect, FileSystem, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Duration, Effect, FileSystem, Match, Option, Predicate, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -43,16 +43,16 @@ class Node extends Schema.Opaque<Node>()(
     }),
 ) {}
 
-const Report = Schema.fromJsonString(
-    Schema.Struct({
-        nodes: Schema.Array(Node),
-        solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)))),
-        failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
-        ...Struct.Record(['evaluated', 'probed', 'variables'], Schema.Array(Schema.String)),
-    }),
+const decodeReport = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            nodes: Schema.Array(Node),
+            solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)))),
+            failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
+            ...Struct.Record(['evaluated', 'probed', 'variables'], Schema.Array(Schema.String)),
+        }),
+    ),
 );
-
-const decodeReport = Schema.decodeEffect(Report);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -250,60 +250,60 @@ const plugin = Plugin({
                                 const known = new Set([...report.evaluated, ...node.locks]);
                                 const listings = Array.dedupe([...closure.flatMap((each) => [...each.inputs, ...each.testInputs]).filter((at) => !known.has(at)), ...releases.flatMap(({ shipped, unshipped }) => [shipped, unshipped])].map(escapeGlob));
                                 const locked = Record.fromIterableWith(node.packages, (reference) => [reference.id, formatExternalName(reference)] as const);
-                                const archive = node.yak
-                                    ? {
-                                          marked: { technology: 'yak' },
-                                          extension: 'yak',
-                                          pack: {
-                                              executor: context.executor('yak-pack'),
-                                              ...configure((mode) => {
-                                                  const outputPath = UndefinedOr.map(options.yakOutputPath, (at) => context.resolveOutput(at, node.root, node.name)) ?? (mode.packed || node.root);
-                                                  return {
-                                                      source: mode.published[0] ?? mode.outputs[0] ?? node.root,
-                                                      outputPath,
-                                                      platform: node.platforms.pipe(
-                                                          Option.map(Array.flatMapNullishOr((os) => YAK_PLATFORMS[os])),
-                                                          Option.filter(Predicate.isTupleOf(1)),
-                                                          Option.map(Array.headNonEmpty),
-                                                          Option.getOrElse(() => 'any'),
-                                                      ),
-                                                      outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
-                                                  };
-                                              }),
-                                              cache: true,
-                                              inputs: readInputs(inputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }),
-                                          },
-                                          described: `${node.name} into a Rhino Yak archive`,
-                                          installs: [
-                                              {
-                                                  verb: 'install',
-                                                  technology: 'yak',
-                                                  target: {
-                                                      executor: context.executor('yak-install'),
-                                                      options: { name: node.name },
-                                                      configurations: configure(() => ({})).configurations,
-                                                      dependsOn: [packName],
-                                                      inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
-                                                      metadata: { description: `Installs ${node.name} into Rhino through yak install` },
-                                                  },
-                                              },
-                                          ],
-                                          push: `${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`,
-                                          credential: options.yakCredential,
-                                          published: `Publishes ${node.name} .yak archives to the Rhino Yak server`,
-                                      }
-                                    : node.packable
-                                      ? {
-                                            marked: {},
-                                            extension: 'nupkg',
-                                            pack: compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
-                                            described: `${node.name} into a NuGet package`,
-                                            installs: [],
-                                            push: `dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`,
-                                            credential: options.nugetCredential,
-                                            published: `Publishes ${node.name} NuGet packages`,
-                                        }
-                                      : undefined;
+                                const archive = Match.value(node).pipe(
+                                    Match.when({ yak: true }, () => ({
+                                        marked: { technology: 'yak' },
+                                        extension: 'yak',
+                                        pack: {
+                                            executor: context.executor('yak-pack'),
+                                            ...configure((mode) => {
+                                                const outputPath = UndefinedOr.map(options.yakOutputPath, (at) => context.resolveOutput(at, node.root, node.name)) ?? (mode.packed || node.root);
+                                                return {
+                                                    source: mode.published[0] ?? mode.outputs[0] ?? node.root,
+                                                    outputPath,
+                                                    platform: node.platforms.pipe(
+                                                        Option.map(Array.flatMapNullishOr((os) => YAK_PLATFORMS[os])),
+                                                        Option.filter(Predicate.isTupleOf(1)),
+                                                        Option.map(Array.headNonEmpty),
+                                                        Option.getOrElse(() => 'any'),
+                                                    ),
+                                                    outputs: [posix.join(escapeGlob(outputPath), '*.yak')],
+                                                };
+                                            }),
+                                            cache: true,
+                                            inputs: readInputs(inputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, { runtime: 'yak version' }),
+                                        },
+                                        described: `${node.name} into a Rhino Yak archive`,
+                                        installs: [
+                                            {
+                                                verb: 'install',
+                                                technology: 'yak',
+                                                target: {
+                                                    executor: context.executor('yak-install'),
+                                                    options: { name: node.name },
+                                                    configurations: configure(() => ({})).configurations,
+                                                    dependsOn: [packName],
+                                                    inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }],
+                                                    metadata: { description: `Installs ${node.name} into Rhino through yak install` },
+                                                },
+                                            },
+                                        ],
+                                        push: `${options.yakCredential === 'YAK_TOKEN' ? '' : `YAK_TOKEN="$${options.yakCredential}" `}yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`,
+                                        credential: options.yakCredential,
+                                        published: `Publishes ${node.name} .yak archives to the Rhino Yak server`,
+                                    })),
+                                    Match.when({ packable: true }, () => ({
+                                        marked: {},
+                                        extension: 'nupkg',
+                                        pack: compile('{projectRoot}/**/*', ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
+                                        described: `${node.name} into a NuGet package`,
+                                        installs: [],
+                                        push: `dotnet nuget push {args.file} --skip-duplicate --api-key "$${options.nugetCredential}"`,
+                                        credential: options.nugetCredential,
+                                        published: `Publishes ${node.name} NuGet packages`,
+                                    })),
+                                    Match.orElse(() => undefined),
+                                );
                                 return {
                                     projects: {
                                         [node.root]: {

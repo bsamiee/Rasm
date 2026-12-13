@@ -48,7 +48,7 @@ import {
     SYSTEM_PAGING_FAULT_TYPE_VALUE_MINOR,
 } from '@opentelemetry/semantic-conventions/incubating';
 import { Array, ByteSize, Cause, Clock, Context, Duration, Effect, FileSystem, Layer, Metric, MutableRef, Option, type PlatformError, Record, Struct, Tuple } from 'effect';
-import { OsCounters, linuxCountersLayer } from '#/metrics/os-counters';
+import { OsCounters } from '#/metrics/os-counters';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ const collector = <K extends string, Sample>({
             onSome: Effect.succeedSome,
             onNone: () =>
                 (process.platform === 'linux' ? files : Option.none()).pipe(
-                    Option.map((fs) => linuxCountersLayer.pipe(Layer.build, Effect.provideService(FileSystem.FileSystem, fs), Effect.map(Context.get(OsCounters)))),
+                    Option.map((fs) => Effect.provideService(OsCounters.make, FileSystem.FileSystem, fs)),
                     Effect.transposeOption,
                 ),
         });

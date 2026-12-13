@@ -1,4 +1,4 @@
-import { Context, DateTime, Effect, Latch, Layer, Option, RcMap, Ref, Scope, Semaphore } from 'effect';
+import { Context, DateTime, Effect, Latch, Option, RcMap, Ref, Scope, Semaphore } from 'effect';
 import type { ChatThread } from 'effect/chat';
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -6,47 +6,31 @@ import type { ChatThread } from 'effect/chat';
 class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-runner/ThreadRunner', {
     make: Effect.gen(function* () {
         const turns = yield* RcMap.make({ lookup: (_: ChatThread.ChatThread) => Effect.all({ semaphore: Semaphore.make(1), active: Ref.make(Option.none<Latch.Latch>()) }) });
-        const activeOf = (thread: ChatThread.ChatThread) =>
-            RcMap.getOption(turns, thread).pipe(
-                Effect.flatMap((entry) =>
-                    entry.pipe(
-                        Option.map(({ active }) => Ref.get(active)),
-                        Effect.transposeOption,
-                    ),
-                ),
-                Effect.map(Option.flatten),
-                Effect.scoped,
-            );
+        const activeOf = (thread: ChatThread.ChatThread) => RcMap.getOption(turns, thread).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: ({ active }) => Ref.get(active) })), Effect.scoped);
+        const signal = Option.match({ onNone: () => Effect.succeed(false), onSome: Latch.open });
         return {
             run: <A, E, R>(
                 thread: ChatThread.ChatThread,
                 work: (turn: { readonly thread: ChatThread.ChatThread; readonly startedAt: DateTime.Utc; readonly stopSignal: Effect.Effect<void>; readonly isStopped: Effect.Effect<boolean> }) => Effect.Effect<A, E, R>,
                 options?: { readonly cancelPrevious?: boolean | undefined },
             ): Effect.Effect<A, E, R> =>
-                Effect.scopedWith(
-                    Effect.fnUntraced(function* (scope) {
-                        const { semaphore, active } = yield* RcMap.get(turns, thread).pipe(Scope.provide(scope));
-                        yield* options?.cancelPrevious === true ? Ref.get(active).pipe(Effect.flatMap((held) => Option.map(held, (latch) => latch.open).pipe(Effect.transposeOption))) : Effect.void;
-                        return yield* semaphore.withPermit(
-                            Effect.gen(function* () {
-                                const latch = yield* Latch.make();
-                                const startedAt = yield* DateTime.now;
-                                yield* Ref.set(active, Option.some(latch));
-                                return yield* work({ thread, startedAt, stopSignal: latch.await, isStopped: Effect.sync(() => latch.isOpen()) }).pipe(Effect.ensuring(Ref.set(active, Option.none())));
-                            }),
-                        );
-                    }),
+                Effect.scopedWith((scope) =>
+                    Effect.gen(function* () {
+                        const { semaphore, active } = yield* RcMap.get(turns, thread);
+                        yield* options?.cancelPrevious === true ? active.pipe(Ref.get, Effect.flatMap(signal)) : Effect.void;
+                        yield* Semaphore.takeScoped(semaphore, 1);
+                        const latch = yield* Latch.make();
+                        const startedAt = yield* DateTime.now;
+                        yield* Effect.acquireRelease(Ref.set(active, Option.some(latch)), () => Ref.set(active, Option.none()));
+                        return { thread, startedAt, stopSignal: latch.await, isStopped: Effect.sync(() => latch.isOpen()) };
+                    }).pipe(Scope.provide(scope), Effect.flatMap(work)),
                 ),
-            stop: (thread: ChatThread.ChatThread) => activeOf(thread).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeed(false), onSome: (latch) => latch.open }))),
+            stop: (thread: ChatThread.ChatThread) => Effect.flatMap(activeOf(thread), signal),
             isRunning: (thread: ChatThread.ChatThread) => Effect.map(activeOf(thread), Option.isSome),
         } as const;
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerThreadRunner = Layer.effect(ThreadRunner, ThreadRunner.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerThreadRunner, ThreadRunner };
+export { ThreadRunner };

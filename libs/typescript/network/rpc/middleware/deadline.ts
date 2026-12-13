@@ -1,4 +1,4 @@
-import { Duration, Effect, Layer, Option, Schema, SchemaTransformation } from 'effect';
+import { Duration, Effect, Option, Schema, SchemaTransformation } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
@@ -10,35 +10,32 @@ const MILLIS = Schema.decodeUnknownOption(Schema.String.check(Schema.isPattern(/
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {}
+class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {
+    static readonly make = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }): Deadline['Service'] => {
+        const within = enforce(Duration.fromInputUnsafe(options?.default ?? Duration.infinity), Duration.fromInputUnsafe(options?.max ?? Duration.infinity));
+        return (effect, { headers, rpc }) => within(headers, rpc._tag, () => effect);
+    };
+
+    static readonly client = (timeout: Duration.Input): RpcMiddleware.RpcMiddlewareClient<RpcError, never, never> => {
+        const within = enforce(Duration.fromInputUnsafe(timeout));
+        return ({ rpc, request, next }) => within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request));
+    };
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const limit = (headers: Headers.Headers, { fallback, cap }: { readonly fallback: Duration.Duration; readonly cap: Duration.Duration }, subject: string): Effect.Effect<Duration.Duration, RpcError> =>
-    Option.match(Headers.get(headers, HEADER), {
-        onNone: () => Effect.succeed(fallback),
-        onSome: (raw) => Effect.fromOption(Option.map(MILLIS(raw.trim()), Duration.millis), () => RpcError.of({ _tag: 'InvalidArgument', detail: `invalid ${HEADER} header` }, subject)),
-    }).pipe(
-        Effect.map((duration) => Duration.min(duration, cap)),
-        Effect.filterOrFail(Duration.isGreaterThan(Duration.zero), () => RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.zero }, subject)),
-    );
-
-const bound = <A, E, R>(effect: Effect.Effect<A, E, R>, duration: Duration.Duration, subject: string) => Effect.timeoutOrElse(effect, { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, subject) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerDeadline = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }) => {
-    const bounds = { fallback: Duration.fromInputUnsafe(options?.default ?? Duration.infinity), cap: Duration.fromInputUnsafe(options?.max ?? Duration.infinity) };
-    return Layer.succeed(Deadline, (effect, { headers, rpc }) => Effect.flatMap(limit(headers, bounds, rpc._tag), (duration) => bound(effect, duration, rpc._tag)));
-};
-
-const layerDeadlineClient = (timeout: Duration.Input) => {
-    const configured = Duration.fromInputUnsafe(timeout);
-    return RpcMiddleware.layerClient(Deadline, ({ rpc, request, next }) =>
-        Effect.flatMap(limit(request.headers, { fallback: configured, cap: configured }, rpc._tag), (duration) => bound(next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request), duration, rpc._tag)),
-    );
-};
+const enforce =
+    (fallback: Duration.Duration, cap = fallback) =>
+    <A, E, R>(headers: Headers.Headers, subject: string, run: (duration: Duration.Duration) => Effect.Effect<A, E, R>) =>
+        Option.match(Headers.get(headers, HEADER), {
+            onNone: () => Effect.succeed(fallback),
+            onSome: (raw) => Effect.fromOption(Option.map(MILLIS(raw.trim()), Duration.millis), () => RpcError.of({ _tag: 'InvalidArgument', detail: `invalid ${HEADER} header` }, subject)),
+        }).pipe(
+            Effect.map((duration) => Duration.min(duration, cap)),
+            Effect.filterOrFail(Duration.isGreaterThan(Duration.zero), () => RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.zero }, subject)),
+            Effect.flatMap((duration) => Effect.timeoutOrElse(run(duration), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, subject) })),
+        );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Deadline, layerDeadline, layerDeadlineClient };
+export { Deadline };

@@ -4,7 +4,7 @@ import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import type { Quad } from '@rasm/vector/primitives/quad';
 import { Array, Effect, Layer, Match, Option, Order, Schema, String } from 'effect';
-import { Vision, visionLayer } from '#/frameworks/vision';
+import { Vision } from '#/frameworks/vision';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.Layer<Recognizer, PdfError> =>
+const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type) =>
     Layer.effect(
         Recognizer,
         Vision.useSync((vision) => ({
@@ -121,9 +121,6 @@ const VisionRecognizer = (options: typeof Recognizer.VisionOptions.Type): Layer.
                 return yield* decodeRecognition({ width: bitmap.width, height: bitmap.height, rotation: 0, blocks }).pipe(Effect.mapError(PdfError.from(ENGINE, 'page recognition')));
             }),
         })),
-    ).pipe(
-        Layer.provide(visionLayer),
-        Layer.catchTag('PlatformError', (error) => Effect.fail(PdfError.of(ENGINE, 'recognizer', error)).pipe((effect) => Layer.effect(Recognizer, effect))),
     );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

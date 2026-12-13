@@ -1,6 +1,6 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Exit, Layer, Match, Record, Result, Schema } from 'effect';
+import { Cause, Exit, Match, Record, Result, Schema } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
@@ -12,7 +12,10 @@ const hasReason = Schema.is(ReasonError);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {}
+class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
+    static readonly server: Telemetry['Service'] = (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag });
+    static readonly client: RpcMiddleware.RpcMiddlewareClient<never, never, never> = ({ rpc, request, next }) => metrics.client.measure(next(request), { [ATTR_RPC_METHOD]: rpc._tag });
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,11 +41,6 @@ const metrics = Record.map(
         }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerTelemetry = Layer.succeed(Telemetry, (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag }));
-const layerTelemetryClient = RpcMiddleware.layerClient(Telemetry, ({ rpc, request, next }) => metrics.client.measure(next(request), { [ATTR_RPC_METHOD]: rpc._tag }));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerTelemetry, layerTelemetryClient, Telemetry };
+export { Telemetry };

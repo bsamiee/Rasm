@@ -1,9 +1,11 @@
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
+import { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Context, Effect, Layer, Option, Predicate, Schema, type Scope, String } from 'effect';
-import { Rpc, RpcGroup, RpcMiddleware } from 'effect/rpc';
+import { Array, Cause, Context, Duration, Effect, Exit, Layer, Option, Predicate, Schema, type Scope, Stream, String } from 'effect';
+import { Rpc, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
+import type { UxpManifest } from '#/manifest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,11 +54,39 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     // --- [OPERATIONS]
 
     static readonly group = <R extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<R>) => UxpPeer.Events.merge(rpcs.middleware(Dialogs));
-    static readonly dialogs = <R>(effect: Effect.Effect<unknown, ObjectModelError, Scope.Scope | R>) =>
-        Effect.context<R>().pipe(
-            Effect.map((services) => Dialogs.of((request) => Effect.updateContext(effect, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
+    static readonly connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, EA, RA, EH, RH, RD = never, EE extends Error = never, RE = never>(
+        manifest: typeof UxpManifest.Identity.Type,
+        {
+            application,
+            group,
+            handlers,
+            events = Stream.empty,
+            dialogs = Effect.void,
+        }: {
+            readonly application: Effect.Effect<UxpPeer['application'], EA, RA>;
+            readonly group: RpcGroup.RpcGroup<Rpcs>;
+            readonly handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, EH, RH>;
+            readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, EE, RE>;
+            readonly dialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | RD>;
+        },
+    ) {
+        const endpoint = yield* Effect.fromOption(
+            Array.findFirst(Array.ensure(manifest.requiredPermissions.network?.domains ?? []), decodeWebSocketUrl),
+            () => new Cause.NoSuchElementError(`${manifest.id} manifest: requiredPermissions.network.domains lists no WebSocket URL`),
+        );
+        const identity = yield* Effect.cachedWithTTL(
+            Effect.flatMap(application, (app) => Effect.orDie(encodePeer(UxpPeer.make({ application: app, plugin: manifest.id })))),
+            (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+        );
+        const gate = Effect.context<RD>().pipe(
+            Effect.map((services) => Dialogs.of((request) => Effect.updateContext(dialogs, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
             Layer.effect(Dialogs),
         );
+        return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(
+            Layer.provide([handlers, gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson]),
+            Layer.launch,
+        );
+    });
     static readonly listener = (origin: string = UxpPeer.origin) => ({
         path: UxpPeer.path,
         origin: OriginPolicy.make({ trustedOrigins: [origin] }),
@@ -68,6 +98,9 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         ({ application }: { readonly application: { readonly href: string } | string }) =>
             Predicate.isString(application) ? application === name : application.href === url.href;
 }
+
+const decodeWebSocketUrl = Schema.decodeOption(Schema.URLFromString.check(Schema.makeFilter(({ protocol }) => protocol === 'ws:' || protocol === 'wss:')));
+const encodePeer = Schema.encodeEffect(UxpPeer);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

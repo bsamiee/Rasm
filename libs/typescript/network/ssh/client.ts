@@ -362,11 +362,6 @@ const bridge = Effect.fnUntraced(
     Effect.ignore({ log: 'Warn' }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerSshClient = (folder: string) => Layer.effect(SshClient, SshClient.make(folder));
-const layerScopedSshClient = (prefix?: string) => Layer.effect(SshClient, SshClient.makeScoped(prefix));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerScopedSshClient, layerSshClient, SshClient };
+export { SshClient };

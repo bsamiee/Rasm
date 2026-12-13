@@ -5,7 +5,7 @@ import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
-import { McpProtocol, McpSchema, McpServer, type Tool, type Toolkit } from 'effect/ai';
+import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter } from 'effect/http';
 import { Jwk, Jwt } from 'effect/jose';
@@ -50,8 +50,14 @@ class HandleRecord extends Schema.Opaque<HandleRecord>()(
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
+const Implementation = Context.Service<McpSchema.Implementation, McpSchema.Implementation>('@rasm/mcp/server/Implementation');
+const Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
+const Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
+const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+class Scheme extends Schema.Opaque<Scheme>()(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.\-]*$/u)).pipe(Schema.brand('Scheme'))) {}
 
 const ResumedState = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, state: Schema.OptionFromOptionalKey(Schema.String), aud: Schema.String });
 const Leading = Schema.Struct({
@@ -118,32 +124,6 @@ class HandleStore extends Context.Service<
     static readonly Record = HandleRecord;
 }
 
-class Server extends Context.Service<
-    Server,
-    {
-        readonly uri: (path: string) => string;
-        readonly events: <A>(source: { readonly stream: Stream.Stream<A>; readonly route: (event: A, state: Context.Context<never>) => Routed }) => Effect.Effect<void, never, Scope.Scope>;
-        readonly states: <A>(key: Context.Reference<A>) => Stream.Stream<readonly A[]>;
-        readonly persist: <A, RD, RE>(key: string, reference: Context.Reference<A>, schema: Schema.Codec<A, unknown, RD, RE>) => Effect.Effect<void, never, RD | RE>;
-        readonly drain: Effect.Effect<void>;
-        readonly notifyListChanged: Effect.Effect<void, Error>;
-    }
->()('@rasm/mcp/server') {
-    static readonly Handle = Handle;
-    static readonly HandleStore = HandleStore;
-    static readonly protocols = Option.getOrThrow(
-        Option.liftPredicate(
-            Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
-            Array.isArrayNonEmpty,
-        ),
-    );
-    static readonly scheme = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+.A-Za-z-]*$/u)).pipe(Schema.brand('Scheme')));
-    static readonly Implementation = Context.Service<McpSchema.Implementation, McpSchema.Implementation>('@rasm/mcp/server/Implementation');
-    static readonly Instructions = Context.Reference<readonly string[]>('@rasm/mcp/server/Instructions', { defaultValue: () => [] });
-    static readonly Visibility = Context.Reference<Effect.Effect<boolean, Error>>('@rasm/mcp/server/Visibility', { defaultValue: () => Effect.succeed(true) });
-    static readonly orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MIDDLEWARE]
@@ -182,18 +162,6 @@ const rankCompletions =
             const ordered = Query.default.index(values, Array.of).rank(input);
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
-const buildServerOptions = Effect.fnUntraced(function* <E, R>(
-    manifest: { readonly name: Effect.Success<ReturnType<typeof Server.scheme>> } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
-    { instructions, ...settings }: Omit<Parameters<typeof serverLayer>[0], 'implementation'> & { readonly instructions: readonly string[] },
-    app: Layer.Layer<never, E, R>,
-) {
-    const server = yield* McpServer.McpServer;
-    const built = yield* app.pipe(Layer.provideMerge(serverLayer({ implementation: Struct.pick(manifest, ['name', 'version', 'description', 'websiteUrl', 'icons']), ...settings })), Layer.build);
-    yield* Effect.addFinalizer(() => Context.get(built, Server).drain);
-    const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Server.Visibility));
-    return { ...manifest, protocols: Server.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Server.Instructions))]).join('\n') };
-});
-
 // --- [STATE_TRANSITIONS]
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
@@ -264,7 +232,7 @@ const openServerState = Effect.fnUntraced(function* ({
     state,
     draining,
 }: {
-    readonly implementation: McpSchema.Implementation & { readonly name: Effect.Success<ReturnType<typeof Server.scheme>> };
+    readonly implementation: McpSchema.Implementation & { readonly name: Scheme };
     readonly retention: Duration.Duration;
     readonly limit: number;
     readonly within: Duration.Duration;
@@ -333,9 +301,9 @@ const openServerState = Effect.fnUntraced(function* ({
 });
 const visibilityServices = Effect.fnUntraced(function* (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) {
     const check = annotations.pipe(
-        Context.get(Server.Visibility),
+        Context.get(Visibility),
         Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)),
-        Server.orInternalError,
+        orInternalError,
     );
     return Context.merge(services, yield* Layer.buildWithScope(McpServer.visibility(() => check).layer, state.scope));
 });
@@ -482,13 +450,11 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const toolkitLayer = <Tools extends Record.ReadonlyRecord<string, Tool.Any & { readonly parametersSchema: Schema.Decoder<unknown>; readonly successSchema: Schema.Encoder<unknown> }>>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof ToolCall.register<Tools>>[1]) =>
-    Server.pipe(Effect.andThen(ToolCall.register(toolkit, options)), Layer.effectDiscard, Layer.provide(handleMiddleware.layer));
-const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
+const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServerState>[0]) {
     const state = yield* openServerState(settings);
-    const service = Server.of({
-        uri: (path) => `${state.implementation.name}://${path}`,
-        events: ({ stream, route }) =>
+    const service = {
+        uri: (path: string) => `${state.implementation.name}://${path}`,
+        events: <A>({ stream, route }: { readonly stream: Stream.Stream<A>; readonly route: (event: A, state: Context.Context<never>) => Routed }) =>
             Stream.runForEach(stream, (event) =>
                 Effect.tx(
                     Effect.gen(function* () {
@@ -504,7 +470,7 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
                     }),
                 ),
             ).pipe(Effect.forkScoped, Effect.asVoid),
-        states: (reference) =>
+        states: <A>(reference: Context.Reference<A>) =>
             TxSubscriptionRef.changesStream(state.live).pipe(
                 Stream.switchMap((rows) => Array.match(Record.values(rows), { onEmpty: () => Stream.make(Array.empty<HandleState>()), onNonEmpty: (each) => Stream.zipLatestAll(...Array.map(each, TxSubscriptionRef.changesStream)) })),
                 Stream.map(Array.map((slot) => Context.get(slot.state, reference))),
@@ -542,12 +508,12 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
         }),
         notifyListChanged: Effect.gen(function* () {
             const current = yield* Effect.all({
-                tools: Effect.all(Record.fromIterableWith(state.server.tools, ({ tool, annotations }) => [tool.name, Context.get(annotations, Server.Visibility)])),
+                tools: Effect.all(Record.fromIterableWith(state.server.tools, ({ tool, annotations }) => [tool.name, Context.get(annotations, Visibility)])),
                 resources: Effect.all({
-                    ...Record.fromIterableWith(state.server.resources, ({ resource, annotations }) => [resource.uri, Context.get(annotations, Server.Visibility)]),
-                    ...Record.fromIterableWith(state.server.resourceTemplates, ({ template, annotations }) => [template.uriTemplate, Context.get(annotations, Server.Visibility)]),
+                    ...Record.fromIterableWith(state.server.resources, ({ resource, annotations }) => [resource.uri, Context.get(annotations, Visibility)]),
+                    ...Record.fromIterableWith(state.server.resourceTemplates, ({ template, annotations }) => [template.uriTemplate, Context.get(annotations, Visibility)]),
                 }),
-                prompts: Effect.all(Record.fromIterableWith(state.server.prompts, ({ prompt, annotations }) => [prompt.name, Context.get(annotations, Server.Visibility)])),
+                prompts: Effect.all(Record.fromIterableWith(state.server.prompts, ({ prompt, annotations }) => [prompt.name, Context.get(annotations, Visibility)])),
             });
             const before = yield* Ref.getAndSet(state.visibilitySnapshot, current);
             yield* Effect.forEach(
@@ -556,7 +522,12 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
                 { discard: true },
             );
         }),
-    });
+
+        install: <E, R>(app: Layer.Layer<never, E, R>): Effect.Effect<void, E, Scope.Scope | Exclude<R, Server | McpServer.McpServer | McpSchema.Implementation | McpServer.McpRequest.From<'Requires', Handle>>> =>
+            Layer.build(app.pipe(Layer.provide([handleMiddleware.layer, Layer.succeedContext(Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Implementation, state.implementation)))]))).pipe(
+                Effect.andThen(Effect.addFinalizer(() => service.drain)),
+            ),
+    } as const;
     const served = McpServer.McpServer.of({
         ...state.server,
         addTool: (options) =>
@@ -582,19 +553,27 @@ const serverLayer = Effect.fnUntraced(function* (settings: Parameters<typeof ope
         addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_MCP_RESOURCE_URI]: options.template.uriTemplate }, options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
         addPrompt: (options) => Effect.flatMap(visibilityServices(state, { [ATTR_GEN_AI_PROMPT_NAME]: options.prompt.name }, options), (services) => state.server.addPrompt({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),
     });
-    return Context.make(McpServer.McpServer, served).pipe(Context.add(Server, service), Context.add(Server.Implementation, state.implementation));
-}, Layer.effectContext);
-const stdioLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], settings: Parameters<typeof buildServerOptions>[1], app: Layer.Layer<never, E, R>) => buildServerOptions(manifest, settings, app).pipe(Effect.map(McpServer.layerStdio), Layer.unwrap, Layer.provideMerge(McpServer.McpServer.layer));
-const httpLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { address, hosts, ...settings }: Parameters<typeof buildServerOptions>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
+    return service;
+});
+const prepare = Effect.fnUntraced(function* <E, R>(
+    manifest: { readonly name: Scheme } & Pick<Parameters<typeof McpServer.layerHttp>[0], 'version' | 'description' | 'websiteUrl' | 'icons' | 'extensions' | 'cacheHints'>,
+    { instructions, ...settings }: Omit<Parameters<typeof make>[0], 'implementation'> & { readonly instructions: readonly string[] },
+    app: Layer.Layer<never, E, R>,
+) {
+    const server = yield* McpServer.McpServer;
+    const scoped = yield* Server.make({ implementation: Struct.pick(manifest, ['name', 'version', 'description', 'websiteUrl', 'icons']), ...settings });
+    yield* scoped.install(app);
+    const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Visibility));
+    return { ...manifest, protocols: Server.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Instructions))]).join('\n') };
+});
+
+const routes = Effect.fnUntraced(function* <E, R>(manifest: Parameters<typeof prepare>[0], { address, hosts, ...settings }: Parameters<typeof prepare>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) {
     const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
     const bound = Host.formatHostPort(address);
     const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
-    const transport = buildServerOptions(manifest, settings, app).pipe(
-        Effect.map((options) => McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins })),
-        Layer.unwrap,
-    );
+    const options = yield* prepare(manifest, settings, app);
     return Layer.merge(
-        transport.pipe(Layer.provideMerge(McpServer.McpServer.layer)),
+        McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }),
         HttpRouter.middleware(
             (next) =>
                 OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
@@ -606,8 +585,28 @@ const httpLayer = <E, R>(manifest: Parameters<typeof buildServerOptions>[0], { a
             { global: true },
         ),
     );
-};
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
+    static readonly Handle = Handle;
+    static readonly HandleStore = HandleStore;
+    static readonly protocols = Option.getOrThrow(
+        Option.liftPredicate(
+            Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
+            Array.isArrayNonEmpty,
+        ),
+    );
+    static readonly scheme = Schema.decodeEffect(Scheme);
+    static readonly Implementation = Implementation;
+    static readonly Instructions = Instructions;
+    static readonly Visibility = Visibility;
+    static readonly orInternalError = orInternalError;
+    static readonly prepare = prepare;
+    static readonly routes = routes;
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { httpLayer, Server, serverLayer, stdioLayer, toolkitLayer };
+export { Server };

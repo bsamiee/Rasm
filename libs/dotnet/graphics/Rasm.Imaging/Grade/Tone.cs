@@ -65,7 +65,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         float near = 0.25f / contrast;
         float far = float.Max((2f / (contrast + 1f)) - near, 0.3f + (0.7f * near));
         float end = (1.75f - (contrast * far)) / (2f - near - far);
-        (float lower, float upper) = (style.Pivot - style.Bottom, style.ContrastTop - style.Pivot);
+        (float belowPivot, float abovePivot) = (style.Pivot - style.Bottom, style.ContrastTop - style.Pivot);
         Seq<ToneZone> zones = [
             Zone(Midtones, value => (0.9f * (float.Clamp(value, 0.01f, 1.99f) - 1f)) switch {
                 var lean => Forward(Knots((style.Bottom, style.Bottom, 1f), [
@@ -89,8 +89,8 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
                 CurveKnots knots = Knots((black0, black1 - (gain * (black1 - black0)), slope), [(black1, 1f)]);
                 return value >= 1f ? Forward(knots) : new ZoneCurve.Inverse(knots, black1, gain);
             }),
-            new(s_identity, s_identity, s_identity, Forward(Knots((style.Pivot - (lower * far), style.Pivot - (lower * (1f - (end * (1f - far)))), end), [
-                (style.Pivot - (lower * near), contrast), (style.Pivot + (upper * near), contrast), (style.Pivot + (upper * far), end)])))];
+            new(s_identity, s_identity, s_identity, Forward(Knots((style.Pivot - (belowPivot * far), style.Pivot - (belowPivot * (1f - (end * (1f - far)))), end), [
+                (style.Pivot - (belowPivot * near), contrast), (style.Pivot + (abovePivot * near), contrast), (style.Pivot + (abovePivot * far), end)])))];
         return zones.Filter(static zone => zone is not { Red: ZoneCurve.Identity, Green: ZoneCurve.Identity, Blue: ZoneCurve.Identity, Master: ZoneCurve.Identity }) switch {
             [] => None,
             var active => Some(ColorTransform.Of([new ColorTransform.Tone(style, active), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))])),

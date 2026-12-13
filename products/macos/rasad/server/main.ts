@@ -2,16 +2,17 @@ import 'effect/schema/SchemaJITCompiler/enable';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
-import { hostLayer } from '@rasm/darwin/host';
-import { Launchd, launchdLayer } from '@rasm/darwin/launchd';
+import { Ffi } from '@rasm/darwin/ffi';
+import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
+import { Launchd } from '@rasm/darwin/launchd';
+import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
-import { ApplicationCatalog, applicationCatalogLayer } from '@rasm/macos-automation/application/catalog.node';
+import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { Duration, Effect, Layer, Option } from 'effect';
-import { SecureRandom } from 'effect/crypto';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -28,7 +29,17 @@ Effect.gen(function* () {
         descriptors,
         gracefulShutdownTimeout: exitWindow,
         provider: preferences,
-        app: AutomationTools.layer().pipe(Layer.provideMerge(applicationCatalogLayer(ApplicationCatalog.fromInstallations)), Layer.provideMerge(application)),
+        app: AutomationTools.layer().pipe(Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make())), Layer.provideMerge(application)),
         ending: ended,
     });
-}).pipe(Effect.provide(Layer.provideMerge(Layer.mergeAll(launchdLayer, hostLayer.pipe(Layer.provide(SecureRandom.layerWebCrypto)), UnifiedLog, KernelStatistics), layer)), runMain({ teardown: NodeTelemetry.teardown }));
+}).pipe(
+    Effect.provide(
+        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), UnifiedLog, KernelStatistics).pipe(
+            Layer.provide(Layer.effect(Processes, Processes.make)),
+            Layer.provide(Layer.effect(CoreFoundation, CoreFoundation.make)),
+            Layer.provide(Layer.effect(Ffi, Ffi.make)),
+            Layer.provideMerge(layer),
+        ),
+    ),
+    runMain({ teardown: NodeTelemetry.teardown }),
+);

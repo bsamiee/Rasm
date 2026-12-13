@@ -121,7 +121,7 @@ public abstract partial record Transfer : IConvertible<string> {
     public sealed record AcesCc : Transfer;
 
     public sealed record Log : Transfer {
-        private Log(string key, LogCurve curve, Option<LowerSegment> lower = default) => (Key, Curve, Lower) = (key, curve, lower);
+        private Log(string key, LogCurve curve, Option<LowerSegment> foot = default) => (Key, Curve, Lower) = (key, curve, foot);
 
         internal static Log Log100 { get; } = new("log100", new(10f, new(0.5f), Vector3.One, Vector3.One, Vector3.Zero));
         internal static Log Log100Sqrt { get; } = new("log100-sqrt", new(10f, new(0.4f), Vector3.One, Vector3.One, Vector3.Zero));

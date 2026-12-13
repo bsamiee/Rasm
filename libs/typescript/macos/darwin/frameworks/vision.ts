@@ -1,18 +1,18 @@
 import { Buffer } from 'node:buffer';
+import { Locale } from '@rasm/format/locale';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
+import { Context, type Duration, Effect, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Ffi, ffiLayer } from '#/ffi';
-import { CoreFoundation, coreFoundationLayer } from '#/frameworks/core-foundation';
-import { Notifications, notificationsLayer } from '#/notifications';
+import { Ffi } from '#/ffi';
+import { CoreFoundation } from '#/frameworks/core-foundation';
+import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Image = { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number };
-type Options<Input> = Omit<Input, 'languages'> & { readonly languages: readonly Intl.Locale[]; readonly timeout?: Duration.Input };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -101,9 +101,20 @@ const isFailure = Schema.is(Failure);
 
 const DocumentSuccess = Schema.Struct({ documents: Schema.Array(DocumentContainer) });
 const TextSuccess = Schema.Array(Line);
+const decodeLocale = Schema.decodeEffect(Schema.toCodecJson(Locale));
 
 const RequestFields = {
-    languages: Schema.Array(Schema.String),
+    languages: Schema.Array(
+        Schema.String.pipe(
+            Schema.decodeTo(
+                Locale,
+                SchemaTransformation.transformEffect({
+                    decode: (tag) => decodeLocale(tag).pipe(Effect.mapError(({ issue }) => issue)),
+                    encode: ({ baseName }) => Effect.succeed(baseName),
+                }),
+            ),
+        ),
+    ),
     words: Schema.Array(Schema.String),
     automaticallyDetectsLanguage: Schema.optionalKey(Schema.Boolean),
     usesLanguageCorrection: Schema.optionalKey(Schema.Boolean),
@@ -128,9 +139,11 @@ class Vision extends Context.Service<Vision>()(MODULE, {
     make: Effect.gen(function* () {
         const [{ ffi, functions, symbols }, cf, notifications, admission, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, Semaphore.make(1), SecureRandom.SecureRandom]);
         const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
-        const recognize = <Success, Input>({ method, start, requestSchema, successSchema }: { readonly method: string; readonly start: Ffi['Service']['functions']['darwin_vision_text_start']; readonly requestSchema: Schema.Codec<Input, string>; readonly successSchema: Schema.Codec<Success, unknown> }) =>
-            Effect.fnUntraced(
-                function* (image: Image, input: Input, timeout: Duration.Input = '1 minute') {
+        const recognize = <Success, Input>({ method, start, requestSchema, successSchema }: { readonly method: string; readonly start: Ffi['Service']['functions']['darwin_vision_text_start']; readonly requestSchema: Schema.Codec<Input, string>; readonly successSchema: Schema.Codec<Success, unknown> }) => {
+            const encodeRequest = Schema.encodeEffect(requestSchema);
+            const decodeSuccess = Schema.decodeUnknownEffect(successSchema);
+            return Effect.fn(`Vision.${method}`)(
+                function* (image: Image, options: Input & { readonly timeout?: Duration.Input }) {
                     const call = (syscall: string) => ({ module: MODULE, method, syscall });
                     const invalid = (description: string, cause?: unknown) => PlatformError.systemError({ _tag: 'InvalidData', ...call(start.name), description, cause });
                     const stack = yield* Ffi.scopedStack;
@@ -147,7 +160,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                     const bytes = yield* cf.adoptOrFail(stack, functions.CFDataCreate(null, image.data, image.data.byteLength), call('CFDataCreate'));
                     const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithCFData(bytes), call('CGDataProviderCreateWithCFData'));
                     const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), call('CGImageCreate'));
-                    const request = yield* Schema.encodeEffect(requestSchema)(input).pipe(Effect.mapError((cause) => PlatformError.badArgument({ module: MODULE, method, cause })));
+                    const request = yield* encodeRequest(options).pipe(Effect.mapError((cause) => PlatformError.badArgument({ module: MODULE, method, cause })));
                     const payload = Buffer.from(request, 'utf-8');
                     const name = `${MODULE}/${yield* random.uuidV7()}`;
                     const events = yield* notifications.watch([name]);
@@ -160,7 +173,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                         Stream.filter((read) => read.status !== darwin_vision_status_pending),
                         Stream.runHead,
                         Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
-                        Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })) }),
+                        Effect.timeoutOrElse({ duration: options.timeout ?? '1 minute', orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })) }),
                     );
                     const text = yield* Match.value(status).pipe(
                         Match.when(darwin_vision_status_ready, () =>
@@ -184,27 +197,20 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                                 ),
                             ),
                         ),
-                        Match.orElse((value) => Schema.decodeUnknownEffect(successSchema)(value).pipe(Effect.mapError((cause) => invalid(cause.message, cause)))),
+                        Match.orElse((value) => decodeSuccess(value).pipe(Effect.mapError((cause) => invalid(cause.message, cause)))),
                     );
                 },
                 Effect.scoped,
                 (effect) => admission.withPermit(effect),
             );
+        };
         return {
-            recognizeText: Effect.fn('Vision.recognizeText')((image: Image, { languages, timeout, ...options }: Options<typeof TextRequest.Type>) =>
-                recognize({ method: 'recognizeText', start: functions.darwin_vision_text_start, requestSchema: TextRequest, successSchema: TextSuccess })(image, { ...options, languages: languages.map(({ baseName }) => baseName) }, timeout),
-            ),
-            recognizeDocument: Effect.fn('Vision.recognizeDocument')((image: Image, { languages, timeout, ...options }: Options<typeof DocumentRequest.Type>) =>
-                recognize({ method: 'recognizeDocument', start: functions.darwin_vision_document_start, requestSchema: DocumentRequest, successSchema: DocumentSuccess })(image, { ...options, languages: languages.map(({ baseName }) => baseName) }, timeout),
-            ),
+            recognizeText: recognize({ method: 'recognizeText', start: functions.darwin_vision_text_start, requestSchema: TextRequest, successSchema: TextSuccess }),
+            recognizeDocument: recognize({ method: 'recognizeDocument', start: functions.darwin_vision_document_start, requestSchema: DocumentRequest, successSchema: DocumentSuccess }),
         };
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const visionLayer = Layer.effect(Vision, Vision.make).pipe(Layer.provide([coreFoundationLayer, notificationsLayer, ffiLayer, SecureRandom.layerWebCrypto]));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Vision, visionLayer };
+export { Vision };

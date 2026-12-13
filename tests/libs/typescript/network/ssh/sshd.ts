@@ -2,6 +2,7 @@ import { connect, type NetConnectOpts } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { fromReadable } from '@effect/platform-node/NodeStream';
+import { it } from '@effect/vitest';
 import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
@@ -151,6 +152,8 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         };
     });
 
+    static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge([layer, FetchHttpClient.layer])), { excludeTestServices: true, concurrent: true });
+
     // --- [OBSERVATIONS]
 
     static readonly openProbe = Effect.fnUntraced(function* (options: NetConnectOpts, sent: Uint8Array = new Uint8Array()) {
@@ -192,10 +195,6 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         );
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerSshd = Sshd.make.pipe(Layer.effect(Sshd), Layer.provideMerge(Layer.merge(layer, FetchHttpClient.layer)));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerSshd, Sshd };
+export { Sshd };

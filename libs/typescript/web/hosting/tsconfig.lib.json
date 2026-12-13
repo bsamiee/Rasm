@@ -3,7 +3,7 @@
     "compilerOptions": {
         "lib": ["esnext", "dom"]
     },
-    "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts", "cloudflare/telemetry.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts", "server/node.ts", "server/worker.ts"],
+    "exclude": ["dist", "**/*.node.ts", "**/*.worker.ts", "cloudflare/cluster.ts", "cloudflare/worker.ts", "cloudflare/workers-kv.ts", "server/node.ts", "server/worker.ts"],
     "references": [
         {
             "path": "../../data/errors"

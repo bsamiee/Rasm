@@ -1,5 +1,5 @@
 import { type AwsKmsDriver, clearKmsClients, type EncryptionExecutor, type FieldEncryptionExecutor, getKmsDriver, type RuleAction, type RuleExecutor, type RuleOverride, RuleRegistry } from '@confluentinc/schemaregistry';
-import { Array, Clock, Context, Effect, Layer, Option, Schema } from 'effect';
+import { Array, Clock, Context, Effect, Option, Schema } from 'effect';
 import { SchemaRegistryError } from '#/errors';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,32 +27,33 @@ class Rules extends Context.Service<Rules>()('@rasm/schema-registry/rules', {
     } = {}) {
         const clock = yield* Clock.Clock;
         const configuration = SchemaRegistryError.from({ _tag: 'Configuration' }, RuleRegistry.name);
+        const encoded = yield* Effect.mapError(encodeRuleConfig(ruleConfig), configuration);
         yield* Effect.forEach(kms, (driver) => Effect.try({ try: () => Option.getOrElse(Option.liftThrowable(getKmsDriver)(driver.PREFIX), () => driver.register()), catch: SchemaRegistryError.from({ _tag: 'Configuration' }, driver.PREFIX) }), { discard: true });
+        const close = (rules: RuleRegistry) =>
+            Effect.forEach([...rules.getExecutors(), ...rules.getActions()], (rule) => Effect.ignore(Effect.tryPromise({ try: () => Promise.try(() => rule.close()), catch: configuration }), { log: 'Warn' }), { concurrency: 'unbounded', discard: true }).pipe(
+                Effect.andThen(Effect.sync(() => rules.clear())),
+                Effect.andThen(Array.isReadonlyArrayNonEmpty(kms) ? Effect.sync(clearKmsClients) : Effect.void),
+            );
         const registry = yield* Effect.acquireRelease(
-            Effect.try({
-                try: () => {
-                    const rules = new RuleRegistry();
-                    [...encryption.map((Executor) => new Executor({ now: () => clock.currentTimeMillisUnsafe() })), ...executors].forEach((executor) => rules.registerExecutor(executor));
-                    actions.forEach((action) => rules.registerAction(action));
-                    overrides.forEach((override) => rules.registerOverride(override));
-                    return rules;
-                },
-                catch: configuration,
+            Effect.suspend(() => {
+                const rules = new RuleRegistry();
+                return Effect.try({
+                    try: () => {
+                        encryption.forEach((Executor) => rules.registerExecutor(new Executor({ now: () => clock.currentTimeMillisUnsafe() })));
+                        executors.forEach((executor) => rules.registerExecutor(executor));
+                        actions.forEach((action) => rules.registerAction(action));
+                        overrides.forEach((override) => rules.registerOverride(override));
+                        return rules;
+                    },
+                    catch: configuration,
+                }).pipe(Effect.onError(() => close(rules)));
             }),
-            (rules) =>
-                Effect.forEach([...rules.getExecutors(), ...rules.getActions()], (rule) => Effect.ignore(Effect.tryPromise({ try: () => Promise.try(() => rule.close()), catch: configuration }), { log: 'Warn' }), { concurrency: 'unbounded', discard: true }).pipe(
-                    Effect.andThen(Effect.sync(() => rules.clear())),
-                    Effect.andThen(Array.isReadonlyArrayNonEmpty(kms) ? Effect.sync(clearKmsClients) : Effect.void),
-                ),
+            close,
         );
-        return { registry, ruleConfig: yield* Effect.orDie(encodeRuleConfig(ruleConfig)) };
+        return { registry, ruleConfig: encoded };
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const layerRegistryRules = (options?: Parameters<typeof Rules.make>[0]) => Layer.effect(Rules, Rules.make(options));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layerRegistryRules, Rules };
+export { Rules };

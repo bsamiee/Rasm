@@ -7,9 +7,10 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const STEPS = { Schema: ['annotate', 'brand', 'check', 'encodeKeys', 'mapFields'] };
+const STEPS = { Schema: ['annotate', 'check', 'encodeKeys', 'mapFields'] };
 const CHAINED = new Set(STEPS.Schema);
 const STRUCTS = { Schema: ['Struct', 'StructWithRest', 'TaggedStruct'] };
+const OPAQUE = { Schema: ['Opaque'] };
 const RECURSIVE = { Schema: ['suspend'] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,20 +30,23 @@ const whole = (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node => {
 const queried = (node: ESTree.Node, [key, ...rest]: readonly string[]): readonly ESTree.Node[] => {
     const { parent } = node;
     const isQualified = parent?.type === 'TSQualifiedName' && parent.left === node && parent.right.name === key;
-    const isTyped = key === undefined && parent?.type === 'TSTypeQuery' && !(parent.parent.type === 'TSUnionType' && parent.parent.parent.type === 'TSTypeAliasDeclaration');
+    const isTyped = key === undefined && parent?.type === 'TSTypeQuery' && parent.parent.type === 'TSTypeAliasDeclaration';
     return [...(isTyped ? [node] : []), ...(isQualified ? queried(parent, rest) : [])];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const preferSchemaOpaque = Rule.make(import.meta.url, {
+const noRedundantSchemaType = Rule.make(import.meta.url, {
     type: 'problem',
-    description: 'Report a schema whose type is spelled apart from it',
-    messages: { paired: '`{{name}}` names a schema while its type is spelled apart, declare one class with `Schema.Opaque` that is both' },
+    description: 'Report a duplicate schema type or a class that only forwards a struct to its owner',
+    messages: {
+        paired: 'Derive the type from `{{name}}.Type` at its use, or give the schema and type one declaration',
+        forwarded: 'Declare the struct on `{{owner}}.{{name}}` directly and derive its input from `typeof {{owner}}.{{name}}.Type`',
+    },
     check: {
         Program: (_, { sourceCode }) => {
             const recursive = Members.uses(sourceCode, RECURSIVE);
-            return Members.uses(sourceCode, STRUCTS)
+            const paired = Members.uses(sourceCode, STRUCTS)
                 .flatMap((use) => {
                     const call = Nodes.call(use);
                     const holder = call === undefined || recursive.some((inner) => Nodes.contains(call, inner)) ? null : whole(sourceCode, call).parent;
@@ -52,11 +56,27 @@ const preferSchemaOpaque = Rule.make(import.meta.url, {
                     return [...(isDeclared ? sourceCode.getDeclaredVariables(holder).map((variable) => ({ variable, path: [] })) : []), ...(owner?.type === 'ClassDeclaration' && key !== undefined ? sourceCode.getDeclaredVariables(owner).map((variable) => ({ variable, path: [key] })) : [])];
                 })
                 .flatMap(({ variable, path }) => Scopes.reads(variable).flatMap((read) => queried(read, [...path, 'Type']).map((node) => ({ node, name: [variable.name, ...path].join('.') }))))
-                .map(({ node, name }) => ({ node, messageId: 'paired', data: { name } }));
+                .map(({ node, name }) => ({ node, messageId: 'paired' as const, data: { name } }));
+            const forwarded = Members.uses(sourceCode, OPAQUE).flatMap((use) => {
+                const factory = Nodes.call(use);
+                const schema = Nodes.call(factory);
+                const subject = schema?.arguments[0];
+                const model = schema?.parent;
+                const isStruct = subject?.type === 'CallExpression' && Members.is(sourceCode, subject.callee, STRUCTS) && !recursive.some((inner) => Nodes.contains(subject, inner));
+                const local = model?.type === 'ClassDeclaration' && model.superClass === schema && model.parent.type === 'Program' && model.body.body.length === 0 && model.decorators.length === 0 && (model.implements?.length ?? 0) === 0;
+                const binding = isStruct && local && factory?.typeArguments?.params.length === 1 ? sourceCode.getDeclaredVariables(model).find(Scopes.isModuleLevel) : undefined;
+                const [value, other] = Scopes.reads(binding).filter(({ parent }) => parent?.type !== 'TSTypeReference');
+                const field = value?.parent;
+                const owner = field?.type === 'PropertyDefinition' && field.static && field.readonly === true && field.value === value ? field.parent.parent : undefined;
+                return value !== undefined && other === undefined && owner?.type === 'ClassDeclaration' && owner.id !== null && binding !== undefined && Nodes.key(field) === binding.name
+                    ? [{ node: value, messageId: 'forwarded' as const, data: { name: binding.name, owner: owner.id.name } }]
+                    : [];
+            });
+            return [paired, forwarded];
         },
     },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { preferSchemaOpaque };
+export { noRedundantSchemaType };

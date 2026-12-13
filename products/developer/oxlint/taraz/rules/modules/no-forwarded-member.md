@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-A member holding an imported name or another object's member gives one value a second path, so readers split across both. Readers import the value from its declaring module or take it from its owner. A local value read by the member alone belongs inside the member.
+Forwarding an imported name or a public owner's member gives one value a second path. Readers import the original value or take it from its owner. Accessors that expose data from private receivers define their own public contracts.
 
 ## [02]-[REFUSED]
 
@@ -23,6 +23,18 @@ const X = { a: () => 1 } as const;
 export { X };
 ```
 
+Accessors can expose channel counts while keeping their devices private.
+
+```ts
+export class Transform {
+    readonly #device = open();
+
+    get inputChannels() {
+        return this.#device.inputChannels;
+    }
+}
+```
+
 ## [04]-[FIX]
 
-Editors offer a suggestion that moves a local value read by the member alone into the member.
+Editors suggest moving a local initializer into its only object member when the move preserves evaluation order and scope.

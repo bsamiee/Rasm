@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Equivalence, HashMap, Layer, Number, Option, Stream, SubscriptionRef } from 'effect';
+import { Array, Context, Effect, Equivalence, HashMap, Number, Option, Stream, SubscriptionRef } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,35 +10,23 @@ const LABELS: readonly Label[] = ['updating memory', 'dreaming'];
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Activity extends Context.Service<
-    Activity,
-    {
-        readonly track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-        readonly stream: Stream.Stream<readonly Label[]>;
-    }
->()('@rasm/dreamweave/hooks/state/activity') {}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const activityLayer = Layer.effect(
-    Activity,
-    HashMap.empty<Label, number>().pipe(
+class Activity extends Context.Service<Activity>()('@rasm/dreamweave/hooks/state/activity', {
+    make: HashMap.empty<Label, number>().pipe(
         SubscriptionRef.make,
         Effect.map((counts) => ({
             track: <A, E, R>(label: Label, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
                 Effect.uninterruptibleMask((restore) =>
                     SubscriptionRef.update(counts, (held) => HashMap.modifyAt(held, label, (current) => Option.some(Option.getOrElse(current, () => 0) + 1))).pipe(
                         Effect.andThen(
-                            Effect.ensuring(
-                                restore(effect),
-                                SubscriptionRef.update(counts, (held) =>
+                            restore(effect).pipe(
+                                Effect.ensuring(SubscriptionRef.update(counts, (held) =>
                                     HashMap.modifyAt(held, label, (current) =>
                                         current.pipe(
                                             Option.map(Number.decrement),
                                             Option.filter((next) => next > 0),
                                         ),
                                     ),
-                                ),
+                                )),
                             ),
                         ),
                     ),
@@ -47,10 +35,10 @@ const activityLayer = Layer.effect(
                 Stream.map((held): readonly Label[] => LABELS.filter((label) => HashMap.has(held, label))),
                 Stream.changesWith(Array.makeEquivalence(Equivalence.strictEqual<Label>())),
             ),
-        })),
+        }) as const),
     ),
-);
+}) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Activity, activityLayer };
+export { Activity };

@@ -26,7 +26,7 @@ const observation = <A>({ validate, fingerprint = identity, options }: Omit<Work
         },
         options: {
             ...options,
-            afterAll: () => {
+            afterAll: (): void => {
                 const { value } = slot;
                 slot.value = EMPTY;
                 Sink.clear();

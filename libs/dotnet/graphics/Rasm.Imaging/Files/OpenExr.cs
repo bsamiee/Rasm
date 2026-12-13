@@ -173,7 +173,7 @@ public abstract partial record ImageFile {
             .Bind(part => LayersOf(part.Header).Filter(held => layer.IsNone || held.Layer == layer).Map(held => (part.Index, part.Header, held.Channels)))
             .Filter(static held => Rows(held.Channels.Map(static channel => channel.Name)).IsSome) switch {
                 var answering => answering.Find(static held => !held.Header.IsDeep).Map(static held => (held.Index, held.Channels))
-                    .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.Empty, layer))),
+                    .ToFin(answering.Head.Match(Some: static held => Fault.Of(ImagingReason.Unsupported, held.Header.Name), None: () => Fault.Of(ImagingReason.NoSamples, layer))),
             };
 
     private static Seq<(Option<string> Layer, Seq<(Channel Channel, string Name)> Channels)> LayersOf(Header header) =>
@@ -207,7 +207,7 @@ public abstract partial record ImageFile {
         let samples = PartConversion.IsLuminanceChroma(kept) ? PartConversion.LuminanceChromaToRgbaFloat(kept) : PartConversion.ToInterleavedFloat(kept)
         let interop = toSeq(part.Header.Attributes).Find(static attribute => attribute is { Name: InteropId, TypeName: "string" }).Map(static attribute => Encoding.UTF8.GetString(attribute.Data))
         from header in (
-                Rows(toSeq(samples.ChannelNames)).ToFin(Fault.Of(ImagingReason.Empty, part.Header.Name)),
+                Rows(toSeq(samples.ChannelNames)).ToFin(Fault.Of(ImagingReason.NoSamples, part.Header.Name)),
                 PixelExtent.Validated(int.CreateSaturating(part.Header.DisplayWindow.Width), int.CreateSaturating(part.Header.DisplayWindow.Height)))
             .Apply(static (layout, extent) => (Layout: layout, Extent: extent))
             .As()

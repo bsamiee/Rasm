@@ -2,7 +2,7 @@ import type { Project, premierepro, Sequence } from '@adobe/premierepro';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Context, Effect, Layer, Option, Predicate, Schema } from 'effect';
+import { Array, Context, Effect, Option, Predicate, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const Guided = Schema.Struct({ guid: Schema.Unknown });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class PremierePro extends Context.Service<PremierePro, premierepro>()('@rasm/premierepro/scripting/application/PremierePro') {
+class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/scripting/application/PremierePro', { make: UxpHost.require('premierepro', Module) }) {
     static readonly snapshot = Effect.gen(function* () {
         const { Project: projects } = yield* PremierePro;
         const project = Option.fromNullishOr(yield* Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') }));
@@ -31,10 +31,6 @@ class PremierePro extends Context.Service<PremierePro, premierepro>()('@rasm/pre
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => UxpHost.execute(containment, code));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const premiereProLayer = Layer.effect(PremierePro)(UxpHost.require('premierepro', Module));
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { PremierePro, premiereProLayer };
+export { PremierePro };

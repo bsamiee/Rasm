@@ -323,7 +323,7 @@ describe('Bash session', () => {
             const run = Effect.gen(function* () {
                 const shell = yield* Shell.make({ processor });
                 const { service } = yield* HarnessFixture.engine(host);
-                const bash = yield* Bash.make.pipe(Effect.provideService(Engine, service), Effect.provideService(Shell, shell), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ CLAUDE_PLUGIN_DATA: '/fixture/data', CLAUDE_PID: '12' })));
+                const bash = yield* Bash.make(shell).pipe(Effect.provideService(Engine, service), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ CLAUDE_PLUGIN_DATA: '/fixture/data', CLAUDE_PID: '12' })));
                 const script = yield* shell.read(source, { dialect: Dialect.posix('/bin/sh', {}), cwd: '/fixture' });
                 const context = yield* bash.shell(Option.none());
 
@@ -373,16 +373,15 @@ describe('Bash session', () => {
             yield* Effect.gen(function* () {
                 const shell = yield* Shell.make({ processor });
                 const { service } = yield* HarnessFixture.engine(host);
-                const bash = yield* Bash.make.pipe(
+                const bash = yield* Bash.make({
+                    read: shell.read,
+                    dialect: ({ source }) =>
+                        Effect.sync(() => {
+                            MutableRef.update(dialectSources, Chunk.append(source));
+                            return Dialect.posix('/bin/sh', {});
+                        }),
+                }).pipe(
                     Effect.provideService(Engine, service),
-                    Effect.provideService(Shell, {
-                        ...shell,
-                        dialect: ({ source }) =>
-                            Effect.sync(() => {
-                                MutableRef.update(dialectSources, Chunk.append(source));
-                                return Dialect.posix('/bin/sh', {});
-                            }),
-                    }),
                     Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnvRecord({ CLAUDE_PLUGIN_DATA: '/fixture/data', CLAUDE_PID: '12' })),
                 );
                 const context = yield* bash.shell(Option.none());
@@ -430,14 +429,17 @@ describe(Ledger, () => {
                 const shell = yield* Shell.make({ processor });
                 const ledger = yield* Ledger.make;
                 const session: Bash['Service'] = {
-                    shell: () =>
-                        Effect.succeed({
+                    shell: () => {
+                        const at = { dialect: Dialect.posix('/bin/sh', {}), cwd: '/fixture' };
+                        return Effect.succeed({
                             path,
-                            environment: Effect.succeed({ dialect: Dialect.posix('/bin/sh', {}), cwd: '/fixture' }),
+                            environment: Effect.succeed(at),
+                            read: (source) => shell.read(source, at),
                             exec: () => Effect.die('fixture must never execute a command'),
-                        }),
+                        });
+                    },
                 };
-                yield* ledger.track({ tool: 'Bash', tool_use_id: 'parse-1', command: 'touch /fixture/new.txt; rm /fixture/old.txt' }, Effect.succeed({ result: {} })).pipe(Effect.provideService(Bash, session), Effect.provideService(Shell, shell));
+                yield* ledger.track({ tool: 'Bash', tool_use_id: 'parse-1', command: 'touch /fixture/new.txt; rm /fixture/old.txt' }, Effect.succeed({ result: {} })).pipe(Effect.provideService(Bash, session));
                 const use = HashMap.get(yield* SubscriptionRef.get(ledger.uses), 'parse-1');
 
                 expect(use).toMatchObject({

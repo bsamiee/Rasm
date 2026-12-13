@@ -1,9 +1,8 @@
-import type { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
 import type { FsStat } from 'claude-code';
-import { Array, ByteSize, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Layer, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Match, Option, Path, type PlatformError, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -61,62 +60,7 @@ const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Memories extends Context.Service<
-    Memories,
-    {
-        readonly realPath: (target: string) => Effect.Effect<string>;
-        readonly resolveRoot: Effect.Effect<Option.Option<string>>;
-        readonly setRoot: (folder: string) => Effect.Effect<void>;
-        readonly listFiles: (folder: string) => Effect.Effect<readonly TopicFile[], PlatformError.PlatformError>;
-        readonly listSnapshot: (folder: string) => Effect.Effect<Record.ReadonlyRecord<string, string>, PlatformError.PlatformError>;
-        readonly seedSnapshot: (folder: string) => Effect.Effect<void, PlatformError.PlatformError>;
-        readonly detectDirty: (folder: string) => Effect.Effect<boolean, PlatformError.PlatformError>;
-        readonly reindex: (folder: string, options: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) => Effect.Effect<IndexOutcome, PlatformError.PlatformError | HarnessError>;
-        readonly reindexChanged: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError | HarnessError>;
-        readonly head: (folder: string) => Effect.Effect<Option.Option<string>>;
-        readonly undoDream: (folder: string) => Effect.Effect<IndexOutcome, PlatformError.PlatformError>;
-        readonly saveSkill: (name: string, text: string) => Effect.Effect<void>;
-        readonly getSkills: (names: readonly string[]) => Effect.Effect<Record.ReadonlyRecord<string, string>>;
-        readonly recordRecalls: (folder: string, stems: readonly string[]) => Effect.Effect<void, PlatformError.PlatformError>;
-        readonly recallStats: (folder: string) => Effect.Effect<RecallStats, HarnessError>;
-        readonly markLoadedFile: (folder: string, name: string) => Effect.Effect<void>;
-        readonly canCue: Effect.Effect<(cue: RecallCue) => boolean>;
-        readonly recordCues: (cues: readonly RecallCue[]) => Effect.Effect<void>;
-        readonly clearSurfaced: Effect.Effect<void>;
-        readonly registerAgent: (agentId: string, role: AgentRole) => Effect.Effect<void>;
-        readonly unregisterAgent: (agentId: string) => Effect.Effect<void>;
-        readonly unregisterRole: (role: AgentRole) => Effect.Effect<void>;
-        readonly agentRole: (agentId: string) => Effect.Effect<Option.Option<AgentRole>, HarnessError>;
-        readonly withSingleFlight: <A, E, R>(role: AgentRole, effect: Effect.Effect<A, E, R>) => Effect.Effect<Option.Option<A>, E, R>;
-        readonly isInFlight: (role: AgentRole) => Effect.Effect<boolean>;
-        readonly markTouched: Effect.Effect<void>;
-        readonly wasTouchedThisTurn: Effect.Effect<boolean>;
-        readonly resetTurn: Effect.Effect<void>;
-        readonly recordPromptOrigin: (isOwner: boolean, isMidTurn: boolean) => Effect.Effect<void>;
-        readonly consumeOwnerPrompted: Effect.Effect<boolean>;
-        readonly resetSession: Effect.Effect<void>;
-        readonly hostPid: Effect.Effect<number>;
-    }
->()('@rasm/dreamweave/hooks/state/memories') {
-    static readonly indexName = 'MEMORY.md';
-    static readonly validStem = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-    static readonly isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== Memories.indexName;
-    static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
-    static readonly describe = ({ rows }: IndexOutcome): Option.Option<string> =>
-        joined(
-            rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
-            ', ',
-        );
-    static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const memoriesLayer = Layer.effect(
-    Memories,
-    Effect.gen(function* () {
+const make = Effect.gen(function* () {
         const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
         const [lock, rootRef, snapshotRef, pythonRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
             Semaphore.make(1),
@@ -254,7 +198,7 @@ const memoriesLayer = Layer.effect(
                         ),
                     );
                 }).pipe(Effect.catch((error) => Effect.logWarning('index.py failed', error).pipe(Effect.as(Result.fail<IndexOutcome>({ failed: true, rows: [IndexRow.cases.Refusal.make({ message: `index.py did not run: ${error.message}` })] }))))),
-            ]).pipe(Semaphore.withPermit(lock));
+            ]);
             const outcome = Result.merge(ran);
             yield* Result.isSuccess(ran)
                 ? Effect.all([listSnapshot(folder), Ref.get(snapshotRef)]).pipe(
@@ -281,7 +225,7 @@ const memoriesLayer = Layer.effect(
                 : Effect.void;
             yield* engine.invalidate('prompt.context');
             return outcome;
-        });
+        }, Semaphore.withPermit(lock));
         const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
             runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
                 Effect.tap((outcome) => (source === 'manual' ? Option.match(Memories.describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
@@ -299,7 +243,6 @@ const memoriesLayer = Layer.effect(
                 );
             }),
             listFiles,
-            listSnapshot,
             seedSnapshot: Effect.fnUntraced(function* (folder: string) {
                 const held = yield* Ref.get(snapshotRef);
                 yield* Option.exists(held, (snap) => snap.folder === folder) ? Effect.void : listSnapshot(folder).pipe(Effect.flatMap((entries) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.none() }))));
@@ -316,7 +259,7 @@ const memoriesLayer = Layer.effect(
             }),
             reindex,
             reindexChanged: Effect.fnUntraced(function* (folder: string) {
-                const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none))], { concurrency: 'unbounded' });
+                const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none<IndexStamp>))], { concurrency: 'unbounded' });
                 return yield* stamp.pipe(
                     Option.filter((held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
                     Option.match({
@@ -325,7 +268,7 @@ const memoriesLayer = Layer.effect(
                     }),
                 );
             }),
-            head: (folder) =>
+            head: (folder: string) =>
                 snapshotRef.pipe(
                     Ref.get,
                     Effect.map((held) =>
@@ -335,8 +278,8 @@ const memoriesLayer = Layer.effect(
                         ),
                     ),
                 ),
-            undoDream: (folder) => runAndRefresh(folder, ['--undo', folder]),
-            saveSkill: (name, text) =>
+            undoDream: (folder: string) => runAndRefresh(folder, ['--undo', folder]),
+            saveSkill: (name: string, text: string) =>
                 (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
                     ? store
                           .update(SKILL_CACHE_KEY, SkillCache, (current) => {
@@ -358,7 +301,7 @@ const memoriesLayer = Layer.effect(
                           .pipe(Effect.ignore({ log: 'Warn', message: 'skill cache not stored' }), Effect.annotateLogs({ skill: name }))
                     : Effect.void
                 ).pipe(Effect.asVoid),
-            getSkills: (names) =>
+            getSkills: (names: readonly string[]) =>
                 store.get(SKILL_CACHE_KEY, SkillCache).pipe(
                     Effect.tapError((error) => Effect.logWarning('skill cache unread', error)),
                     Effect.orElseSucceed(Option.none),
@@ -386,8 +329,8 @@ const memoriesLayer = Layer.effect(
                       )
                     : Effect.void;
             }),
-            recallStats: (folder) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
-            markLoadedFile: (folder, name) =>
+            recallStats: (folder: string) => store.get(`recall:${folder}`, RecallStats).pipe(Effect.map(Option.getOrElse(() => RecallStats.make({ total: 0, counts: {} })))),
+            markLoadedFile: (folder: string, name: string) =>
                 engine.files.stat(path.join(folder, name), { resolve: true }).pipe(
                     Effect.flatMap((target) => (target.kind === 'file' ? surfacedRef.pipe(Ref.update((held) => ({ ...held, loaded: HashMap.set(held.loaded, name.slice(0, -3), { size: target.size, mtimeMs: target.mtimeMs }) }))) : Effect.void)),
                     Effect.ignore({ log: 'Warn', message: 'loaded memory not marked' }),
@@ -407,11 +350,11 @@ const memoriesLayer = Layer.effect(
                             ),
                 ),
             ),
-            recordCues: (cues) => Ref.update(surfacedRef, (held) => ({ ...held, turn: held.turn + 1, cued: cues.reduce((acc, { file, score }) => HashMap.set(acc, file.stem, { size: file.size, mtimeMs: file.mtimeMs, turn: held.turn, score }), held.cued) })),
+            recordCues: (cues: readonly RecallCue[]) => Ref.update(surfacedRef, (held) => ({ ...held, turn: held.turn + 1, cued: cues.reduce((acc, { file, score }) => HashMap.set(acc, file.stem, { size: file.size, mtimeMs: file.mtimeMs, turn: held.turn, score }), held.cued) })),
             clearSurfaced,
-            registerAgent: (agentId, role) => Ref.update(activeAgents, HashMap.set(agentId, role)),
-            unregisterAgent: (agentId) => Ref.update(activeAgents, HashMap.remove(agentId)),
-            unregisterRole: (role) =>
+            registerAgent: (agentId: string, role: AgentRole) => Ref.update(activeAgents, HashMap.set(agentId, role)),
+            unregisterAgent: (agentId: string) => Ref.update(activeAgents, HashMap.remove(agentId)),
+            unregisterRole: (role: AgentRole) =>
                 Ref.update(
                     activeAgents,
                     HashMap.filter((held) => held !== role),
@@ -446,18 +389,32 @@ const memoriesLayer = Layer.effect(
                 Effect.uninterruptibleMask((restore) =>
                     Ref.modify(inFlight, (held) => (HashSet.has(held, role) ? ([false, held] as const) : ([true, HashSet.add(held, role)] as const))).pipe(Effect.flatMap((acquired) => (acquired ? restore(effect).pipe(Effect.asSome, Effect.ensuring(Ref.update(inFlight, HashSet.remove(role)))) : Effect.succeedNone))),
                 ),
-            isInFlight: (role) => inFlight.pipe(Ref.get, Effect.map(HashSet.has(role))),
+            isInFlight: (role: AgentRole) => inFlight.pipe(Ref.get, Effect.map(HashSet.has(role))),
             markTouched: Ref.set(touchedRef, true),
             wasTouchedThisTurn: Ref.get(touchedRef),
             resetTurn: Ref.set(touchedRef, false),
-            recordPromptOrigin: (isOwner, isMidTurn) => (isMidTurn ? (isOwner ? ownerPromptedRef.pipe(Ref.set(true)) : Effect.void).pipe(Effect.asVoid) : Ref.set(ownerPromptedRef, isOwner)),
+            recordPromptOrigin: (isOwner: boolean, isMidTurn: boolean) => !isMidTurn || isOwner ? Ref.set(ownerPromptedRef, isOwner) : Effect.void,
             consumeOwnerPrompted: Ref.getAndSet(ownerPromptedRef, false),
             resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(ownerPromptedRef, false), clearSurfaced], { discard: true }),
             hostPid,
-        };
-    }),
-);
+        } as const;
+});
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state/memories', { make }) {
+    static readonly indexName = 'MEMORY.md';
+    static readonly validStem = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+    static readonly isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== Memories.indexName;
+    static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
+    static readonly describe = ({ rows }: IndexOutcome): Option.Option<string> =>
+        joined(
+            rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
+            ', ',
+        );
+    static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Memories, memoriesLayer };
+export { Memories };

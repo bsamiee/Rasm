@@ -1,7 +1,7 @@
 import { run } from '@rasm/process/child/run';
 import { Shell } from '@rasm/shell/shell';
 import type { Script } from '@rasm/shell/syntax/script';
-import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Layer, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
+import { Array, Cache, Config, Context, Duration, Effect, Exit, FileSystem, Filter, Glob, Option, Order, Path, PlatformError, Predicate, Record, Redacted, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import 'sh-syntax/vendors/wasm_exec';
@@ -18,9 +18,22 @@ const BY_MTIME = Order.Struct({ mtime: Option.makeOrder(Order.Date) });
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', {
-    make: Effect.gen(function* () {
-        const [engine, shell, fs, processes, path, random] = yield* Effect.all([Engine, Shell, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
-        const [{ stdout }, plugin, sessionId] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.id], { concurrency: 'unbounded' });
+    make: Effect.fnUntraced(function* (parser?: Pick<Shell['Service'], 'dialect' | 'read'>) {
+        const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
+        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all(
+            [
+                run(['env', '-0'], { extendEnv: false }),
+                Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }),
+                engine.id,
+                parser === undefined
+                    ? fs.readFile(path.join(engine.plugin.root, Mod.parser)).pipe(
+                          Effect.flatMap(engine.compile),
+                          Effect.flatMap((module) => Shell.make({ processor: getProcessor(module) })),
+                      )
+                    : Effect.succeed(parser),
+            ],
+            { concurrency: 'unbounded' },
+        );
         const variables = Record.fromEntries(
             Array.filterMap(
                 stdout.split('\0'),
@@ -75,8 +88,10 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
                     onNone: () => engine.cwd,
                     onSome: (id) => Effect.flatMap(engine.agents, (agents) => Option.match(Record.get(agents, id), { onNone: () => engine.cwd, onSome: (info) => Effect.succeed(info.cwd) })),
                 });
+                const environment = Effect.map(probed, ({ dialect }) => ({ dialect, cwd }));
                 return {
-                    environment: Effect.map(probed, ({ dialect }) => ({ dialect, cwd })),
+                    environment,
+                    read: (source: string) => Effect.flatMap(environment, (at) => shell.read(source, at)),
                     path: Path.make({
                         ...path,
                         resolve: (...segments) => path.resolve(cwd, ...segments),
@@ -104,21 +119,6 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-harness/session/bash', 
     }),
 }) {}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const bashLayer = Layer.effect(Bash, Bash.make).pipe(
-    Layer.provideMerge(
-        Layer.effect(
-            Shell,
-            Effect.gen(function* () {
-                const [engine, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
-                const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, Mod.parser)), engine.compile);
-                return yield* Shell.make({ processor: getProcessor(module) });
-            }),
-        ),
-    ),
-);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Bash, bashLayer };
+export { Bash };

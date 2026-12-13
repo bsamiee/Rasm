@@ -1,12 +1,12 @@
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { SshClient } from '@rasm/ssh/client';
 import { Bytes, Deferred, Effect, Fiber, FileSystem, Option, Path, PlatformError, Sink, Stream } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('sessions and spawner', (methods) => {
+Sshd.describe('sessions and spawner', (methods) => {
     methods.effect(
         'uses the supplied known_hosts file for host verification',
         Effect.fnUntraced(function* () {

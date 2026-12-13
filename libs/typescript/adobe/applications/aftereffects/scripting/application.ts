@@ -2,7 +2,7 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Context, Effect, Layer, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Context, Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,10 +55,6 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(call), Effect.scoped)));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const afterEffectsLayer = Layer.effect(AfterEffects, AfterEffects.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { AfterEffects, afterEffectsLayer };
+export { AfterEffects };

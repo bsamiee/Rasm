@@ -1,12 +1,12 @@
 import { env, exports } from 'cloudflare:workers';
-import { type Array, Config, Effect, Function, Layer, Match, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { layer } from '@effect/platform-cloudflare/CloudflareTracer';
+import { type Array, Config, Effect, Function, Layer, Option, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpMiddleware, HttpRouter } from 'effect/http';
 import { App } from '#/app';
-import { cloudflareTelemetry } from '#/cloudflare/telemetry';
 import { Worker } from '#/cloudflare/worker';
 import { WorkersKv } from '#/cloudflare/workers-kv';
 import { HostingError } from '#/errors';
-import { fetcherRendererLayer, rendererLayer } from '#/html/renderer';
+import { Renderer } from '#/html/renderer';
 import { Mount } from '#/mount';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -58,13 +58,7 @@ const serve = Function.flow(
                     cluster: (binding: Predicate.Refinement.Out<typeof App.clustered>) =>
                         decodeClusterObjects(exports).pipe(
                             Effect.mapBoth({ onFailure: HostingError.from({ _tag: 'Invalid' }, `exports.${binding._tag}`), onSuccess: (objects) => Record.map(App.clusterObjects, (exported) => objects[exported]) }),
-                            Effect.flatMap((namespaces) =>
-                                Match.valueTags(binding, {
-                                    Queue: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflarePersistedQueue')).pipe(Effect.map((persisted) => persisted.layer(namespaces))),
-                                    Workflow: () => Effect.promise(() => import('@effect/platform-cloudflare/CloudflareWorkflowEngine')).pipe(Effect.map((engine) => engine.layer(namespaces))),
-                                    DurableObject: ({ entities }) => Effect.promise(() => import('@effect/platform-cloudflare/CloudflareCluster')).pipe(Effect.map((cluster) => cluster.layer({ ...namespaces, entities }))),
-                                }),
-                            ),
+                            Effect.flatMap((namespaces) => Effect.map(Effect.promise(() => import('#/cloudflare/cluster')), ({ clusterLayers }) => clusterLayers(binding, namespaces))),
                         ),
                     rateLimit: (variable: string) =>
                         Effect.map(
@@ -79,7 +73,7 @@ const serve = Function.flow(
                                 ),
                         ),
                 },
-                services: Layer.merge(assets === undefined ? rendererLayer({ ...options.renderer, readTemplate: (path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path)) }) : fetcherRendererLayer(assets, options.renderer), FetchHttpClient.layer),
+                services: Layer.merge(Layer.effect(Renderer, Renderer.make(assets ?? ((path) => Effect.fail(HostingError.of({ _tag: 'Unavailable' }, path))), options.renderer)), FetchHttpClient.layer),
                 router: HttpRouter.middleware<{ provides: Mount }>()(
                     (effect) =>
                         Effect.provideServiceEffect(
@@ -103,7 +97,11 @@ const serve = Function.flow(
             };
         }),
     ),
-    ({ app, options, served }) => Worker.make(cloudflareTelemetry({ resource: { serviceName: app.name } }), { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served }),
+    ({ app, options, served }) =>
+        Worker.make(
+            Layer.unwrap(Effect.promise(() => import('@rasm/telemetry/otlp')).pipe(Effect.map(({ OtlpTelemetry }) => OtlpTelemetry.layerFromConfig({ resource: { serviceName: app.name }, runtimeMetrics: false })))).pipe(Layer.provideMerge([layer, FetchHttpClient.layer])),
+            { ...options.worker, fetchMiddleware: HttpMiddleware.decompression(), fetch: served },
+        ),
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -59,7 +59,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.IsTrue(cct.Value.Cct is >= 6400d and <= 6600d);
 
         PixelPass transparent = MetalTests.Data([.. Enumerable.Repeat(Vector4.Zero, 64)], extent);
-        MetalTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.Empty);
+        MetalTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
     // --- [SCOPES_PALETTE_LIGHTING_PATCHES]

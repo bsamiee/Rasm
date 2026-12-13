@@ -1,10 +1,10 @@
 import { EncryptionExecutor, FieldEncryptionExecutor, getKmsDriver, JsonataExecutor, LocalKmsDriver, NoneAction, RestError } from '@confluentinc/schemaregistry';
 import { assert, expect, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { layerMockSchemaRegistry, layerSchemaRegistry, SchemaRegistry } from '@rasm/schema-registry/client';
+import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { SchemaRegistryError } from '@rasm/schema-registry/errors';
 import { Rules } from '@rasm/schema-registry/rules';
-import { Cause, Duration, Effect, ErrorReporter, Layer, Redacted } from 'effect';
+import { Cause, Duration, Effect, ErrorReporter, Redacted } from 'effect';
 import { FetchHttpClient, HttpClient } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { vi } from 'vitest';
@@ -40,25 +40,18 @@ it('a foreign nontransport exception maps to Serialization rather than a retryab
 
 it.effect(
     'registry call classifies a missing schema from the real in-memory client',
-    Effect.fnUntraced(
-        function* () {
-            const { call } = yield* SchemaRegistry;
-            const failure = yield* call('missing-value', (client) => client.getBySubjectAndId('missing-value', 123)).pipe(Effect.flip);
-            assert.deepStrictEqual(failure.reason, { _tag: 'Rejected', status: 404, errorCode: 40_400 });
-            assert.strictEqual(failure.subject, 'missing-value');
-            assert.instanceOf(failure.cause, RestError);
-        },
-        Effect.provide(
-            layerMockSchemaRegistry.pipe(
-                Layer.provide(
-                    Layer.succeed(
-                        HttpClient.HttpClient,
-                        HttpClient.make(() => Effect.die('Mock registry made an HTTP request')),
-                    ),
-                ),
+    Effect.fnUntraced(function* () {
+        const { call } = yield* SchemaRegistry.make({ baseURLs: ['mock://'] }).pipe(
+            Effect.provideService(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die('Mock registry made an HTTP request')),
             ),
-        ),
-    ),
+        );
+        const failure = yield* call('missing-value', (client) => client.getBySubjectAndId('missing-value', 123)).pipe(Effect.flip);
+        assert.deepStrictEqual(failure.reason, { _tag: 'Rejected', status: 404, errorCode: 40_400 });
+        assert.strictEqual(failure.subject, 'missing-value');
+        assert.instanceOf(failure.cause, RestError);
+    }),
 );
 
 it.live(
@@ -73,20 +66,16 @@ it.live(
             assert.deepStrictEqual(await request.json(), definition);
             return Response.json({ id: 431 });
         });
-        const http = FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetcher)));
-        const registry = layerSchemaRegistry({
+        const { client, call } = yield* SchemaRegistry.make({
             baseURLs: ['https://registry.invalid'],
             basicAuthCredentials: { credentialsSource: 'USER_INFO', userInfo: Redacted.make('reader:pass') },
             cacheLatestTtl: Duration.seconds(13),
             retriesWait: Duration.millis(79),
             retriesMaxWait: Duration.millis(253),
             maxRetries: 0,
-        });
-        yield* Effect.gen(function* () {
-            const { client, call } = yield* SchemaRegistry;
-            assert.include(client.config(), { cacheLatestTtlSecs: 13, retriesWaitMs: 79, retriesMaxWaitMs: 253 });
-            assert.deepStrictEqual(yield* call('river/ledger', (opened) => opened.register('river/ledger', definition, true)), 431);
-        }).pipe(Effect.provide(registry.pipe(Layer.provide(http))));
+        }).pipe(Effect.provide(FetchHttpClient.layer), Effect.provideService(FetchHttpClient.Fetch, fetcher));
+        assert.include(client.config(), { cacheLatestTtlSecs: 13, retriesWaitMs: 79, retriesMaxWaitMs: 253 });
+        assert.strictEqual(yield* call('river/ledger', (opened) => opened.register('river/ledger', definition, true)), 431);
 
         expect(fetcher).toHaveBeenCalledOnce();
     }),
@@ -121,6 +110,24 @@ it.effect(
         assert.deepStrictEqual(opened.getExecutors(), []);
         assert.deepStrictEqual(opened.getActions(), []);
         assert.deepStrictEqual(opened.getOverrides(), []);
+    }),
+);
+
+it.effect(
+    'failed rule registration closes executors already registered in the open scope',
+    Effect.fnUntraced(function* () {
+        const registered = new JsonataExecutor();
+        const rejected = new JsonataExecutor();
+        const original = new TypeError('executor rejected setup');
+        using closed = vi.spyOn(registered, 'close');
+        using rejection = vi.spyOn(rejected, 'type').mockImplementation(() => {
+            throw original;
+        });
+        const failure = yield* Rules.make({ executors: [registered, rejected] }).pipe(Effect.flip);
+        assert.deepStrictEqual(failure.reason, { _tag: 'Configuration' });
+        assert.strictEqual(failure.cause, original);
+        expect(rejection).toHaveBeenCalledOnce();
+        expect(closed).toHaveBeenCalledOnce();
     }),
 );
 

@@ -232,7 +232,7 @@ class Reader extends Data.Class<{ readonly rangeOnly: boolean; readonly guarded:
 
     static readonly #calls = Match.fn((fn: FunctionNode, _reader: Reader) => fn.getName().toLowerCase()).pipe(
         Match.withReturnType<Visit<Read>>(),
-        Match.when('url', () => SKIP),
+        Match.whenOr('attr', 'url', () => SKIP),
         Match.when('var', (_name, fn, reader) => ({ emit: reader.reference(fn), recurse: false })),
         Match.when('style', (_name, fn, reader) => ({ emit: reader.style(fn.value), recurse: false })),
         Match.orElse(() => ({})),

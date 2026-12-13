@@ -31,7 +31,7 @@ const YakVersions = Schema.Array(
     }),
 );
 
-const Search = Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) }));
+const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ searchResult: Schema.Array(Schema.Struct({ packages: Schema.Array(Schema.Struct({ version: Schema.String })) })) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                         Match.tag('Text', (chunk) => ({ ...state, open: Option.map(state.open, ([start, value]) => [start, `${value}${chunk.text}`] as const) })),
                         Match.tag('EndElement', () => ({
                             stack: state.stack.slice(0, -1),
-                            open: Option.filter(state.open, () => state.stack.length !== 3),
+                            open: state.stack.length === 3 ? Option.none() : state.open,
                             found: Option.filter(state.open, ([, value]) => state.stack.length === 3 && String.isNonEmpty(value.trim())).pipe(Option.orElse(() => state.found)),
                         })),
                         Match.orElse(() => state),
@@ -108,7 +108,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({
                   ),
               )
             : run(search, { cwd: tree.root }).pipe(
-                  Effect.flatMap(({ stdout }) => Schema.decodeEffect(Search)(stdout)),
+                  Effect.flatMap(({ stdout }) => decodeSearch(stdout)),
                   Effect.map(({ searchResult }) =>
                       latestSemver(
                           searchResult.flatMap(({ packages }) => Array.map(packages, Struct.get('version'))),

@@ -3,7 +3,6 @@ import { Scripting } from '@rasm/web-extension/scripting';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
-import { browserKeyboardLayout, KeyboardLayout } from '@rasm/web-ui/interaction/keyboard-layout';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Resize } from '@rasm/web-ui/interaction/resize';
 import { Array, Context, Deferred, Duration, Effect, Function, Layer, Match, Number, Option, Predicate, Record, Result, Schema, Stream } from 'effect';
@@ -446,7 +445,7 @@ const Switcher = {
                 };
             }),
         );
-        const layers = Layer.mergeAll(SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)), ResolveKey.toLayer(KeyboardLayout.use(({ character }) => Effect.succeed(({ code }) => character(code)))).pipe(Layer.provide(browserKeyboardLayout)));
+        const layers = Layer.mergeAll(SendOut.toLayer(VaraqPort.use(({ send }) => Effect.succeed(({ payload }) => send(payload)))).pipe(Layer.provideMerge(portLayer)), ResolveKey.toLayer(Effect.map(KeyboardSession.layout(), ({ character }) => ({ code }) => character(code))));
         Effect.runFork(BrowserHost.mount(VaraqSwitcher, { mode, rtl: document.documentElement.matches(':dir(rtl)') }, document.getElementById('root') ?? document.body, { head: false }).pipe(Layer.provide(layers), Layer.launch, Effect.ignoreCause({ log: 'Warn' })));
     },
 } as const;

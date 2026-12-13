@@ -5,10 +5,6 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Candidate = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly preceding?: readonly ESTree.Node[] };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MATCHERS = { Match: ['fn', 'type', 'typeTags'] };
@@ -41,21 +37,23 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) => {
-            const found: readonly Candidate[] = [
+            const found = [
                 ...Members.uses(sourceCode, COMPILED).flatMap((callee) => {
                     const call = Nodes.call(callee);
                     const isTransform = Members.is(sourceCode, callee, TRANSFORMS);
                     const applied = Nodes.call(call);
                     const steps = isTransform ? Pipes.steps(sourceCode, call?.parent) : [];
                     const position = call === undefined ? -1 : steps.indexOf(call);
-                    return call === undefined || (isTransform && applied === undefined && position < 1) ? [] : [{ node: Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, applied ?? call) : isTransform ? (applied ?? call) : call, callee, preceding: steps.slice(0, position) }];
+                    const matched = call !== undefined && Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, applied ?? call) : call;
+                    const node = isTransform ? (applied ?? call) : matched;
+                    return node === undefined || (isTransform && applied === undefined && position < 1) ? [] : [{ node, callee, preceding: steps.slice(0, position) }];
                 }),
                 ...Scopes.globals(sourceCode, PATTERNS).flatMap((callee) => {
                     const { parent } = callee;
-                    return (parent?.type === 'NewExpression' || parent?.type === 'CallExpression') && parent.callee === callee ? [{ node: parent, callee }] : [];
+                    return (parent?.type === 'NewExpression' || parent?.type === 'CallExpression') && parent.callee === callee ? [{ node: parent, callee, preceding: [] }] : [];
                 }),
             ];
-            return found.flatMap(({ node, callee, preceding = [] }) => {
+            return found.flatMap(({ node, callee, preceding }) => {
                 const enclosing = Nodes.closest(node, Nodes.isCallable);
                 const isNested = found.some((other) => other.node !== node && Nodes.contains(other.node, node));
                 const opened = enclosing?.parent;

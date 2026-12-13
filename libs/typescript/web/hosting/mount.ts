@@ -11,7 +11,7 @@ import type { SqlClient, SqlError } from 'effect/sql';
 import type { WorkflowEngine } from 'effect/workflow';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
-import type { fetcherRendererLayer, Renderer } from '#/html/renderer';
+import type { Renderer } from '#/html/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ interface Typed<TImages extends { readonly input: (...args: never[]) => unknown 
 type Shared = Renderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
 type Options<ReadinessErr = never> = {
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
-    readonly renderer?: Parameters<typeof fetcherRendererLayer>[1];
+    readonly renderer?: Parameters<typeof Renderer.make>[1];
     readonly assetsRoot?: string;
     readonly trustedProxies?: Parameters<typeof HttpMiddleware.xForwardedHeaders>[0]['trustedProxies'];
     readonly gracefulShutdownTimeout?: Duration.Input;
@@ -56,7 +56,7 @@ const boundSchemas = <TImages extends { readonly input: (...args: never[]) => un
         Webhook: Schema.Redacted(Schema.String),
         Text: Schema.String,
         Json: Schema.Json,
-        Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
+        Queue: Schema.declare((value): value is Layer.Layer<PersistedQueue.PersistedQueueFactory, SqlError.SqlError | Config.ConfigError | Schema.SchemaError> => Layer.isLayer(value)),
         Workflow: Schema.declare((value): value is Layer.Layer<WorkflowEngine.WorkflowEngine> => Layer.isLayer(value)),
         DurableObject: Schema.declare((value): value is Layer.Layer<Sharding.Sharding | WorkflowEngine.WorkflowEngine | PersistedQueue.PersistedQueueFactory> => Layer.isLayer(value)),
         Images: Schema.declare((value): value is TImages => Predicate.hasProperty(value, 'input') && Predicate.isFunction(value.input), { expected: 'ImagesBinding' }),
@@ -111,7 +111,7 @@ class Mount extends Context.Service<
                         readonly kv?: (variable: string) => Effect.Effect<BoundSchemas<TImages>['Kv']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
                         readonly read?: (variable: string) => unknown;
                         readonly images?: (variable: string) => Effect.Effect<TImages, Config.ConfigError | Schema.SchemaError | HostingError>;
-                        readonly cluster?: (binding: Clustered) => Effect.Effect<BoundSchemas<TImages>[Clustered['_tag']]['Type'], Schema.SchemaError | HostingError>;
+                        readonly cluster?: (binding: Clustered, variable: string) => Effect.Effect<BoundSchemas<TImages>[Clustered['_tag']]['Type'], Schema.SchemaError | HostingError>;
                         readonly rateLimit?: (variable: string, declared: Extract<Binding, { readonly _tag: 'RateLimit' }>) => Effect.Effect<BoundSchemas<TImages>['RateLimit']['Type'], Config.ConfigError | Schema.SchemaError | HostingError>;
                     };
                     readonly services: Layer.Layer<Renderer | HttpClient.HttpClient, never, RServices>;
@@ -156,7 +156,7 @@ class Mount extends Context.Service<
                         const bound = yield* Effect.all(
                             Record.map(app.env, (binding, variable): Effect.Effect<unknown, Config.ConfigError | Schema.SchemaError | HostingError> => {
                                 const unsupported = Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`));
-                                const cluster = (clustered: Clustered) => runtime.cluster?.(clustered) ?? unsupported;
+                                const cluster = (clustered: Clustered) => runtime.cluster?.(clustered, variable) ?? unsupported;
                                 return App.Binding.$match(binding, {
                                     Sqlite: () => runtime.sqlite(variable),
                                     Bucket: () => runtime.bucket(variable),

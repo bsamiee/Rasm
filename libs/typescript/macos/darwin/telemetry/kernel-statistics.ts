@@ -3,8 +3,8 @@ import process from 'node:process';
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
 import { OsCounters } from '@rasm/telemetry/metrics/os-counters';
 import { Array, ByteSize, Effect, Layer, Record, Result } from 'effect';
-import { Ffi, ffiLayer } from '#/ffi';
-import { Processes, processesLayer } from '#/processes';
+import { Ffi } from '#/ffi';
+import { Processes } from '#/processes';
 import { sdk } from '#/sdk';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -69,7 +69,7 @@ const KernelStatistics = Effect.gen(function* () {
             })),
         ),
     };
-}).pipe(Layer.effect(OsCounters), Layer.provide([ffiLayer, processesLayer]));
+}).pipe(Layer.effect(OsCounters));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

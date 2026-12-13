@@ -27,7 +27,7 @@ public sealed class ColorRamp {
     public ImmutableArray<Vector4> Samples { get; }
 
     public static Fin<ColorRamp> From(RampSampling sampling, ImmutableArray<Vector4> samples) =>
-        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.Empty, samples.AsSpan().Length).Map(_ => new ColorRamp(sampling, samples));
+        Fault.Unless(!samples.IsDefaultOrEmpty, ImagingReason.NoSamples, samples.AsSpan().Length).Map(_ => new ColorRamp(sampling, samples));
 
     public static Fin<ColorRamp> Sampled(RampSampling sampling, int count, Func<float, Vector4> sample) =>
         sampling.Positions(count).Map(positions => new ColorRamp(sampling, [.. positions.Map(sample)]));

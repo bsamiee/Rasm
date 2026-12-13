@@ -94,7 +94,7 @@ public sealed class DocumentPsdTests : IDisposable {
         Func<PixelPass, PixelExtent, IO<PixelFrame>> okRender = static (_, size) => IO.pure(SolidFrame(size, Vector4.One));
 
         _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.Float16, None, [layer], okRender), ImagingReason.Unsupported);
-        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [], okRender), ImagingReason.Empty);
+        _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, [], okRender), ImagingReason.NoSamples);
 
         Seq<DocumentLayer> tooMany = toSeq(Enumerable.Repeat<DocumentLayer>(layer, 8001));
         _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, None, tooMany, okRender), ImagingReason.Oversize);

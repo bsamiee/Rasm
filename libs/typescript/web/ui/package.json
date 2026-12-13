@@ -26,7 +26,6 @@
         "./form/error-summary": "./form/error-summary.ts",
         "./form/field": "./form/field.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
-        "./interaction/keyboard-layout": "./interaction/keyboard-layout.ts",
         "./interaction/keyboard-session": "./interaction/keyboard-session.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",

@@ -1,19 +1,20 @@
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { Notifications, notificationsLayer } from '@rasm/photoshop/notifications';
+import { Notifications } from '@rasm/photoshop/notifications';
 import { render } from '@rasm/photoshop/render';
-import { Photoshop, photoshopLayer } from '@rasm/photoshop/scripting/application';
+import { Photoshop } from '@rasm/photoshop/scripting/application';
 import { toolbar } from '@rasm/photoshop/workspace/toolbar';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { UxpPlugin, dial } from '@rasm/uxp/plugin';
-import { Layer, Stream } from 'effect';
+import { UxpPlugin } from '@rasm/uxp/plugin';
+import { Effect, Layer, Stream } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const described = InterfaceDescription.serve(InterfaceDescription.fromToolbar(toolbar));
 
 UxpPlugin.serve({
-    layer: dial({
+    layer: Notifications.make.pipe(Layer.effect(Notifications), Layer.merge(Layer.effect(Photoshop, Photoshop.make))),
+    connect: (manifest) => UxpPeer.connect(manifest, {
         application: Photoshop.application,
         group: UxpPeer.Evaluate.merge(UxpPeer.Render, InterfaceDescription.Rpcs),
         handlers: Layer.mergeAll(
@@ -23,5 +24,5 @@ UxpPlugin.serve({
         ),
         events: Stream.merge(Notifications.events, described.pointer),
         dialogs: Photoshop.suppressDialogs,
-    }).pipe(Layer.provide(Layer.mergeAll(notificationsLayer, photoshopLayer))),
-});
+    }),
+}).pipe(Effect.runFork);

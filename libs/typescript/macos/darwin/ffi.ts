@@ -8,7 +8,7 @@ import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
-import { Context, Effect, Function, Layer, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
+import { Context, Effect, Function, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -139,10 +139,6 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
     };
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const ffiLayer = Layer.effect(Ffi, Ffi.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Ffi, ffiLayer };
+export { Ffi };

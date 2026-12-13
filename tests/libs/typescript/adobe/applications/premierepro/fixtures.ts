@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { premiereProLayer } from '@rasm/premierepro/scripting/application';
+import { PremierePro } from '@rasm/premierepro/scripting/application';
 import { UxpHostFixture } from '@rasm/testing/adobe/uxp-host';
 import { Deferred, Effect, Function, Layer, Option, Path } from 'effect';
 import { vi } from 'vitest';
@@ -101,7 +101,7 @@ const Fixture = {
             emitter,
             ready: Deferred.await(ready),
             listeners: EventManager,
-            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.merge(premiereProLayer, Path.layer)), UxpHostFixture.withHostRequire({ premierepro: module })),
+            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(PremierePro.make.pipe(Layer.effect(PremierePro), Layer.merge(Path.layer))), UxpHostFixture.withHostRequire({ premierepro: module })),
         };
     },
     requested: Specifier.parse,

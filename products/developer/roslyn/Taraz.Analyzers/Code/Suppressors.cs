@@ -18,7 +18,12 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
         && site.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, context.CancellationToken)).FirstOrDefault(static symbol => symbol is not null) switch {
             INamedTypeSymbol { ContainingType: { } owner } when rule.Equals(Descriptors.NestedUnionCase) =>
                 generated.RegularUnion(owner) || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc)),
-            { IsStatic: true, ContainingType: { } owner } when rule.Equals(Descriptors.GeneratedStatic) => (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null,
+            { IsStatic: true, ContainingType: { } owner } member when rule.Equals(Descriptors.GeneratedStatic) =>
+                (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null
+                || (member is IMethodSymbol method
+                    && WellKnownTypeProvider.GetOrCreate(context.Compilation).GetOrCreateTypeByMetadataName("Thinktecture.IValidationError`1") is { } contract
+                    && owner.AllInterfaces.Where(face => Same(face, contract) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], owner))
+                        .SelectMany(static face => face.GetMembers()).Any(required => required is { IsAbstract: true, IsStatic: true } && Implements(method, required))),
             _ => false,
         };
 }

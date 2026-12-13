@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Function, Layer, Option, Record, Schema, String, Struct } from 'effect';
+import { Array, Context, Effect, Function, Option, Record, Schema, String, Struct } from 'effect';
 import { Buffer, shape } from 'harfbuzzjs';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
 import { SubsetFlag, type SubsetSet, SubsetSets, Subsetter } from 'harfbuzzjs/subset';
@@ -26,22 +26,20 @@ const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(Sch
 const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
 const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
-class Plan extends Schema.Opaque<Plan>()(
-    Schema.Struct({
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
+    make: Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') }),
+}) {
+    static readonly Plan = Schema.Struct({
         unicodes: Unicodes,
         glyphs: Codepoints,
         glyphIds: Schema.Literals(Record.keys(GLYPH_IDS)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('renumber' as const)), Schema.withConstructorDefault(Effect.succeed('renumber' as const))),
         axes: Schema.Record(Tag, Axis).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
         features: Features.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Features.cases.Default.make({}))), Schema.withConstructorDefault(Effect.succeed(Features.cases.Default.make({})))),
         container: Schema.Literals(Record.keys(CONTAINERS)),
-    }),
-) {}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-class Subset extends Context.Service<Subset, Subsetter>()('@rasm/typography/font/subset') {
-    static readonly Plan = Plan;
-    static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: Plan) {
+    });
+    static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: typeof Subset.Plan.Type) {
         const hb = yield* Subset;
         const subject = face.name();
         const tables = new Set(face.font.face.tableTags());
@@ -162,13 +160,6 @@ const add = (set: SubsetSet, values: Iterable<number | string>, change: 'add' | 
     });
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const subsetLayer = Layer.effect(
-    Subset,
-    Effect.promise(() => Subsetter.instantiate(subsetModule)),
-);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Subset, subsetLayer };
+export { Subset };

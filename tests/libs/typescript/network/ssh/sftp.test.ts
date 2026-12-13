@@ -1,8 +1,8 @@
 import { hash } from 'node:crypto';
-import { assert, it } from '@effect/vitest';
+import { assert } from '@effect/vitest';
 import { SshError } from '@rasm/ssh/errors';
 import { Bytes, ByteSize, DateTime, Effect, FileSystem, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
-import { layerSshd, Sshd } from '#/sshd';
+import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const digests = { top: hash('sha256', files.top), nested: hash('sha256', files.n
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layerSshd, { excludeTestServices: true, concurrent: true })('sftp', (methods) => {
+Sshd.describe('sftp', (methods) => {
     methods.effect(
         'transfers multi-megabyte files and reads a range across packet boundaries',
         Effect.fnUntraced(function* () {

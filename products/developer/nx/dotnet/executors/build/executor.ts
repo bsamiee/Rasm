@@ -8,14 +8,14 @@ import { Analyzer } from '#/analyzer';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Outcomes = Schema.fromJsonString(
-    Schema.Struct({
-        projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })),
-        batchErrors: Schema.String,
-    }),
+const decodeOutcomes = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })),
+            batchErrors: Schema.String,
+        }),
+    ),
 );
-
-const decodeOutcomes = Schema.decodeEffect(Outcomes);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,8 +43,8 @@ const build = executor.batch(
             const at = grouped.findIndex((group, index) => index >= after && Equal.equals(Struct.omit(Array.headNonEmpty(group).options, ['project', 'outputs', 'artifacts']), Struct.omit(task.options, ['project', 'outputs', 'artifacts'])));
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
-        return Stream.unwrap(
-            Analyzer(root).pipe(Effect.map((analyzer) =>
+        return Analyzer(root).pipe(
+            Effect.map((analyzer) =>
                 Stream.fromIterable(batches).pipe(
                     Stream.mapEffect(
                         Effect.fnUntraced(function* (group) {
@@ -110,7 +110,8 @@ const build = executor.batch(
                     ),
                     Stream.flattenIterable,
                 ),
-            )),
+            ),
+            Stream.unwrap,
         );
     },
 );

@@ -17,7 +17,7 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
 import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, Function, Layer, Option, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, Function, Option, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -108,10 +108,6 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
 
 const cacheSuccess = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.flatMap(Effect.context<R>(), (services) => Effect.cachedWithTTL(Effect.provideContext(effect, services), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const declarationsLayer = Layer.effect(Declarations, Declarations.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Declarations, declarationsLayer };
+export { Declarations };

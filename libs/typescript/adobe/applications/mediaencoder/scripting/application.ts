@@ -1,7 +1,7 @@
 import { Containment } from '@rasm/object-model/containment';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Context, Effect, Function, Layer, Option, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Function, Option, Schema, Struct } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -60,10 +60,6 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/s
     static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const mediaEncoderLayer = Layer.effect(MediaEncoder, MediaEncoder.make);
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { MediaEncoder, mediaEncoderLayer };
+export { MediaEncoder };

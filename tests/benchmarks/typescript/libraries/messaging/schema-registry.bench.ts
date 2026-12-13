@@ -2,13 +2,13 @@ import { Buffer } from 'node:buffer';
 import { create, createFileRegistry } from '@bufbuild/protobuf';
 import { FieldDescriptorProto_Label, FieldDescriptorProto_Type, FileDescriptorProtoSchema } from '@bufbuild/protobuf/wkt';
 import { PROTOBUF_TYPE, SchemaId, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
-import { layerMockSchemaRegistry } from '@rasm/schema-registry/client';
+import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { AvroFormat } from '@rasm/schema-registry/formats/avro';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
 import { Framing } from '@rasm/schema-registry/framing';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
-import { Array, Effect, Layer, Option, Result, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Option, Result, Schema, Struct } from 'effect';
 import { HttpClient } from 'effect/http';
 import { assert, describe, it } from 'vitest';
 
@@ -74,16 +74,13 @@ describe('@rasm/schema-registry', () => {
 
     it('registry-bound Avro and Protobuf record codecs', ({ bench, random }) =>
         Effect.gen(function* () {
-            const context = yield* Layer.build(
-                layerMockSchemaRegistry.pipe(
-                    Layer.provide(
-                        Layer.succeed(
-                            HttpClient.HttpClient,
-                            HttpClient.make(() => Effect.die('mock registry made an HTTP request')),
-                        ),
-                    ),
+            const registry = yield* SchemaRegistry.make({ baseURLs: ['mock://'] }).pipe(
+                Effect.provideService(
+                    HttpClient.HttpClient,
+                    HttpClient.make(() => Effect.die('Mock registry made an HTTP request')),
                 ),
             );
+            const context = Context.make(SchemaRegistry, registry);
             const run = Effect.runPromiseWith(context);
             const [avro, protobuf] = yield* Effect.all([
                 AvroFormat.codec(

@@ -49,33 +49,34 @@ public abstract partial record ImageFile {
         private static readonly Seq<(short Id, int Component)> s_colorChannels = [(-1, 3), (0, 0), (1, 1), (2, 2)];
         private static readonly Seq<(short Id, ReadOnlyMemory<byte> Data)> s_groupChannels = s_colorChannels.Map(static channel => (channel.Id, new ReadOnlyMemory<byte>(new byte[sizeof(ushort)]))).Strict();
 
-        private readonly OutputDepth _depth;
+        private readonly (OutputDepth Depth, uint Layers, uint Transparency) _format;
         private readonly Option<ColorEncoding> _encoding;
         private readonly Seq<DocumentLayer> _layers;
         private readonly PixelFrame _canvas;
         private readonly PixelFrame _merged;
 
-        private Document(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame canvas, PixelFrame merged) =>
-            (_depth, _encoding, _layers, _canvas, _merged) = (depth, encoding, layers, canvas, merged);
+        private Document((OutputDepth Depth, uint Layers, uint Transparency) format, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, PixelFrame canvas, PixelFrame merged) =>
+            (_format, _encoding, _layers, _canvas, _merged) = (format, encoding, layers, canvas, merged);
 
         private static ReadOnlySpan<byte> DataBlock => "Adobe Photoshop Document Data Block\0"u8;
 
         public static IO<Document> From(OutputDepth depth, Option<ColorEncoding> encoding, Seq<DocumentLayer> layers, Func<PixelPass, PixelExtent, IO<PixelFrame>> render) =>
-            from known in IO.lift(Fault.Unless(s_keys.ContainsKey(depth), ImagingReason.Unsupported, depth))
+            from keys in IO.lift(s_keys.TryGetValue(depth, out var format)
+                ? Fin.Succ(format)
+                : Fault.Of(ImagingReason.Unsupported, depth))
             from counted in IO.lift(Counted(layers) switch { var records => Fault.Unless(records <= 8000, ImagingReason.Oversize, records) })
             from canvas in IO.lift(Canvas(Rasters(layers).Bind(static raster => raster.Frame.Cons(raster.Mask.ToSeq())), windowed: true))
             let clear = new PixelPass.Image(new ImageSource.Frame(new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, static cleared => cleared.Clear())))
             from composite in render(Flatten(layers, clear, clear), canvas.Size)
             from matched in IO.lift(Fault.Unless(composite.Size == canvas.Size, ImagingReason.Mismatch, (composite.Size, canvas.Size)))
-            select new Document(depth, encoding, layers, canvas, new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, block => composite.Block.CopyTo(block)));
+            select new Document((depth, keys.Layers, keys.Transparency), encoding, layers, canvas, new PixelFrame(canvas.Origin, canvas.Size, canvas.Extent, block => composite.Block.CopyTo(block)));
 
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            from block in IO.lift(Fin<byte[]> (environment) => SourceData(environment.Token))
-            from written in Scanlines(stream, _merged, _depth, alpha: true, metadata, [.. RgbFields(_depth, _encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField)
-            select written;
+            IO.lift(Fin<byte[]> (environment) => SourceData(environment.Token)).Bind(block =>
+                Scanlines(stream, _merged, _format.Depth, alpha: true, metadata, [.. RgbFields(_format.Depth, _encoding, metadata), (ImageSourceData, [block.Length, block])], s_sourceField));
 
         private static int Counted(Seq<DocumentLayer> layers) =>
-            layers.Fold(0, static (sum, layer) => sum + layer.Switch(raster: static _ => 1, folder: static folder => 2 + Counted(folder.Children)));
+            layers.Sum(static layer => layer.Switch(raster: static _ => 1, folder: static folder => 2 + Counted(folder.Children)));
 
         private static Seq<DocumentLayer.Raster> Rasters(Seq<DocumentLayer> layers) =>
             layers.Bind(static layer => layer.Switch(raster: static raster => Seq(raster), folder: static folder => Rasters(folder.Children)));
@@ -101,8 +102,8 @@ public abstract partial record ImageFile {
                 byte[] block = new byte[size];
                 using BinaryWriter writer = new(new MemoryStream(block));
                 writer.Write(DataBlock);
-                Tag(writer, s_keys[_depth].Transparency, 0);
-                Tag(writer, s_keys[_depth].Layers, layered);
+                Tag(writer, _format.Transparency, 0);
+                Tag(writer, _format.Layers, layered);
                 writer.Write((short)-records.Count);
                 records.Map(static record => record.Fields).Iter(writer.Write);
                 records.Bind(static record => record.Data).Iter(channel => writer.Write(channel.Span));
@@ -127,7 +128,7 @@ public abstract partial record ImageFile {
         private Seq<(short Id, ReadOnlyMemory<byte> Data)> Channels(DocumentLayer.Raster raster, CancellationToken token) {
             (PixelFrame Frame, int Component)[] sources = [.. s_colorChannels.Map(channel => (raster.Frame, channel.Component)), .. raster.Mask.Map(static mask => (mask, 3)).ToSeq()];
             byte[][] planes = new byte[sources.Length][];
-            ParallelHelper.For(0, sources.Length, new ChannelAction(_depth, sources, planes, token));
+            ParallelHelper.For(0, sources.Length, new ChannelAction(_format.Depth, sources, planes, token));
             return (s_colorChannels.Map(static channel => channel.Id) + raster.Mask.Map(static _ => (short)-2).ToSeq())
                 .Map((id, plane) => (id, new ReadOnlyMemory<byte>(planes[plane])))
                 .Strict();
@@ -153,9 +154,8 @@ public abstract partial record ImageFile {
                 fields.Write((uint)name.Length);
                 fields.Write(Encoding.Unicode.GetBytes(name));
                 fields.Write(new byte[unicode - sizeof(uint) - (sizeof(char) * name.Length)]);
-                if (!section.IsEmpty)
-                    Tag(fields, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), sizeof(uint) * section.Count);
-                section.Iter(fields.Write);
+                (section.IsEmpty ? section : Seq(s_signature, BinaryPrimitives.ReadUInt32BigEndian("lsct"u8), (uint)(sizeof(uint) * section.Count)).Concat(section))
+                    .Iter(fields.Write);
             });
             return (Written(writer => {
                 Edges(writer, bounds);

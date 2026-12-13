@@ -38,13 +38,14 @@ describe('analysis cache', () => {
             const { nodes } = await workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
             return Record.keys(nodes);
         };
-        const reads = [await read(), await read()];
+        const first = await read();
+        const second = await read();
         const reused = shim.analyses();
 
         workspace.write({ 'global.json': '{}\n' });
-        reads.push(await read());
+        const third = await read();
 
-        expect([reads, reused, shim.analyses()]).toStrictEqual([[['App'], ['App'], ['App']], 1, 2]);
+        expect([[first, second, third], reused, shim.analyses()]).toStrictEqual([[['App'], ['App'], ['App']], 1, 2]);
     });
 
     test.for([
