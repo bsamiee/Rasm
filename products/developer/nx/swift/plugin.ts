@@ -236,18 +236,20 @@ const plugin = Plugin({
     versionActions: true,
     hooks: {
         preTasksExecution: (options, { affectedFiles, workspaceRoot }) =>
-            Effect.gen(function* () {
-                const [base, head] = yield* Effect.all([Config.withDefault(Config.String('NX_METAL_BASE'), ''), Config.withDefault(Config.String('NX_HEAD'), 'HEAD').parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))]);
-                const selected =
-                    affectedFiles ??
-                    (base.length === 0
-                        ? null
-                        : yield* Effect.tryPromise({
-                              try: () => import('nx/src/utils/command-line-utils').then(({ parseFiles }) => parseFiles({ base, head })).then(Struct.get('files')),
-                              catch: (cause) => new Cause.UnknownError(cause, 'Failed to determine changed Metal inputs'),
-                          }));
-                env[Metal.scope.env] = yield* Schema.encodeEffect(Metal.files)(selected === null ? null : Array.dedupe(selected.map((file) => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, file)))).toSorted());
-            }).pipe(Effect.when(Effect.succeed(platform === 'darwin' && options.metalConfig !== undefined)), Effect.asVoid),
+            platform === 'darwin' && options.metalConfig !== undefined
+                ? Effect.gen(function* () {
+                      const [base, head] = yield* Effect.all([Config.withDefault(Config.String('NX_METAL_BASE'), ''), Config.withDefault(Config.String('NX_HEAD'), 'HEAD').parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))]);
+                      const selected =
+                          affectedFiles ??
+                          (base.length === 0
+                              ? null
+                              : yield* Effect.tryPromise({
+                                    try: () => import('nx/src/utils/command-line-utils').then(({ parseFiles }) => parseFiles({ base, head })).then(Struct.get('files')),
+                                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to determine changed Metal inputs'),
+                                }));
+                      env[Metal.scope.env] = yield* Schema.encodeEffect(Metal.files)(selected === null ? null : Array.dedupe(selected.map((file) => NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, file)))).toSorted());
+                  })
+                : Effect.void,
     },
     dependencies: ({ projects }) => {
         const consumers = Record.collect(projects, (name, data) =>
@@ -312,9 +314,9 @@ const plugin = Plugin({
                                 Effect.flatMap((dev) => fs.access(join(dev, 'usr', 'bin', 'xcodebuild'))),
                                 Effect.mapError(() => new Cause.NoSuchElementError('xcodebuild absent')),
                             );
-                            const { binary, folder: analyzerDir } = yield* Analyzer();
+                            const { binary, folder } = yield* Analyzer();
                             const ownerManifest = findPackageJSON(pathToFileURL(binary));
-                            const inWorkspace = NxWorkspace.isContained(relative(workspaceRoot, analyzerDir)) && ((yield* fs.exists(join(analyzerDir, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
+                            const inWorkspace = NxWorkspace.isContained(relative(workspaceRoot, folder)) && ((yield* fs.exists(join(folder, 'Package.swift'))) || (ownerManifest !== undefined && isProject(relativize(dirname(ownerManifest)))));
                             const stampPatterns = yield* inWorkspace
                                 ? Effect.gen(function* () {
                                       const { sources, files } = yield* fs.readFileString(`${binary}.hash`).pipe(
@@ -497,7 +499,8 @@ const plugin = Plugin({
                   const allParts = [
                       ...describedPackages.flatMap((local) => {
                           const { file, folder, name, root, title, built, isBenchmarkPackage, platforms, products, published, targets, requirements, inputs } = local;
-                          const [debugProducts, releaseProducts] = [SwiftPackage.products(folder, 'Debug'), SwiftPackage.products(folder, 'Release')];
+                          const debugProducts = SwiftPackage.products(folder, 'Debug');
+                          const releaseProducts = SwiftPackage.products(folder, 'Release');
                           const buildTarget = targetName('build');
                           const runExecutor = executor('run');
                           const resolvedLock = NxWorkspace.fileset(folder, 'Package.resolved');
@@ -673,15 +676,16 @@ const plugin = Plugin({
                                   onDefined: (productName) => {
                                       const productInputs = [...buildMembers(local, [productName]).flatMap(inputsOf), resolvedLock];
                                       const signed = { run: [...releaseCmd, '--product', productName], sign: ['codesign', '--force', '--options', 'runtime', ...entitlements.flatMap((at) => ['--entitlements', at])] };
-                                      const installRows: readonly TargetPart[] = folder === analyzerFolder
-                                          ? []
-                                          : [
-                                                {
-                                                    verb: 'install',
-                                                    technology: 'swift',
-                                                    target: { executor: executor('install'), inputs: productInputs, options: { products: [{ ...signed, product: productName }] }, metadata: { help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } } },
-                                                },
-                                            ];
+                                      const installRows: readonly TargetPart[] =
+                                          folder === analyzerFolder
+                                              ? []
+                                              : [
+                                                    {
+                                                        verb: 'install',
+                                                        technology: 'swift',
+                                                        target: { executor: executor('install'), inputs: productInputs, options: { products: [{ ...signed, product: productName }] }, metadata: { help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } } } },
+                                                    },
+                                                ];
                                       return UndefinedOr.match(plist, {
                                           onUndefined: () => ({ ...shared, manifest: undefined, targets: [...rows, ...installRows] }),
                                           onDefined: (plistPath) => {
