@@ -8,8 +8,8 @@ description       = "Dependency, network analysis, and graph layout benchmark wo
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[bench]]
-name    = "graphs"
-path    = "graphs.rs"
+name    = "timing"
+path    = "timing.rs"
 harness = false
 
 [[bench]]
@@ -27,24 +27,32 @@ name    = "paired"
 path    = "paired.rs"
 harness = false
 
+[[bench]]
+name    = "instructions"
+path    = "instructions.rs"
+harness = false
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-clap                  = { workspace = true }
-criterion             = { workspace = true }
 dugong                = { workspace = true }
-indexmap              = { workspace = true }
+enum-map              = { workspace = true }
+gungraun              = { workspace = true }
+itertools             = { workspace = true }
 kurbo                 = { workspace = true }
 leiden-rs             = { workspace = true }
 manatee               = { workspace = true }
-nonempty-collections  = { workspace = true }
 petgraph              = { workspace = true }
+quick-xml             = { workspace = true }
+rand                  = { workspace = true }
 rasm-bench            = { workspace = true }
 rasm-dependency-graph = { workspace = true }
 rasm-graph-layout     = { workspace = true }
 rasm-network-analysis = { workspace = true }
+strum                 = { workspace = true }
 tango-bench           = { workspace = true }
 typed_floats          = { workspace = true }
+uom                   = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -24,8 +24,8 @@ use self::tools::{Fixture, Speaks};
 #[derive(Debug, Parser)]
 #[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, and time past end of input")]
 struct Arguments {
-    #[arg(long, help = "Exit with status 7 before serving, after one event on standard error")]
-    fail_start: bool,
+    #[arg(long, value_name = "STATUS", num_args = 0..=1, default_missing_value = "7", help = "Exit with STATUS, 7 when omitted, before serving, after one event on standard error")]
+    fail_start: Option<u8>,
     #[arg(long, value_enum, default_value_t, help = "Protocol versions the server answers")]
     speaks: Speaks,
     #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text))]
@@ -44,11 +44,11 @@ fn main() -> ExitCode {
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
         async |Invocation { args: Arguments { fail_start, speaks, linger }, .. }, mut signals| match fail_start {
-            true => {
-                tracing::error!("fixture refuses to start");
-                Ok::<_, NEVec<CommandError>>(ExitCode::from(7))
+            Some(status) => {
+                tracing::error!(status, "fixture refuses to start");
+                Ok::<_, NEVec<CommandError>>(ExitCode::from(status))
             }
-            false => match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
+            None => match Fixture::new(speaks).serve(rmcp::transport::stdio()).await {
                 Err(error) => {
                     tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
                     Ok(ExitCode::from(4))

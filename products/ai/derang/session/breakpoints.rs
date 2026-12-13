@@ -288,9 +288,9 @@ pub(crate) async fn edit(session: &Arc<Core>, Edit { add, remove, exceptions, ..
             Ok::<_, DerangError>(())
         })
         .await?;
-    let mut merged = Ok(());
-    session.state.send_modify(|held| merged = held.registry.merge(&remove, &mut asked));
-    merged?;
+    let mut merged = None;
+    session.state.send_if_modified(|held| merged.insert(held.registry.merge(&remove, &mut asked)).is_ok());
+    merged.transpose()?;
     let changed = Arc::new(asked);
     let changes = changed.exceptions.is_some() || !changed.requested.is_empty();
     (0..session.read(|held| held.debuggees.len())).filter(|index| changes && *index != active).for_each(|index| {

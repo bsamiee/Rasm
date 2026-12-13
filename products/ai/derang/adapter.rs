@@ -267,10 +267,8 @@ impl Language {
                 Some("dll") => Ok(Some(Self::Dotnet)),
                 Some(_) | None => {
                     let apphost = Utf8Path::new(program.as_str().strip_suffix(env::consts::EXE_SUFFIX).unwrap_or(program.as_str()));
-                    match fs_err::tokio::try_exists(apphost.with_added_extension("runtimeconfig.json")).await? {
-                        true => Ok(Some(Self::Dotnet)),
-                        false => search_image(program, compiled).await,
-                    }
+                    let hosted = fs_err::tokio::try_exists(apphost.with_added_extension("runtimeconfig.json")).await?;
+                    OptionFuture::from((!hosted).then(|| search_image(program, compiled))).await.unwrap_or(Ok(Some(Self::Dotnet)))
                 }
             },
             Target::Attach(AttachTarget::Pid(pid)) => {
@@ -737,10 +735,10 @@ impl TargetProcess {
         let (owned, foreign): (BTreeSet<_>, BTreeSet<_>) = tcp_sockets()
             .await?
             .into_iter()
-            .filter_map(|(pids, tcp)| Some((local(tcp)?, pids.as_slice() == [self.pid])))
-            .partition_map(|(address, owned)| match owned {
-                true => Either::Left(address),
-                false => Either::Right(address),
+            .filter_map(|(pids, tcp)| Some((local(tcp)?, pids)))
+            .partition_map(|(address, pids)| match &pids {
+                [pid] if *pid == self.pid => Either::Left(address),
+                _ => Either::Right(address),
             });
         Ok(&owned - &foreign)
     }

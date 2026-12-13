@@ -522,9 +522,8 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                 }
             }
             .await;
-            match host.is_terminated() {
-                true => (),
-                false => answered(async {
+            OptionFuture::from((!host.is_terminated()).then(|| {
+                answered(async move {
                     const DISABLE: i32 = RELAY - 1;
                     host.send(text(&json!({ "id": DISABLE, "method": "Debugger.disable" }))).await?;
                     let answers =
@@ -533,9 +532,10 @@ pub(crate) async fn attach(target: &Utf8Path, tracker: &TaskTracker, spawned: &T
                     answer.error.map_or(Ok(()), |error| Err(UxpError::Disable { message: error.message }))?;
                     Ok(host.close(None).await?)
                 })
-                .await
-                .unwrap_or_else(report),
-            }
+            }))
+            .await
+            .transpose()
+            .map_or_else(report, drop);
             match entry {
                 Entry::Plugin => answered(service.request::<IgnoredAny>("unload", json!({ "pluginSessionId": session }))).await.map_or_else(report, drop),
                 Entry::Script { .. } => (),

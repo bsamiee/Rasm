@@ -461,8 +461,7 @@ impl Core {
                             None => Some(format!("{NAME} answers no {}", asked.command)),
                         };
                         connection.respond(&asked, refusal).unwrap_or_else(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), command = asked.command, "reverse request unanswered"));
-                        match started {
-                            Some(Ok(StartDebuggingRequestArguments { configuration, request })) => {
+                        started.and_then(Result::ok).into_iter().for_each(|StartDebuggingRequestArguments { configuration, request }| {
                                 let child = Arc::clone(&owner);
                                 owner.tracker.spawn(async move {
                                     let opened = async {
@@ -482,9 +481,7 @@ impl Core {
                                         })
                                         .unwrap_or_else(|failed| child.note(format_args!("child failed: {}", Report::new(&failed))));
                                 });
-                            }
-                            Some(Err(_)) | None => {}
-                        }
+                        });
                     }
                     Ok(Message::Response(response)) => connection.answer(response),
                     Err(undecoded) => tracing::warn!({ EXCEPTION_MESSAGE } = %Report::new(undecoded), "adapter message undecodable"),

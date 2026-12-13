@@ -411,9 +411,7 @@ pub(crate) async fn resume(session: &Arc<Core>, Resume { action, thread, program
     match resumed {
         None => Ok(snapshot(session).await),
         Some(only) => {
-            halted.into_iter().for_each(|_| {
-                session.state.send_modify(|held| held.debuggees.get(index).into_iter().for_each(|active| held.phase.resume(index, only.map(|thread_id| (thread_id, &active.threads)), after)));
-            });
+            session.state.send_if_modified(|held| halted.and(held.debuggees.get(index)).map(|active| held.phase.resume(index, only.map(|thread_id| (thread_id, &active.threads)), after)).is_some());
             settle(session, Some((after, index)), limit, progress).await;
             OptionFuture::from(until.map(async |armed| breakpoints::forget(session, index, &DropGuard::dismiss(armed)).await)).await.transpose()?;
             Ok(snapshot(session).await)
