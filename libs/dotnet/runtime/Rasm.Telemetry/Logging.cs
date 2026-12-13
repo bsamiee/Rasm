@@ -105,7 +105,7 @@ public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
         NLog.LogLevel.AllLoggingLevels.ToFrozenDictionary(static level => level, static level => ((level.Ordinal * 4) + 1, level.Name.ToUpperInvariant()));
 
     private readonly NLogLoggerProvider _provider = new(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, new NLog.LogFactory { AutoShutdown = false });
-    private readonly Atom<(LanguageExt.HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> _reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
+    private readonly Atom<(HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> _reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
     private readonly JsonLayout _layout;
     private readonly Option<IDisposable> _reload;
     private readonly ILogger _logger;
