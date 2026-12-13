@@ -18,6 +18,7 @@ const Setting = Schema.Struct({
 });
 const Dumped = Schema.Struct({
     ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
+    products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
     dependencies: Schema.Array(
         Schema.Struct({
             fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
@@ -80,16 +81,24 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 
     static readonly products = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
 
-    static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
+    static readonly toolchain = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
-        const [developer, swift, toolchains, scratch, sources] = yield* Effect.all(
+        const [developer, swift, toolchains] = yield* Effect.all(
             [
-                Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim())]).pipe(
-                    Effect.tap(fs.access),
-                    Effect.option,
-                ),
+                Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(run(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
                 Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.map(Option.fromNullOr)),
                 Config.option(Config.NonEmptyString('TOOLCHAINS')),
+            ],
+            { concurrency: 'unbounded' },
+        );
+        const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
+        return { developer, installed, stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]) };
+    });
+
+    static readonly open = Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
+        const [{ developer, installed, stamp }, scratch, sources] = yield* Effect.all(
+            [
+                SwiftPackage.toolchain,
                 SwiftPackage.scratch,
                 Effect.tryPromise({
                     try: () =>
@@ -102,10 +111,8 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             ],
             { concurrency: 'unbounded' },
         );
-        const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => [join(dev, '..', 'version.plist'), bin] });
-        const installedStamp = hashObject([...installed.map((at) => [at, hashFile(at)]), ['TOOLCHAINS', Option.getOrNull(toolchains)]]);
         const sourceHashes = new Map(Array.zip(manifests, sources));
-        const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', installedStamp]);
+        const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', stamp]);
         const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
         const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--scratch-path', scratch(dirname(file)), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));

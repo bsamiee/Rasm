@@ -143,7 +143,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, dumped: (folder: string
         : Effect.succeed({ written: Array.empty<string>(), folders: Array.empty<string>() });
 });
 
-const link = Effect.fnUntraced(function* (tree: Tree, workspace: string, folders: ReadonlySet<string>, projects: readonly { readonly at: string; readonly folders: readonly string[] }[]) {
+const link = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly at: string; readonly folders: readonly string[] }[] }) {
     const file = join(workspace, 'contents.xcworkspacedata');
     const locations = [...folders, ...projects.filter((project) => project.folders.some((folder) => folders.has(folder))).map(Struct.get('at'))].map((at) => `group:${relative(dirname(workspace), at)}`);
     const held = yield* Option.match(Option.fromNullOr(tree.read(file, 'utf-8')), {
@@ -157,7 +157,7 @@ const link = Effect.fnUntraced(function* (tree: Tree, workspace: string, folders
     });
     const document: Xml.Element = { name: 'Workspace', attributes: { version: '1.0' }, children: [...locations.flatMap((location) => ['\n    ', { name: 'FileRef', attributes: { location }, children: [] }]), '\n'] };
     const stale = !Equal.equals(held, locations);
-    yield* stale ? serializeEvents([{ _tag: 'Declaration', version: '1.0', encoding: 'UTF-8' }, line, ...Xml.toEvents(document), line]).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
+    yield* stale ? serializeEvents([{ _tag: 'Declaration', version: '1.0' }, line, ...Xml.toEvents(document), line]).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
     return stale ? [file] : [];
 });
 
@@ -171,8 +171,8 @@ const generate = (tree: Tree) =>
                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes, Xcode projects, and Swift packages'),
             });
             const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(found, extname);
-            const packages = yield* SwiftPackage.open(tree.root, manifests);
-            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(packages.dump(join(folder, 'Package.swift')), Schema.decodeEffect(PackageDumpJson)) });
+            const reader = yield* SwiftPackage.open(tree.root, manifests);
+            const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(reader.dump(join(folder, 'Package.swift')), Schema.decodeEffect(PackageDumpJson)) });
             const synced = yield* Effect.forEach(files.toSorted(), (file) =>
                 Effect.map(
                     sync(tree, (folder) => Cache.get(cache, folder), file),
@@ -187,7 +187,7 @@ const generate = (tree: Tree) =>
                         Struct.get('workspace'),
                     ),
                 ),
-                ([workspace, rows]) => link(tree, workspace, new Set(rows.flatMap(Struct.get('folders'))), projects),
+                ([workspace, rows]) => link(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }),
             );
             return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...synced.flatMap(Struct.get('written')), ...linked.flat()] } satisfies SyncGeneratorResult;
         }),

@@ -56,71 +56,56 @@ const BENCHMARK_WORKSPACE = {
     [`${PACKAGE}/Sources/SmoothnessHost/main.swift`]: 'import Core\nprint(coreValue)\n',
 } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const stubSwift = (workspace: Workspace) => {
-    const argsLog = join(workspace.root, 'swift-args.log');
-    Workspace.prependPath(join(workspace.root, '.bin'), {
-        swift: [
-            `printf '%s|%s\\n' "$PWD" "$*" >> "${argsLog}"`,
-            'out=""',
-            'while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done',
-            '[ -z "$out" ] && exit 0',
-            'mkdir -p "$out"',
-            'wall="${FIXTURE_WALL_NS:-1000}"',
-            `{ printf '%s\\n' "\${FIXTURE_WALL_HEADER:-Time (wall clock) (ns)}"; seq "$wall" "$((wall + 19))"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.wallClock.histogram.samples.tsv"`,
-            `{ printf 'Malloc (total) \\n'; seq 1 20 | sed "s/.*/\${FIXTURE_MALLOCS:-0}/"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.mallocCountTotal.histogram.samples.tsv"`,
-            `{ printf 'Instructions (K)\\n'; seq 10 29; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.instructions.histogram.samples.tsv"`,
-        ].join('\n'),
-    });
-    return argsLog;
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Swift benchmark package inference and gate configurations', () => {
-    it('detects BenchmarkPlugin generically, keeps cross-package edges and its check, skips module splitting and install, and derives committed gate paths and companion configurations', async ({ workspace }) => {
+    it('detects BenchmarkPlugin generically, splits each executable target into its own bench project with cross-package edges and a host tag, keeps the package check, skips install, and derives committed gate paths', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
             .graph(swiftPlugin);
-        const node = graph.nodes['swift-benchmarks']?.data;
-        const benchTarget = node?.targets?.['bench'];
+        const packaged = graph.nodes['swift-benchmarks']?.data;
+        const suite = graph.nodes['CoreBenchmarks']?.data;
+        const benchTarget = suite?.targets?.['bench'];
         const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
-        const options = (configuration?: string) => Workspace.targetOptions(bench.options, { graph, project: 'swift-benchmarks', target: 'bench', ...(configuration !== undefined && { configuration }) });
-        const [gated, update, smoke, stacks, smoothness] = await Promise.all([options(), options('update'), options('smoke'), options('stacks'), options('smoothness')]);
+        const options = (project: string, configuration?: string) => Workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
+        const [gated, update, smoke, stacks, smoothness] = await Promise.all([options('CoreBenchmarks'), options('CoreBenchmarks', 'update'), options('CoreBenchmarks', 'smoke'), options('CoreBenchmarks', 'stacks'), options('SmoothnessHost')]);
 
         expect({
-            splitModules: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
-            hasCheck: 'check' in (node?.targets ?? {}),
-            hasInstall: 'install' in (node?.targets ?? {}),
-            hasPack: 'pack' in (node?.targets ?? {}),
+            suites: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
+            packageTargets: ['check', 'install', 'pack', 'bench'].filter((name) => name in (packaged?.targets ?? {})),
+            suiteRoot: suite?.root,
+            tags: suite?.tags,
+            host: suite?.metadata?.['host'],
             executor: benchTarget?.executor,
             cache: benchTarget?.cache,
             parallelism: benchTarget?.parallelism,
             configurationNames: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
             hasCoreSourceInput: benchInputs.has('{workspaceRoot}/packages/core/Sources/Core/**/*'),
-            hasCoreEdge: (graph.dependencies['swift-benchmarks'] ?? []).some(({ target, type }) => target === 'Core' && type === 'implicit'),
+            hasCoreEdge: (graph.dependencies['CoreBenchmarks'] ?? []).some(({ target, type }) => target === 'Core' && type === 'implicit'),
+            hasSuiteEdge: (graph.dependencies['swift-benchmarks'] ?? []).some(({ target }) => target === 'CoreBenchmarks'),
             gated,
             update,
             smoke,
             stacks,
             smoothness,
         }).toMatchObject({
-            splitModules: [],
-            hasCheck: true,
-            hasInstall: false,
-            hasPack: false,
+            suites: ['CoreBenchmarks', 'SmoothnessHost'],
+            packageTargets: ['check'],
+            suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
+            tags: ['bench:headless'],
+            host: undefined,
             executor: '@rasm/nx-swift:bench',
             cache: false,
             parallelism: false,
-            configurationNames: ['smoke', 'smoothness', 'stacks', 'update'],
+            configurationNames: ['smoke', 'stacks', 'update'],
             hasCoreSourceInput: true,
             hasCoreEdge: true,
-            gated: { packagePath: PACKAGE, baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' },
-            update: { packagePath: PACKAGE, updateBaseline: true },
-            smoke: { packagePath: PACKAGE, mode: 'smoke' },
-            stacks: { packagePath: PACKAGE, mode: 'stacks' },
+            hasSuiteEdge: true,
+            gated: { packagePath: PACKAGE, target: 'CoreBenchmarks', baselinesDir: 'tests/benchmarks/baselines', ledgerPath: 'tests/benchmarks/ledger/decision.tsv' },
+            update: { packagePath: PACKAGE, target: 'CoreBenchmarks', updateBaseline: true },
+            smoke: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'smoke' },
+            stacks: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'stacks' },
             smoothness: { packagePath: PACKAGE, mode: 'executable', executable: 'SmoothnessHost' },
         });
     });
@@ -130,24 +115,24 @@ describe('Swift benchmark package inference and gate configurations', () => {
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
             .graph(swiftPlugin);
-        const task = (configuration?: string) => ({ graph, project: 'swift-benchmarks', target: 'bench', ...(configuration !== undefined && { configuration }) });
+        const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/swift-benchmarks' });
-        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/swift-benchmarks', target: 'MetalBenchmarks' });
+        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks' });
+        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks', target: 'MetalBenchmarks' });
         await workspace.execute(bench, task('smoke'), { dryRun: true, __unparsed__: ['--filter', 'blur'] });
         await workspace.execute(bench, task('stacks'), { dryRun: true, target: 'EncodingBenchmarks' });
-        await workspace.execute(bench, task('smoothness'), { dryRun: true });
+        await workspace.execute(bench, task(undefined, 'SmoothnessHost'), { dryRun: true });
         const planned = log.mock.calls
             .map((call) => String(call.at(-1)))
             .filter((line) => line.startsWith('would run: '))
             .map((line) => line.replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build /u, '--scratch-path <scratch> '));
         log.mockRestore();
-        const samples = join(workspace.root, '.artifacts/swift/swift-benchmarks/samples');
+        const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
 
         expect(planned).toStrictEqual([
-            `would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --format histogramSamples --path ${samples} --time-units nanoseconds --no-progress --quiet`,
+            `would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --format histogramSamples --path ${samples} --time-units nanoseconds --no-progress --quiet --target CoreBenchmarks`,
             `would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --format histogramSamples --path ${samples} --time-units nanoseconds --no-progress --quiet --target MetalBenchmarks`,
-            'would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --filter blur',
+            'would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --target CoreBenchmarks --filter blur',
             'would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --allocation-stacks --target EncodingBenchmarks',
             'would run: swift run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost',
         ]);
@@ -160,8 +145,21 @@ describe('@rasm/nx-swift:bench executor', () => {
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
             .graph(swiftPlugin);
-        const task = (configuration?: string) => ({ graph, project: 'swift-benchmarks', target: 'bench', ...(configuration !== undefined && { configuration }) });
-        const argsLog = stubSwift(workspace);
+        const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
+        const argsLog = join(workspace.root, 'swift-args.log');
+        Workspace.prependPath(join(workspace.root, '.bin'), {
+            swift: [
+                `printf '%s|%s\\n' "$PWD" "$*" >> "${argsLog}"`,
+                'out=""',
+                'while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done',
+                '[ -z "$out" ] && exit 0',
+                'mkdir -p "$out"',
+                'wall="${FIXTURE_WALL_NS:-1000}"',
+                `{ printf '%s\\n' "\${FIXTURE_WALL_HEADER:-Time (wall clock) (ns)}"; seq "$wall" "$((wall + 19))"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.wallClock.histogram.samples.tsv"`,
+                `{ printf 'Malloc (total) \\n'; seq 1 20 | sed "s/.*/\${FIXTURE_MALLOCS:-0}/"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.mallocCountTotal.histogram.samples.tsv"`,
+                `{ printf 'Instructions (K)\\n'; seq 10 29; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.instructions.histogram.samples.tsv"`,
+            ].join('\n'),
+        });
         const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'swift', suite: 'CoreBenchmarks', platform, arch });
 
         const smoke = await workspace.execute(bench, task('smoke'));
@@ -187,7 +185,7 @@ describe('@rasm/nx-swift:bench executor', () => {
 
         const filteredUpdate = await workspace.execute(bench, task('update'), { __unparsed__: ['--filter', 'Basic'] }).catch((error: unknown) => error);
         const missingExecutable = await workspace.execute(bench, task(), { mode: 'executable' }).catch((error: unknown) => error);
-        const companion = await workspace.execute(bench, task('smoothness'));
+        const companion = await workspace.execute(bench, task(undefined, 'SmoothnessHost'));
         vi.unstubAllEnvs();
 
         const stored = await Effect.runPromise(Suite.decode(recorded, baselinePath));
@@ -207,7 +205,12 @@ describe('@rasm/nx-swift:bench executor', () => {
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             missingExecutable: refused(/executable option/u)(missingExecutable),
             companion: companion.success,
-            companionRanInPackage: readFileSync(argsLog, 'utf-8').trim().split('\n').at(-1)?.replace(/--scratch-path \S+ /u, '--scratch-path <scratch> ').endsWith(`/${PACKAGE}|run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost`),
+            companionRanInPackage: readFileSync(argsLog, 'utf-8')
+                .trim()
+                .split('\n')
+                .at(-1)
+                ?.replace(/--scratch-path \S+ /u, '--scratch-path <scratch> ')
+                .endsWith(`/${PACKAGE}|run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost`),
             ledgerRecordedRejection: ledger.includes('revert\tswift\tmedian-regression') && ledger.includes('revert\tswift\tzero-tolerance'),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
         }).toStrictEqual({

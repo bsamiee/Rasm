@@ -60,9 +60,13 @@
                     "product": {
                         "type": "string",
                         "description": "Executable product to install"
+                    },
+                    "executable": {
+                        "type": "string",
+                        "description": "Built executable path relative to the workspace root"
                     }
                 },
-                "required": ["run", "sign", "product"],
+                "required": ["run", "sign", "product", "executable"],
                 "additionalProperties": true
             }
         },

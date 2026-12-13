@@ -118,7 +118,7 @@ Projects inherit versions and settings from their ecosystem root:
 |  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root |
 |  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, name sets kind  |
 |  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`       |
-|  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                          |
+|  [05]   | Swift       | `xcode-select`, root `Package.swift` `catalog`             | `Package.swift` `swiftSettings`                          |
 |  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families      |
 
 Ecosystem details where a host or tool decides:
@@ -128,14 +128,15 @@ Ecosystem details where a host or tool decides:
 - `Directory.Build.props` sets the Rhino target framework and builds Release with embedded PDBs unless `-c debug` is requested
 - ImageSharp projects route through `Rasm.Imaging`, signed by `.config/licenses/sixlabors.lic`
 - Swift modules live in root `Package.swift` and build through scheme `Rasm-Package` of `.config/xcode/Rasm.xcworkspace`
-- `.config/xcode/xcode.xcconfig` sets `COMPILATION_CACHE_ENABLE_CACHING`, and apps include `.config/xcode/app.xcconfig`
+- `XCODE_XCCONFIG_FILE` lays `.config/xcode/xcode.xcconfig` over every Xcode target for caching, architecture, deployment target, and Metal math
+- App projects take `.config/xcode/app.xcconfig` as their configuration file
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/dotnet/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
-- Use `docs/DotNet.md` for the .NET SDK, MSBuild files, NuGet catalog and locks, solution, and Rhino host harness
+- Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
-- Use `docs/Cpp.md` for the CMake workspace, presets, toolchains, vcpkg, and clang tooling
+- Use `docs/Cpp.md` for C++ workspace files
 - Use `docs/Python.md` for any Python project, uv workspace, lock, or Blender extension manifest file
 
 ## [05]-[COMMANDS]
@@ -150,7 +151,7 @@ Nx plugins infer every target from project manifests, projects hold no `project.
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
 - `build` compiles or bundles outputs, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
-- `configure` writes CMake preset trees and compile databases, and `analyze` runs Xcode static analysis
+- `configure` writes CMake preset trees and compile databases, and `analyze` runs the Metal shader analyzer, which Xcode `check` runs before `xcodebuild analyze`
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
@@ -176,7 +177,10 @@ Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
-- Metal tests and benchmarks build as `net10.0-macos` apps on Apple silicon alone, after `dotnet workload restore` installs the `macos` workload
+- Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
+- .NET Metal projects build as `net10.0-macos` apps after `dotnet workload restore` installs the `macos` workload
+- C++ Metal CTest suites enter the graph after `nx run-many -t configure -c xcode` configures the Xcode presets
+- Swift Metal test targets and `swift-metal-benchmarks` split from their headless packages into separate host projects
 - Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 
 ### [06.1]-[BENCHMARKS]

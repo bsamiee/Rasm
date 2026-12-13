@@ -32,7 +32,7 @@ Files of the Swift workspace and the change each owns:
 |  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
 |  [23]   | `products/developer/nx/swift/`                            | `@rasm/nx-swift` plugin, executors, version actions, sync generator         |
 |  [24]   | `products/developer/nx/swift/analyzer/Package.swift`      | Package `NxSwift` building `nx-swift-analyzer`, with its own lock           |
-|  [25]   | `nx.json` `@rasm/nx-swift` options                        | Output path, Metal config, include and header globs, SwiftLint config       |
+|  [25]   | `nx.json` `@rasm/nx-swift` options                        | Output path, Metal config, include and header globs                         |
 
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
@@ -122,7 +122,7 @@ Each setting has one owning file:
 |  [10]   | Plist keys and entitlements path of one app     | Target `build-settings` of its `project.xcproj`                  |
 |  [11]   | Version of one app                              | Project `build-settings` `MARKETING_VERSION` of `project.xcproj` |
 |  [12]   | Test runtime environment and execution          | `Rasm-Package.xctestplan` `defaultOptions`                       |
-|  [13]   | Metal and SwiftLint paths Nx and hk read        | `nx.json` `@rasm/nx-swift` options                               |
+|  [13]   | Metal paths Nx and hk read                      | `nx.json` `@rasm/nx-swift` options                               |
 
 Swift and linker settings in force, each set in manifests and mirrored by its `app.xcconfig` row:
 
@@ -134,15 +134,14 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [04]   | `MemberImportVisibility`                     | `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY`    | Members of imported modules alone |
 |  [05]   | `InferIsolatedConformances`                  | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Isolated conformances inferred    |
 |  [06]   | `NonisolatedNonsendingByDefault`             | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Async calls on the caller's actor |
-|  [07]   | `CoroutineAccessors`                         | `OTHER_SWIFT_FLAGS`                                  | Experimental `yield` accessors    |
-|  [08]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Experimental `@_lifetime`         |
-|  [09]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
-|  [10]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
-|  [11]   | `.treatWarning(<group>, as: .error)`         | `SWIFT_WARNINGS_AS_ERRORS_GROUPS`                    | Off-by-default groups as errors   |
-|  [12]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Soft-deprecated SDK calls fail    |
-|  [13]   | `-warn-long-expression-type-checking-scopes` | `OTHER_SWIFT_FLAGS`                                  | Slow type-check scopes fail       |
-|  [14]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
-|  [15]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
+|  [07]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Experimental `@_lifetime`         |
+|  [08]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
+|  [09]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
+|  [10]   | `.treatWarning(<group>, as: .error)`         | `SWIFT_WARNINGS_AS_ERRORS_GROUPS`                    | Off-by-default groups as errors   |
+|  [11]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Soft-deprecated SDK calls fail    |
+|  [12]   | `-warn-long-expression-type-checking-scopes` | `OTHER_SWIFT_FLAGS`                                  | Slow type-check scopes fail       |
+|  [13]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
+|  [14]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
 
 Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except root suites and support targets, requiring typed `throws(E)`.
 
@@ -167,7 +166,7 @@ Package, build, and test settings in force:
 
 Layering rules:
 - Swift and linker settings repeat in each manifest and `app.xcconfig`, and a change edits every copy in one commit
-- Root `swiftSettings` alone add `-Xcc -std=c2x`, as only the root package holds C targets
+- Root `swiftSettings` and `app.xcconfig` alone add `-Xcc -std=c2x`, as root package targets and the apps importing them parse C headers
 - `app.xcconfig` holds `SWIFT_VERSION` and the Debug `-Onone` and `-O0` rows, as SwiftPM sets them for package targets
 - `XCODE_XCCONFIG_FILE` lays `xcode.xcconfig` over every target, package targets included, above project settings
 - `app.xcconfig` includes `xcode.xcconfig`, so apps opened outside the shell build with the same rows
@@ -189,10 +188,10 @@ Metal compilation:
 |  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `analyze`, `upgrade`, `clean`            |
 |  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `check`, `install`, `pack`, `upgrade`, `clean` |
 |  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                          |
-|  [04]   | Benchmark packages          | Package folder                   | `build`, `check`, `bench`, `upgrade`, `clean`                      |
-|  [05]   | `NxSwift`                   | Analyzer package folder          | `build`, `check`, `test`, `upgrade`, `clean`                       |
-|  [06]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                             |
-|  [07]   | `MetalCompiler`             | Module folder                    | `install`                                                          |
+|  [04]   | Benchmark packages          | Package folder                   | `build`, `check`, `upgrade`, `clean`                               |
+|  [05]   | Benchmark executables       | Target folder                    | `bench`, with `metadata.host` `metal` when Metal-bound             |
+|  [06]   | `NxSwift`                   | Analyzer package folder          | `build`, `check`, `test`, `upgrade`, `clean`                       |
+|  [07]   | C and ObjC++ modules        | Module folder                    | `check` and `fix` through `clang-tidy`                             |
 |  [08]   | Other modules               | Target folder                    | None, as graph nodes for `nx affected`                             |
 
 Inference rules:
@@ -201,12 +200,12 @@ Inference rules:
 - App `build` defaults to the scheme's launch configuration, and its `release` configuration archives the archive configuration
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
 - `nx-swift-analyzer` reads containers, schemes, test plans, `SUFeedURL`, and `MARKETING_VERSION` for the plugin and its version actions
-- Inside the checkout, graph loads build `nx-swift-analyzer` with `swift build`, and an installed `@rasm/nx-swift` runs its published binary
+- Inside the checkout, a graph load builds `nx-swift-analyzer` with `swift build` once its sources or the toolchain change, and an installed `@rasm/nx-swift` runs its published binary
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
 - Files an app embeds from another project's outputs (`.artifacts/vite/...`, `libDarwinExports.dylib`) add an implicit dependency
 - C modules in a folder holding `CMakeLists.txt` (`libs/cpp/graphics/*`) take their checks from that C++ project
-- Executable products get `install` into `~/.local/bin`, and those beside an `Info.plist` get `pack`
-- Benchmark packages linking `Metal` or `MetalFX` take tag `bench:host`, and the others `bench:headless`
+- Executable products a manifest declares get `install` into `~/.local/bin`, and those beside an `Info.plist` get `pack`, so a build tool executable no product names gets neither
+- Benchmark executables linking `Metal` or `MetalFX`, or depending directly on a shader target, take host `metal` and tag `bench:host`, the rest `bench:headless`
 - `project.pbxproj` without a `project.xcproj` beside it fails the graph
 - `NX_SWIFT_REQUIRE_PROJECT_GRAPH=true` turns a missing toolchain or analyzer into a graph error in place of a warning
 
@@ -219,7 +218,7 @@ Commands:
 - `nx check Rasm-Package` -> runs `analyze`, then `xcodebuild analyze`
 - `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
 - `nx install <App>` -> archives and installs the app, `-c debug` installing a Debug build
-- `nx bench <benchmark package>` -> runs gated benchmarks, `-c stacks` recording allocation stacks
+- `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - `nx upgrade <App>` -> upgrades `Rasm-Package`, relinks the workspace lock to the root lock, and resolves through `xcodebuild`
 - `nx clean <project> -c cache` -> deletes build products, SwiftPM scratch, the app's DerivedData, and packages `upgrade` cloned
@@ -239,7 +238,7 @@ Suites, fixtures, and runs:
 Benchmarks:
 - Suites are `package-benchmark` executables at `Benchmarks/<Suite>/` of a benchmark package
 - `bench` exports histogram samples and gates each suite against committed baselines through the `@rasm/nx` benchmark gate
-- Executable targets without `BenchmarkPlugin` become `bench` configurations of mode `executable`, named by target without `Host`
+- Executable targets without `BenchmarkPlugin` become projects whose `bench` runs them in release, ungated
 
 ## [07]-[PUBLISHING]
 
@@ -308,7 +307,7 @@ Add a suite:
 Add a benchmark suite:
 1. Create `Benchmarks/<Suite>Benchmarks/` in `tests/benchmarks/swift/metal` for code linking Metal, else in `headless`
 2. Add `"<Suite>Benchmarks": ["Rasm": [<products>]]` to its `suites`
-3. Run `nx bench <benchmark package> -c update` to record its baseline
+3. Run `nx bench <Suite>Benchmarks -c update` to record its baseline
 
 ## [09]-[TRAPS]
 
@@ -320,7 +319,7 @@ Cases that cost sessions time:
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing every build -> build from one DerivedData path, as cache keys hold the build folder path
 - `LiteralExpressions` enabled -> keep it off while the selected Swift rejects string raw values under it
-- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in root `swiftSettings` beside `cLanguageStandard`
+- C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in root `swiftSettings` and `app.xcconfig` beside `cLanguageStandard`
 - C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `PrivateSPI` `unsafeFlags`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
 - `[target=<Name>]` row with no effect -> name the SwiftPM target (`Effects`), never a product or path

@@ -32,9 +32,8 @@
             "options": {
                 "outputPath": ".artifacts/swift/{projectName}",
                 "metalConfig": ".config/metal.cfg",
-                "swiftlintConfig": ".config/swiftlint.yml",
                 "metalIncludes": ["libs/cpp"],
-                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*", "tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,metalh,tpp}"],
+                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*", "tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
                 "metalChecks": ["**/*.metal"]
             }
         },

@@ -511,8 +511,9 @@ steps {
     }
     ["swiftlint"] = new RecheckStep {
       glob = Builtins.swiftlint.glob
-      recheck_on = List(swift.swiftlintConfig, ".config/xcode/xcode.xcconfig")
-      local swiftlint = List("swiftlint", "lint", "--quiet", "--config", swift.swiftlintConfig)
+      local config = ".config/swiftlint.yml"
+      recheck_on = List(config, ".config/xcode/xcode.xcconfig")
+      local swiftlint = List("swiftlint", "lint", "--quiet", "--config", config)
       check = new CommandSpec {
         command = new Command { argv = swiftlint + List("{{files}}") }
         effect = "read"

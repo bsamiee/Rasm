@@ -38,6 +38,7 @@ const install = executor(
                 run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'swift build invocation writing the product' }),
                 sign: Schema.NonEmptyArray(Schema.String).annotate({ description: 'codesign invocation without its --sign <identity> and file' }),
                 product: Schema.String.annotate({ description: 'Executable product to install' }),
+                executable: Schema.String.annotate({ description: 'Built executable path relative to the workspace root' }),
             }),
         )
             .annotate({ description: 'SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>', default: [] })
@@ -50,10 +51,9 @@ const install = executor(
         const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const commands = yield* Effect.forEach(
             products,
-            Effect.fnUntraced(function* ({ run: build, product, sign }) {
+            Effect.fnUntraced(function* ({ run: build, product, executable, sign }) {
                 yield* runSanitized([...build, ...words], shell);
-                const { stdout } = yield* runSanitized([...build, ...words, '--show-bin-path'], { cwd: root });
-                return { source: join(stdout.trim(), product), destination: join(homedir(), '.local', 'bin', product), sign };
+                return { source: resolve(root, executable), destination: join(homedir(), '.local', 'bin', product), sign };
             }),
         );
         const executables = commands.map(({ source, destination }) => [source, destination] as const);

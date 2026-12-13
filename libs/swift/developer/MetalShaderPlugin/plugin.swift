@@ -105,7 +105,7 @@ extension URL {
     fileprivate var filePath: String { path(percentEncoded: false) }
     fileprivate var exists: Bool { FileManager.default.fileExists(atPath: filePath) }
     fileprivate var isMetalSource: Bool { pathExtension == "metal" }
-    fileprivate var isHeaderSource: Bool { ["", "h", "hh", "hpp", "hxx", "h++", "hp", "H", "def", "metalh", "inc", "inl", "ipp", "tpp"].contains(pathExtension) }
+    fileprivate var isHeaderSource: Bool { ["", "h", "hh", "hpp", "hxx", "h++", "hp", "H", "def", "inc", "inl", "ipp", "tpp"].contains(pathExtension) }
 
     fileprivate var isDirectory: Bool {
         var directory: ObjCBool = false

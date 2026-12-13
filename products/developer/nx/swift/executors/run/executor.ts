@@ -67,30 +67,6 @@ const testOptions = new Map<string, { readonly phase: 'build' | 'test' | 'both' 
 const inlineTestSelector = /^-(?:only|skip)-testing(?=:)/u;
 const buildSetting = /^[A-Za-z_]\w*=/u;
 
-const xcodeTestSteps = (args: readonly string[], archive: string) => {
-    const options = Array.unfold(0, (at) =>
-        Option.fromUndefinedOr(args[at]).pipe(
-            Option.map((word) => {
-                const inline = inlineTestSelector.exec(word)?.[0];
-                const name = inline ?? word;
-                const option = testOptions.get(name);
-                const takesValue = option?.takesValue === true && inline === undefined;
-                const taken = args.slice(at, at + (takesValue ? 2 : 1));
-                const phase = takesValue && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
-                return [{ name, phase, args: taken }, at + taken.length] as const;
-            }),
-        ),
-    );
-    const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase === 'build');
-    const selected = options.filter(({ name, phase }, index) => name !== '-testPlan' || phase !== 'build' || index === plan);
-    return selected.some(({ phase }) => phase === 'native') || !selected.some(({ name }) => name === '-workspace')
-        ? [['test', ...selected.flatMap((option) => option.args)]]
-        : [
-              ['build-for-testing', ...selected.flatMap((option) => (option.phase === 'test' ? [] : option.args)), '-testProductsPath', archive],
-              ['test-without-building', '-testProductsPath', archive, ...selected.flatMap((option) => (option.phase === 'build' ? [] : option.args))],
-          ];
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const run = executor(
@@ -101,7 +77,7 @@ const run = executor(
         outputs: executor.outputs,
         dryRun: executor.dryRun,
     }).annotate({ description: 'Runs invocations in order without NX_ variables and with git status.branch off, stopping at the first failure' }),
-    function* ({ runs, results = [], sdk, dryRun, __unparsed__: words }, { root }) {
+    function* ({ runs, results = [], sdk, dryRun, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const stage = yield* fs.makeTempDirectoryScoped();
         const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
@@ -111,25 +87,51 @@ const run = executor(
                       concurrency: 'unbounded',
                   }).pipe(Effect.map((flags) => flags.flat()))
                 : [];
-        const invoked = ([program, ...args]: readonly [string, ...string[]], index: number) => {
-            const bundle = bundles[index];
-            const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
-            const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
-            const archive = join(stage, `${index}.xctestproducts`);
-            const steps = basename(program) === 'xcodebuild' && args[0] === 'test' ? xcodeTestSteps([...args.slice(1), ...words], archive) : [[...args, ...compilerFlags, ...words]];
-            const execute = Effect.forEach(
-                steps,
-                (step, phase) => {
-                    const command = [program, ...step, ...resultFlags] as const;
-                    return dryRun
-                        ? Console.log(`would run: ${CommandLine.display(command)}`)
-                        : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(Effect.asVoid);
-                },
-                { discard: true },
-            );
-            return dryRun || steps.length === 1 ? execute : execute.pipe(Effect.ensuring(fs.remove(archive, { recursive: true, force: true }).pipe(Effect.orDie)));
-        };
-        const execute = Effect.forEach(runs, invoked, { discard: true });
+        const execute = Effect.forEach(
+            runs,
+            ([program, ...args], index) => {
+                const bundle = bundles[index];
+                const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
+                const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
+                const archive = join(stage, `${index}.xctestproducts`);
+                const testing = basename(program) === 'xcodebuild' && args[0] === 'test';
+                const words = testing ? [...args.slice(1), ...unparsed] : [];
+                const options = Array.unfold(0, (at) =>
+                    Option.fromUndefinedOr(words[at]).pipe(
+                        Option.map((word) => {
+                            const inline = inlineTestSelector.exec(word)?.[0];
+                            const name = inline ?? word;
+                            const option = testOptions.get(name);
+                            const takesValue = option?.takesValue === true && inline === undefined;
+                            const taken = words.slice(at, at + (takesValue ? 2 : 1));
+                            const phase = takesValue && (taken[1] === undefined || taken[1].startsWith('-')) ? 'native' : (option?.phase ?? (buildSetting.test(word) ? 'build' : 'native'));
+                            return [{ name, phase, args: taken }, at + taken.length] as const;
+                        }),
+                    ),
+                );
+                const plan = options.findLastIndex(({ name, phase }) => name === '-testPlan' && phase === 'build');
+                const selected = options.filter(({ name, phase }, at) => name !== '-testPlan' || phase !== 'build' || at === plan);
+                const archived = testing && !selected.some(({ phase }) => phase === 'native') && selected.some(({ name }) => name === '-workspace');
+                const steps = archived
+                    ? [
+                          ['build-for-testing', ...selected.flatMap((option) => (option.phase === 'test' ? [] : option.args)), '-testProductsPath', archive],
+                          ['test-without-building', '-testProductsPath', archive, ...selected.flatMap((option) => (option.phase === 'build' ? [] : option.args))],
+                      ]
+                    : [testing ? ['test', ...selected.flatMap((option) => option.args)] : [...args, ...compilerFlags, ...unparsed]];
+                const performed = Effect.forEach(
+                    steps,
+                    (step, phase) => {
+                        const command = [program, ...step, ...resultFlags] as const;
+                        return dryRun
+                            ? Console.log(`would run: ${CommandLine.display(command)}`)
+                            : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(Effect.asVoid);
+                    },
+                    { discard: true },
+                );
+                return dryRun || !archived ? performed : performed.pipe(Effect.ensuring(fs.remove(archive, { recursive: true, force: true }).pipe(Effect.orDie)));
+            },
+            { discard: true },
+        );
         yield* dryRun
             ? execute
             : Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(

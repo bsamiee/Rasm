@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, globSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, se
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
-import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Effect, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import type { SwiftPackage } from '#/swift-package';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,84 +76,6 @@ const discover = (files: readonly string[], [tool, ...args]: readonly [string, .
 
 const fingerprint = (values: readonly (string | undefined)[]) => hash('sha256', encodeInputs(values.map((value) => value ?? null)));
 
-const shadow = (removed: readonly string[]) => {
-    using stack = new DisposableStack();
-    const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'metal-')));
-    const path = join(folder.path, 'includes.json');
-    writeFileSync(path, encodeOverlay({ version: 0, 'use-external-names': false, roots: removed.map((at) => ({ type: 'file', name: resolve(at), 'external-contents': devNull })) }));
-    return Object.assign(stack.move(), { path });
-};
-
-const select = (group: CompilerGroup, { changes, config, triggers }: { readonly changes: ReadonlySet<string> | null; readonly config: string; readonly triggers: readonly string[] }) => {
-    const options = [config, ...triggers];
-    const changed = changes ?? new Set<string>();
-    const all = changes === null || options.some((file) => changed.has(file));
-    const headers = all ? [] : [...changed].filter((file) => !file.endsWith('.metal') && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
-    const direct = group.units.filter((file) => all || changed.has(file));
-    const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
-    return { group, options, changed, headers, direct, indirect };
-};
-
-const plan = ({ group, options, changed, headers, direct, indirect }: ReturnType<typeof select>, { config, environment, cacheDirectory }: { readonly config: string; readonly environment: CompilerEnvironment; readonly cacheDirectory: string | undefined }) => {
-    const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
-    const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
-        Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
-        Option.map((directory) => {
-            const inputs = globSync([...group.headers], { withFileTypes: true })
-                .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal'))
-                .map((entry) => join(entry.parentPath, entry.name))
-                .toSorted();
-            const hashes = new Map<string, string | undefined>();
-            const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(file) ? hash('sha256', readFileSync(file)) : undefined));
-            const context = fingerprint([
-                process.cwd(),
-                ...ENVIRONMENT.map((name) => environment[name]),
-                ...inputs,
-                contents(Metal.file),
-                execFileSync('xcrun', ['--sdk', 'macosx', 'metal', '--version'], { encoding: 'utf-8' }).split('\n')[0],
-                execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-build-version'], { encoding: 'utf-8' }),
-            ]);
-            const path = join(directory, 'metal', fingerprint(args));
-            const cached = (existsSync(path) ? Option.getOrUndefined(Schema.decodeOption(Index)(readFileSync(path, 'utf-8'))) : undefined) ?? {};
-            const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...options.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
-            return {
-                previous: (unit: string) => cached[unit]?.headers,
-                lookup: (unit: string) => {
-                    const entry = cached[unit];
-                    return entry !== undefined && entry.digest === digest(unit, entry.headers) ? entry.headers : undefined;
-                },
-                save: (updates: readonly (readonly [string, readonly string[]])[]) => {
-                    const index = Record.fromEntries(updates.map(([file, edges]) => [file, { digest: digest(file, edges), headers: edges }] as const));
-                    const staging = `${path}.${process.pid}`;
-                    return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
-                        ? Schema.encodeEffect(Index)({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }).pipe(
-                              Effect.flatMap((encoded) =>
-                                  Effect.sync(() => {
-                                      mkdirSync(dirname(path), { recursive: true });
-                                      writeFileSync(staging, encoded);
-                                      renameSync(staging, path);
-                                  }),
-                              ),
-                          )
-                        : Effect.void;
-                },
-            };
-        }),
-        Option.getOrUndefined,
-    );
-    const removed = headers.filter((at) => !existsSync(at));
-    using overlay = removed.length === 0 ? undefined : shadow(removed);
-    const known = new Map(indirect.map((file) => [file, overlay === undefined ? cache?.lookup(file) : undefined] as const));
-    const dirty = indirect.filter((file) => known.get(file) === undefined);
-    debug('discover %j', dirty);
-    const scanned = dirty.length === 0 ? [] : discover(dirty, [...args, ...(overlay === undefined ? [] : ['-ivfsoverlay', overlay.path])]);
-    const edges = new Map([...known, ...scanned]);
-    const changedNames = new Set(headers.map((at) => basename(at)));
-    const affected = indirect.filter((file) => edges.get(file)?.some((at) => changed.has(at)) ?? cache?.previous(file)?.some((at) => changedNames.has(basename(at))) ?? true);
-    const discovered = overlay === undefined ? scanned.flatMap(([file, includes]) => Array.fromNullishOr(includes).map((found) => [file, found] as const)) : [];
-    return { compiler: args, files: [...direct, ...affected], cache, discovered };
-};
-
 const Metal = {
     file: import.meta.filename,
     scope: { env: 'NX_METAL_INPUTS' },
@@ -171,7 +93,7 @@ const Metal = {
             })
         );
     },
-    groups: (workspace: string, packages: readonly { readonly file: string; readonly decoded: SwiftPackage }[], { probes, includes: probeIncludes, headers: probeHeaders }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly CompilerGroup[] => {
+    groups: (workspace: string, packages: readonly { readonly file: string; readonly decoded: SwiftPackage }[], { probes, includes, headers: probeHeaders }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly CompilerGroup[] => {
         const absolute = (at: string) => resolve(workspace, at);
         const isDirectory = (at: string) => statSync(absolute(at), { throwIfNoEntry: false })?.isDirectory() === true;
         const libraries = packages.flatMap(({ file, decoded: { dumped, described } }) => {
@@ -214,7 +136,7 @@ const Metal = {
             .filter((unit) => !assigned.has(unit))
             .toSorted();
         const headers = ordered([...probeHeaders, ...units.map((unit) => join(dirname(unit), '**/*'))]);
-        return [...libraries, ...(units.length === 0 ? [] : [{ units, includes: probeIncludes, headers }])];
+        return [...libraries, ...(units.length === 0 ? [] : [{ units, includes, headers }])];
     },
 } as const;
 
@@ -266,10 +188,76 @@ if (import.meta.main) {
                 }),
         });
         const triggers = [...trigger, ...manifest, relative('.', Metal.file)];
-        const selected = catalog
-            .map((group) => select(group, { changes, config, triggers }))
-            .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0)
-            .map((chosen) => plan(chosen, { config, environment, cacheDirectory }));
+        const chosen = catalog
+            .map((group) => {
+                const options = [config, ...triggers];
+                const changed = changes ?? new Set<string>();
+                const all = changes === null || options.some((file) => changed.has(file));
+                const headers = all ? [] : [...changed].filter((file) => !file.endsWith('.metal') && group.headers.some((pattern) => file === pattern || matchesGlob(file, pattern)));
+                const direct = group.units.filter((file) => all || changed.has(file));
+                const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
+                return { group, options, changed, headers, direct, indirect };
+            })
+            .filter(({ direct, indirect }) => direct.length > 0 || indirect.length > 0);
+        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
+        const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((version) => version.split('\n')[0])), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
+        const selected = chosen.map(({ group, options, changed, headers, direct, indirect }) => {
+            const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
+            const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
+                Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
+                Option.map((directory) => {
+                    const inputs = globSync([...group.headers], { withFileTypes: true })
+                        .filter((entry) => (entry.isFile() || entry.isSymbolicLink()) && !entry.name.endsWith('.metal'))
+                        .map((entry) => join(entry.parentPath, entry.name))
+                        .toSorted();
+                    const hashes = new Map<string, string | undefined>();
+                    const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(file) ? hash('sha256', readFileSync(file)) : undefined));
+                    const context = fingerprint([process.cwd(), ...ENVIRONMENT.map((name) => environment[name]), ...inputs, contents(Metal.file), ...toolchain]);
+                    const path = join(directory, 'metal', fingerprint(args));
+                    const cached = (existsSync(path) ? Option.getOrUndefined(Schema.decodeOption(Index)(readFileSync(path, 'utf-8'))) : undefined) ?? {};
+                    const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...options.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
+                    return {
+                        previous: (unit: string) => cached[unit]?.headers,
+                        lookup: (unit: string) => {
+                            const entry = cached[unit];
+                            return entry !== undefined && entry.digest === digest(unit, entry.headers) ? entry.headers : undefined;
+                        },
+                        save: (updates: readonly (readonly [string, readonly string[]])[]) => {
+                            const index = Record.fromEntries(updates.map(([file, edges]) => [file, { digest: digest(file, edges), headers: edges }] as const));
+                            const staging = `${path}.${process.pid}`;
+                            return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
+                                ? Schema.encodeEffect(Index)({ ...Record.filter(cached, (_, file) => existsSync(file)), ...index }).pipe(
+                                      Effect.flatMap((encoded) =>
+                                          Effect.sync(() => {
+                                              mkdirSync(dirname(path), { recursive: true });
+                                              writeFileSync(staging, encoded);
+                                              renameSync(staging, path);
+                                          }),
+                                      ),
+                                  )
+                                : Effect.void;
+                        },
+                    };
+                }),
+                Option.getOrUndefined,
+            );
+            const removed = headers.filter((at) => !existsSync(at));
+            using folder = removed.length === 0 ? undefined : mkdtempDisposableSync(join(tmpdir(), 'metal-'));
+            const overlay = UndefinedOr.map(folder, ({ path }) => {
+                const file = join(path, 'includes.json');
+                writeFileSync(file, encodeOverlay({ version: 0, 'use-external-names': false, roots: removed.map((at) => ({ type: 'file', name: resolve(at), 'external-contents': devNull })) }));
+                return file;
+            });
+            const known = new Map(indirect.map((file) => [file, overlay === undefined ? cache?.lookup(file) : undefined] as const));
+            const dirty = indirect.filter((file) => known.get(file) === undefined);
+            debug('discover %j', dirty);
+            const scanned = dirty.length === 0 ? [] : discover(dirty, [...args, ...(overlay === undefined ? [] : ['-ivfsoverlay', overlay])]);
+            const edges = new Map([...known, ...scanned]);
+            const changedNames = new Set(headers.map((at) => basename(at)));
+            const affected = indirect.filter((file) => edges.get(file)?.some((at) => changed.has(at)) ?? cache?.previous(file)?.some((at) => changedNames.has(basename(at))) ?? true);
+            const discovered = overlay === undefined ? scanned.flatMap(([file, includes]) => Array.fromNullishOr(includes).map((found) => [file, found] as const)) : [];
+            return { compiler: args, files: [...direct, ...affected], cache, discovered };
+        });
         debug(
             'selected %j',
             selected.flatMap(({ files }) => files),

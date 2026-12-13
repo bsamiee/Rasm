@@ -92,7 +92,7 @@ const SwiftVersionActions = versionActions({
                 );
             return Array.take(Array.getSomes([fromElement(VERSION_ELEMENTS), fromEnclosure('sparkle:shortVersionString'), fromElement(BUILD_ELEMENTS), fromEnclosure('sparkle:version')]), 1);
         });
-        const parsed = Array.getSomes(versions.map((raw) => Option.getSuccess(SemVer.parse(raw))));
+        const parsed = Array.filterMap(versions, (raw) => SemVer.parse(raw));
         const currentVersion = Array.isReadonlyArrayNonEmpty(parsed) ? Array.max(parsed, SemVer.Order).pipe(SemVer.format, Option.some) : Array.head(versions);
         return Option.all({ feed, currentVersion }).pipe(
             Option.map((found) => ({ currentVersion: found.currentVersion, logText: `Sparkle appcast at ${found.feed}` })),

@@ -13,16 +13,17 @@ import { SwiftPackage } from '#/swift-package';
 
 const EXPORT_NAME = /^[^.]+\.(?<target>[^.]+)\.(?<name>.+)\.(?<metric>[^.]+)\.histogram\.samples\.tsv$/u;
 const UNIT_LABEL = / \((?<label>[^()]+)\)$/u;
-const MAGNITUDES = [
-    ['ns', '#'],
-    ['μs', 'K'],
-    ['ms', 'M'],
-    ['s', 'G'],
-    ['ks', 'T'],
-    ['Ms', 'P'],
-] as const;
 const LABELS = Record.fromEntries(
-    MAGNITUDES.flatMap(
+    (
+        [
+            ['ns', '#'],
+            ['μs', 'K'],
+            ['ms', 'M'],
+            ['s', 'G'],
+            ['ks', 'T'],
+            ['Ms', 'P'],
+        ] as const
+    ).flatMap(
         ([time, count], power) =>
             [
                 [time, { factor: 1000 ** power, timed: true }],
@@ -31,8 +32,8 @@ const LABELS = Record.fromEntries(
     ),
 );
 const METRICS: Record.ReadonlyRecord<string, { readonly budget: 'latency' | 'ceiling' | 'instructions'; readonly unit?: 'bytes' }> = {
-    ...Struct.Record(['peakMemoryResident', 'peakMemoryResidentDelta', 'peakMemoryVirtual', 'allocatedResidentMemory', 'mallocBytesCount', 'memoryLeakedBytes'], { budget: 'ceiling', unit: 'bytes' }),
-    ...Struct.Record(['mallocCountSmall', 'mallocCountLarge', 'mallocCountTotal', 'freeCountTotal', 'mallocFreeDelta', 'memoryLeaked', 'objectAllocCount', 'retainCount', 'releaseCount', 'retainReleaseDelta'], { budget: 'ceiling' }),
+    ...Struct.Record(['peakMemoryResident', 'peakMemoryResidentDelta', 'peakMemoryVirtual', 'allocatedResidentMemory', 'mallocBytesCount', 'memoryLeakedBytes'], { budget: 'ceiling', unit: 'bytes' } as const),
+    ...Struct.Record(['mallocCountSmall', 'mallocCountLarge', 'mallocCountTotal', 'freeCountTotal', 'mallocFreeDelta', 'memoryLeaked', 'objectAllocCount', 'retainCount', 'releaseCount', 'retainReleaseDelta'], { budget: 'ceiling' } as const),
     instructions: { budget: 'instructions' },
 };
 const DIAGNOSTIC_FLAGS = { smoke: [], stacks: ['--allocation-stacks'] } as const;
