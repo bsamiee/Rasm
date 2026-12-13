@@ -23,7 +23,7 @@ Files of the Python workspace and the change each owns:
 |  [13]   | `products/developer/nx/blender/`               | `@rasm/nx-blender` plugin, `pack`, `install`, `test-host` executors, `vendored.py`      |
 |  [14]   | `nx.json` `@rasm/nx-python` row                | `outputPath`, `benchmarkPath`                                                           |
 |  [15]   | `nx.json` `@rasm/nx-blender` row               | `outputPath`, `testSupport`, hosted `suites` outside `tests/<extension path>`           |
-|  [16]   | `flake.nix`                                    | `interpreters`, Python slices and shells, native libraries, Blender route               |
+|  [16]   | `flake.nix`                                    | Python slices and shells, native libraries, Blender route                               |
 |  [17]   | `flake.lock`                                   | Forge revision, which decides every Nix tool and interpreter release                    |
 |  [18]   | `.vscode/settings.json` `ruff.path`, `ty.path` | Editor binaries at `.cache/editor-tools/bin`                                            |
 
@@ -57,16 +57,16 @@ Sources of each tool and variable:
 
 | [INDEX] | [SOURCE]                   | [SUPPLIES]                                                                                         |
 | :-----: | :------------------------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | Flake slice `uv`           | Nix `uv` in every shell built on `nodeShell`                                                       |
+|  [01]   | Flake slice `base`         | Nix `uv` in every shell                                                                            |
 |  [02]   | Flake slice `python-tools` | Nix `ruff`, `ty`, and `blender_ext.py`                                                             |
-|  [03]   | Flake slice `python`       | Root interpreter, other `interpreters` as `python<minor>`, native uv, root `.venv`, `fontspector`  |
+|  [03]   | Flake slice `python`       | Root and other project interpreters as `python<minor>`, native uv, root `.venv`, `fontspector`     |
 |  [04]   | Flake slice `blender`      | Blender interpreter, native uv, Blender `.venv`, `UV_PROJECT`, `BLENDER_BUILD_HASH`                |
 |  [05]   | Flake slice `python-min`   | Root interpreter alone                                                                             |
 |  [06]   | Flake slice `native-build` | CMake, Ninja, and pkg-config for sdists with C or C++ sources                                      |
 |  [07]   | Flake slice `rust-min`     | Cargo and rustc for sdists with Rust sources                                                       |
-|  [08]   | Flake slice `workspace`    | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `RUFF_CACHE_DIR`, `HYPOTHESIS_STORAGE_DIRECTORY` |
+|  [08]   | Flake slice `base`         | `CACHE_DIR`, `ARTIFACTS_DIR`, `TOMBI_CACHE_HOME`, `RUFF_CACHE_DIR`, `HYPOTHESIS_STORAGE_DIRECTORY` |
 |  [09]   | Forge `mkPython`           | `UV_PYTHON_PREFERENCE`, `UV_PYTHON_DOWNLOADS`, `UV_CACHE_DIR`, `VIRTUAL_ENV`, unset `UV_PYTHON`    |
-|  [10]   | Package `editor-tools`     | Nix `ruff`, and `ty` wrapped with uv and every interpreter, linked by setup step `editor`          |
+|  [10]   | `editorTools` of `default` | Nix `ruff` and `ty` with the default shell's environment, linked by setup step `editor`            |
 |  [11]   | `windows-toolchain` output | Release of `uv` the Windows action installs                                                        |
 
 Python slices per shell, each shell holding `native-build` and `rust-min` or `rust` beside them:
@@ -83,7 +83,7 @@ Nix and uv ownership:
 - Forge `modules/packages/pins.json` pins uv, Ruff, ty, `blender-ext`, `blender-daily-linux`, and fontspector, and Forge's nixpkgs pins CPython
 - `uv.lock` files pin every Python package, including pytest plugins and the mypy, refurb, vulture, and ty releases Nx runs
 - Ruff has no lock row, and every Ruff run uses the Forge release
-- Each shell takes the first `flake.nix` `interpreters` entry its root's `uv.lock` `requires-python` accepts, and uv downloads no interpreter
+- Each shell takes the newest nixpkgs CPython its root's `.python-version` and `requires-python` accept, and uv downloads no interpreter
 - Shells put `.venv/bin` ahead of Nix tools: terminals, hk, and Nx run the lock's `ty`, and the editor runs Forge's `ty` from `editor-tools`
 - Forge's native uv sets `CC`, `CXX`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `CMAKE_PREFIX_PATH`, `CPATH`, `LDFLAGS`, `PKG_CONFIG_PATH`, `HDF5_DIR`
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
@@ -339,8 +339,8 @@ Upgrade:
 3. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
 4. Run `uv lock` in `libs/python/blender`
 5. For a new Blender Python minor, move Blender root and `rasm-blender-host` `requires-python` and Ruff `per-file-target-version`
-6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, `flake.nix` `interpreters`, and both locks
-7. For a new root Python minor, move root `requires-python`, script headers, `flake.nix` `interpreters`, and every lock
+6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
+7. For a new root Python minor, move root `requires-python`, script headers, and every lock
 8. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
 
 ## [09]-[TRAPS]

@@ -31,7 +31,7 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [21]   | `.config/hk.pkl` step `gersemi`                | CMake format: line length, command definitions                               |
 |  [22]   | `products/developer/nx/cpp/`                   | `@rasm/nx-cpp` plugin, executors, version actions                            |
 |  [23]   | `nx.json` `@rasm/nx-cpp` rows                  | Output path, `hostPackages`, dSYM outputs of release builds                  |
-|  [24]   | `flake.nix` C++ slices, `llvm`, and `cppLlvm`  | Tools, environment variables, vcpkg cache folders, LLVM major                |
+|  [24]   | `flake.nix` C++ slices and `sysroot`           | Tools, environment variables, LLVM major                                     |
 |  [25]   | `flake.lock`                                   | Forge releases of every C++ tool and the Rhino C++ SDK                       |
 
 Generated paths, which Git ignores:
@@ -63,25 +63,25 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                              |
 | :-----: | :--------------------------------- | :-------------------------------------------------------------------------------------- |
 |  [01]   | Xcode `xcode-select` selects       | Apple clang, macOS SDK, Apple `ld`, `dsymutil`, `metal`                                 |
-|  [02]   | Flake slice `workspace`            | `CACHE_DIR`, `ARTIFACTS_DIR`, `MACOSX_DEPLOYMENT_TARGET` on macOS from `xcode.xcconfig` |
-|  [03]   | Flake slice `native-build`         | CMake, Ninja, pkg-config, on macOS Apple clang as `CC` and `CXX` and `SDKROOT`          |
+|  [02]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                            |
+|  [03]   | Flake slice `native-build`         | Forge `cpp` row: CMake, Ninja, pkg-config, Apple clang, `SDKROOT`, deployment target    |
 |  [04]   | Flake slice `cpp-llvm`             | Forge LLVM sysroot (clang, lld, libc++, compiler-rt, OpenMP, libunwind), LLVM tools     |
 |  [05]   | Flake slice `cpp`                  | Forge vcpkg and its variables, `CMAKE_SYSTEM_ENVIRONMENT_*`, Rhino C++ SDK on macOS     |
-|  [06]   | Flake slice `cpp-format`           | `gersemi`, `CATCH2_CMAKE` naming Catch2's command definitions                           |
+|  [06]   | Flake slice `cpp-format`           | `gersemi`, `clang-format`, `clang-tidy`, `clangd`, `CATCH2_CMAKE`                       |
 |  [07]   | Flake slice `derang`               | `lldb`, CodeLLDB                                                                        |
 |  [08]   | Flake slice `unreal`               | CMake and Ninja of Unreal plug-in builds                                                |
-|  [09]   | Flake package `editor-tools`       | `clangd` of the flake LLVM, run through `xcrun` at the deployment target on macOS       |
+|  [09]   | Shell `default` `editorTools`      | Every executable of the default shell, `clangd` included, run with its environment      |
 |  [10]   | `legacyPackages.windows-toolchain` | CMake and LLVM releases the Windows SDK action installs where Nix does not run          |
 
 Shells and setup steps:
 - Shell `default` composes every C++ slice except `unreal`, which shell `ci-unreal` composes
 - Shell `ci-cpp` composes `native-build`, `cpp-llvm`, and `cpp`, adding `cpp-format` on Linux
 - Setup step `vcpkg` creates the vcpkg cache folders under `$CACHE_DIR/vcpkg`, since vcpkg refuses a missing one
-- Setup step `editor` links `editor-tools`, `clangd` included, into `$CACHE_DIR/editor-tools`
+- Setup step `editor` links the default shell's `editorTools`, `clangd` included, into `.cache/editor-tools`
 
 Nix and vcpkg ownership:
 - `flake.lock` pins CMake, Ninja, LLVM, vcpkg and its scripts, gersemi, lldb, and the Rhino C++ SDK through Forge
-- `flake.nix` names the LLVM major in `llvm`, read by shells and `editor-tools`, and in the `llvm<major>-sysroot` row of `cppLlvm`
+- `flake.nix` names the LLVM major once, in its `llvm<major>-sysroot` row, whose `llvmPackages` every shell reads
 - `vcpkg.json` `builtin-baseline` pins registry ports, and an overlay port pins its source through its `version` and portfile `SHA512`
 - Members link libraries from vcpkg ports, Apple SDK frameworks, and Forge's Rhino SDK alone, never from Nix packages
 - Xcode alone supplies Apple clang, the macOS SDK, Apple `ld`, and the Metal compiler
@@ -345,7 +345,7 @@ Add a configuration:
 
 Upgrade:
 1. Run `nx upgrade rasm`, which moves `builtin-baseline` and `flake.lock`, and with it Forge's CMake, LLVM, vcpkg, and Rhino C++ SDK
-2. Move a new LLVM major through `llvm` and the `cppLlvm` sysroot row of `flake.nix` together
+2. Move a new LLVM major through the `sysroot` row of `flake.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Move overlay port `oidn` to a new release through its `version` and `SHA512`, rebuilding both patches against the new source
 5. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
@@ -374,7 +374,6 @@ Cases that cost sessions time:
 - Ports built for the wrong architecture or macOS -> keep the triplet's system, processor, and deployment target passthrough
 - Instrumented and plain ports sharing one install -> give the sanitizer preset its own triplet and installed folder
 - `clang-tidy` parsing the SDK's libc++ in the `llvm` family -> keep `-stdlib++-isystem` in `llvm.cmake`
-- LLVM major moved in one `flake.nix` row -> move `llvm` and the `cppLlvm` sysroot row together, or shells and `editor-tools` disagree
 - Custom check missing from the editor -> run `nx check <project>`, since clangd loads no custom check
 - Editor errors on a file no database holds -> add its folder to a `.clangd` route and configure that preset
 - Metal source errors in clangd -> leave `.metal` files to metal-analyzer, since `.clangd` routes none

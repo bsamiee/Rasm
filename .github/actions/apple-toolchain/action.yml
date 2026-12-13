@@ -3,6 +3,13 @@
 name: Apple toolchain
 description: Select the newest hosted Xcode, report its SDK, and provision the Metal toolchain Nix cannot supply
 
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+inputs:
+    metal:
+        description: Provision the Metal toolchain in this step, false where the caller runs it beside other setup
+        default: 'true'
+
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
@@ -23,8 +30,10 @@ runs:
         - id: xcode
           name: Report Xcode and provision Metal
           shell: bash
+          env:
+              METAL: ${{ inputs.metal }}
           run: |-
               xcode="$(xcodebuild -version | awk '/^Build version / { print $3 }')"
               sdk="$(xcrun --show-sdk-build-version)"
               printf 'identity=%s-%s\n' "${xcode}" "${sdk}" >> "${GITHUB_OUTPUT}"
-              xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+              [[ "${METAL}" == false ]] || xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }

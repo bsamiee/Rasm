@@ -9,8 +9,8 @@ GitHub Actions workflows, runner setup, and cache boundaries.
 
 CI runs on pull requests, pushes to `main`, and dispatches. Dispatch input `uncached` bypasses Nx task caches and `profile` uploads a trace.
 
-- CI planning compares the PR merge commit with its first parent or a push with its nearest first-parent commit with a successful CI gate
-- Missing comparison history schedules all rows. Each row filters Nx projects by target and project metadata
+- CI compares a PR with its merge base, and a push with the newest of its last 100 commits holding a successful CI run, else the root commit
+- Each row filters Nx projects by target and project metadata, and a newer `main` push cancels the rows of the run before it
 - Native rows configure CMake before graph selection. Rows with `checks` run `nx sync:check` and `nx conformance:check`
 - Unreal CI runs on pushes and dispatches on Derby’s container runner, with one row per selected engine version in tracked `.uproject` files
 - Required check `CI` passes when every scheduled job passes
@@ -29,6 +29,11 @@ Runner setup follows the toolchain each job uses.
 ## [03]-[CACHES]
 
 Use [Infrastructure](Infrastructure.md) for cache services and CI download caches.
+
+- Every row restores the pnpm store, NuGet packages, uv cache, and vcpkg archives it uses by lock-file key, and one row per OS saves each on a miss
+- The `.NET` row of each OS saves the pnpm store and NuGet packages, the row configuring every preset of a family its vcpkg archives
+- Each row keeps the plugin state of its Nx graph in the Actions cache, which plugins check against their own inputs
+- Rust rows keep Cargo build state in R2 bucket `ci-cache`, keyed by toolchain and `Cargo.lock`, as it outgrows the Actions cache
 
 - `test-host` targets never cache, and Release skips the remote cache and starts each attempt with an empty local cache
 

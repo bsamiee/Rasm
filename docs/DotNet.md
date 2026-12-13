@@ -19,7 +19,6 @@ Files of the .NET workspace and the change each owns:
 |  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`                  | BuildCheck severities (`build_check.*`)                               |
 |  [10]   | `.config/dotnet/ClangSharp.targets`                           | C header bindings generated at build                                  |
 |  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`                  | Native library resolver of projects setting `NativeMember`            |
-|  [12]   | `.config/patches/dotnet/ClangSharp.patch`                     | ClangSharp source patch binding `flag_enum` as `[Flags]`              |
 |  [13]   | `.config/licenses/sixlabors.lic`                              | ImageSharp license `Rasm.Imaging` reads                               |
 |  [14]   | `libs/dotnet/Directory.Build.props`                           | Libraries packable, `PackageTags` from category folder                |
 |  [15]   | `libs/dotnet/rhino/Directory.Build.props`                     | `RhinoHost` on Rhino SDK libraries                                    |
@@ -58,17 +57,17 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                                         |
 | :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------------- |
 |  [01]   | Forge `pkgs.local.dotnet-sdk`      | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`              |
-|  [02]   | Flake slice `dotnet`               | SDK, `DOTNET_ROOT`, `yak`, patched ClangSharp, `resvg`, `svg_to_ico`                               |
-|  [03]   | Flake slice `dotnet-crash`         | `dotnet-dump`                                                                                      |
-|  [04]   | Flake slice `dotnet-inspection`    | `dotnet-counters`, `dotnet-stack`, `dotnet-trace`, `ilspycmd`                                      |
+|  [02]   | Flake slice `dotnet`               | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools           |
+|  [03]   | Flake slice `dotnet-crash`         | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                           |
+|  [04]   | Forge `dotnet` row                 | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_HOME`                       |
 |  [05]   | Flake slice `cpp-llvm`             | `clang++` binding targets probe                                                                    |
-|  [06]   | Flake slice `workspace`            | `CACHE_DIR`, `ARTIFACTS_DIR`, `DOTNET_DbgMiniDumpName`, `DOTNET_NOLOGO`, `MSBUILDDISABLENODEREUSE` |
-|  [07]   | Flake slice `base` on macOS        | `Rhino <major>.app` `bin` on `PATH`, major read from `RhinoSdkLine`                                |
+|  [06]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                       |
+|  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release                 |
 |  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY`        |
 |  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell            |
 |  [10]   | `legacyPackages.windows-toolchain` | Nixpkgs SDK releases the Windows action installs                                                   |
 
-Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. Workspace setup runs no .NET step, as the first build restores each project from its lock.
+Shell `default` composes every slice above, `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS, and `ci-derang` and `ci-release` compose `dotnet`. Setup step `workloads` runs `dotnet workload restore` on macOS, and the first build restores each project from its lock.
 
 Nix and NuGet ownership:
 - Nix owns the SDK and every CLI a build runs (`yak`, ClangSharp, `clang++`, `resvg`, `usvg`, `svg_to_ico`, dump and trace tools)
@@ -79,7 +78,6 @@ Nix and NuGet ownership:
 - Tools on `BundledNETCoreAppTargetFramework` (`MsbuildAnalyzer`, its suite, debugger fixtures) run on the newest SDK's runtime
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - `flake.lock` is an input of the ClangSharp toolchain probe, and a Forge update regenerates bindings
-- Slice `workspace` watches `Directory.Build.props`, and `flakenv` reloads the shell after `RhinoSdkLine` moves
 
 ## [03]-[MANIFESTS]
 
@@ -365,7 +363,7 @@ Cases that cost sessions time:
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
 - `dotnet workload restore` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1147` on the Metal projects -> run `dotnet workload restore`, which installs the `macos` workload
-- `yak` differs between shells -> read `which -a yak`, as `base` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
+- `yak` differs between shells -> read `which -a yak`, as `dotnet` puts the `Rhino <major>.app` copy ahead of Forge's on macOS
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row with a range below that major
 - `AnalysisLevel` `preview-all` -> keep `latest-all`, as the SDK holds no `all` configuration for the preview level
 - `EnforceCodeStyleInBuild` set -> leave it unset, as `check` owns `IDE*` rules and a build would report them twice

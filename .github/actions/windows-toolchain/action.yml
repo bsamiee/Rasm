@@ -10,7 +10,7 @@ inputs:
         description: Native SDK slice (ci-rust or ci-dotnet)
         required: true
     versions:
-        description: Flake output windows-toolchain as JSON
+        description: Flake outputs windows-toolchain and windows-ci as one JSON object
         required: true
 
 # --- [RUNS] -----------------------------------------------------------------------------

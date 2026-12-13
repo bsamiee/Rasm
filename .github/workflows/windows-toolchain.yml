@@ -7,7 +7,7 @@ on:
     workflow_call:
         outputs:
             versions:
-                description: windows-toolchain flake output as JSON, read by the windows-toolchain action
+                description: windows-toolchain and windows-ci flake outputs as one JSON object, read by the windows-toolchain action
                 value: ${{ jobs.versions.outputs.versions }}
 
 # --- [JOBS] -----------------------------------------------------------------------------
@@ -25,8 +25,8 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
             - id: versions
-              name: Evaluate the windows-toolchain flake output
+              name: Evaluate the Windows toolchain flake outputs
               shell: bash
-              run: '{ printf versions=; nix eval --json .#windows-toolchain; } >> "${GITHUB_OUTPUT}"'
+              run: '{ printf versions=; nix eval --json --apply "p: p.windows-toolchain // p.windows-ci" ".#legacyPackages.$(nix config show system)"; } >> "${GITHUB_OUTPUT}"'

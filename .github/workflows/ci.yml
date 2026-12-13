@@ -59,15 +59,19 @@ jobs:
                     - { name: Python · Linux, system: x86_64-linux, env: ci-python, deps: [pnpm, uv], hk: python, projects: { targets: [check, test, build, pack], root: [check--python], require: { technologies: [python, blender] }, accept: { root: [tests/products/developer/nx/python] } } }
                     - { name: .NET · Linux, system: x86_64-linux, env: ci-dotnet, deps: [pnpm], hk: dotnet, dotnet: true, projects: { targets: [check, test, build], root: [check--dotnet], require: { technologies: [dotnet] }, accept: { root: [tests/products/developer/nx/dotnet] } } }
                     - { name: C++ · Linux, system: x86_64-linux, env: ci-cpp, deps: [pnpm, vcpkg], hk: cpp, cmake: llvm, presets: true, projects: { targets: [check, test, build], root: [check--cpp], require: { technologies: [cpp] }, accept: { root: [tests/products/developer/nx/cpp] } } }
-                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
-                    - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], projects: { targets: [test, build], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
-                    - { name: Rust · macOS, system: aarch64-darwin, env: ci-derang, deps: [pnpm, python], dotnet: true, projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true } }
+                    - { name: Rust check · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], hk: rust, cargo: check, projects: { targets: [check], root: [check--rust], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
+                    - { name: Rust test · Linux, system: x86_64-linux, env: ci-rust, deps: [pnpm], cargo: test, projects: { targets: [test, build], require: { technologies: [rust] }, accept: { root: [tests/products/developer/nx/rust] } } }
+                    - { name: Rust · macOS, system: aarch64-darwin, env: ci-derang, deps: [pnpm], dotnet: true, cargo: native, projects: { targets: [check, test, build], require: { technologies: [rust] }, native: true } }
                     - { name: Browser · Linux, system: x86_64-linux, env: ci-browser, deps: [playwright], batch: false, projects: { targets: [check, test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } } }
                     - { name: Swift · macOS, system: aarch64-darwin, env: ci-apple, deps: [pnpm], hk: swift, checks: true, projects: { targets: [check, test, build], require: { technologies: [swift, xcode, typescript, vite, vitest], hosted: [false] }, native: true } }
                     - { name: .NET · macOS, system: aarch64-darwin, env: ci-dotnet, deps: [pnpm, vcpkg], dotnet: true, cmake: xcode, checks: true, projects: { targets: [check, test, build, pack], require: { technologies: [dotnet], hosted: [false] }, native: true } }
                     - { name: C++ Xcode · macOS, system: aarch64-darwin, env: ci-cpp, deps: [pnpm, vcpkg], cmake: xcode, presets: true, projects: { targets: [check, test, build], require: { technologies: [cpp] } } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
+        # A newer main push cancels the lanes of the run before it, whose comparison base the newer run covers
+        concurrency:
+            group: ${{ github.workflow }}-${{ matrix.name }}-${{ case(github.event_name == 'push' && github.run_attempt == 1, github.ref, github.run_id) }}
+            cancel-in-progress: ${{ github.event_name == 'push' && github.run_attempt == 1 }}
         permissions: &lane-permissions
             contents: read
             actions: read # finds the last successful CI run for the comparison base
@@ -87,50 +91,108 @@ jobs:
             - &shas
               name: Derive the comparison base
               uses: nrwl/nx-set-shas@v5.1.0
+              with:
+                  # Root commit: a push past the 100 commits the action searches checks every file
+                  fallback-sha: bde4476c4da23e9e1955b4fae4322dccd1211fd4
             - name: Scope Metal checks to the comparison base
               run: printf 'NX_METAL_BASE=%s\n' "${NX_BASE}" >> "${GITHUB_ENV}"
             - id: apple
-              name: Set up Xcode and Metal
+              name: Set up Xcode
               if: ${{ runner.os == 'macOS' }}
               uses: $/.github/actions/apple-toolchain
+              with:
+                  metal: 'false'
+            - id: metal
+              name: Provision the Metal toolchain
+              if: ${{ runner.os == 'macOS' && matrix.env != 'ci-derang' }}
+              background: true
+              run: xcrun metal --version || { xcodebuild -downloadComponent MetalToolchain && xcrun metal --version; }
+            # Caches restore in every lane, and the .NET lane of each OS alone saves the package stores on a miss
             - &pnpm-cache
               id: packages
-              name: Cache pnpm store
+              name: Restore pnpm store
               if: ${{ matrix.projects != null }}
               background: true
-              uses: actions/cache@v6.1.0
+              uses: actions/cache/restore@v6.1.0
               with:
-                  path: .cache/pnpm/store
-                  key: pnpm-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'flake.lock') }}
-                  restore-keys: pnpm-v3-${{ runner.os }}-${{ runner.arch }}-
+                  path: &pnpm-store .cache/pnpm/store
+                  key: pnpm-v4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+                  restore-keys: pnpm-v4-${{ runner.os }}-${{ runner.arch }}-
             - &nuget-cache
               id: nuget
-              name: Cache NuGet downloads
+              name: Restore NuGet packages
               if: ${{ matrix.dotnet == true }}
               background: true
-              uses: actions/cache@v6.1.0
+              uses: actions/cache/restore@v6.1.0
               with:
-                  path: .cache/nuget/packages
-                  key: nuget-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', 'global.json', 'NuGet.config', '**/packages.lock.json', 'flake.lock') }}
-                  restore-keys: nuget-v2-${{ runner.os }}-${{ runner.arch }}-
-            - id: vcpkg
-              name: Cache vcpkg binary archives
-              if: ${{ matrix.cmake != '' }}
+                  path: &nuget-store .cache/nuget/packages
+                  key: nuget-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', 'NuGet.config', 'libs/dotnet/**/packages.lock.json', 'plugins/**/packages.lock.json', 'products/**/packages.lock.json', 'tests/**/packages.lock.json') }}
+                  restore-keys: nuget-v3-${{ runner.os }}-${{ runner.arch }}-
+            - &plugin-cache
+              id: plugins
+              name: Cache Nx plugin graph state
               background: true
               uses: actions/cache@v6.1.0
               with:
-                  path: .cache/vcpkg/archives
-                  key: vcpkg-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
-                  restore-keys: vcpkg-v3-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
+                  # Each plugin keys its state by its own inputs, so a lane's newest entry serves any commit
+                  path: |-
+                      .nx/workspace-data/*.hash
+                      .nx/workspace-data/lockfile-*.json
+                  key: nx-plugins-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-${{ github.sha }}
+                  restore-keys: nx-plugins-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.name }}-
+            - &cargo-cache
+              id: cargo
+              name: Restore Cargo build state
+              if: ${{ matrix.cargo != '' && vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
+              background: true
+              timeout-minutes: 10
+              continue-on-error: true
+              uses: runs-on/cache/restore@v5.0.7
+              env: &bucket
+                  RUNS_ON_S3_BUCKET_CACHE: ${{ vars.RUNS_ON_S3_BUCKET_CACHE }}
+                  RUNS_ON_S3_BUCKET_ENDPOINT: ${{ vars.RUNS_ON_S3_BUCKET_ENDPOINT }}
+                  RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
+                  AWS_REGION: ${{ vars.AWS_REGION }}
+                  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+                  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+              with:
+                  path: &cargo-state |-
+                      .cache/cargo
+                      .artifacts/cargo/dylint
+                      ~/.dylint_drivers
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                      ~/.cargo/git/db
+                  key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-${{ hashFiles('Cargo.lock') }}
+                  restore-keys: cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cargo }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml') }}-
+            - id: uv
+              name: Restore uv cache
+              if: ${{ contains(matrix.deps, 'uv') }}
+              background: true
+              uses: actions/cache/restore@v6.1.0
+              with:
+                  # Source-built wheels sit under a folder named for their build ABI, so any entry is safe to reuse
+                  path: &uv-cache .cache/uv
+                  key: uv-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('uv.lock', 'libs/python/blender/uv.lock') }}
+                  restore-keys: uv-v3-${{ runner.os }}-${{ runner.arch }}-
+            - id: vcpkg
+              name: Restore vcpkg binary archives
+              if: ${{ matrix.cmake != '' }}
+              background: true
+              uses: actions/cache/restore@v6.1.0
+              with:
+                  path: &vcpkg-archives .cache/vcpkg/archives
+                  key: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-${{ hashFiles('flake.lock', 'vcpkg.json', 'CMakePresets.json', '.config/cmake/**') }}
+                  restore-keys: vcpkg-v4-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cmake }}-${{ steps.apple.outputs.identity }}-
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
               with:
                   cache-access-key: &cache-access-key ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: &cache-secret-key ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}
                   cache-signing-key: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
                   dev-shell: ${{ matrix.env }}
                   upload: 'true'
-            - wait: [packages, nuget, vcpkg]
+            - wait: [packages, nuget, plugins, uv, vcpkg, metal]
             - name: Prepare workspace dependencies
               if: ${{ matrix.deps[0] != null }}
               env:
@@ -138,6 +200,20 @@ jobs:
               run: |-
                   read -ra dependencies <<< "${DEPS}"
                   dev-setup "${dependencies[@]}"
+            - name: Save pnpm store
+              if: &packages-writer ${{ matrix.env == 'ci-dotnet' && github.event_name != 'pull_request' && steps.packages.outputs.cache-hit != 'true' && steps.packages.outputs.cache-primary-key != '' }}
+              background: true
+              uses: actions/cache/save@v6.1.0
+              with:
+                  path: *pnpm-store
+                  key: ${{ steps.packages.outputs.cache-primary-key }}
+            - name: Save uv cache
+              if: ${{ github.event_name != 'pull_request' && steps.uv.outputs.cache-hit != 'true' && steps.uv.outputs.cache-primary-key != '' }}
+              background: true
+              uses: actions/cache/save@v6.1.0
+              with:
+                  path: *uv-cache
+                  key: ${{ steps.uv.outputs.cache-primary-key }}
             - name: Import Apple Development certificate
               if: ${{ matrix.env == 'ci-apple' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
               uses: apple-actions/import-codesign-certs@v7.2.0
@@ -165,22 +241,48 @@ jobs:
               env:
                   CMAKE_CONFIGURATION: ${{ matrix.cmake }}
               run: nx graph --file=stdout | jq -r -L .github 'include "ci"; configures' | xargs -r -L 1 env
+            # The lane configuring every preset of its family holds every triplet's archives
+            - name: Save vcpkg binary archives
+              if: ${{ matrix.presets == true && github.event_name != 'pull_request' && steps.vcpkg.outputs.cache-hit != 'true' && steps.vcpkg.outputs.cache-primary-key != '' }}
+              background: true
+              uses: actions/cache/save@v6.1.0
+              with:
+                  path: *vcpkg-archives
+                  key: ${{ steps.vcpkg.outputs.cache-primary-key }}
+            - wait: cargo
             - &tasks
               id: tasks
               name: Run affected lane tasks
               if: ${{ env.NX_PLAN != 'null' }}
+              # nx affected writes the project graph it computed, which selects the lane's runs
               run: |-
                   jq -nr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
-                  nx graph --file="${RUNNER_TEMP}/graph.json"
                   jq -r -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; runs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted; $ENV.CMAKE_FAMILY // "")
-                  ' "${RUNNER_TEMP}/graph.json" | xargs -r -L 1 env
+                  ' .nx/workspace-data/project-graph.json | xargs -r -L 1 env
             - name: Check workspace graph contracts
               if: ${{ !cancelled() && matrix.checks == true && steps.tasks.outcome != 'skipped' }}
               run: |-
                   nx sync:check
                   nx conformance:check
             - wait: lint
+            - &nuget-save
+              name: Save NuGet packages
+              if: ${{ matrix.env == 'ci-dotnet' && github.event_name != 'pull_request' && steps.nuget.outputs.cache-hit != 'true' && steps.nuget.outputs.cache-primary-key != '' }}
+              uses: actions/cache/save@v6.1.0
+              with:
+                  path: *nuget-store
+                  key: ${{ steps.nuget.outputs.cache-primary-key }}
+            - &cargo-save
+              name: Save Cargo build state
+              if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.cargo.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-primary-key != '' && hashFiles('.cache/cargo/CACHEDIR.TAG') != '' }}
+              timeout-minutes: 10
+              continue-on-error: true
+              uses: runs-on/cache/save@v5.0.7
+              env: *bucket
+              with:
+                  path: *cargo-state
+                  key: ${{ steps.cargo.outputs.cache-primary-key }}
             - &dumps
               name: Analyze .NET crash dumps
               if: ${{ failure() && matrix.dotnet == true && hashFiles('.artifacts/dotnet/**/*.dmp') != '' }}
@@ -208,7 +310,7 @@ jobs:
                       .artifacts/playwright
                       .artifacts/vitest
                       .artifacts/swift/**/*.xcresult
-                      ${{ runner.temp }}/graph.json
+                      .nx/workspace-data/project-graph.json
 
     # --- [WINDOWS]
 
@@ -223,7 +325,7 @@ jobs:
             fail-fast: false
             matrix:
                 include:
-                    - { name: Rust · Windows, env: ci-rust, projects: { targets: [check], configuration: clippy, runtime: [test], require: { technologies: [rust] } } }
+                    - { name: Rust · Windows, env: ci-rust, cargo: check, projects: { targets: [check], configuration: clippy, runtime: [test], require: { technologies: [rust] } } }
                     - { name: .NET SDK · Windows, env: ci-dotnet, dotnet: true, projects: { targets: [check, build], require: { technologies: [dotnet] }, native: true } }
         runs-on: windows-2025
         timeout-minutes: 30
@@ -236,13 +338,23 @@ jobs:
             - *shas
             - *pnpm-cache
             - *nuget-cache
+            - *plugin-cache
+            - *cargo-cache
             - name: Set up Windows environment
               uses: $/.github/actions/windows-toolchain
               with:
                   env: ${{ matrix.env }}
                   versions: ${{ needs.toolchain.outputs.versions }}
-            - wait: [packages, nuget]
+            - wait: [packages, nuget, plugins, cargo]
+            - name: Save pnpm store
+              if: *packages-writer
+              uses: actions/cache/save@v6.1.0
+              with:
+                  path: *pnpm-store
+                  key: ${{ steps.packages.outputs.cache-primary-key }}
             - *tasks
+            - *nuget-save
+            - *cargo-save
             - *dumps
             - *reports
 
@@ -261,7 +373,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
               with:
                   cache-access-key: *cache-access-key
                   cache-secret-key: *cache-secret-key
@@ -307,7 +419,7 @@ jobs:
             - *checkout
             - *shas
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
               with:
                   install: skip
                   dev-shell: ci-unreal

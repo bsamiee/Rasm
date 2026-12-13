@@ -44,9 +44,10 @@ def affected($lane):
     | ["affected", "--targets=\([$targets[], $root[]?, $runtime[]?] | join(","))", ($configuration | strings | "--configuration=\(.)"), "--explain=\($ENV.RUNNER_TEMP)/affected.json"]
     | @sh;
 
+# Reads the project graph file Nx writes beside its workspace data
 def runs($lane; $affected; $family):
     $lane as {$targets, $root, $runtime, $configuration}
-    | .graph.nodes as $nodes
+    | .nodes as $nodes
     | (reduce ($affected[] | split(":")[:2] | join(":")) as $key ({}; .[$key] = true)) as $changed
     | def touched: select($changed["\(.name):\(.target)"]);
     [$nodes[].data | select(.root != "." and qualified($lane))] as $eligible

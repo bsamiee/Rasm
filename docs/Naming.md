@@ -50,7 +50,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - Files take the name of the type they hold (`RenderQueue.cs`)
 - `tests/` projects named `*.Tests` build as test applications and `*.Benchmarks` as executables, from `tests/Directory.Build.props`
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
-- `.config/patches/dotnet/ClangSharp.patch` prefixes `@` to C# keyword enum members as to fields (`rasm_rhino_primitive_kind.@object`)
+- Forge's ClangSharp prefixes `@` to C# keyword enum members as to fields (`rasm_rhino_primitive_kind.@object`)
 - Benchmark projects sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
 - Benchmark classes take `<Type>Benchmarks`, one per library type
 - Benchmark methods take the library member's operation, and `[Params]` take their unit

@@ -80,14 +80,17 @@ $slices = @{
         $source = (New-Item -ItemType Directory -Force -Path (Join-Path $staging 'clangsharp')).FullName
         $bin = (New-Item -ItemType Directory -Force -Path (Join-Path $root 'bin')).FullName
         $generator = Join-Path $root 'clangsharp'
-        & $tar -xf ("https://github.com/dotnet/ClangSharp/archive/refs/tags/v$($Versions.ClangSharpPInvokeGenerator).tar.gz" | Save-SdkArchive -Into $staging) -C $source --strip-components=1
+        & $tar -xf ("https://github.com/dotnet/ClangSharp/archive/refs/tags/v$($Versions.clangsharp).tar.gz" | Save-SdkArchive -Into $staging) -C $source --strip-components=1
         @(
             "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/resvg-win-x86_64.zip"
             "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/usvg-win-x86_64.zip"
             "https://github.com/Ortham/svg_to_ico/releases/download/$($Versions.svg_to_ico)/svg_to_ico.7z"
         ) | Save-SdkArchive -Into $staging | ForEach-Object { & $tar -xf $_ -C $bin }
         dotnet tool install dotnet-dump --version $Versions.'dotnet-dump' --tool-path $bin
-        git -C $source apply (Join-Path $env:GITHUB_WORKSPACE '.config/patches/dotnet/ClangSharp.patch')
+        # The platform package's patches, which the flake output carries as one text
+        $patch = Join-Path $staging 'clangsharp.patch'
+        Set-Content -LiteralPath $patch -Value $Versions.'clangsharp-patch' -NoNewline
+        git -C $source apply $patch
         # SDK resolves global.json from the working folder, so ClangSharp's own pin applies inside its tree
         Set-Location -LiteralPath $source
         dotnet publish 'sources/ClangSharpPInvokeGenerator' --runtime win-x64 --no-self-contained -p:RuntimeIdentifiers= -p:PublishAot=false --output $generator

@@ -48,23 +48,22 @@ Sources of each tool and variable:
 | [INDEX] | [SOURCE]                         | [SUPPLIES]                                                                                    |
 | :-----: | :------------------------------- | :-------------------------------------------------------------------------------------------- |
 |  [01]   | Xcode `xcode-select` selects     | `swift`, SwiftPM, `xcodebuild`, `metal`, `swift format`, `xcprojformatter`, `notarytool`, SDK |
-|  [02]   | Flake slice `workspace`          | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`                |
-|  [03]   | Flake slice `workspace` on macOS | `MACOSX_DEPLOYMENT_TARGET`, `XCODE_XCCONFIG_FILE`                                             |
+|  [02]   | Flake slices `base` and `swift`  | `CACHE_DIR`, `ARTIFACTS_DIR`, `SWIFT_BACKTRACE`, `TEST_RUNNER_SWIFT_BACKTRACE`                |
+|  [03]   | Slice `native-build` on macOS    | `MACOSX_DEPLOYMENT_TARGET` from `Package.swift`, `XCODE_XCCONFIG_FILE`                        |
 |  [04]   | Flake slice `apple`              | `swiftlint`, `app-store-connect`, Sparkle tools (`generate_appcast`), `SDKROOT` from `xcrun`  |
 |  [05]   | Flake slice `release`            | `rclone` and Sparkle tools for `nx-release-publish`                                           |
-|  [06]   | Flake package `editor-tools`     | `clangd`, patched `metal-analyzer`, and `swiftlint`, each run with `MACOSX_DEPLOYMENT_TARGET` |
+|  [06]   | Shell `default` `editorTools`    | `clangd`, Forge's patched `metal-analyzer`, and `swiftlint`, run with the shell environment   |
 
 Shells `default` and `ci-apple` compose slices `workspace`, `swift`, and `apple`, and `ci-release` composes `swift` and `release` without `apple`:
-- Slice `swift` declares no package or variable, so a Nix tool for Swift work goes in slice `apple`, and a release tool in slice `release`
-- `flake.lock` pins SwiftLint, Sparkle tools, and `app-store-connect` through Forge, and `flake.nix` pins the `metal-analyzer` source
-- `.config/patches/metal-analyzer.patch` patches `metal-analyzer`, and `nix run .#editor-setup` builds `editor-tools` into `$CACHE_DIR/editor-tools`
+- Slice `swift` declares variables alone and no Forge `swift` row, so builds run Xcode's Swift, and a Nix tool for Swift work goes in slice `apple`
+- `flake.lock` pins SwiftLint, Sparkle tools, `app-store-connect`, and `metal-analyzer` through Forge
+- Setup step `editor` links the default shell's `editorTools` into `.cache/editor-tools`
 
 Xcode and SwiftPM ownership:
 - Select the newest Xcode release, betas included, with `xcode-select`, as Nix supplies no Swift compiler or SDK and no `TOOLCHAINS` override applies
 - `swift-tools-version` of each manifest names the Swift release of the selected Xcode, which sets the language mode of package targets
 - Each `Package.resolved` pins Swift packages, and no Nix input reaches them
-- `flake.nix` reads `MACOSX_DEPLOYMENT_TARGET` out of `xcode.xcconfig` and exports it, so compilers, CMake, `metal`, and SwiftLint read one value
-- Slice `workspace` watches `xcode.xcconfig`, and `flakenv` reloads the shell after an edit to it
+- Forge's `cpp` row reads `MACOSX_DEPLOYMENT_TARGET` from the root `Package.swift` platforms, so compilers, CMake, `metal`, and SwiftLint read one value
 
 ## [03]-[MANIFESTS]
 

@@ -52,13 +52,15 @@ jobs:
               uses: nrwl/nx-set-shas@v5.1.0
               with:
                   workflow-id: ci.yml
+                  # Root commit: a push past the 100 commits the action searches selects every stack
+                  fallback-sha: bde4476c4da23e9e1955b4fae4322dccd1211fd4
             - name: Require a passing CI run at the selected revision
               if: ${{ github.event_name != 'push' && !inputs.preview && env.NX_BASE != github.sha }}
               run: |-
                   echo '::error::The selected main revision has no passing CI run'
                   exit 1
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@6c2957cd79ade8642f2981bda667dd92c5fc07a9 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@ba3ffc3f5778d0edabca1974d402a030ce106de2 # main
               with:
                   cache-access-key: ${{ secrets.NIX_CACHE_R2_ACCESS_KEY }}
                   cache-secret-key: ${{ secrets.NIX_CACHE_R2_SECRET_KEY }}

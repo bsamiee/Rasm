@@ -104,7 +104,7 @@ nix develop
 - Forge-managed shells use `flakenv` for directory activation. Run `flakenv allow` if prompted
 - Harnesses run `flakenv exec -- <command>`, and the shared terminal plugin activates Claude Code sessions through `flakenv hook claude`
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
-- `nix run .#<shell>-setup` prepares another shell (`blender`, `editor`), and `dev-setup <step>` inside a shell reruns one setup step
+- `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Use `docs/Workflows.md` for CI runner setup
 
@@ -132,7 +132,7 @@ Ecosystem details where a host or tool decides:
 - App projects take `.config/xcode/app.xcconfig` as their configuration file
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
 - `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
-- Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/dotnet/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
+- Forge's ClangSharp, whose patches the Windows SDK action also applies, binds `flag_enum` as `[Flags]` and escapes keyword enum members
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
 - Use `docs/Swift.md` for Swift and Xcode workspace files
@@ -211,10 +211,7 @@ Use the [Release workflow](docs/Workflows.md#06-release) for tagged distribution
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- `docker:serve` starts the workspace Colima VM on macOS, which runs until `colima stop`, or checks Docker Engine on Linux
-- Development shell `colima` links the `flake.nix` template into `COLIMA_HOME` each run, and the template sizes and configures every start
-- On macOS, `nx clean docker` prunes unused images, build cache, stopped containers, and networks of a running VM and leaves a stopped one untouched
-- Use `nx run docker:clean:cache` to delete the workspace Colima VM and its data
+- `docker:serve` checks the Docker engine `DOCKER_HOST` names, Forge's Linux builder VM on macOS and Docker Engine on Linux
 - Projects needing a Docker daemon carry tag `docker`, adding `test` and `install` dependencies on `docker:serve`
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards
