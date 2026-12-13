@@ -879,6 +879,7 @@ internal sealed class CommandScope {
         }
     }
 
+    /// <remarks>Binds each texture and resident resource by its own call, as the SDK marshals bulk texture and residency arguments as NSArray handles that violate Metal's C-array ABI.</remarks>
     private Fin<Unit> EncodePieces(
         string name, IMTLComputePipelineState pipeline, Seq<(ImmutableArray<byte> Bound, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
         (Seq<MPSImage> Destinations, Seq<MPSImage> Inputs) textures, Seq<(int Offset, MPSImage Image)> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
@@ -892,7 +893,6 @@ internal sealed class CommandScope {
                 using (pass) {
                     pass.Label = name;
                     pass.SetComputePipelineState(pipeline);
-                    // The SDK marshals the bulk texture and residency arguments as NSArray handles, which violate Metal's C-array ABI
                     System.Array.ForEach(slots, slot => pass.SetTexture(slot.Texture, slot.Index));
                     bindBuffers(pass);
                     fixed (byte* bound = piece.Bound.AsSpan())

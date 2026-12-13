@@ -4,6 +4,10 @@ using Rasm.Rhino.Document.Units;
 
 namespace Rasm.Rhino.Modeling.Solids;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum BrepCurveSet { Edges = 0, Trims = 1, Both = 2 }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion(MapMethods = SwitchMapMethodsGeneration.None)]
@@ -25,10 +29,6 @@ public abstract partial record EdgeReplacement {
                     select replaced),
             };
 }
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public enum BrepCurveSet { Edges = 0, Trims = 1, Both = 2 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

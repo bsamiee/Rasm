@@ -30,6 +30,7 @@ public static class SectionStyles {
 
     public static TableKind<SectionStyle> References { get; } = Kind with { Add = static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row) };
 
+    /// <remarks>Rhino checks table links on deleted section styles too, so each delete releases only links this undo record prunes.</remarks>
     internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
         static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent =>
             toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));
@@ -38,7 +39,6 @@ public static class SectionStyles {
         HashSet<int> lines = Removed(plan.Linetypes);
         return Kind with {
             Delete = (doc, row) => {
-                // Rhino checks table links even on deleted section styles. Release only links being pruned in this undo record
                 using SectionStyle detached = new(row) {
                     HatchIndex = hatches.Contains(row.HatchIndex) ? RhinoMath.UnsetIntIndex : row.HatchIndex,
                     BoundaryLinetypeIndex = lines.Contains(row.BoundaryLinetypeIndex) ? RhinoMath.UnsetIntIndex : row.BoundaryLinetypeIndex,
