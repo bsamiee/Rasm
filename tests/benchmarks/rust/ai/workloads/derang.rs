@@ -9,7 +9,7 @@ use dap_types::messages::{Events, Message, Request, Response};
 use dap_types::requests::{self, Attach, Initialize, SetBreakpoints, Threads};
 use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, Thread, ThreadsResponse};
 use futures::{TryStreamExt as _, stream};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
 use rmcp::model::{CallToolResult, object};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -42,25 +42,25 @@ struct Debugging {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn frame(reader: &mut BufReader<OwnedReadHalf>) -> io::Result<Option<Message>> {
+async fn frame(reader: &mut BufReader<OwnedReadHalf>) -> Result<Option<Message>, Box<dyn Error + Send + Sync>> {
     let mut header = String::new();
     match reader.read_line(&mut header).await? {
         0 => Ok(None),
         _ => {
-            let length = header.trim().strip_prefix("Content-Length:").and_then(|length| length.trim().parse().ok()).ok_or(io::ErrorKind::InvalidData)?;
+            let length = header.trim().strip_prefix("Content-Length:").and_then(|length| length.trim().parse().ok()).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
             reader.read_line(&mut String::new()).await?;
             let mut body = vec![0; length];
             reader.read_exact(&mut body).await?;
-            Ok(Some(serde_json::from_slice(&body)?))
+            Ok(Some(decoded(&body, "DAP message decodes")?))
         }
     }
 }
 
-fn reply(Request { seq, command, arguments }: Request) -> Result<Vec<Message>, serde_json::Error> {
+fn reply(Request { seq, command, arguments }: Request) -> Result<Vec<Message>, Box<dyn Error + Send + Sync>> {
     let body = match command.as_str() {
         <Initialize as requests::Request>::COMMAND => Some(serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() })?),
         <SetBreakpoints as requests::Request>::COMMAND => {
-            let placed = serde_json::from_value::<SetBreakpointsArguments>(arguments.unwrap_or(Value::Null))?.breakpoints.unwrap_or_default();
+            let placed = serde_path_to_error::deserialize::<_, SetBreakpointsArguments>(arguments.unwrap_or(Value::Null))?.breakpoints.unwrap_or_default();
             let breakpoints = placed.iter().map(|source| Breakpoint {
                 id: Some(source.line),
                 verified: true,

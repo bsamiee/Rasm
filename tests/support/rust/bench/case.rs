@@ -161,7 +161,7 @@ impl Case {
             id,
             throughput,
             prepare: Box::new(move || {
-                Ok(Box::new(Staged { input: input(), ready: None, output: None, setup: |_| (), run: move |subject: &I, (): ()| run(subject), check, batch: BatchSize::SmallInput }))
+                Ok(Box::new(Staged { input: input(), ready: None, output: None, setup: |_| (), run: move |subject: &I, (): ()| run(subject), check: move |subject: &I, output: O| check(subject, &output), batch: BatchSize::SmallInput }))
             }),
             ..
         }
@@ -184,7 +184,7 @@ impl Case {
                     output: None,
                     setup: I::clone,
                     run: move |_: &I, mut staged: I| (run(black_box(&mut staged)), staged),
-                    check: move |_: &I, (output, staged): &(O, I)| check(staged, output),
+                    check: move |_: &I, (output, staged): (O, I)| check(&staged, &output),
                     batch: BatchSize::LargeInput,
                 }))
             }),
@@ -212,7 +212,59 @@ impl Case {
             id,
             throughput,
             staging: Staging::PerCall,
+            prepare: Box::new(move || {
+                Ok(Box::new(Staged { input: input(), ready: None, output: None, setup, run, check: move |subject: &S, output: O| check(subject, &output), batch: BatchSize::PerIteration }))
+            }),
+            ..
+        }
+    }
+
+    #[must_use]
+    pub fn consumed_per_call<S, R, O>(
+        id: Id,
+        throughput: Throughput,
+        input: impl Fn() -> S + 'static,
+        setup: fn(&S) -> R,
+        run: fn(&S, R) -> O,
+        check: fn(&S, O) -> Result<u64, Refused>,
+    ) -> Self
+    where
+        S: 'static,
+        R: 'static,
+        O: 'static,
+    {
+        Self {
+            id,
+            throughput,
+            staging: Staging::PerCall,
             prepare: Box::new(move || Ok(Box::new(Staged { input: input(), ready: None, output: None, setup, run, check, batch: BatchSize::PerIteration }))),
+            ..
+        }
+    }
+
+    #[must_use]
+    pub fn warm_per_call<S, M, R, O>(
+        id: Id,
+        throughput: Throughput,
+        input: impl Fn() -> (S, M) + 'static,
+        setup: fn(&S) -> R,
+        run: fn(&mut M, &S, R) -> O,
+        check: fn(&S, &O) -> Result<u64, Refused>,
+    ) -> Self
+    where
+        S: 'static,
+        M: 'static,
+        R: 'static,
+        O: 'static,
+    {
+        Self {
+            id,
+            throughput,
+            staging: Staging::PerCall,
+            prepare: Box::new(move || {
+                let (input, mut state) = input();
+                Ok(Box::new(Staged { input, ready: None, output: None, setup, run: move |subject: &S, ready: R| run(black_box(&mut state), subject, ready), check: move |subject: &S, output: O| check(subject, &output), batch: BatchSize::PerIteration }))
+            }),
             ..
         }
     }
@@ -417,8 +469,8 @@ struct Staged<S, R, O, F, C> {
 
 impl<S, R, O, F, C> Workload for Staged<S, R, O, F, C>
 where
-    F: Fn(&S, R) -> O,
-    C: Fn(&S, &O) -> Result<u64, Refused>,
+    F: FnMut(&S, R) -> O,
+    C: Fn(&S, O) -> Result<u64, Refused>,
 {
     fn time(&mut self, bencher: &mut Bencher<'_>) { bencher.iter_batched(|| (self.setup)(&self.input), |staged| (self.run)(black_box(&self.input), staged), self.batch) }
 
@@ -426,7 +478,7 @@ where
 
     fn call(&mut self) { self.output = Some((self.run)(black_box(&self.input), self.ready.take().unwrap_or_else(|| (self.setup)(&self.input)))) }
 
-    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::UNCALLED).and_then(|output| (self.check)(&self.input, &output)) }
+    fn check(&mut self) -> Result<u64, Refused> { self.output.take().ok_or(Refused::UNCALLED).and_then(|output| (self.check)(&self.input, output)) }
 
     fn discard(&mut self) { self.output = None }
 }

@@ -3,7 +3,7 @@ use std::io::{self, BufRead as _, BufReader, PipeReader, PipeWriter, Write as _}
 use std::process::{Child, Command, Stdio};
 
 use itertools::iproduct;
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 
@@ -39,8 +39,7 @@ impl Format {
                 .deserialize::<(usize, String, usize, String)>()
                 .map(|row| row.map(|(id, label, height, unit)| Record { id, label, dimension: Dimension { height, unit } }).or_refuse("CSV row decodes"))
                 .collect(),
-            Self::Json => serde_json::from_slice(&[b"[".as_slice(), written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?, b"  }]".as_slice()].concat())
-                .or_refuse("JSON records decode"),
+            Self::Json => decoded(&[b"[".as_slice(), written.strip_prefix(b"  },").or_refuse("JSON response opens on the prior record's close")?, b"  }]".as_slice()].concat(), "JSON records decode"),
         }
     }
 }

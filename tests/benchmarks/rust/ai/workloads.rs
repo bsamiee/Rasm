@@ -8,7 +8,7 @@ use itertools::Itertools as _;
 use rand::distr::Alphanumeric;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Refuse as _, Refused, must};
+use rasm_bench::{Case, Refuse as _, Refused, decoded, must};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, StatusCode};
 use rmcp::model::{
@@ -66,7 +66,7 @@ pub(crate) async fn post(http: &Client, endpoint: &Url, body: &Bytes) -> reqwest
 pub(crate) async fn ask<S>(wire: &mut Framed<S, LinesCodec>, request: &str) -> Result<String, LinesCodecError>
 where S: AsyncRead + AsyncWrite + Unpin {
     wire.send(request).await?;
-    wire.try_filter(|line| ready(matches!(serde_json::from_str::<Envelope>(line), Ok(Envelope { id: Some(_), method: None }))))
+    wire.try_filter(|line| ready(matches!(decoded::<Envelope>(line.as_bytes(), "message envelope"), Ok(Envelope { id: Some(_), method: None }))))
         .try_next()
         .await?
         .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof).into())
@@ -86,7 +86,7 @@ where S: AsyncRead + AsyncWrite + Unpin {
 pub(crate) fn answer<T>(body: &[u8], id: i64) -> Result<T, Refused>
 where T: DeserializeOwned {
     let body = str::from_utf8(body).or_refuse("answer is UTF-8")?;
-    let reply = body.lines().filter_map(|line| line.strip_prefix("data:")).map(str::trim_start).chain([body]).find_map(|data| serde_json::from_str::<JsonRpcResponse<T>>(data).ok());
+    let reply = body.lines().filter_map(|line| line.strip_prefix("data:")).map(str::trim_start).chain([body]).find_map(|data| decoded::<JsonRpcResponse<T>>(data.as_bytes(), "JSON-RPC answer").ok());
     let reply = reply.or_refuse("JSON-RPC answer decodes")?;
     Refused::equal(reply.id, RequestId::Number(id), "request id echoed").map(|()| reply.result)
 }

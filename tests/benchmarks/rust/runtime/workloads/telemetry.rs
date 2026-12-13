@@ -32,11 +32,11 @@ use opentelemetry_semantic_conventions::metric::RPC_SERVER_CALL_DURATION;
 use prost::Message as _;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
-use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
+use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, decoded, digest, must};
 use rasm_telemetry::Call;
 use rasm_telemetry::export::Providers;
 use rasm_telemetry::logs::Json;
-use serde_json::{Deserializer, Map, Value, json};
+use serde_json::{Map, Value, json};
 use strum::{IntoStaticStr, VariantArray};
 use tracing::{Dispatch, dispatcher, field};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -214,10 +214,10 @@ struct Batched {
 }
 
 struct Requested {
-    pipeline: Pipeline,
     duration: Histogram<f64>,
     carriers: Vec<HashMap<String, String>>,
     parents: Vec<(Vec<u8>, Vec<u8>)>,
+    pipeline: Pipeline,
 }
 
 impl Requested {
@@ -258,7 +258,7 @@ fn intact(span: &Span) -> bool {
         && span.dropped_links_count == 0
 }
 
-fn decoded(batches: &[Vec<u8>]) -> Result<Vec<Span>, Refused> {
+fn exported_spans(batches: &[Vec<u8>]) -> Result<Vec<Span>, Refused> {
     batches
         .iter()
         .map(|batch| ExportTraceServiceRequest::decode(batch.as_slice()).or_refuse("OTLP batch decodes").map(|request| request.resource_spans))
@@ -281,7 +281,7 @@ fn log(logged: &Logged) -> Vec<u8> {
 }
 
 fn recorded(logged: &Logged, written: &[u8]) -> Result<u64, Refused> {
-    let records = Iterator::try_collect::<Vec<_>>(&mut Deserializer::from_slice(written).into_iter::<Map<String, Value>>()).or_refuse("records decode")?;
+    let records = Iterator::try_collect::<Vec<_>>(&mut written.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()).map(|line| decoded::<Map<String, Value>>(line, "record decodes")))?;
     Refused::equal(records.len(), usize::try_from(logged.events).or_refuse("event count")?, "one record per event")?;
     let resource = json!({SERVICE_NAME: SERVICE, PROCESS_PID: process::id()});
     records
@@ -301,7 +301,7 @@ fn recorded(logged: &Logged, written: &[u8]) -> Result<u64, Refused> {
 fn batch(batched: &Batched) -> Result<Vec<Vec<u8>>, OTelSdkError> { batched.pipeline.exported(&batched.sequences, |&sequence| batched.spans.emit(sequence)) }
 
 fn delivered(batched: &Batched, flushed: &Result<Vec<Vec<u8>>, OTelSdkError>) -> Result<u64, Refused> {
-    let spans = decoded(flushed.as_ref().or_refuse("span batches flush")?)?;
+    let spans = exported_spans(flushed.as_ref().or_refuse("span batches flush")?)?;
     Refused::equal(spans.len(), batched.sequences.len(), "one exported span per emitted span")?;
     let sequences = spans
         .iter()
@@ -324,7 +324,7 @@ fn request(requested: &Requested) -> Result<Vec<Vec<u8>>, OTelSdkError> {
 }
 
 fn propagated(requested: &Requested, flushed: &Result<Vec<Vec<u8>>, OTelSdkError>) -> Result<u64, Refused> {
-    let parents = decoded(flushed.as_ref().or_refuse("request spans flush")?)?
+    let parents = exported_spans(flushed.as_ref().or_refuse("request spans flush")?)?
         .into_iter()
         .map(|span| {
             Refused::unless(intact(&span) && span.name == METHOD, "span name, ids, times, and counts")?;

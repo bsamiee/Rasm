@@ -37,7 +37,7 @@ impl Lines {
         let mut random = ChaCha8Rng::seed_from_u64(SEED);
         iter::repeat_with(|| {
             let (length, returned) = (random.random_range(self.lengths()), random.random_bool(0.5));
-            iter::repeat_with(|| random.random_range(b'a'..=b'z')).take(length).chain(returned.then_some(b'\r')).chain([b'\n']).collect::<Vec<_>>()
+            iter::repeat_with(|| random.random_range(b'a'..=b'z')).take(length).chain(returned.then_some(b'\r')).chain(*b"\n").collect::<Vec<_>>()
         })
         .flatten()
         .take(must(usize::try_from(bytes)))

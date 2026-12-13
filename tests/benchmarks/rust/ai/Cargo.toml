@@ -55,23 +55,24 @@ serde    = { workspace = true }
 tokio    = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
-axum        = { workspace = true }
-bytes       = { workspace = true }
-dap-types   = { workspace = true }
-derang      = { workspace = true }
-futures     = { workspace = true }
-gungraun    = { workspace = true }
-itertools   = { workspace = true }
-mcp-muxer   = { workspace = true }
-rand        = { workspace = true }
-rasm-bench  = { workspace = true }
-reqwest     = { workspace = true }
-serde_json  = { workspace = true }
-strum       = { workspace = true }
-tango-bench = { workspace = true }
-tempfile    = { workspace = true }
-tokio-util  = { workspace = true, features = ["codec"] }
-url         = { workspace = true }
+axum                = { workspace = true }
+bytes               = { workspace = true }
+dap-types           = { workspace = true }
+derang              = { workspace = true }
+futures             = { workspace = true }
+gungraun            = { workspace = true }
+itertools           = { workspace = true }
+mcp-muxer           = { workspace = true }
+rand                = { workspace = true }
+rasm-bench          = { workspace = true }
+reqwest             = { workspace = true }
+serde_json          = { workspace = true }
+serde_path_to_error = { workspace = true }
+strum               = { workspace = true }
+tango-bench         = { workspace = true }
+tempfile            = { workspace = true }
+tokio-util          = { workspace = true, features = ["codec"] }
+url                 = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 
