@@ -22,12 +22,10 @@ const Catalog = Schema.fromJsonString(
 
 const readToolCatalog = Effect.fnUntraced(function* (product: Pick<Installation, 'url' | 'urlSchemes'>) {
     const schemes = new Set(Option.getOrElse(product.urlSchemes, Array.empty).values().map(String.toLowerCase));
-    if (schemes.size === 0) {
-        return [];
-    }
     const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const root = path.join(yield* path.fromFileUrl(product.url), 'Contents', 'Required', 'UXP');
-    const decoded = yield* Effect.forEach(yield* files.glob(PathFilter.select('**/com.adobe.unifiedpanel/locale/en/*/curatedContent.json', { dot: true }), { root }), (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(Schema.decodeEffect(Catalog))), { concurrency: 'unbounded' });
+    const listed = yield* schemes.size === 0 ? Effect.succeed(Array.empty<string>()) : files.glob(PathFilter.select('**/com.adobe.unifiedpanel/locale/en/*/curatedContent.json', { dot: true }), { root });
+    const decoded = yield* Effect.forEach(listed, (file) => files.readFileString(path.join(root, file)).pipe(Effect.flatMap(Schema.decodeEffect(Catalog))), { concurrency: 'unbounded' });
     return decoded
         .values()
         .filter(({ meta: { host } }) => schemes.has(String.toLowerCase(`adobe+${host}`)))
