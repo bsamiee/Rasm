@@ -280,7 +280,8 @@ Rhino host harness:
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and builds a self-contained macOS app on `osx-arm64` SDK hosts, elsewhere a library with no lock file
-- Benchmarks sit at `tests/benchmarks/dotnet/<Name>/<Name>.Benchmarks.csproj`, and the folder props add BenchmarkDotNet and `Rasm.Benchmarking`
+- Benchmarks sit at `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`
+- Benchmark folder props add BenchmarkDotNet and `Rasm.Benchmarking`
 - BenchmarkDotNet writes `<benchmark>/.bdn/<id>/gen.csproj`, which the folder props release from lock files and documentation
 - Rhino benchmarks sit under `tests/benchmarks/dotnet/rhino/`, and the folder props import the harness
 
@@ -346,7 +347,7 @@ Add a suite:
 3. Add it to `Workspace.slnx` and write its lock as for a library
 
 Add a benchmark suite:
-1. Create `tests/benchmarks/dotnet/<Name>/<Name>.Benchmarks.csproj`, or under `rhino/` for a Rhino-hosted one with `BuildType` rows
+1. Create `tests/benchmarks/dotnet/<category>/<Assembly>/<Assembly>.Benchmarks.csproj`, or under `rhino/` for a Rhino-hosted one with `BuildType` rows
 2. Add it to `Workspace.slnx`, write its lock, and run `nx bench <project> -c update` to record its baseline
 
 ## [09]-[TRAPS]
