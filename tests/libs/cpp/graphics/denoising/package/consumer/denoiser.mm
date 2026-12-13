@@ -21,6 +21,11 @@ auto fail(std::format_string<Args...> message, Args&&... args) -> int {
     return EXIT_FAILURE;
 }
 
+auto skip(id<MTLDevice> device, const char* reason) -> int {
+    std::println("Installed OIDN refuses {}: {}", device.name.UTF8String, reason);
+    return RASM_SKIP_CODE;
+}
+
 auto reject(id<MTLCommandQueue> queue, std::string_view scenario, rasm_metal_denoiser* previous = nullptr) -> int {
     rasm_metal_denoiser* denoiser = previous;
     rasm_metal_error* error = nullptr;
@@ -43,6 +48,7 @@ auto validate(id<MTLCommandQueue> queue) -> int {
     const std::unique_ptr<rasm_metal_denoiser, decltype(&rasm_metal_denoiser_destroy)> owner{denoiser, rasm_metal_denoiser_destroy};
     const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> reason{error, rasm_metal_error_destroy};
     return opened == rasm_metal_status_done && owner && !reason ? reject(queue, "bad_digest", owner.get())
+           : opened == rasm_metal_status_unsupported             ? skip(queue.device, reason ? rasm_metal_error_message_read(reason.get()) : "unsupported hardware")
                                                                 : fail("Installed OIDN: expected done ({}), got {}{}{}",
                                                                       std::to_underlying(rasm_metal_status_done),
                                                                       std::to_underlying(opened),

@@ -28,6 +28,17 @@
 
 namespace rasm::test::metal {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Gpu_feature : std::uint8_t {
+    quad_permute,
+    quad_ballot,
+    quad_reduction,
+    simd_permute,
+    simd_reduction,
+    simd_matrix,
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Buffer_binding {
@@ -55,6 +66,7 @@ enum class Compute_failure : std::uint8_t {
     binding,
     command,
     readback,
+    feature,
 };
 
 struct Compute_error {
@@ -160,9 +172,17 @@ private:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
+
+auto supporting(id<MTLDevice> _Nonnull device, std::span<const Gpu_feature> features) -> std::expected<void, Compute_error>;
+
+auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
+
 template <typename Value>
 auto checked(std::expected<Value, Compute_error> result) -> Value {
-    INFO(result.error_or(Compute_error{}).detail);
+    const auto [kind, detail] = result.error_or(Compute_error{});
+    INFO(detail);
+    (result.has_value() || kind != Compute_failure::feature) ? void() : [&detail] { SKIP(detail); }();
     REQUIRE(result.has_value());
     return *std::move(result);
 }

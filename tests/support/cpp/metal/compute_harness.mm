@@ -6,6 +6,7 @@
 #import <Metal/MTLCommandBuffer.h>
 #import <Metal/MTLComputeCommandEncoder.h>
 #import <Metal/MTLComputePipeline.h>
+#include <magic_enum/magic_enum.hpp>
 #include <stdckdint.h>
 
 #include <algorithm>
@@ -17,9 +18,61 @@
 
 namespace rasm::test::metal {
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+namespace {
+
+struct Feature_row {
+    MTLGPUFamily family;
+    std::string_view operations;
+};
+
+}
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+namespace {
+
+constexpr std::array feature_rows{
+    Feature_row{.family = MTLGPUFamilyApple4, .operations = "quad-scoped permute operations"},
+    Feature_row{.family = MTLGPUFamilyApple6, .operations = "quad-scoped ballot operation"},
+    Feature_row{.family = MTLGPUFamilyApple7, .operations = "quad-scoped reduction operations"},
+    Feature_row{.family = MTLGPUFamilyApple6, .operations = "SIMD-scoped permute operations"},
+    Feature_row{.family = MTLGPUFamilyApple7, .operations = "SIMD-scoped reduction operations"},
+    Feature_row{.family = MTLGPUFamilyApple7, .operations = "SIMD-scoped matrix multiply operations"},
+};
+static_assert(feature_rows.size() == magic_enum::enum_count<Gpu_feature>());
+
+constexpr std::array ranked_families{
+    MTLGPUFamilyApple1,
+    MTLGPUFamilyApple2,
+    MTLGPUFamilyApple3,
+    MTLGPUFamilyApple4,
+    MTLGPUFamilyApple5,
+    MTLGPUFamilyApple6,
+    MTLGPUFamilyApple7,
+    MTLGPUFamilyApple8,
+    MTLGPUFamilyApple9,
+    MTLGPUFamilyApple10,
+    MTLGPUFamilyApple11,
+    MTLGPUFamilyMetal3,
+    MTLGPUFamilyMetal4,
+};
+
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
+
+auto family_rank(id<MTLDevice> _Nullable device) -> std::ptrdiff_t {
+    return std::ranges::count_if(ranked_families, [device](MTLGPUFamily family) { return [device supportsFamily:family]; });
+}
+
+auto described(Gpu_feature feature) -> std::string {
+    const auto [family, operations] = feature_rows[std::to_underlying(feature)];
+    return std::format("{} ({} of MTLGPUFamilyApple{})", magic_enum::enum_name(feature), operations, family - MTLGPUFamilyApple1 + 1);
+}
 
 auto failure(Compute_failure kind, std::string detail, NSError* error = nil) -> std::unexpected<Compute_error> {
     const char* message = error.localizedDescription.UTF8String;
@@ -102,9 +155,27 @@ auto encode_dispatch(id<MTLCommandQueue> _Nonnull queue,
 
 }
 
+auto select_device() -> std::expected<id<MTLDevice>, Compute_error> {
+    @autoreleasepool {
+        NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
+        const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
+        const auto candidates = std::views::indices(listed.count + 1U) | std::views::transform([listed, fallback](NSUInteger at) -> id<MTLDevice> { return at == 0U ? fallback : listed[at - 1U]; });
+        return present(std::ranges::max(candidates, {}, family_rank), Compute_failure::device, "No Metal device");
+    }
+}
+
+auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error> {
+    return require(holds, Compute_failure::feature, std::format("{} lacks {}", device.name.UTF8String, capability));
+}
+
+auto supporting(id<MTLDevice> _Nonnull device, std::span<const Gpu_feature> features) -> std::expected<void, Compute_error> {
+    const auto missing = std::ranges::find_if(features, [device](Gpu_feature feature) { return ![device supportsFamily:feature_rows[std::to_underlying(feature)].family]; });
+    return missing == features.end() ? std::expected<void, Compute_error>{} : supporting(device, described(*missing), false);
+}
+
 auto Compute_harness::open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error> {
     @autoreleasepool {
-        const auto device = present(MTLCreateSystemDefaultDevice(), Compute_failure::device, "No Metal device");
+        const auto device = select_device();
         const auto queue = device.and_then([](id<MTLDevice> _Nonnull dev) { return present([dev newCommandQueue], Compute_failure::queue, "Cannot create Metal command queue"); });
         const auto library = queue.and_then([&device, &library_path](id<MTLCommandQueue> _Nonnull) { return load_library(*device, library_path); });
         return library.transform([&device, &queue](id<MTLLibrary> _Nonnull lib) { return Compute_harness{*device, *queue, lib}; });

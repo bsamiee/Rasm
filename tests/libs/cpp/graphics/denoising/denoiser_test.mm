@@ -38,8 +38,13 @@
 
 #include "catch2/matchers.hpp"
 #include "graphics/denoising/error.hpp"
+#include "metal/compute_harness.hpp"
 
 namespace {
+
+using rasm::test::metal::checked;
+using rasm::test::metal::select_device;
+using rasm::test::metal::supporting;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -77,12 +82,12 @@ struct Destroy_denoiser {
 struct Fixture {
     // --- [LIFECYCLE]
 
-    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device = checked(select_device());
     id<MTLCommandQueue> queue = [device newCommandQueue];
     std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> denoiser;
 
     Fixture() {
-        REQUIRE(device != nil);
+        checked(supporting(device, "OpenImageDenoise Metal devices", oidn::isMetalDeviceSupported(device)));
         REQUIRE(queue != nil);
         rasm_metal_error stale{.message = "unowned stale error"};
         rasm_metal_error* error = &stale;

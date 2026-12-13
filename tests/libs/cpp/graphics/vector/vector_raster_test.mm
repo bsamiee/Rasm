@@ -32,7 +32,9 @@ using rasm::test::metal::assert_pixels;
 using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
 using rasm::test::metal::Compute_harness;
+using rasm::test::metal::Gpu_feature;
 using rasm::test::metal::rgba32f_pass;
+using rasm::test::metal::supporting;
 using rasm::test::metal::upload_buffer;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,6 +42,7 @@ using rasm::test::metal::upload_buffer;
 constexpr std::array<float, 4> backdrop{0.0F, 0.0F, 0.25F, 0.25F};
 constexpr std::array<float, 4> red_over_blue{0.5F, 0.0F, 0.125F, 0.625F};
 constexpr double half_tolerance = 0.0005;
+constexpr std::array compaction_features{Gpu_feature::simd_permute, Gpu_feature::simd_reduction};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,6 +73,7 @@ inline constexpr auto compact = [](const Compute_harness& harness,
                                     std::span<const std::uint32_t> initial,
                                     std::span<const rasm_vector_clip_span> clip_spans = {},
                                     std::span<const rasm_vector_clip> clips = {}) {
+    checked(supporting(harness.device(), compaction_features));
     const std::size_t tiles = tile_count_of(uniforms);
     const std::vector<rasm_vector_tile_bin> bins(tiles);
     const std::vector<rasm_vector_clip_span> unclipped(primitives.size());
