@@ -18,10 +18,10 @@ Restore reports `NU1xxx` codes and `dotnet pack` reports `NU5xxx` codes, `TreatW
 |  [10]   | `NU1102` | Id exists, the version does not                               | Version `dotnet package search <id> --exact-match` lists     |
 |  [11]   | `NU1103` | Prerelease versions alone satisfy a stable range              | Name the prerelease version in the `PackageVersion` item     |
 |  [12]   | `NU1107` | Dependencies demand incompatible versions of one id           | Reference the package directly at the higher version         |
-|  [13]   | `NU1109` | Transitive pinning holds a package below a required version   | Raise the `PackageVersion`, or disable transitive pinning    |
+|  [13]   | `NU1109` | Transitive pinning holds a package below a required version   | Raise the `PackageVersion` to the required version           |
 |  [14]   | `NU1201` | Referenced project targets a newer framework                  | Lower the referenced framework or raise the consumer's       |
 |  [15]   | `NU1202` | Package has no asset for the project's framework              | Change the framework, or pick a version that targets it      |
-|  [16]   | `NU1301` | Source unreachable or missing                                 | Remove the source, or `RestoreIgnoreFailedSources`           |
+|  [16]   | `NU1301` | Source unreachable or missing                                 | Correct the source URL, or remove the source                 |
 |  [17]   | `NU1403` | Package content hash differs from its lock entry              | Confirm the source, then `dotnet restore --force-evaluate`   |
 |  [18]   | `NU1504` | `PackageReference` items repeat one id                        | Keep one item, `Update` changes metadata on it               |
 |  [19]   | `NU1506` | `PackageVersion` items repeat one id                          | Keep one item, `Update` changes it in a nested file          |

@@ -212,7 +212,7 @@ GOOD in a `netstandard2.0` analyzer project:
 - SMELL: `NoWarn` replacing inherited settings, or a local diagnostic exception in shared build properties
 - WHY: Replacement discards earlier project and package values, C# targets append compiler defaults inside `CoreCompile`
 - RULE:
-    - Fix source and dependency causes, unavoidable external defects take diagnostic-specific exceptions at affected lines or files
+    - Fix each diagnostic at its source or dependency cause
     - Required `NoWarn` assignments preserve inherited values through `$(NoWarn);`
 
 ### [02.7]-[AP-10]-[ERROR]-[RSP_OR_SOLUTION_PROPS_FOR_A_PROJECT_SETTING]

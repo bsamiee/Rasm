@@ -161,7 +161,7 @@ Tasks inside a target, `ItemGroup` and `PropertyGroup` children included, run at
 - `RemoveProperties` removes a global property the callee never reads, on a self-call it changes the instance key as `Properties` does
 - `SkipNonexistentProjects="true"` skips a missing project file, `SkipNonexistentTargets="true"` skips a project lacking the target
 - `BuildInParallel` follows `$(BuildInParallel)`, `StopOnFirstFailure` applies to a serial call alone, `BuildInParallel` ignores it
-- Inline tasks with `RoslynCodeTaskFactory` replace a property function for a loop over files or a .NET API outside the property function allowlist
+- Inline tasks with `RoslynCodeTaskFactory` run work over a file list or a .NET API outside the property function allowlist
 
 ```xml
 <Exec Command="dotnet --version" ConsoleToMSBuild="true" IgnoreExitCode="true" EchoOff="true"
