@@ -89,15 +89,11 @@ const upgrade = executor(
                 const { file, text, stated } = yield* read(source);
                 const moving = stated.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to, edits: pin.edit(to) })));
                 yield* Effect.forEach(moving, ({ at, value, to }) => Console.log(`${file}:${at} ${value} -> ${to}`), { discard: true });
-                if (!dryRun && Array.isReadonlyArrayNonEmpty(moving)) {
-                    yield* fs.writeFileString(join(root, file), applyEdits(text, moving.flatMap(Struct.get('edits'))));
-                }
+                yield* !dryRun && Array.isReadonlyArrayNonEmpty(moving) ? fs.writeFileString(join(root, file), applyEdits(text, moving.flatMap(Struct.get('edits')))) : Effect.void;
             }),
             { discard: true },
         );
-        if (Array.isReadonlyArrayNonEmpty(failures)) {
-            yield* Effect.fail(failures);
-        }
+        yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.fail(failures) : Effect.void;
     },
 );
 
