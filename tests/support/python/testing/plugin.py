@@ -1,35 +1,29 @@
-"""Hypothesis policy and dependency-gated pytest fixture registration."""
+"""Hypothesis profiles and storage, and the fixture plugin of each extra whose requirements are installed."""
 
-from importlib.util import find_spec
-import os
+from importlib.metadata import distributions, entry_points
 
 from hypothesis import settings
+from hypothesis.configuration import set_hypothesis_home_dir
+from packaging.requirements import Requirement
 import pytest
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _available(module: str, /) -> bool:
-    try:
-        return find_spec(module) is not None
-    except ModuleNotFoundError:
-        return False
-
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+settings.register_profile("default", settings.get_profile("default"), max_examples=40, deadline=None)
+settings.register_profile("thorough", settings.get_profile("default"), max_examples=250)
+
+_DISTRIBUTION = next(filter(None, (entry.dist for entry in entry_points(group="pytest11", value=__name__))))
+_NEEDS = frozenset(
+    (extra, requirement.name)
+    for requirement in map(Requirement, _DISTRIBUTION.requires or ())
+    for extra in _DISTRIBUTION.metadata.get_all("Provides-Extra", [])
+    if requirement.marker is not None and requirement.marker.evaluate({"extra": extra}) and not requirement.marker.evaluate()
+)
+_READY = {extra for extra, _ in _NEEDS} - {extra for extra, name in _NEEDS if not tuple(distributions(name=name))}
+
+pytest_plugins = tuple(entry.name for entry in _DISTRIBUTION.entry_points.select(group="pytest11") if entry.module.rpartition(".")[2] in _READY)
+
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Configures property testing and loads optional fixtures when their dependencies are installed."""
-    for profile, count in (("default", 40), ("ci", 100), ("thorough", 250)):
-        settings.register_profile(profile, max_examples=count, deadline=None)
-    settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
-
-    manager = config.pluginmanager
-    for name, module, dependencies in (
-        ("rasm_hosting", "rasm.testing.hosting", ("hypercorn", "anyio", "msgspec", "pytest_socket")),
-        ("rasm.telemetry", "rasm.testing.telemetry", ("opentelemetry.test.globals_test", "structlog")),
-        ("rasm_ocio", "rasm.testing.ocio", ("PyOpenColorIO",)),
-    ):
-        if not manager.hasplugin(name) and not manager.is_blocked(name) and all(map(_available, dependencies)):
-            manager.import_plugin(module)
+    """Keeps Hypothesis storage in the pytest cache folder."""
+    set_hypothesis_home_dir(config.cache.mkdir("hypothesis"))

@@ -203,9 +203,8 @@ def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> Non
 
 
 @pytest.mark.parametrize("profile, examples", [("default", 40), ("ci", 100), ("thorough", 250)])
-def test_hypothesis_profiles_are_selected_by_environment(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int) -> None:
-    """The base plugin selects each declared profile before test collection."""
-    monkeypatch.setenv("HYPOTHESIS_PROFILE", profile)
+def test_hypothesis_profiles_are_selected_by_option(pytester: pytest.Pytester, profile: str, examples: int) -> None:
+    """`--hypothesis-profile` selects each profile the base plugin layers on Hypothesis's own before test collection."""
     pytester.makepyfile(f"""
         from hypothesis import settings
 
@@ -213,35 +212,31 @@ def test_hypothesis_profiles_are_selected_by_environment(pytester: pytest.Pytest
             assert settings.default.max_examples == {examples}
             assert settings.default.deadline is None
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "hypothesispytest", "-p", "rasm.testing.plugin", f"--hypothesis-profile={profile}").assert_outcomes(passed=1)
 
 
 def test_base_plugin_does_not_require_optional_dependencies(pytester: pytest.Pytester) -> None:
-    """Missing optional dependency modules, including absent dotted parents, do not prevent collection."""
-    pytester.makeconftest("""
-        from importlib.util import find_spec
-        import pytest
-        from rasm.testing import plugin
+    """An extra whose requirements name absent distributions registers no plugin and does not prevent collection."""
+    pytester.makepyfile(
+        absent="""
+        from importlib import metadata
 
-        def available(module):
-            if module == "opentelemetry.test.globals_test":
-                raise ModuleNotFoundError("opentelemetry")
-            if module in ("hypercorn", "PyOpenColorIO"):
-                return None
-            return find_spec(module)
+        present = metadata.distributions
 
-        @pytest.hookimpl(tryfirst=True)
-        def pytest_configure(config):
-            plugin.find_spec = available
-    """)
+        def distributions(**context):
+            return iter(()) if context.get("name") in {"hypercorn", "opentelemetry-test-utils", "opencolorio"} else present(**context)
+
+        metadata.distributions = distributions
+    """
+    )
     pytester.makepyfile("""
         def test_base(pytestconfig):
             manager = pytestconfig.pluginmanager
-            assert not manager.hasplugin("rasm.testing.hosting")
-            assert not manager.hasplugin("rasm.testing.telemetry")
-            assert not manager.hasplugin("rasm.testing.ocio")
+            assert not manager.hasplugin("rasm_hosting")
+            assert not manager.hasplugin("rasm_telemetry")
+            assert not manager.hasplugin("rasm_ocio")
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "absent", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
 
 
 def test_loopback_socket_is_bound_and_enabled_without_portal(pytester: pytest.Pytester) -> None:
@@ -341,7 +336,7 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
             assert PyOpenColorIO.calls == [{expected!r}]
     """
     )
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin").assert_outcomes(passed=2)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm_ocio").assert_outcomes(passed=2)
 
 
 def test_benchmark_plugin_collects_cyclic_garbage_around_cases(pytester: pytest.Pytester) -> None:
