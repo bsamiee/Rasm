@@ -17,7 +17,7 @@ Hooks, declared tools, and agent types share one `mount` call and one runtime. T
 - `turn.step`, the one streaming event, takes a `Channel` of the engine's chunks ending in the step's result
 - `next.reply({ answer, toolUses })` answers a step with no model request
 - Hook failures log `<event>[:<tool>] hook failed: throw|timeout[: <message>]` to the debug log and pass the event on
-- Escape-interrupted hooks settle with the abort reason and log nothing
+- Escape-interrupted hooks settle with the abort reason and log `hook aborted` in place of `hook failed`
 
 ## [02]-[MODS]
 
