@@ -3,7 +3,7 @@ import { ExtensionEvents } from '@rasm/web-extension/events';
 import { Scripting } from '@rasm/web-extension/scripting';
 import { Storage } from '@rasm/web-extension/storage';
 import { Array, Context, Deferred, Effect, Exit, Fiber, Logger, Match, MutableRef, Option, Predicate, Record, Ref, Schema, Scope, Stream } from 'effect';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { assert, expect, it, onTestFinished, vi } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,9 +103,7 @@ const makePort = (name: string) => {
         onMessage: onMessage.event,
         onDisconnect: onDisconnect.event,
         postMessage: (message: unknown): void => {
-            if (MutableRef.get(disconnected)) {
-                throw new Error('Attempting to use a disconnected port object');
-            }
+            assert.isFalse(MutableRef.get(disconnected), 'Attempting to use a disconnected port object');
             MutableRef.update(posted, Array.append(message));
         },
         disconnect: (): void => {
