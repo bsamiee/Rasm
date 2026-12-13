@@ -207,7 +207,7 @@ const plugin = Plugin({
                     { runtime: `${interpreter} --show-version` },
                     UV_VERSION,
                     context.platformInput,
-                    ...UV_ENVIRONMENT.map((env) => ({ env })),
+                    ...UV_ENVIRONMENT.map((name) => ({ env: name })),
                 ];
                 const locking = [
                     ...tables
@@ -268,9 +268,7 @@ const plugin = Plugin({
                                 const packages = yield* Result.fromNullishOr(providers.get(tool), Function.constVoid);
                                 const included = !declaredClosure.isDisjointFrom(packages);
                                 const eligible = [...own, ...shared].filter((candidate) => (groupName === undefined ? candidate.name !== 'bench' : candidate.name === groupName));
-                                const group =
-                                    eligible.find(({ id }) => dependencies(id).some((dependency) => packages.has(dependency))) ??
-                                    (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(packages)));
+                                const group = eligible.find(({ id }) => dependencies(id).some((dependency) => packages.has(dependency))) ?? (included && groupName === undefined ? undefined : eligible.find(({ id }) => !groupClosures.getOrInsertComputed(id, () => reachDeclared([id])).isDisjointFrom(packages)));
                                 yield* Result.liftPredicate((groupName === undefined && included) || group !== undefined, identity, Function.constVoid);
                                 const shadowed = own.some((row) => row.name === group?.name && row.id !== group.id);
                                 const allPackages = owner || shadowed;
@@ -311,7 +309,7 @@ const plugin = Plugin({
                                 yield* Result.liftPredicate(folders, Array.isReadonlyArrayNonEmpty, Function.constVoid);
                                 const { group, selection, importInputs, plugins } = yield* select(matches);
                                 const venv = UndefinedOr.map(environmentPath, (at) => posix.relative(root, posix.join(at, hashArray([root, ...selection, ...pythonEnvironment]), group ?? '.venv')));
-                                const entryEnv = { ...(scoped && { UV_LOCKED: 'true' }), ...(venv !== undefined ? { UV_PROJECT_ENVIRONMENT: venv } : { VIRTUAL_ENV: '' }) };
+                                const entryEnv = { ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
                                 const globs = Array.cartesianWith(folders, matches, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 const ignored = Array.cartesianWith(folders, ignore, (at, file) => posix.join(escapeGlob(at), '**', file));
                                 return {
