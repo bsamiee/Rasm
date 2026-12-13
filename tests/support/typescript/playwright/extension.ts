@@ -292,94 +292,88 @@ class Extension {
         return Effect.promise(() =>
             live.evaluate(() => {
                 const key = Symbol.for('@rasm/testing/messages');
-                if (key in globalThis) {
-                    return;
-                }
-                const events = new Map<number, { readonly kind: string; readonly channel: string; readonly payload: unknown }>();
-                const consumed = new Set<number>();
-                const waiters = new Map<number, { readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void }>();
-                const summarizeObject = (object: object): Record<string, unknown> => {
-                    const out: Record<string, unknown> = {};
-                    Reflect.ownKeys(object)
-                        .flatMap((prop) => (typeof prop === 'string' ? [prop] : []))
-                        .forEach((prop) => {
-                            out[prop] = summarize(Reflect.get(object, prop));
+                if (!(key in globalThis)) {
+                    const events = new Map<number, { readonly kind: string; readonly channel: string; readonly payload: unknown }>();
+                    const consumed = new Set<number>();
+                    const waiters = new Map<number, { readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void }>();
+                    const summarize = (value: unknown): unknown => {
+                        const pick = [
+                            value instanceof Blob ? () => ({ _blob: true, type: value.type, size: value.size }) : undefined,
+                            value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? () => ({ _bytes: value.byteLength }) : undefined,
+                            globalThis.Array.isArray(value) ? () => value.map(summarize) : undefined,
+                            typeof value === 'object' && value !== null ? (): unknown => Object.assign({}, ...Reflect.ownKeys(value).flatMap((prop) => (typeof prop === 'string' ? [{ [prop]: summarize(Reflect.get(value, prop)) }] : []))) : undefined,
+                        ].find((build) => build !== undefined);
+                        return pick === undefined ? value : pick();
+                    };
+                    const record = (kind: string, channel: string, payload: unknown) => {
+                        const index = events.size;
+                        const entry = { kind, channel, payload: summarize(payload) };
+                        events.set(index, entry);
+                        waiters
+                            .entries()
+                            .filter(([, waiter]) => waiter.matches(entry))
+                            .forEach(([id, waiter]) => {
+                                consumed.add(index);
+                                waiters.delete(id);
+                                waiter.resolve(entry);
+                            });
+                    };
+                    const observePort = (port: chrome.runtime.Port) => {
+                        record('connect', port.name, null);
+                        port.onMessage.addListener((payload: unknown) => record('port-in', port.name, payload));
+                        port.onDisconnect.addListener(() => record('disconnect', port.name, null));
+                        const post = port.postMessage.bind(port);
+                        Reflect.set(port, 'postMessage', (payload: unknown) => {
+                            record('port-out', port.name, payload);
+                            post(payload);
                         });
-                    return out;
-                };
-                const summarize = (value: unknown): unknown => {
-                    const pick = [
-                        value instanceof Blob ? () => ({ _blob: true, type: value.type, size: value.size }) : undefined,
-                        value instanceof ArrayBuffer || ArrayBuffer.isView(value) ? () => ({ _bytes: value.byteLength }) : undefined,
-                        globalThis.Array.isArray(value) ? () => value.map(summarize) : undefined,
-                        typeof value === 'object' && value !== null ? () => summarizeObject(value) : undefined,
-                    ].find((build) => build !== undefined);
-                    return pick === undefined ? value : pick();
-                };
-                const record = (kind: string, channel: string, payload: unknown) => {
-                    const index = events.size;
-                    const entry = { kind, channel, payload: summarize(payload) };
-                    events.set(index, entry);
-                    const matched = globalThis.Array.from(waiters).filter(([, waiter]) => waiter.matches(entry));
-                    if (matched.length > 0) {
-                        consumed.add(index);
-                        matched.forEach(([id, waiter]) => {
-                            waiters.delete(id);
-                            waiter.resolve(entry);
-                        });
-                    }
-                };
-                const observePort = (port: chrome.runtime.Port) => {
-                    record('connect', port.name, null);
-                    port.onMessage.addListener((payload: unknown) => record('port-in', port.name, payload));
-                    port.onDisconnect.addListener(() => record('disconnect', port.name, null));
-                    const post = port.postMessage.bind(port);
-                    Reflect.set(port, 'postMessage', (payload: unknown) => {
-                        record('port-out', port.name, payload);
-                        post(payload);
+                    };
+                    browser.runtime.onConnect.addListener(observePort);
+                    browser.runtime.onMessage.addListener((payload: unknown) => record('runtime-in', 'runtime', payload));
+                    const connectTab = browser.tabs.connect.bind(browser.tabs);
+                    Reflect.set(browser.tabs, 'connect', (tabId: number, info?: chrome.tabs.ConnectInfo) => {
+                        const port = connectTab(tabId, info);
+                        observePort(port);
+                        return port;
                     });
-                };
-                browser.runtime.onConnect.addListener(observePort);
-                browser.runtime.onMessage.addListener((payload: unknown) => record('runtime-in', 'runtime', payload));
-                const connectTab = browser.tabs.connect.bind(browser.tabs);
-                Reflect.set(browser.tabs, 'connect', (tabId: number, info?: chrome.tabs.ConnectInfo) => {
-                    const port = connectTab(tabId, info);
-                    observePort(port);
-                    return port;
-                });
-                const sendTab = browser.tabs.sendMessage.bind(browser.tabs);
-                Reflect.set(browser.tabs, 'sendMessage', (tabId: number, message: unknown, options?: chrome.tabs.MessageSendOptions) => {
-                    record('runtime-out', `tab:${tabId}`, message);
-                    return options === undefined ? sendTab(tabId, message) : sendTab(tabId, message, options);
-                });
-                const sendRuntime = browser.runtime.sendMessage.bind(browser.runtime);
-                Reflect.set(browser.runtime, 'sendMessage', (...args: readonly unknown[]) => {
-                    const [first, second] = args;
-                    const directed = typeof first === 'string' && args.length >= 2;
-                    record('runtime-out', directed ? first : 'runtime', directed ? second : first);
-                    const result: unknown = Reflect.apply(sendRuntime, browser.runtime, args);
-                    return result;
-                });
-                Reflect.set(globalThis, key, {
-                    list: () => globalThis.Array.from(events.values()),
-                    clear: () => {
-                        events.clear();
-                        consumed.clear();
-                    },
-                    cancel: (id: number) => waiters.delete(id),
-                    wait: (wanted: { readonly kind?: string; readonly channel?: string; readonly tag?: string }, id: number) => {
-                        const matches = (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) =>
-                            (wanted.kind === undefined || entry.kind === wanted.kind) && (wanted.channel === undefined || entry.channel === wanted.channel) && (wanted.tag === undefined || (typeof entry.payload === 'object' && entry.payload !== null && '_tag' in entry.payload && entry.payload._tag === wanted.tag));
-                        const hit = globalThis.Array.from(events.entries()).find(([index, entry]) => !consumed.has(index) && matches(entry));
-                        if (hit !== undefined) {
-                            consumed.add(hit[0]);
-                            return Promise.resolve(hit[1]);
-                        }
-                        const { promise, resolve } = Promise.withResolvers<unknown>();
-                        waiters.set(id, { matches, resolve });
-                        return promise;
-                    },
-                });
+                    const sendTab = browser.tabs.sendMessage.bind(browser.tabs);
+                    Reflect.set(browser.tabs, 'sendMessage', (tabId: number, message: unknown, options?: chrome.tabs.MessageSendOptions) => {
+                        record('runtime-out', `tab:${tabId}`, message);
+                        return options === undefined ? sendTab(tabId, message) : sendTab(tabId, message, options);
+                    });
+                    const sendRuntime = browser.runtime.sendMessage.bind(browser.runtime);
+                    Reflect.set(browser.runtime, 'sendMessage', (...args: readonly unknown[]) => {
+                        const [first, second] = args;
+                        const directed = typeof first === 'string' && args.length >= 2;
+                        record('runtime-out', directed ? first : 'runtime', directed ? second : first);
+                        const result: unknown = Reflect.apply(sendRuntime, browser.runtime, args);
+                        return result;
+                    });
+                    Reflect.set(globalThis, key, {
+                        list: () => globalThis.Array.from(events.values()),
+                        clear: () => {
+                            events.clear();
+                            consumed.clear();
+                        },
+                        cancel: (id: number) => waiters.delete(id),
+                        wait: (wanted: { readonly kind?: string; readonly channel?: string; readonly tag?: string }, id: number) => {
+                            const matches = (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) =>
+                                (wanted.kind === undefined || entry.kind === wanted.kind) && (wanted.channel === undefined || entry.channel === wanted.channel) && (wanted.tag === undefined || (typeof entry.payload === 'object' && entry.payload !== null && '_tag' in entry.payload && entry.payload._tag === wanted.tag));
+                            const { promise, resolve } = Promise.withResolvers<unknown>();
+                            waiters.set(id, { matches, resolve });
+                            events
+                                .entries()
+                                .filter(([index, entry]) => !consumed.has(index) && matches(entry))
+                                .take(1)
+                                .forEach(([index, entry]) => {
+                                    consumed.add(index);
+                                    waiters.delete(id);
+                                    resolve(entry);
+                                });
+                            return promise;
+                        },
+                    });
+                }
             }),
         );
     }
@@ -395,21 +389,12 @@ class Extension {
     #trackWorker(worker: Worker) {
         return this.#workerLock.withPermits(1)(
             Effect.gen({ self: this }, function* () {
-                if (
-                    this.#trackedWorker.pipe(
-                        MutableRef.get,
-                        Option.exists((held) => held === worker),
-                    )
-                ) {
-                    return;
-                }
                 yield* this.#detachTrackedWorker();
                 const target = yield* this.#targets('service_worker').pipe(
                     Effect.flatMap((infos) => Option.fromUndefinedOr(infos.find(({ url }) => url === worker.url())).pipe(Effect.fromOption(() => new Cause.UnknownError(infos, `No service_worker CDP target found for ${worker.url()}`)))),
                     Effect.retry(Schedule.max([POLL_SCHEDULE, Schedule.recurs(40)])),
                 );
                 const { sessionId } = yield* Effect.promise(() => this.#browser.send('Target.attachToTarget', { targetId: target.targetId, flatten: false }));
-                const detached = MutableRef.make(false);
                 const onMessage = (event: { readonly sessionId: string; readonly message: string }) => {
                     const failure = Option.liftPredicate(event, ({ sessionId: id }) => id === sessionId).pipe(
                         Option.flatMap(({ message }) => decodeTargetMessage(message)),
@@ -422,20 +407,24 @@ class Extension {
                         MutableRef.update(this.#errors, Chunk.append(`service-worker exception: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`));
                     }
                 };
-                const detach = Effect.gen({ self: this }, function* () {
-                    if (MutableRef.get(detached)) {
-                        return;
-                    }
-                    MutableRef.set(detached, true);
-                    this.#browser.off('Target.receivedMessageFromTarget', onMessage);
-                    yield* Effect.ignoreCause(Effect.promise(() => this.#browser.send('Target.detachFromTarget', { sessionId })));
-                });
+                const detach = yield* Effect.cached(Effect.sync(() => this.#browser.off('Target.receivedMessageFromTarget', onMessage)).pipe(Effect.andThen(Effect.ignoreCause(Effect.promise(() => this.#browser.send('Target.detachFromTarget', { sessionId }))))));
                 MutableRef.set(this.#detachWorker, detach);
                 MutableRef.set(this.#trackedWorker, Option.some(worker));
                 this.#browser.on('Target.receivedMessageFromTarget', onMessage);
                 yield* Scope.addFinalizer(this.#scope, detach);
                 yield* Effect.promise(() => this.#browser.send('Target.sendMessageToTarget', { sessionId, message: Formatter.formatJson({ id: 1, method: 'Runtime.enable' }) }));
-            }),
+            }).pipe(
+                Effect.when(
+                    Effect.sync(
+                        () =>
+                            !this.#trackedWorker.pipe(
+                                MutableRef.get,
+                                Option.exists((held) => held === worker),
+                            ),
+                    ),
+                ),
+                Effect.asVoid,
+            ),
         );
     }
 
@@ -453,19 +442,18 @@ class Extension {
             const onServiceWorker = (next: Worker) => {
                 const current = MutableRef.get(this.#worker);
                 const keepCurrent = Option.exists(current, (held) => held === next || (this.#liveWorkers().includes(held) && next !== held));
-                if (new URL(next.url()).host !== this.#id || keepCurrent) {
-                    return;
-                }
-                MutableRef.set(this.#worker, Option.some(next));
-                this.#runFork(
-                    this.#trackWorker(next).pipe(
-                        Effect.catchCause((cause) =>
-                            Effect.sync(() => {
-                                MutableRef.update(this.#errors, Chunk.append(`service-worker attach failed: ${Cause.pretty(cause)}`));
-                            }),
+                if (new URL(next.url()).host === this.#id && !keepCurrent) {
+                    MutableRef.set(this.#worker, Option.some(next));
+                    this.#runFork(
+                        this.#trackWorker(next).pipe(
+                            Effect.catchCause((cause) =>
+                                Effect.sync(() => {
+                                    MutableRef.update(this.#errors, Chunk.append(`service-worker attach failed: ${Cause.pretty(cause)}`));
+                                }),
+                            ),
                         ),
-                    ),
-                );
+                    );
+                }
             };
             this.#context.on('serviceworker', onServiceWorker);
             yield* Scope.addFinalizer(
@@ -520,31 +508,30 @@ class Extension {
 
     #emulatePageTransparency(target: Page, enabled: boolean) {
         return Effect.gen({ self: this }, function* () {
-            const first = !this.#transparency.has(target);
-            this.#transparency.set(target, enabled);
-            if (first) {
-                const onFrame = (frame: Frame) => {
-                    const active = this.#transparency.get(target);
-                    if (active !== undefined && frame !== target.mainFrame()) {
-                        this.#runFork(Effect.ignoreCause(this.#applyReducedTransparency(frame, active)));
-                    }
-                };
-                const onDetach = (frame: Frame) => {
-                    this.#sessions.delete(frame);
-                };
-                target.on('frameattached', onFrame);
-                target.on('framenavigated', onFrame);
-                target.on('framedetached', onDetach);
-                yield* Scope.addFinalizer(
-                    this.#scope,
+            const onFrame = (frame: Frame) => {
+                const active = this.#transparency.get(target);
+                if (active !== undefined && frame !== target.mainFrame()) {
+                    this.#runFork(Effect.ignoreCause(this.#applyReducedTransparency(frame, active)));
+                }
+            };
+            const onDetach = (frame: Frame) => {
+                this.#sessions.delete(frame);
+            };
+            yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                    target.on('frameattached', onFrame);
+                    target.on('framenavigated', onFrame);
+                    target.on('framedetached', onDetach);
+                }),
+                () =>
                     Effect.sync(() => {
                         target.off('frameattached', onFrame);
                         target.off('framenavigated', onFrame);
                         target.off('framedetached', onDetach);
                         this.#transparency.delete(target);
                     }),
-                );
-            }
+            ).pipe(Scope.provide(this.#scope), Effect.when(Effect.sync(() => !this.#transparency.has(target))));
+            this.#transparency.set(target, enabled);
             yield* this.#applyReducedTransparency(target, enabled);
             yield* Effect.forEach(
                 target.frames().filter((frame) => frame !== target.mainFrame()),
@@ -614,25 +601,28 @@ class Extension {
     #liveWorker() {
         return Effect.gen({ self: this }, function* () {
             const prefix = `chrome-extension://${this.#id}/`;
-            const running = yield* this.#targets('service_worker');
-            if (!running.some(({ url }) => url.startsWith(prefix))) {
-                yield* Effect.gen({ self: this }, function* () {
-                    const wake = yield* Effect.acquireDisposable(Effect.promise(() => this.#context.newPage()));
-                    yield* Effect.promise(() => wake.goto(`${prefix}manifest.json`));
-                    yield* Effect.promise(() => wake.evaluate(() => browser.runtime.sendMessage(null).catch(() => undefined)));
-                    yield* this.#targets('service_worker').pipe(
-                        Effect.filterOrFail(
-                            (infos) => infos.some(({ url }) => url.startsWith(prefix)),
-                            (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not start`),
-                        ),
-                        Effect.retry(POLL_SCHEDULE),
-                        Effect.timeoutOrElse({
-                            duration: DEFAULT_TIMEOUT,
-                            orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)),
-                        }),
-                    );
-                }).pipe(Effect.scoped);
-            }
+            yield* this.#targets('service_worker').pipe(
+                Effect.filterOrElse(
+                    (running) => running.some(({ url }) => url.startsWith(prefix)),
+                    () =>
+                        Effect.gen({ self: this }, function* () {
+                            const wake = yield* Effect.acquireDisposable(Effect.promise(() => this.#context.newPage()));
+                            yield* Effect.promise(() => wake.goto(`${prefix}manifest.json`));
+                            yield* Effect.promise(() => wake.evaluate(() => browser.runtime.sendMessage(null).catch(() => undefined)));
+                            yield* this.#targets('service_worker').pipe(
+                                Effect.filterOrFail(
+                                    (infos) => infos.some(({ url }) => url.startsWith(prefix)),
+                                    (infos) => new Cause.UnknownError(infos, `Service worker for ${this.#id} did not start`),
+                                ),
+                                Effect.retry(POLL_SCHEDULE),
+                                Effect.timeoutOrElse({
+                                    duration: DEFAULT_TIMEOUT,
+                                    orElse: () => Effect.fail(new Cause.TimeoutError(`Service worker for ${this.#id} did not start within ${Duration.format(DEFAULT_TIMEOUT)}`)),
+                                }),
+                            );
+                        }).pipe(Effect.scoped),
+                ),
+            );
             const active = Array.findLast(this.#liveWorkers(), Function.constTrue);
             const live = yield* Option.match(active, {
                 onSome: Effect.succeed,
@@ -647,13 +637,8 @@ class Extension {
     #act(page: Page) {
         return Effect.gen({ self: this }, function* () {
             const prefix = `chrome-extension://${this.#id}/`;
-            const [{ targetId }, running] = yield* Effect.all([this.#tabbed(page), this.#targets('service_worker')], { concurrency: 'unbounded' });
-            const trigger = Effect.promise(() => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }));
-            if (running.some(({ url }) => url.startsWith(prefix))) {
-                yield* trigger;
-                return;
-            }
-            yield* trigger;
+            const { targetId } = yield* this.#tabbed(page);
+            yield* Effect.promise(() => this.#browser.send('Extensions.triggerAction', { id: this.#id, targetId }));
             yield* this.#targets('service_worker').pipe(
                 Effect.filterOrFail(
                     (infos) => infos.some(({ url }) => url.startsWith(prefix)),
@@ -661,11 +646,13 @@ class Extension {
                 ),
                 Effect.retry(POLL_SCHEDULE),
                 Effect.timeoutOption('2 seconds'),
+                Effect.andThen(() =>
+                    Array.findLast(this.#liveWorkers(), Function.constTrue).pipe(
+                        Option.map((woken) => this.#adoptWorker(woken)),
+                        Effect.transposeOption,
+                    ),
+                ),
             );
-            const woken = Array.findLast(this.#liveWorkers(), Function.constTrue);
-            if (Option.isSome(woken)) {
-                yield* this.#adoptWorker(woken.value);
-            }
         });
     }
 
@@ -769,27 +756,30 @@ class Extension {
             const prefix = `chrome-extension://${this.#id}/`;
             const clearWorker = this.#workerLock.withPermits(1)(this.#detachTrackedWorker().pipe(Effect.andThen(Effect.sync(() => MutableRef.set(this.#worker, Option.none())))));
             yield* clearWorker;
-            const before = yield* this.#targets('service_worker');
-            if (before.some(({ url }) => url.startsWith(prefix))) {
-                const session = yield* this.#cdp(page);
-                const versions = new Set<string>();
-                const firstRunning = yield* Deferred.make<void>();
-                const onUpdated = ({ versions: list }: { readonly versions: readonly { readonly versionId: string; readonly scriptURL: string; readonly runningStatus: string }[] }) => {
-                    list.filter(({ scriptURL, runningStatus }) => scriptURL.startsWith(prefix) && runningStatus === 'running').forEach(({ versionId }) => {
-                        versions.add(versionId);
-                    });
-                    if (versions.size > 0) {
-                        Deferred.doneUnsafe(firstRunning, Exit.void);
-                    }
-                };
-                session.on('ServiceWorker.workerVersionUpdated', onUpdated);
-                yield* Effect.addFinalizer(() => Effect.sync(() => session.off('ServiceWorker.workerVersionUpdated', onUpdated)));
-                yield* Effect.promise(() => session.send('ServiceWorker.enable'));
-                yield* Deferred.await(firstRunning).pipe(Effect.timeoutOption('500 millis'));
-                const candidates = [...new Set([...versions, ...Array.range(0, 9).map(String)])];
-                yield* Effect.forEach(candidates, (versionId) => Effect.tryPromise({ try: () => session.send('ServiceWorker.stopWorker', { versionId }), catch: Function.constVoid }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true });
-                yield* Effect.tryPromise({ try: () => session.send('ServiceWorker.stopAllWorkers'), catch: Function.constVoid }).pipe(Effect.ignore);
-            }
+            yield* this.#targets('service_worker').pipe(
+                Effect.filterOrElse(
+                    (before) => !before.some(({ url }) => url.startsWith(prefix)),
+                    () =>
+                        Effect.gen({ self: this }, function* () {
+                            const session = yield* this.#cdp(page);
+                            const versions = new Set<string>();
+                            const firstRunning = yield* Deferred.make<void>();
+                            const onUpdated = ({ versions: list }: { readonly versions: readonly { readonly versionId: string; readonly scriptURL: string; readonly runningStatus: string }[] }) => {
+                                list.filter(({ scriptURL, runningStatus }) => scriptURL.startsWith(prefix) && runningStatus === 'running').forEach(({ versionId }) => {
+                                    versions.add(versionId);
+                                    Deferred.doneUnsafe(firstRunning, Exit.void);
+                                });
+                            };
+                            session.on('ServiceWorker.workerVersionUpdated', onUpdated);
+                            yield* Effect.addFinalizer(() => Effect.sync(() => session.off('ServiceWorker.workerVersionUpdated', onUpdated)));
+                            yield* Effect.promise(() => session.send('ServiceWorker.enable'));
+                            yield* Deferred.await(firstRunning).pipe(Effect.timeoutOption('500 millis'));
+                            const candidates = [...new Set([...versions, ...Array.range(0, 9).map(String)])];
+                            yield* Effect.forEach(candidates, (versionId) => Effect.tryPromise({ try: () => session.send('ServiceWorker.stopWorker', { versionId }), catch: Function.constVoid }).pipe(Effect.ignore), { concurrency: 'unbounded', discard: true });
+                            yield* Effect.tryPromise({ try: () => session.send('ServiceWorker.stopAllWorkers'), catch: Function.constVoid }).pipe(Effect.ignore);
+                        }),
+                ),
+            );
             yield* this.#targets('service_worker').pipe(
                 Effect.filterOrFail(
                     (running) => !running.some(({ url }) => url.startsWith(prefix)),

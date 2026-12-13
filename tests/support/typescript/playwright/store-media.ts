@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { type BrowserContext, expect, type Frame, type Page } from '@playwright/test';
-import { type Array, Effect, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { Extension } from '#/playwright/extension';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,9 +48,7 @@ const StoreMedia = {
     hosted,
     ready: (target: Page | Frame, { canvases }: { readonly canvases?: number } = {}) =>
         Effect.gen(function* () {
-            if (canvases !== undefined) {
-                yield* Effect.promise(() => expect(target.locator('canvas[data-bitmap-canvas][data-status="loaded"]')).toHaveCount(canvases));
-            }
+            yield* Effect.forEach(Array.fromNullishOr(canvases), (count) => Effect.promise(() => expect(target.locator('canvas[data-bitmap-canvas][data-status="loaded"]')).toHaveCount(count)), { discard: true });
             yield* waitPaint(target);
         }).pipe(Effect.runPromise),
     define: (
@@ -64,7 +62,7 @@ const StoreMedia = {
             readonly after?: (stage: { readonly page: Page; readonly extension: Extension; readonly open: (url: string, body: string) => Promise<void> }) => Promise<void>;
         }> & { readonly length: 1 | 2 | 3 | 4 | 5 },
     ) => {
-        scenes.forEach(({ name, url, body, colorScheme, shows, after }, index) =>
+        scenes.forEach(({ name, url, body, colorScheme, shows, after = () => Promise.resolve() }, index) =>
             Extension.test(`captures screenshot ${index + 1}, ${name}, at ${url}`, ({ page, context, extension, deviceScaleFactor }, { project: { outputDir } }) =>
                 Effect.gen(function* () {
                     const scale = deviceScaleFactor ?? 1;
@@ -80,12 +78,8 @@ const StoreMedia = {
                         onUndefined: () => Effect.promise(() => page.goto(url)),
                         onDefined: (markup) => Effect.promise(() => open(url, markup)),
                     });
-                    if (shows !== undefined) {
-                        yield* Effect.promise(() => extension.act(page).then(() => expect(page.getByRole(shows)).toBeVisible()));
-                    }
-                    if (after !== undefined) {
-                        yield* Effect.promise(() => after({ page, extension, open }));
-                    }
+                    yield* Effect.forEach(Array.fromNullishOr(shows), (role) => Effect.promise(() => extension.act(page).then(() => expect(page.getByRole(role)).toBeVisible())), { discard: true });
+                    yield* Effect.promise(() => after({ page, extension, open }));
                     yield* waitPaint(page);
                     yield* Effect.promise(() => page.screenshot({ path: join(outputDir, `screenshot-${index + 1}-${name}.png`), scale: 'device', animations: 'disabled' }));
                 }).pipe(Effect.runPromise),

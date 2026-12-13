@@ -93,7 +93,7 @@ const waitFrames = (page: Page) =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Budgets = {
-    assertZeroCls: (page: Page, action?: () => Promise<unknown>) =>
+    assertZeroCls: (page: Page, action: () => Promise<unknown> = () => Promise.resolve()) =>
         Effect.gen(function* () {
             yield* Effect.promise(() =>
                 page.evaluate(() => {
@@ -104,24 +104,21 @@ const Budgets = {
                         });
                     });
                     observer.observe({ type: 'layout-shift', buffered: true });
-                    Reflect.set(globalThis, Symbol.for('@rasm/testing/cls'), { observer, entries });
+                    Reflect.set(globalThis, Symbol.for('@rasm/testing/cls'), () => {
+                        const recorded = [...entries, ...observer.takeRecords()];
+                        observer.disconnect();
+                        return recorded.reduce<number>((sum, entry) => sum + ('value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0);
+                    });
                 }),
             );
-            if (action !== undefined) {
-                yield* Effect.promise(action);
-            }
+            yield* Effect.promise(action);
             yield* waitFrames(page);
             const total = yield* Effect.promise(() =>
                 page.evaluate(() => {
                     const key = Symbol.for('@rasm/testing/cls');
-                    const state: unknown = Reflect.get(globalThis, key);
+                    const settle: unknown = Reflect.get(globalThis, key);
                     Reflect.deleteProperty(globalThis, key);
-                    if (typeof state !== 'object' || state === null || !('observer' in state) || !('entries' in state) || !(state.observer instanceof PerformanceObserver) || !(state.entries instanceof Set)) {
-                        return 0;
-                    }
-                    const recorded: readonly unknown[] = [...state.entries, ...state.observer.takeRecords()];
-                    state.observer.disconnect();
-                    return recorded.reduce<number>((sum, entry) => sum + (typeof entry === 'object' && entry !== null && 'value' in entry && typeof entry.value === 'number' ? entry.value : 0), 0);
+                    return typeof settle === 'function' ? globalThis.Number(Reflect.apply(settle, undefined, [])) : 0;
                 }),
             );
             expect(total, 'cumulative layout shift').toBe(0);

@@ -22,9 +22,7 @@ const vitestConfig = {
             },
             project,
         }) => {
-            if (project.config.pool === 'forks' && inspector.enabled !== true && !inspector.openInMainProcess) {
-                Object.assign(project.config, { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] });
-            }
+            Object.assign(project.config, project.config.pool === 'forks' && inspector.enabled !== true && !inspector.openInMainProcess ? { execArgv: [...project.config.execArgv, `--process-timeout=${10 * 60_000}ms`, '--process-timeout-worker-stacks'] } : {});
         },
     } satisfies Plugin,
     base: {

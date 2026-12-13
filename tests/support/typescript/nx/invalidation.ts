@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { escapeGlob, type NxJsonConfiguration, type ProjectFileMap, type ProjectGraph } from '@nx/devkit';
+import { escapeGlob, type NxJsonConfiguration, type ProjectFileMap, type ProjectGraph, type Task } from '@nx/devkit';
 import { isCacheableTask } from '@nx/devkit/internal';
 import { Array, Cause, type Data, Effect, Function, Graph, Match, Number, Option, Order, pipe, Predicate, Record, Struct } from 'effect';
 import { expandNamedInput, extractPatternsFromFileSets, filterUsingGlobPatterns, getInputs, getNamedInputs } from 'nx/src/hasher/task-hasher';
@@ -155,12 +155,8 @@ const Invalidation = {
                         [{ file: probe.file, hash: '' }],
                         extractPatternsFromFileSets(expandNamedInput('production', named)).map((pattern) => pattern.replace('{workspaceRoot}/', '')),
                     ).length === 0;
-                const isAccounted = (taskId: string, seen: ReadonlySet<string>, allowedProjects: readonly string[]): boolean => {
-                    const targetTask = selected.taskGraph.tasks[taskId];
-                    const reasons = Array.dedupe([...(explanation.affected[taskId] ?? []), ...(explanation.upstream[taskId] ?? [])]);
-                    if (targetTask === undefined || !Array.isReadonlyArrayNonEmpty(reasons)) {
-                        return false;
-                    }
+                const isAccounted = (targetTask: Task, seen: ReadonlySet<string>, allowedProjects: readonly string[]): boolean => {
+                    const reasons = Array.dedupe([...(explanation.affected[targetTask.id] ?? []), ...(explanation.upstream[targetTask.id] ?? [])]);
                     const taskInputs = getInputs(targetTask, graph, nxJson);
                     const taskRoot = graph.nodes[targetTask.target.project]?.data.root ?? '';
                     const projectPatterns = taskInputs.projectInputs
@@ -180,20 +176,23 @@ const Invalidation = {
                               .filter((pattern) => !/[*?{[]/u.test(pattern))
                         : [];
                     const declared = new Set([...projectPatterns, ...exactSelf, ...exactDeps]);
-                    return reasons.every(({ kind, pattern, producer }) =>
-                        kind === 'input-file'
-                            ? pattern !== undefined && declared.has(pattern)
-                            : kind === 'dependent-output' &&
-                              producer !== undefined &&
-                              !seen.has(producer) &&
-                              Option.exists(Option.fromUndefinedOr(selected.taskGraph.tasks[producer]), (producerTask) => allowedProjects.includes(producerTask.target.project) || isAccounted(producer, new Set([...seen, taskId]), allowedProjects)),
+                    return (
+                        Array.isReadonlyArrayNonEmpty(reasons) &&
+                        reasons.every(({ kind, pattern, producer }) =>
+                            kind === 'input-file'
+                                ? pattern !== undefined && declared.has(pattern)
+                                : kind === 'dependent-output' &&
+                                  producer !== undefined &&
+                                  !seen.has(producer) &&
+                                  Option.exists(Option.fromUndefinedOr(selected.taskGraph.tasks[producer]), (producerTask) => allowedProjects.includes(producerTask.target.project) || isAccounted(producerTask, new Set([...seen, targetTask.id]), allowedProjects)),
+                        )
                     );
                 };
                 const falseInvalidations = invalidated
                     .filter((task) => {
                         const production = (graph.nodes[task.target.project]?.data.targets?.[task.target.target]?.inputs ?? []).some((entry) => entry === 'production' || (Predicate.isObject(entry) && 'input' in entry && entry.input === 'production' && !('projects' in entry) && !('dependencies' in entry)));
                         const isRootCheck = graph.nodes[task.target.project]?.data.root === '.' && verb(task.target.target, 'check');
-                        const outsideAllowed = (allowedProjects: readonly string[]) => !isRootCheck && !allowedProjects.includes(task.target.project) && !isAccounted(task.id, new Set(), allowedProjects);
+                        const outsideAllowed = (allowedProjects: readonly string[]) => !isRootCheck && !allowedProjects.includes(task.target.project) && !isAccounted(task, new Set(), allowedProjects);
                         return Match.value(probe).pipe(
                             Match.tag('Readme', Function.constTrue),
                             Match.tag('LeafSource', 'SharedLib', 'Manifest', 'SharedFile', ({ allowedProjects }) => outsideAllowed(allowedProjects)),
