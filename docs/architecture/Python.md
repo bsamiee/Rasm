@@ -1,10 +1,10 @@
 # [PYTHON]
 
-`uv` workspace layout, PEP 420 `rasm.<domain>` namespace packages, submodule exports, dependency hygiene, and checks for `libs/python/`.
+Package boundaries and dependency ownership for `libs/python/`.
 
 ## [01]-[TAXONOMY]
 
-Python libraries keep package files at `libs/python/<category>/<project>/`. Installed distributions share the implicit `rasm` namespace.
+Python libraries keep package files at `libs/python/<category>/<project>/`. Each runtime library declares one import package under the implicit `rasm` namespace.
 
 | [INDEX] | [PROJECT]                   | [IMPORT_PATH]     | [BOUNDARY]                  |
 | :-----: | :-------------------------- | :---------------- | :-------------------------- |
@@ -15,72 +15,39 @@ Python libraries keep package files at `libs/python/<category>/<project>/`. Inst
 |  [05]   | `runtime/cli`               | `rasm.cli`        | CLI invocation              |
 |  [06]   | `runtime/telemetry`         | `rasm.telemetry`  | Logging and tracing         |
 |  [07]   | `graphics/typography`       | `rasm.typography` | Font outlines and shaping   |
-|  [08]   | `blender/opencolorio-stubs` | `PyOpenColorIO`   | Generated stubs             |
+|  [08]   | `blender/opencolorio-stubs` | `PyOpenColorIO`   | Generated binding stubs     |
 
 ## [02]-[BOUNDARIES]
 
 - Distribution names remain stable when import paths change
 - Shared source must support every workspace interpreter that loads it
-- Separate reusable domain code from host-specific integration
+- Keep reusable `bpy` integration in `rasm.blender`. Imaging and rendering run in standalone Python and resolve through Blender's `uv.lock`
+- Each workspace member declares its direct dependencies
+- Use [Python tooling](../Python.md) for uv workspaces, manifests, editable installs, and packaging
 
-## [03]-[UV_WORKSPACES]
+## [03]-[MODULE_EXPORTS]
 
-Repository Python code spans separate `uv` workspace roots (`uv.lock` and `libs/python/blender/uv.lock`) matched to interpreter constraints:
-- Root `pyproject.toml` (`>=3.15`, `uv.lock`) owns general libraries in `data`, `graphics`, and `runtime`, CLIs, and tools
-- Blender root `libs/python/blender/pyproject.toml` (`==3.13.*`, `libs/python/blender/uv.lock`) owns `bpy` libs, stubs, apps, and Blender suites
-- Darkroom (`products/apps/blender/darkroom/`) is a `package = false` member of `libs/python/blender/pyproject.toml`, never a separate root
-- Cross-workspace `>=3.13` libs (`rasm-records`, `rasm-telemetry`, Refurb, and test support) resolve via `{ workspace = "../../.." }`
-- Nx gives each task a temporary uv environment. Each workspace’s `.venv` supplies its editor environment
-- Both roots default to groups `dev` and `test`. Nx selects task groups explicitly
-- Each member declares direct dependencies. The workspace lock resolves versions within the member’s compatibility constraints
+- Single-domain packages export their API through root `__init__.py` and list it in `__all__` under `[EXPORTS]`
+- Multi-domain packages expose each domain at its own public import path (`rasm.imaging.color`)
+- Leading underscores mark private modules, subpackages, and names
+- Library distributions use relative imports internally and declared import paths across distributions
+- Use `lazy` where a module requires Python 3.15 or later. Keep Python 3.13 package roots free of imports that load optional dependencies
 
-## [04]-[PACKAGE_LAYOUT]
+## [04]-[ERRORS]
 
-Library source files sit directly in the project directory.
+- `rasm.records` owns frozen `Fault` records, nonempty `Faults` tuples, and `Outcome[T]` (`Result[T, Faults]`)
+- Reason enums supply message templates. `Fault.of` renders subject and member to text and preserves the refused value or exception as `cause`
+- Use the [functional guide](../functional/Python.md) for absence, failure, and exception handling
 
-```text
-libs/python/blender/imaging/
-├── pyproject.toml
-├── __init__.py
-├── py.typed
-├── color/
-├── files/
-├── geometry/
-└── sampling/
-```
+## [05]-[ENFORCEMENT]
 
-- Hatchling maps files from the project root to the leaf in `targets.wheel.sources`
-- Each Hatchling editable install adds a `.pth` for its projection under `.config/python/`. The projection links to the flat source
-- Library wheels include their `py.typed` marker in their exclusive import package
-- Hatchling generates `PyOpenColorIO-stubs` from the exact Blender binding versions declared in the stub member’s build requirements
-- Blender packaging verifies wheel import metadata and stages local portions under the extension package
-
-## [05]-[MODULE_EXPORTS]
-
-Package APIs use focused public domain submodules in place of mega-barrel `__init__.py` dumps over `_private` trees:
-- Small single-domain packages keep a thin root `__init__.py` with `__all__` under `[EXPORTS]`
-- Multi-domain packages (`rasm.imaging`, `rasm.rendering`, `rasm.typography`, `rasm.blender`) expose domain submodules (`rasm.imaging.color`)
-- Flattening multi-domain `_private` subpackages into one root `__init__.py` barrel is banned
-- Leading underscores (`_helper.py`, `_name`) mark module-private internals in place of hiding an entire public domain behind one barrel
-- Python 3.15-only packages use PEP 810 `lazy from` imports; `>=3.13` packages avoid eager heavy imports at package root
-
-## [06]-[ERRORS]
-
-Domain failures stay immutable, typed, and aligned across packages:
-- `rasm.records` owns frozen fault primitives (`Fault`, `Faults`, `Outcome[T]` as `Result[T, Faults]`) on `msgspec.Struct(frozen=True)`
-- Functions return `Option[T]` for absence and `Outcome[T]` for domain failures; exceptions stay at I/O boundaries via `catch(..., exception=OSError)`
-- Reason enums use domain names without redundant `Failure` suffixes
-
-## [07]-[ENFORCEMENT]
-
-Checks verify typing, linting, formatting, dead code, and workspace layout with zero suppressions:
-
-| [INDEX] | [CHECKER]                    | [ENFORCED_INVARIANTS]                                                                              |
-| :-----: | :--------------------------- | :------------------------------------------------------------------------------------------------- |
-|  [01]   | `ruff check` / `ruff format` | Strict lint set (`N` PEP 8 naming, `import-private-name`, purity, formatting)                      |
-|  [02]   | `ty check`                   | Static type checking and `missing-direct-dependency` across each `uv` root                         |
-|  [03]   | `mypy` / `vulture`           | `exhaustive-match`, `disallow_any_*`, `warn_unreachable`, unused private symbols                   |
-|  [04]   | `refurb` (`rasm-refurb`)     | `FURB` checks and custom Rasm Python structural rules in `tools/refurb/`                           |
-|  [05]   | `ast-grep`                   | `bpy`, `msgspec`, stdlib, and syntax rules in `tools/ast-grep/rules/python/`                       |
-|  [06]   | `uv lock --check`            | Locked dependency consistency across both `uv` workspace roots (`uv.lock`, `libs/python/blender/`) |
-|  [07]   | `nx conformance:check`       | Workspace, test support, and Python package layout                                                 |
+| [INDEX] | [CHECKER]                    | [SOURCE]                                                                     |
+| :-----: | :--------------------------- | :--------------------------------------------------------------------------- |
+|  [01]   | `ruff check` / `ruff format` | `[tool.ruff]` in each workspace `pyproject.toml`                             |
+|  [02]   | `ty check`                   | `[tool.ty]` in each workspace `pyproject.toml`                               |
+|  [03]   | `mypy`                       | `[tool.mypy]` in root `pyproject.toml`                                       |
+|  [04]   | `vulture`                    | `[tool.vulture]` in root `pyproject.toml`                                    |
+|  [05]   | `refurb`                     | `[tool.refurb]` in root `pyproject.toml` and custom rules in `tools/refurb/` |
+|  [06]   | `ast-grep`                   | Rules in `tools/ast-grep/rules/python/`                                      |
+|  [07]   | `uv lock --check`            | Each workspace `uv.lock`                                                     |
+|  [08]   | `nx conformance:check`       | `tests-layout` rule for Python test support layout and import namespaces     |

@@ -1,51 +1,35 @@
 # [CSHARP]
 
-Assembly taxonomy, SDK-style project layout, namespace parity, error isolation, and MSBuild 18 checks for `libs/dotnet/`.
+Assembly boundaries, SDK-style projects, typed failures, native bindings, and build checks for `libs/dotnet/`.
 
 ## [01]-[TAXONOMY]
 
-.NET libraries use 2-level paths, `libs/dotnet/<category>/<AssemblyName>/`, matching solution folders in `Workspace.slnx`. Category folders stamp NuGet `<PackageTags>` automatically in `libs/dotnet/Directory.Build.props`.
+.NET libraries use `libs/dotnet/<category>/<AssemblyName>/` and mirror those paths in [`Workspace.slnx`](../../Workspace.slnx). Library props derive NuGet `PackageTags` from the category folder.
 
-| [INDEX] | [CATEGORY]      | [ASSEMBLIES]                                            | [BOUNDARY]                                       |
-| :-----: | :-------------- | :------------------------------------------------------ | :----------------------------------------------- |
-|  [01]   | `data`          | `Rasm.Errors`                                           | Domain fault contracts (`IFaultReason`, `Fault`) |
-|  [02]   | `drawing`       | `Rasm.Drafting`                                         | 2D technical drafting, sheets, annotations       |
-|  [03]   | `geometry`      | `Rasm.Geometry`                                         | Host-agnostic computational geometry             |
-|  [04]   | `graphics`      | `Rasm.Imaging`, `Rasm.Metal`                            | Scene-linear pixel pipelines, Metal 4 bindings   |
-|  [05]   | `observability` | `Rasm.Telemetry`                                        | Structured logging, NLog, OpenTelemetry          |
-|  [06]   | `rhino`         | `Rasm.Rhino`, `Rasm.Rhino.Modeling`, `Rasm.Grasshopper` | Rhino 9.2+ and Grasshopper 2 SDKs                |
-|  [07]   | `system`        | `Rasm.Hosting`                                          | Process bootstrap and application hosting        |
-|  [08]   | `ui`            | `Rasm.UI`, `Rasm.UI.Eto`                                | Pure Skia UI primitives and Eto host bindings    |
-
-Category vocabulary stays shared across `libs/` (`data`, `developer`, `documents`, `drawing`, `geometry`, `graphics`, `macos`, `messaging`, `network`, `observability`, `rhino`, `system`, `typography`, `ui`, `web`), banning mechanism buckets (`runtime`, `services`, `terminal`, `shared`, `common`, `utils`, `helpers`, `misc`, `types`, `internal`, `bridge`):
-- `libs/dotnet/runtime/` retires; its projects move to `data/Rasm.Errors`, `observability/Rasm.Telemetry`, and `system/Rasm.Hosting`
-- Pure libraries (`Rasm.Geometry`, `Rasm.Drafting`, `Rasm.Imaging`, `Rasm.UI`, `Rasm.Rhino.Modeling`) reference zero-logging `data/Rasm.Errors`
-- Build-time executables (`<OutputType>Exe</OutputType>`, `<IsPackable>false</IsPackable>`) belong in `products/developer/` or `tools/`
+| [INDEX] | [CATEGORY] | [PROJECTS]                                                                | [BOUNDARY]                              |
+| :-----: | :--------- | :------------------------------------------------------------------------ | :-------------------------------------- |
+|  [01]   | `drawing`  | `Rasm.Drafting`                                                           | Technical drafting and annotations      |
+|  [02]   | `geometry` | `Rasm.Geometry`                                                           | Host-independent computational geometry |
+|  [03]   | `graphics` | `Rasm.Imaging`, `Rasm.Metal`                                              | Pixel pipelines and Metal execution     |
+|  [04]   | `rhino`    | `Rasm.Rhino`, `Rasm.Rhino.Modeling`, `Rasm.Grasshopper`, `Rasm.Rhino.Rui` | Rhino SDKs and toolbar generation       |
+|  [05]   | `runtime`  | `Rasm.Hosting`, `Rasm.Telemetry.Api`, `Rasm.Telemetry`                    | Hosting, typed faults, and telemetry    |
+|  [06]   | `ui`       | `Rasm.UI`, `Rasm.UI.Eto`                                                  | Skia UI primitives and Eto integration  |
 
 ## [02]-[PROMOTION]
 
-Assembly splits, folds, promotions, and renames follow host dependency boundaries, proven by `libs/dotnet/rhino/`:
-
-| [INDEX] | [ACTION]           | [CONDITION]                                        | [EXAMPLE]                                                |
-| :-----: | :----------------- | :------------------------------------------------- | :------------------------------------------------------- |
-|  [01]   | Create category    | Assembly enters an unrepresented shared domain     | Fault extraction opens `data/`, never `runtime/`         |
-|  [02]   | Split pure vs host | Core math or UI runs without a desktop toolkit     | `Rasm.UI` (Skia) vs `Rasm.UI.Eto` (Eto host)             |
-|  [03]   | Split off host     | Modeling builds on host bindings without chrome    | `Rasm.Rhino` (host) vs `Rasm.Rhino.Modeling`             |
-|  [04]   | Extract faults     | Logging package blocks pure libs sharing `Fault`   | `Rasm.Telemetry.Api` -> `data/Rasm.Errors`               |
-|  [05]   | Fold thin project  | Single-file assembly has one consumer and no SDK   | Merge into owning assembly; dissolve single-file folders |
-|  [06]   | Evict build CLI    | Project builds an `<OutputType>Exe</OutputType>`   | `Rasm.Rhino.Rui` -> `products/developer/`                |
-|  [07]   | Rename misnomer    | File or folder uses `Types`, `Bases`, or `Runtime` | `Types.cs` -> `ValueAssistants.cs`                       |
+- Keep host adapters in their own assemblies. `Rasm.UI.Eto` depends on `Rasm.UI`, and `Rasm.Rhino.Modeling` depends on `Rasm.Rhino`
+- Fold a single-file assembly into its sole consumer when it owns no separate SDK boundary
 
 ## [03]-[PROJECT_LAYOUT]
 
-`libs/dotnet/rhino/` defines the reference SDK-style layout for every .NET library:
-- Project root holds `<AssemblyName>.csproj` and foundation files (`Errors.cs`, entry types); sibling clusters group into domain folders
-- Every `.cs` file uses file-scoped namespaces (`namespace Rasm.Rhino.Display;`) matching exact folder path (`Namespace == Assembly + RelativeFolder`)
-- `src/`, `internal/`, and barrel files stay banned; SDK-style implicit globbing compiles `.cs` files directly
-- Central Package Management (`Directory.Packages.props`: `ManagePackageVersionsCentrally=true`, `RestoreLockedMode=true`) pins NuGet versions
-- Root `Directory.Build.targets` injects conditional `<Using>` directives only when a project declares a direct `<PackageReference>`
-- `buildTransitive/<AssemblyName>.{props,targets,globalconfig}` holds reusable build integration inside the owning library package
-- Category `Directory.Build.props` sets shared host SDK flags (`libs/dotnet/rhino/Directory.Build.props` sets `<RhinoHost>true</RhinoHost>`)
+Use the SDK-style layout in `libs/dotnet/rhino/`.
+
+- Keep `<AssemblyName>.csproj` and foundation files at the project root. Use SDK default compile items for domain folders
+- Use file-scoped namespaces derived from the assembly and relative folder for handwritten source (`namespace Rasm.Rhino.Display;`)
+- `Directory.Packages.props` sets NuGet versions and `Directory.Build.props` enables locked restore
+- [`Directory.Build.targets`](../../Directory.Build.targets) adds global usings for selected direct package and project references
+- Place transitive MSBuild imports and their supporting files under `buildTransitive/` in the owning package
+- Set shared host SDK properties in the category `Directory.Build.props`
 
 ```text
 libs/dotnet/rhino/
@@ -59,36 +43,49 @@ libs/dotnet/rhino/
 │   ├── Objects/                # namespace Rasm.Rhino.Objects;
 │   └── Widgets/                # namespace Rasm.Rhino.Widgets;
 ├── Rasm.Rhino.Modeling/
+├── Rasm.Rhino.Rui/
 └── Rasm.Grasshopper/
 ```
 
+Rhino app builds reference the toolbar writer with `ReferenceOutputAssembly="false"`. `BuildPlugInRui` runs it on the compiled plug-in and adds the `.rui` file to build and publish outputs.
+
 ## [04]-[NAMING_AND_VISIBILITY]
 
-Assembly, file, type, and member names follow Microsoft C# guidelines and `docs/Naming.md`:
+Assembly, file, type, and member names follow Microsoft C# guidelines and [Naming](../Naming.md).
+
 - Assembly folders and `.csproj` names use `Rasm.<Domain>` or `Rasm.<Domain>.<Subdomain>` matching root namespace
-- Filenames match their primary `PascalCase` type (`TexturePool.cs`, `PassEncoder.cs`)
-- Type-bag filenames take domain nouns: `Types.cs` -> `ValueAssistants.cs`, `ShaderTypes.cs` -> `ShaderParameters.cs`
-- Host base filenames take domain nouns: `Bases.cs` -> `CommandHosts.cs`, `PlugIns/Bases.cs` -> `PlugInHosts.cs`
-- Execution and generic output filenames take domain nouns: `GraphRuntime.cs` -> `GraphExecution.cs`, `Products.cs` -> `Effects.cs`
-- `public` exposes SDK contracts and `internal` hides assembly internals; `<InternalsVisibleTo>` targets test assemblies alone
+- Name files for their primary `PascalCase` type (`TexturePool.cs`, `PassEncoder.cs`) and folders for their domain
+- Use `public` for SDK contracts and `internal` for implementation. `Rasm.Rhino` grants internal access to modeling, the toolbar writer, and tests
 
 ## [05]-[ERRORS]
 
-Domain failures follow one typed algebraic model across all assemblies:
-- `libs/dotnet/data/Rasm.Errors` defines `IFaultReason`, `Fault<TReason>`, `Fault.Of`, and `Fault.Unless` with zero logging dependencies
-- Every throwing assembly declares `Errors.cs` at project root with a `<Domain>Reason` type (`DraftingReason`, `GeometryReason`, `RhinoReason`)
-- `observability/Rasm.Telemetry` owns `ErrorDiagnostics.cs` and maps `Fault<TReason>` to structured log and OTel records at host boundaries
-- Control flow uses `Option<T>`, `Fin<T>`, `IO<T>`, and `switch` expressions in place of throwing and catching `ErrorException`
+`Rasm.Telemetry.Api` defines `IFaultReason`, `Fault<TReason>`, `Fault.Of`, and `Fault.Unless`. Domain assemblies own their reason types (`DraftingReason`, `GeometryReason`, `RhinoReason`).
 
-## [06]-[ENFORCEMENT]
+`ErrorDiagnostics` in the same project records LanguageExt errors through `ILogger` and `ActivitySource`. `Rasm.Telemetry` configures providers and exporters.
 
-Roslyn, MSBuild BuildCheck, and custom analyzers enforce layout, style, and purity as build errors:
+Use [C# functional design](../functional/CSharp.md) for composing failures and effects.
 
-| [INDEX] | [CHECKER]                         | [ENFORCED_INVARIANTS]                                                                               |
-| :-----: | :-------------------------------- | :-------------------------------------------------------------------------------------------------- |
-|  [01]   | `dotnet build` (MSBuild 18)       | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`, `BC0101`–`BC0108`, `BC0301`–`BC0302`       |
-|  [02]   | `.editorconfig` & `.globalconfig` | `dotnet_analyzer_diagnostic.severity = error`, `IDE1006`, `IDE0130`, file-scoped namespaces         |
-|  [03]   | `Rasm.Analyzers`                  | `RASM1001`–`RASM3117` (LanguageExt, Thinktecture, RhinoCommon, Eto, switches, single-reader)        |
-|  [04]   | Roslyn analyzers                  | `AnalysisLevel=latest-all`, `Meziantou`, `ErrorProne.NET`, `Roslynator`, `Threading`                |
-|  [05]   | `ast-grep`                        | LanguageExt, Mapperly, RhinoCommon, Thinktecture, syntax (`tools/ast-grep/rules/csharp/`)           |
-|  [06]   | `nx conformance:check`            | Target rules to add: ban `runtime/`/`src/`/`internal/` and `Exe` in `libs/`, check `Workspace.slnx` |
+## [06]-[NATIVE_BINDINGS]
+
+[`ClangSharp.targets`](../../.config/ClangSharp.targets) generates C# from `BindingHeader` items in the intermediate output directory. Headers found by Clang's dependency scan trigger regeneration.
+
+- Declare ABI changes in C headers and use `BindingRemap` for layout-compatible managed types. Update callers against the generated bindings
+- Rhino session and Metal denoiser creation compare the managed and native digests computed from the C interface headers
+- `Native.cs` maps Rhino statuses to `Fin<T>`, scopes registrations to their originating session, and dispatches `Native.Call` on the UI thread
+- `NativeLibrary` items declare Nx dependencies. MSBuild follows copy-local project references and selects native assets by SDK RID and preset
+- `Rasm.Metal` generates shader types from headers. `EmbedMetalLibrary` enables shader compilation and embeds the `.metallib` resource
+
+[Metal host suite](../../tests/libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.Tests.csproj) needs an Apple silicon .NET SDK with the `macos` workload installed and the workload resolver enabled. The project evaluates as a source-free library when those conditions fail.
+
+## [07]-[ENFORCEMENT]
+
+Roslyn and MSBuild BuildCheck report C# and project configuration diagnostics as build errors.
+
+| [INDEX] | [CHECKER]        | [SOURCE]                                                                                                       |
+| :-----: | :--------------- | :------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `dotnet build`   | `Directory.Build.props` `TreatWarningsAsErrors` and `MSBuildTreatWarningsAsErrors`                             |
+|  [02]   | BuildCheck       | `build_check.*` rows of `.editorconfig`                                                                        |
+|  [03]   | Roslyn analyzers | `AnalysisLevel` in `Directory.Build.props`, `GlobalPackageReference` rows of `Directory.Packages.props`        |
+|  [04]   | Code style       | `dotnet_analyzer_diagnostic.severity` in `.config/.globalconfig`, naming and namespace rows of `.editorconfig` |
+|  [05]   | `Rasm.Analyzers` | Rules in `products/developer/roslyn/Rasm.Analyzers/`                                                           |
+|  [06]   | `ast-grep`       | Rules in `tools/ast-grep/rules/csharp/`                                                                        |

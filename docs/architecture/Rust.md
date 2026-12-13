@@ -1,106 +1,74 @@
 # [RUST]
 
-Crate taxonomy, Cargo workspace metadata, flat crate layout, module exports, errors, and lint checks for `libs/rust/`.
+Rust library layout, public APIs, and workspace checks.
 
-## [01]-[TAXONOMY]
+## [01]-[PLACEMENT]
 
-Rust crates sit at uniform 2-level paths, `libs/rust/<category>/<crate>/`, inside the root Cargo workspace (`resolver = "3"`, `edition = "2024"`). Category names match TypeScript, Swift, C++, .NET, and Python without mechanism buckets.
+Place libraries under `libs/rust/<category>/<crate>/`. Name crate folders for their own concepts and give Cargo packages unique kebab-case names. Use [Naming.md](../Naming.md) for source names.
 
-| [INDEX] | [CATEGORY]      | [CRATES]                                                           | [BOUNDARY]                           |
-| :-----: | :-------------- | :----------------------------------------------------------------- | :----------------------------------- |
-|  [01]   | `ai`            | `mcp`                                                              | MCP servers and clients              |
-|  [02]   | `data`          | `arrow`                                                            | Columnar interchange and Arrow       |
-|  [03]   | `documents`     | `pdf`, `typst`, `workbooks`                                        | Documents, parsing, spreadsheets     |
-|  [04]   | `drawing`       | `linework`, `views`, `drafting`                                    | 2D linework, views, drafting         |
-|  [05]   | `geometry`      | `planar`, `mesh`, `proximity`, `implicit-modeling`, `form-finding` | Computational geometry and meshes    |
-|  [06]   | `geospatial`    | `site`, `solar`, `weather`                                         | Site terrain, solar, weather         |
-|  [07]   | `graphs`        | `dependencies`, `layout`, `network-analysis`                       | DAGs, layout, network analysis       |
-|  [08]   | `interchange`   | `bcf`, `dwg`, `ifc`                                                | CAD and BIM format codecs            |
-|  [09]   | `network`       | `http`                                                             | HTTP clients and transport           |
-|  [10]   | `numerics`      | `analysis`, `optimization`, `regression`, `stats`                  | Solvers, statistics, signals         |
-|  [11]   | `observability` | `telemetry`                                                        | Tracing, metrics, diagnostics        |
-|  [12]   | `system`        | `cli`, `console`, `process`, `tui`                                 | Processes, CLI, console, terminal UI |
+| [INDEX] | [CATEGORY]    | [CRATES]                                                                    | [DOMAIN]                   |
+| :-----: | :------------ | :-------------------------------------------------------------------------- | :------------------------- |
+|  [01]   | `data`        | `arrow`                                                                     | Columnar interchange       |
+|  [02]   | `documents`   | `pdf`, `typst`, `workbooks`                                                 | Documents and spreadsheets |
+|  [03]   | `drawing`     | `drafting`, `drawing`, `drawing-views`                                      | 2D drawing                 |
+|  [04]   | `geometry`    | `form-finding`, `implicit-modeling`, `mesh`, `planar-geometry`, `proximity` | Geometry and meshes        |
+|  [05]   | `geospatial`  | `site`, `solar-geometry`, `weather`                                         | Site, sun, and weather     |
+|  [06]   | `graphs`      | `dependency-graph`, `graph-layout`, `network-analysis`                      | Graph analysis and layout  |
+|  [07]   | `interchange` | `bcf`, `dwg`, `ifc`                                                         | CAD and BIM formats        |
+|  [08]   | `numerics`    | `numerical-analysis`, `optimization`, `regression`, `stats`                 | Solvers and statistics     |
+|  [09]   | `numerics`    | `signal-processing`, `dynamic-simulation`                                   | Signals and simulation     |
+|  [10]   | `runtime`     | `cli`, `process`, `telemetry`                                               | CLIs, processes, telemetry |
+|  [11]   | `services`    | `http`, `mcp`                                                               | HTTP and MCP services      |
+|  [12]   | `terminal`    | `console`, `tui`                                                            | Terminal output and UI     |
 
-Category `numerics/` holds `signal-processing` and `dynamic-simulation` beside the crates listed above.
+Crate boundaries follow dependencies and API:
 
-Category vocabulary stays shared across `libs/` (`data`, `developer`, `documents`, `drawing`, `geometry`, `graphics`, `macos`, `messaging`, `network`, `observability`, `rhino`, `system`, `typography`, `ui`, `web`) with Rust-specific domains (`ai`, `geospatial`, `graphs`, `interchange`, `numerics`). Category rules eliminate workspace drift and banned mechanism buckets (`runtime`, `services`, `terminal`, `shared`, `common`, `utils`, `helpers`, `misc`, `types`, `internal`, `bridge`):
-- `runtime/telemetry` moves to `observability/telemetry`; `runtime/{cli,process}` and `terminal/{console,tui}` move to `system/`
-- `services/http` moves to `network/http`; `services/mcp` moves to `ai/mcp`
-- Focused crates (`rasm-http`, `rasm-process`, `rasm-arrow`) stay separate to limit transitive dependencies and maximize parallel builds
+| [INDEX] | [DECISION]      | [CRITERION]                                                        |
+| :-----: | :-------------- | :----------------------------------------------------------------- |
+|  [01]   | Create category | Distinct crates share a domain                                     |
+|  [02]   | Promote domain  | Nested domain spans categories or needs independently built crates |
+|  [03]   | Split crate     | Dependencies, feature sets, or build costs warrant isolation       |
+|  [04]   | Merge crates    | Capabilities share an API and dependency boundary                  |
+|  [05]   | Remove folder   | One module file holds the folder's concern                         |
 
-## [02]-[PROMOTION]
+Keep HTTP, process lifecycle, and Arrow storage in separate crates to limit transitive dependencies and let independent crates build in parallel. `rasm-process` holds platform-specific process handling in `lib.rs`. `derang` and `mcp-muxer` use its API.
 
-Crate splits, folds, promotions, and stutter renames follow dependency graph and domain rules:
+## [02]-[CRATE_LAYOUT]
 
-| [INDEX] | [ACTION]        | [CONDITION]                                        | [EXAMPLE]                                                     |
-| :-----: | :-------------- | :------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Create category | Crates enter a shared domain or cohesive field     | `network/http`, `ai/mcp`, `observability/telemetry`           |
-|  [02]   | Promote nested  | Sub-domain mixes axes or grows independent crates  | Promote nested domain up to `libs/rust/<category>/`           |
-|  [03]   | Split crate     | Dependencies, feature graph, or build cost diverge | Keep `http`, `process`, `arrow` as separate crates            |
-|  [04]   | Fold crate      | Single-file crate adds zero dependency boundary    | Merge into owning crate as a focused `.rs` module             |
-|  [05]   | Dissolve folder | Submodule directory holds one file alone           | Collapse single child into `foo.rs`                           |
-|  [06]   | Rename stutter  | Folder repeats parent category or banned term      | `planar-geometry` -> `planar`, `shared.rs` -> `primitives.rs` |
+Root `Cargo.toml` sets the resolver, records member globs, and owns the edition in `[workspace.package]`. Library manifests inherit the edition through `edition.workspace = true`, dependency requirements through `[workspace.dependencies]`, and lint levels through `[lints] workspace = true`.
 
-Stuttering crate folders rename while keeping globally unique `rasm-*` Cargo package names:
-
-| [INDEX] | [STUTTERING_PATH]             | [TARGET_PATH]         | [PACKAGE_NAME]            |
-| :-----: | :---------------------------- | :-------------------- | :------------------------ |
-|  [01]   | `drawing/drawing`             | `drawing/linework`    | `rasm-drawing`            |
-|  [02]   | `drawing/drawing-views`       | `drawing/views`       | `rasm-drawing-views`      |
-|  [03]   | `geometry/planar-geometry`    | `geometry/planar`     | `rasm-planar-geometry`    |
-|  [04]   | `graphs/dependency-graph`     | `graphs/dependencies` | `rasm-dependency-graph`   |
-|  [05]   | `graphs/graph-layout`         | `graphs/layout`       | `rasm-graph-layout`       |
-|  [06]   | `numerics/numerical-analysis` | `numerics/analysis`   | `rasm-numerical-analysis` |
-|  [07]   | `geospatial/solar-geometry`   | `geospatial/solar`    | `rasm-solar-geometry`     |
-
-Module naming rules:
-- Package names use kebab-case `rasm-<domain>` (`cargo::non_kebab_case_packages = "deny"`)
-- Source filenames use `snake_case.rs` naming domain concepts; `shared.rs`, `utils.rs`, `helpers.rs`, `common.rs`, `types.rs`, `bridge.rs` stay banned
-- Rust 2018+ module layout (`foo.rs` + `foo/bar.rs`) is mandatory; `mod.rs` files stay banned (`clippy::mod_module_files = "deny"`)
-
-## [03]-[CRATE_LAYOUT]
-
-Cargo defaults to `src/lib.rs`, whereas Rasm omits `src/` and `internal/` across all workspace crates to match flat roots across `libs/` and pair with external `tests/libs/rust/`:
+Place `lib.rs` beside `Cargo.toml`. In `[lib]`, set `path = "lib.rs"`, `test = false`, `doctest = false`, and `bench = false`.
 
 ```text
-libs/rust/system/process/
-├── Cargo.toml         # [lib] path = "lib.rs", test = false, doctest = false, bench = false
-├── lib.rs             # Crate root, [COMPOSITION] mod declarations, [EXPORTS] pub use
-├── command.rs
-└── signal.rs
+libs/rust/data/arrow/
+├── Cargo.toml
+├── lib.rs
+└── storage.rs
 ```
 
-Trade-off and manifest discipline:
-- Every library `Cargo.toml` sets `[lib] path = "lib.rs"` with `test = false`, `doctest = false`, `bench = false`, keeping tests in `tests/libs/rust/`
-- Omitting `src/lib.rs` departs from Cargo's default to keep zero `src/` folders monorepo-wide, validated by `tools/dylint` `ORPHAN_MODULE`
-- Root `[workspace.package]` owns shared metadata (`edition`, `authors`, `license`, `repository`, `homepage`), inherited via `*.workspace = true`
-- `[workspace.dependencies]` is a zero-cost version catalog; glob entries under `[workspace].members` stay sorted alphabetically
-- `[lints] workspace = true` appears in every crate manifest
+Library suites are separate Cargo packages under `tests/libs/rust/<category>/<crate>/` and depend on the library through the workspace. Benchmark packages group related crates under `tests/benchmarks/rust/<category>/`. Each package declares its test or benchmark entry points in its manifest.
 
-## [04]-[MODULE_EXPORTS]
+## [03]-[MODULE_EXPORTS]
 
-Crate root `lib.rs` follows one visibility policy without mixing duplicate exports:
-- Single-domain crates keep submodules private (`mod`) and re-export public items at root via explicit `pub use`, never wildcard `pub use foo::*`
-- Multi-domain or feature-gated crates expose `pub mod <domain>` (`rasm_telemetry::otlp`, `rasm_ifc::schema`) without duplicating root exports
-- Internal cross-module items use `pub(crate)` in place of `pub`; orphan module files fail `tools/dylint` `ORPHAN_MODULE`
+Keep submodules private and re-export named items at the crate root when callers use a single API. `rasm-arrow` declares `mod storage;` and names the exported storage operations in `pub use`. Expose submodules as namespaces when callers group them by domain, as in `rasm_ifc::schemas` and `rasm_telemetry::export`. Give each item one public path and apply feature gates to modules or re-exports that require them.
 
-## [05]-[ERRORS]
+Use `pub(crate)` for members shared only within a crate. Give each module a `snake_case.rs` file and place any descendants in a folder with the same stem. Use [FileOrganization.md](../FileOrganization.md) for declaration order.
 
-Error enums model domain failures as exhaustive algebraic types:
-- Fallible crates define a `<Domain>Error` enum (`LineworkError`, `ProcessError`, `McpError`) implementing `std::error::Error`, `Display`, and `Debug`
-- Pure domain errors stay free of HTTP status codes, CLI exit codes, or transport framing; host binaries map crate errors at entry points
-- Fallible functions return `Result<T, E>` or `Option<T>`; `unwrap` and `expect` stay denied in library crates
+## [04]-[ERRORS]
 
-## [06]-[ENFORCEMENT]
+Model failures callers handle separately as variants of a `<Domain>Error` enum. Preserve typed sources when adding domain context. CLI entry points report failures and select exit codes, and protocol boundaries map failures to responses. Use [functional/Rust.md](../functional/Rust.md) for modeling absence, failures, and error conversion.
 
-Checks verify compilation, clippy, cargo lints, custom dylint rules, dependencies, and workspace hygiene with warnings denied:
+## [05]-[CHECKS]
 
-| [INDEX] | [CHECKER]               | [ENFORCED_INVARIANTS]                                                                          |
-| :-----: | :---------------------- | :--------------------------------------------------------------------------------------------- |
-|  [01]   | `rustc` (`-D warnings`) | `nonstandard_style`, `unreachable_pub`, `unsafe_code`, edition `2024` diagnostics              |
-|  [02]   | `clippy`                | `all`, `cargo`, `nursery`, `pedantic`, `mod_module_files`, `inline_modules`, `unwrap_used`     |
-|  [03]   | `cargo` lints           | `[workspace.lints.cargo]`: `non_kebab_case_packages`, `non_kebab_case_features`, `pedantic`    |
-|  [04]   | `tools/dylint`          | `ORPHAN_MODULE`, `SINGLE_READER`, `FORWARDING_FUNCTION`, error and concurrency lints           |
-|  [05]   | `cargo deny` / `shear`  | License allowlist, advisory audit, unused dependency detection                                 |
-|  [06]   | `rustfmt`               | Uniform formatting via `hk check`                                                              |
-|  [07]   | `nx conformance:check`  | Target rules to add: ban `runtime/`/`services/`/`terminal/`/`src/`, verify `workspace.package` |
+| [INDEX] | [COMMAND]                               | [SCOPE]                                                            |
+| :-----: | :-------------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | `hk check <file.rs>`                    | Formatting through `rustfmt`                                       |
+|  [02]   | `nx check <crate>`                      | Clippy, Dylint on non-Windows hosts, rustdoc for buildable targets |
+|  [03]   | `nx run rasm:check--rust`               | Dependency bans, licenses, sources, and unused dependencies        |
+|  [04]   | `nx run rasm:check--rust -c advisories` | Dependency advisories                                              |
+
+`[workspace.lints]` defines Cargo, rustc, Clippy, and rustdoc lint levels and denies rustc warnings. Cargo checks kebab-case package and feature names. Clippy denies `mod.rs` through `mod_module_files`, inline modules outside tests through `inline_modules`, and unchecked `unwrap` and `expect` calls through their respective lints.
+
+Dylint's `ORPHAN_MODULE` requires source files in module directories to have a module declaration or Cargo target. `SINGLE_READER` checks crate-private item placement, and `FORWARDING_FUNCTION` detects calls that pass each parameter unchanged and return the result. [modules.rs](../../tools/dylint/items/modules.rs)
+
+Use [Quality.md](../Quality.md) to choose where a new check belongs.
