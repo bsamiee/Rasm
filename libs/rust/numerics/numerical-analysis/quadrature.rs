@@ -12,7 +12,7 @@ use dashu::float::{Context, FBig, Repr};
 use dashu::integer::IBig;
 use itertools::{Either, Itertools as _};
 use libm::frexp;
-use nalgebra::{DVector, DVectorView, MatrixXx3, Rotation3, UnitVector3, Vector2, Vector3, convert};
+use nalgebra::{DVector, DVectorView, MatrixXx3, Rotation3, UnitVector3, Vector3, convert};
 use nonempty_collections::{IntoNonEmptyIterator, NEVec, NonEmptyIterator as _, nev};
 use num_dual::DualNum;
 use num_traits::Float as _;
@@ -66,16 +66,6 @@ enum Chart {
     Spherical(Option<Rotation3<f64>>),
 }
 
-impl Chart {
-    fn buffer(&self, dimensions: usize) -> DVector<f64> {
-        DVector::zeros(match self {
-            Self::Cartesian => dimensions,
-            Self::Triangle { affine, .. } => affine.as_ref().either(MatrixXx3::nrows, MatrixXx3::nrows),
-            Self::Spherical(_) => 3,
-        })
-    }
-}
-
 struct Piece<'chart, T> {
     chart: &'chart Chart,
     bounds: NEVec<RangeInclusive<f64>>,
@@ -95,6 +85,15 @@ fn mass(factors: impl IntoIterator<Item = (f64, isize)>) -> (f64, isize) {
         let (factor, carry) = frexp(factor);
         let (mantissa, offset) = frexp(mantissa * factor);
         (mantissa, exponent + shift + carry.strict_cast::<isize>() + offset.strict_cast::<isize>())
+    })
+}
+
+fn scaled<T>(values: DVector<T>, (mantissa, exponent): (f64, isize)) -> DVector<T>
+where T: DualNum<Primitive = f64> {
+    let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
+    iter::successors(Some((mantissa, exponent)), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(values, |values, (mantissa, rest)| {
+        let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
+        values.apply_into(|value| *value *= factor)
     })
 }
 
@@ -129,14 +128,6 @@ fn summed<T>(
 where
     T: DualNum<Primitive = f64>,
 {
-    fn scaled<T>(values: DVector<T>, (mantissa, exponent): (f64, isize)) -> DVector<T>
-    where T: DualNum<Primitive = f64> {
-        let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
-        iter::successors(Some((mantissa, exponent)), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(values, |values, (mantissa, rest)| {
-            let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
-            values.apply_into(|value| *value *= factor)
-        })
-    }
     let sum = nodes.into_iter().try_fold(DVector::<T>::zeros(outputs), |sum, (output, weight)| {
         (output.len() == outputs)
             .ok_or(AnalysisError::Shape { input: Input::Integrand, expected: outputs, found: output.len() })
@@ -201,30 +192,19 @@ where
         let (mantissa, exponent, sign) = value.integer_decode();
         FBig::from_repr_const(Repr::new(IBig::from(mantissa) * sign, isize::from(exponent)))
     };
-    let chart = |chart: &Chart, nodes: &[(f64, (f64, isize))], point: &mut DVector<f64>| match (chart, nodes) {
-        (Chart::Cartesian, _) => {
-            point.iter_mut().set_from(nodes.iter().map(|&(node, _)| node));
-            Ok((1.0, 0))
-        }
-        (Chart::Triangle { affine, area }, &[(along, _), (across, _)]) => {
-            match affine {
-                Either::Left(affine) => {
-                    point.copy_from(&affine.column(0));
-                    point.gemv(1.0, &affine.fixed_columns::<2>(1), &Vector2::new(along, (1.0 - along) * across), 1.0);
-                }
-                Either::Right(affine) => {
-                    let along = exact(along);
-                    let coordinates = affine * Vector3::new(FBig::ONE, along.clone(), (FBig::ONE - along) * exact(across));
-                    point.zip_apply(&coordinates, |coordinate, precise| *coordinate = precise.to_f64().value());
-                }
-            }
-            Ok(mass([*area, (1.0 - along, 0)]))
-        }
+    let chart = |chart: &Chart, nodes: &[(f64, (f64, isize))]| match (chart, nodes) {
+        (Chart::Cartesian, _) => Ok((DVector::from_iterator(nodes.len(), nodes.iter().map(|&(node, _)| node)), (1.0, 0))),
+        (Chart::Triangle { affine, area }, &[(along, _), (across, _)]) => Ok((
+            affine.as_ref().either(
+                |affine| affine.column(0) + affine.column(1) * along + affine.column(2) * ((1.0 - along) * across),
+                |affine| (affine * Vector3::new(FBig::ONE, exact(along), (FBig::ONE - exact(along)) * exact(across))).map(|precise| precise.to_f64().value()),
+            ),
+            mass([*area, (1.0 - along, 0)]),
+        )),
         (Chart::Spherical(rotation), &[(polar, _), (azimuth, _)]) => {
             let ((radius, height), (sideways, forward)) = (polar.sin_cos(), azimuth.sin_cos());
             let direction = Vector3::new(radius * forward, radius * sideways, height);
-            point.copy_from(&rotation.as_ref().map_or(direction, |rotation| rotation.transform_vector(&direction)));
-            Ok((radius, 0))
+            Ok((DVector::from_column_slice(rotation.as_ref().map_or(direction, |rotation| rotation.transform_vector(&direction)).as_slice()), (radius, 0)))
         }
         (Chart::Triangle { .. } | Chart::Spherical(_), _) => Err(AnalysisError::Shape { input: Input::Axes, expected: 2, found: nodes.len() }),
     };
@@ -243,9 +223,10 @@ where
         .map(|domain| match domain {
             Domain::Box(bounds) => (Chart::Cartesian, bounds.into_nonempty_iter().map(Bounds::into_inner).collect::<NEVec<_>>()),
             Domain::Triangle(vertices) => {
-                let mut affine = vertices.map(exact);
-                let (origin, mut edges) = affine.columns_range_pair_mut(0, 1..);
-                edges.column_iter_mut().for_each(|mut edge| edge -= &origin);
+                let affine = vertices.map_with_location(|row, column, coordinate| match column {
+                    0 => exact(coordinate),
+                    _ => exact(coordinate) - exact(vertices[(row, 0)]),
+                });
                 let (first, second) = (affine.column(1), affine.column(2));
                 let determinant = first.dot(&first) * second.dot(&second) - first.dot(&second).sqr();
                 let context = Context::<HalfEven>::new(convert(f64::MANTISSA_DIGITS));
@@ -267,14 +248,12 @@ where
     let outputs = {
         let (mapping, bounds) = (charts.first(), spans.first());
         let nodes = bounds.iter().map(|range| (f64::midpoint(range.start, range.last), (1.0, 0))).collect::<Vec<_>>();
-        let mut origin = mapping.buffer(nodes.len());
-        chart(mapping, &nodes, &mut origin).map_err(NEVec::new)?;
+        let (origin, _) = chart(mapping, &nodes).map_err(NEVec::new)?;
         let probe = integrand(origin.column(0));
         magnitude(&probe, &norm).is_finite().ok_or_else(|| NEVec::new(AnalysisError::Function { interval: bounds.iter().copied().collect() }))?;
         probe.len()
     };
     let measured = |mapping: &Chart, bounds: &NEVec<RangeInclusive<f64>>| -> Result<(DVector<T>, usize), AnalysisError> {
-        let mut point = mapping.buffer(bounds.len().get());
         let nodes = bounds
             .iter()
             .map(|&RangeInclusive { start, last }| {
@@ -282,7 +261,7 @@ where
                 iter::zip(rule.nodes(), rule.weights()).map(move |(&node, &weight)| (half.mul_add(node, middle), mass([(weight, 0), width])))
             })
             .multi_cartesian_product()
-            .map(|nodes| chart(mapping, &nodes, &mut point).map(|jacobian| (integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian))))));
+            .map(|nodes| chart(mapping, &nodes).map(|(point, jacobian)| (integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian))))));
         nodes
             .process_results(|evaluated| summed(outputs, evaluated, || bounds.iter().copied().collect(), &norm))?
             .map(|sum| (sum, iter::repeat_n(rule.order(), bounds.len().get()).fold(1, usize::saturating_mul)))
@@ -331,7 +310,8 @@ where
             Weight::Hermite => summed_over(GaussHermite::new(degree.get())?.rule()),
         }
     };
-    let doubled = |degree: &NonZero<usize>| degree.checked_mul(const { NonZero::new(2).unwrap() }).filter(|next| next.get() <= settings.degree.get().saturating_mul(settings.limit.get()));
+    let ceiling = settings.degree.get().saturating_mul(settings.limit.get());
+    let doubled = |degree: &NonZero<usize>| degree.checked_mul(const { NonZero::new(2).unwrap() }).filter(|next| next.get() <= ceiling);
     let (coarse, cost) = measured(settings.degree, None)?;
     iter::successors(doubled(&settings.degree), doubled)
         .try_fold(Integral { estimate: coarse, error: f64::INFINITY, evaluations: cost }, |current, degree| {
