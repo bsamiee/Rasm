@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { platform } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/process/posix/errno';
-import { Array, Boolean, Effect, Exit, FileSystem, PlatformError, Ref, Schedule } from 'effect';
+import { Array, Boolean, Effect, Exit, FileSystem, Option, PlatformError, Predicate, Ref, Schedule, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -38,17 +38,16 @@ const native = Effect.fnUntraced(function* () {
     const renameMethod = darwin ? 'renameatx_np' : 'renameat2';
     const rename = library.getFunction(renameMethod, { arguments: ['int32', 'string', 'int32', 'string', 'uint32'], return: 'int32' });
     const cwd = darwin ? DARWIN_AT_FDCWD : LINUX_AT_FDCWD;
-    const invoke = (method: string, pathOrDescriptor: string, call: () => number) =>
-        Effect.try({
-            try: () => {
-                const slot = errno();
-                if (call() !== 0) {
-                    const code = -getInt32(slot);
-                    throw Object.assign(new Error(getSystemErrorMessage(code)), { code: getSystemErrorName(code), errno: code });
-                }
-            },
-            catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }),
-        });
+    const invoke = (method: string, pathOrDescriptor: string, call: () => number) => {
+        const failed = (cause: unknown) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause });
+        return Effect.try({ try: () => call() && -getInt32(errno()), catch: failed }).pipe(
+            Effect.filterOrFail(
+                (code) => code === 0,
+                (code) => failed(Object.assign(new Error(getSystemErrorMessage(code)), { code: getSystemErrorName(code), errno: code })),
+            ),
+            Effect.asVoid,
+        );
+    };
     const move = (from: string, to: string, flags: number) => invoke(renameMethod, `${from} -> ${to}`, () => rename(cwd, from, cwd, to, flags));
     const copyfile = darwin ? library.getFunction('copyfile', { arguments: ['string', 'string', 'pointer', 'uint32'], return: 'int32' }) : undefined;
     const flock = library.getFunction('flock', { arguments: ['int32', 'int32'], return: 'int32' });
@@ -64,98 +63,95 @@ const native = Effect.fnUntraced(function* () {
 });
 
 const install = Effect.fnUntraced(function* <E = never, R = never>(pairs: readonly (readonly [from: string | undefined, to: string])[], prepare: (staged: string, to: string) => Effect.Effect<unknown, E, R> = () => Effect.void) {
-    if (pairs.length === 0) {
-        return;
-    }
     const fs = yield* FileSystem.FileSystem;
     const invalid = (description: string) => PlatformError.badArgument({ module: 'FileSystem', method: 'install', description });
-    if (pairs.flatMap(([from, to]) => (from === undefined ? [to] : [from, to])).some((at) => at.length === 0 || at.includes('\0') || basename(resolve(at)) === '')) {
-        return yield* invalid('Expected nonempty install paths below a filesystem root without NUL bytes');
-    }
-    const resolved = yield* Effect.forEach(
-        pairs,
-        Effect.fnUntraced(function* ([source, destination]) {
-            const to = resolve(destination);
-            const parent = dirname(to);
-            if (source === undefined) {
-                const directory = yield* fs.realPath(parent).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
-                return directory === undefined ? undefined : { from: undefined, to: join(directory, basename(to)), directory, destination };
-            }
-            const from = resolve(source);
-            const origin = join(yield* fs.realPath(dirname(from)), basename(from));
-            const directory = yield* fs.makeDirectory(parent, { recursive: true }).pipe(Effect.andThen(fs.realPath(parent)));
-            return { from: origin, to: join(directory, basename(to)), directory, destination };
-        }),
+    yield* Effect.forEach(
+        pairs.flatMap(([from, to]) => [...Array.fromNullishOr(from), to]).filter((at) => at.length === 0 || at.includes('\0') || basename(resolve(at)) === ''),
+        () => Effect.fail(invalid('Expected nonempty install paths below a filesystem root without NUL bytes')),
+        { discard: true },
     );
-    const targets = resolved.filter((target) => target !== undefined);
-    const conflict = targets.find(({ to }, index) => targets.some(({ from, to: destination }, other) => (from !== undefined && (overlaps(from, to) || overlaps(to, from))) || (index !== other && overlaps(destination, to))));
-    if (conflict !== undefined) {
-        return yield* invalid(`Install path overlaps a source or another destination: ${conflict.to}`);
-    }
+    const targets = Array.getSomes(
+        yield* Effect.forEach(
+            pairs,
+            Effect.fnUntraced(function* ([source, destination]) {
+                const to = resolve(destination);
+                const from = yield* Option.fromUndefinedOr(source).pipe(
+                    Option.map((at) => resolve(at)),
+                    Option.map((at) =>
+                        fs.realPath(dirname(at)).pipe(
+                            Effect.map((directory) => join(directory, basename(at))),
+                            Effect.tap(() => fs.makeDirectory(dirname(to), { recursive: true })),
+                        ),
+                    ),
+                    Effect.transposeOption,
+                );
+                const directory = yield* fs.realPath(dirname(to)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
+                return Option.map(Option.fromUndefinedOr(directory), (parent) => ({ from, to: join(parent, basename(to)), directory: parent, destination }));
+            }),
+        ),
+    );
+    yield* Effect.forEach(
+        targets.filter(({ to }, index) => targets.some((other, at) => Option.exists(other.from, (from) => overlaps(from, to) || overlaps(to, from)) || (index !== at && overlaps(other.to, to)))),
+        ({ to }) => Effect.fail(invalid(`Install path overlaps a source or another destination: ${to}`)),
+        { discard: true },
+    );
     const operations = platform === 'darwin' || platform === 'linux' ? yield* native() : undefined;
-    const staged = yield* Effect.forEach(
+    const commits = yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* ({ from, to, directory, destination }) {
             const retain = yield* Ref.make(false);
             const temporary = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.${basename(to)}-` }), (folder) => Effect.when(fs.remove(folder, { recursive: true, force: true }).pipe(Effect.orDie), retain.pipe(Ref.get, Effect.map(Boolean.not))));
             const artifact = join(temporary, basename(to));
-            if (from !== undefined) {
-                yield* (operations?.copy?.(from, artifact) ?? io('cp', from, () => cp(from, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(Effect.uninterruptible);
-                yield* prepare(artifact, destination);
-            }
-            return { artifact, to, temporary, retain, retire: from === undefined };
+            const previous = join(temporary, `${basename(to)}.previous`);
+            const preserve = (undo: Effect.Effect<void, PlatformError.PlatformError>, kept: string) => undo.pipe(Effect.catchCause((cause) => Ref.set(retain, true).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${to}. Previous installation remains at ${kept}`, { cause }))))));
+            const vacant = entry(to).pipe(Effect.flatMap((found) => (found === undefined ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
+            const prepared = yield* from.pipe(
+                Option.map((origin) =>
+                    (operations?.copy?.(origin, artifact) ?? io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE }))).pipe(
+                        Effect.uninterruptible,
+                        Effect.andThen(prepare(artifact, destination)),
+                        Effect.andThen(entry(artifact)),
+                        Effect.filterOrFail(Predicate.isNotUndefined, () => invalid(`Prepared install artifact is missing: ${artifact}`)),
+                    ),
+                ),
+                Effect.transposeOption,
+            );
+            const assertInstalled = entry(to).pipe(Effect.flatMap((found) => (Option.exists(prepared, ({ ino, dev }) => found?.ino === ino && found.dev === dev) ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
+            return Option.match(prepared, {
+                onNone: () =>
+                    Effect.acquireRelease(
+                        (operations?.create(to, artifact) ?? fs.rename(to, artifact)).pipe(
+                            Effect.as(true),
+                            Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
+                        ),
+                        (removed, exit) => (removed && Exit.isFailure(exit) ? preserve(operations?.create(artifact, to) ?? vacant.pipe(Effect.andThen(fs.rename(artifact, to))), artifact) : Effect.void),
+                    ),
+                onSome: (stats) =>
+                    UndefinedOr.match(operations, {
+                        onDefined: ({ create, exchange }) =>
+                            Effect.acquireRelease(
+                                create(artifact, to).pipe(
+                                    Effect.as(assertInstalled.pipe(Effect.andThen(create(to, artifact)), Effect.orDie)),
+                                    Effect.catchReason('PlatformError', 'AlreadyExists', () => exchange(artifact, to).pipe(Effect.as(preserve(assertInstalled.pipe(Effect.andThen(exchange(artifact, to))), artifact)))),
+                                ),
+                                (undo, exit) => (Exit.isFailure(exit) ? undo : Effect.void),
+                            ),
+                        onUndefined: Effect.fnUntraced(function* () {
+                            const installed = yield* entry(to);
+                            const replaced = installed?.isFile() === true && stats.isFile();
+                            const rollback = replaced ? preserve(assertInstalled.pipe(Effect.andThen(fs.rename(previous, to))), previous) : assertInstalled.pipe(Effect.andThen(fs.rename(to, artifact)), Effect.orDie);
+                            yield* replaced
+                                ? io('link', to, () => link(to, previous))
+                                : Effect.forEach(Array.fromNullishOr(installed), () => Effect.acquireRelease(fs.rename(to, previous), (_, exit) => (Exit.isFailure(exit) ? preserve(vacant.pipe(Effect.andThen(fs.rename(previous, to))), previous) : Effect.void)), { discard: true });
+                            yield* Effect.acquireRelease(fs.rename(artifact, to), (_, exit) => (Exit.isFailure(exit) ? rollback : Effect.void));
+                        }),
+                    }),
+            });
         }),
         { concurrency: 'unbounded' },
     );
-    if (operations !== undefined) {
-        yield* Effect.forEach(Array.dedupe(targets.map(({ directory }) => directory)).toSorted(), operations.lock, { discard: true });
-    }
-    yield* Effect.forEach(
-        staged,
-        Effect.fnUntraced(function* ({ artifact, to, temporary, retain, retire }) {
-            const preserve = (undo: Effect.Effect<void, PlatformError.PlatformError>, previous: string) => undo.pipe(Effect.catchCause((cause) => Ref.set(retain, true).pipe(Effect.andThen(Effect.die(new Error(`Could not restore ${to}. Previous installation remains at ${previous}`, { cause }))))));
-            const vacant = entry(to).pipe(Effect.flatMap((found) => (found === undefined ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
-            if (retire) {
-                const remove = operations?.create(to, artifact) ?? fs.rename(to, artifact);
-                const restore = operations?.create(artifact, to) ?? vacant.pipe(Effect.andThen(fs.rename(artifact, to)));
-                yield* Effect.acquireRelease(
-                    remove.pipe(
-                        Effect.as(true),
-                        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
-                    ),
-                    (removed, exit) => (removed && Exit.isFailure(exit) ? preserve(restore, artifact) : Effect.void),
-                );
-                return;
-            }
-            const prepared = yield* entry(artifact);
-            if (prepared === undefined) {
-                return yield* invalid(`Prepared install artifact is missing: ${artifact}`);
-            }
-            const assertInstalled = entry(to).pipe(Effect.flatMap((found) => (found?.ino === prepared.ino && found.dev === prepared.dev ? Effect.void : Effect.fail(invalid(`Install changed before rollback: ${to}`)))));
-            if (operations !== undefined) {
-                yield* Effect.acquireRelease(
-                    operations.create(artifact, to).pipe(
-                        Effect.as(assertInstalled.pipe(Effect.andThen(operations.create(to, artifact)), Effect.orDie)),
-                        Effect.catchReason('PlatformError', 'AlreadyExists', () => operations.exchange(artifact, to).pipe(Effect.as(preserve(assertInstalled.pipe(Effect.andThen(operations.exchange(artifact, to))), artifact)))),
-                    ),
-                    (undo, exit) => (Exit.isFailure(exit) ? undo : Effect.void),
-                ).pipe(Effect.asVoid);
-                return;
-            }
-            const previous = join(temporary, `${basename(artifact)}.previous`);
-            const installed = yield* entry(to);
-            if (installed?.isFile() === true && prepared.isFile()) {
-                yield* io('link', to, () => link(to, previous));
-                yield* Effect.acquireRelease(fs.rename(artifact, to), (_, exit) => (Exit.isFailure(exit) ? preserve(assertInstalled.pipe(Effect.andThen(fs.rename(previous, to))), previous) : Effect.void));
-                return;
-            }
-            if (installed !== undefined) {
-                yield* Effect.acquireRelease(fs.rename(to, previous), (_, exit) => (Exit.isFailure(exit) ? preserve(vacant.pipe(Effect.andThen(fs.rename(previous, to))), previous) : Effect.void));
-            }
-            yield* Effect.acquireRelease(fs.rename(artifact, to), (_, exit) => (Exit.isFailure(exit) ? assertInstalled.pipe(Effect.andThen(fs.rename(to, artifact)), Effect.orDie) : Effect.void));
-        }),
-        { discard: true },
-    );
+    yield* Effect.forEach(Array.dedupe(targets.map(({ directory }) => directory)).toSorted(), (directory) => operations?.lock(directory) ?? Effect.void, { discard: true });
+    yield* Effect.all(commits, { discard: true });
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

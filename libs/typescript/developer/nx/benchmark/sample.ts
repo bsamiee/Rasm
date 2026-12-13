@@ -1,4 +1,4 @@
-import { Array, Equal, Number } from 'effect';
+import { Array, Equal, Number, Option } from 'effect';
 import { errorFunction, extentSorted, maxSorted, mean, medianAbsoluteDeviation, medianSorted, numericSort, quantile, quantileSorted, uniqueCountSorted, wilcoxonRankSum } from 'simple-statistics';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -62,35 +62,26 @@ class Sample {
     // --- [HYPOTHESIS_TESTING]
 
     compare(candidate: Sample) {
-        if (Array.isReadonlyArrayEmpty(this.sorted) || Array.isReadonlyArrayEmpty(candidate.sorted)) {
-            return { u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian: this.median, candidateMedian: candidate.median, deltaRatio: 0, shift: 0 };
-        }
-        const n1 = this.sorted.length;
-        const n2 = candidate.sorted.length;
-        const total = n1 + n2;
-        const u1 = wilcoxonRankSum(this.sorted, candidate.sorted) - (n1 * (n1 + 1)) / 2;
-        const pooled = numericSort(Array.appendAll(this.sorted, candidate.sorted));
-        const tieSum = Array.isReadonlyArrayNonEmpty(pooled) && uniqueCountSorted(pooled) < total ? Number.sumAll(Array.groupWith(pooled, Equal.equals).map(({ length }) => length ** 3 - length)) : 0;
-        const u = Number.min(u1, n1 * n2 - u1);
-        const mu = (n1 * n2) / 2;
-        const sigma = Math.sqrt(Number.max(0, ((n1 * n2) / 12) * (total + 1 - tieSum / (total * (total - 1)))));
-        const z = sigma > 0 ? Number.max(0, mu - u - 0.5) / sigma : 0;
-        const exact = tieSum === 0 && n1 * n2 <= 400;
-        const approximate = sigma > 0 && z > 0 ? Number.clamp(1 - errorFunction(z / Math.SQRT2), { minimum: 0, maximum: 1 }) : 1;
-        const pValue = exact ? exactPValue(u, [n1, n2]) : approximate;
         const baselineMedian = this.median;
         const candidateMedian = candidate.median;
-        return {
-            u,
-            u1,
-            z,
-            pValue,
-            exact,
-            baselineMedian,
-            candidateMedian,
-            deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian),
-            shift: mu === u1 ? 0 : Math.sign(mu - u1),
-        };
+        return Option.match(Option.all([Option.liftPredicate(this.sorted, Array.isReadonlyArrayNonEmpty), Option.liftPredicate(candidate.sorted, Array.isReadonlyArrayNonEmpty)]), {
+            onNone: () => ({ u: 0, u1: 0, z: 0, pValue: 1, exact: false, baselineMedian, candidateMedian, deltaRatio: 0, shift: 0 }),
+            onSome: ([baseline, measured]) => {
+                const n1 = baseline.length;
+                const n2 = measured.length;
+                const total = n1 + n2;
+                const u1 = wilcoxonRankSum(baseline, measured) - (n1 * (n1 + 1)) / 2;
+                const pooled = Array.sort(Array.appendAll(baseline, measured), Number.Order);
+                const tieSum = uniqueCountSorted(pooled) < total ? Number.sumAll(Array.groupWith(pooled, Equal.equals).map(({ length }) => length ** 3 - length)) : 0;
+                const u = Number.min(u1, n1 * n2 - u1);
+                const mu = (n1 * n2) / 2;
+                const sigma = Math.sqrt(Number.max(0, ((n1 * n2) / 12) * (total + 1 - tieSum / (total * (total - 1)))));
+                const z = sigma > 0 ? Number.max(0, mu - u - 0.5) / sigma : 0;
+                const exact = tieSum === 0 && n1 * n2 <= 400;
+                const pValue = exact ? exactPValue(u, [n1, n2]) : Number.clamp(sigma > 0 && z > 0 ? 1 - errorFunction(z / Math.SQRT2) : 1, { minimum: 0, maximum: 1 });
+                return { u, u1, z, pValue, exact, baselineMedian, candidateMedian, deltaRatio: baselineMedian === 0 ? Math.sign(candidateMedian) : (candidateMedian - baselineMedian) / Math.abs(baselineMedian), shift: mu === u1 ? 0 : Math.sign(mu - u1) };
+            },
+        });
     }
 }
 

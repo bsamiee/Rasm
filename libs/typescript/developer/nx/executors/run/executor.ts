@@ -17,13 +17,9 @@ const runCommands = executor(
     }),
     function* ({ commands, directories, parallel, ...options }, context) {
         const fs = yield* FileSystem.FileSystem;
-        const settings = { ...options, root: context.root, context };
+        const perform = (entry: (typeof commands)[number]) => executor.Step.perform(entry, { ...options, root: context.root, context });
         yield* Effect.forEach(Array.dedupe(directories), (dir) => (options.dryRun ? Console.log(`would create: ${dir}`) : fs.makeDirectory(resolve(context.root, dir), { recursive: true })), { concurrency: 'unbounded', discard: true });
-        if (!parallel) {
-            return yield* Effect.forEach(commands, (entry) => executor.Step.perform(entry, settings), { discard: true });
-        }
-        const [, failures] = yield* Effect.partition(commands, (entry) => executor.Step.perform(entry, settings), { concurrency: 'unbounded' });
-        return Array.isReadonlyArrayNonEmpty(failures) ? yield* Effect.fail(failures) : undefined;
+        yield* parallel ? Effect.validate(commands, perform, { concurrency: 'unbounded', discard: true }) : Effect.forEach(commands, perform, { discard: true });
     },
 );
 

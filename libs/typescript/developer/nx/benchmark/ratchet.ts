@@ -112,10 +112,7 @@ class Ratchet extends Schema.Class<Ratchet, { readonly brand: unique symbol }>('
             yield* Option.filter(violations, Array.isReadonlyArrayNonEmpty).pipe(
                 Option.map(
                     Effect.fnUntraced(function* (findings) {
-                        if (!Record.isEmptyReadonlyRecord(priorDisk)) {
-                            yield* fs.makeDirectory(directory, { recursive: true });
-                        }
-                        yield* Effect.forEach(Record.toEntries(priorDisk), ([file, text]) => fs.writeFileString(join(directory, file), text), { concurrency: 'unbounded', discard: true });
+                        yield* Effect.forEach(Record.toEntries(priorDisk), ([file, text]) => fs.makeDirectory(directory, { recursive: true }).pipe(Effect.andThen(fs.writeFileString(join(directory, file), text))), { concurrency: 'unbounded', discard: true });
                         yield* Effect.forEach(Array.difference(Record.keys(updatedDisk), Record.keys(priorDisk)), (file) => fs.remove(join(directory, file), { force: true }), { concurrency: 'unbounded', discard: true });
                         return yield* NxError.of({ _tag: 'Refused', detail: 'floor-guard rejected loosened benchmark thresholds', findings }, directory);
                     }),

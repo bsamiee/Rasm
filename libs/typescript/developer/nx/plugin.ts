@@ -152,14 +152,14 @@ const executorClosures = new Map<string, Map<string, { readonly files: readonly 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hashFileMemo = (at: string): string | null => (NxWorkspace.freshOnDisk() ? hashFile(at) : fileHashes.getOrInsertComputed(at, () => hashFile(at)));
+const hashFileMemo = (at: string): string | null => NxWorkspace.memory(fileHashes).getOrInsertComputed(at, () => hashFile(at));
 
-const realpathMemo = (at: string): string => {
-    const read = () => UndefinedOr.liftThrowable((file: string) => realpathSync(file))(at) ?? at;
-    return NxWorkspace.freshOnDisk() ? read() : realpaths.getOrInsertComputed(at, read);
-};
+const realpathMemo = (at: string): string => NxWorkspace.memory(realpaths).getOrInsertComputed(at, () => UndefinedOr.liftThrowable((file: string) => realpathSync(file))(at) ?? at);
 
-const manifestMemo = (specifier: string, file: string): string | undefined => (NxWorkspace.freshOnDisk() ? NxWorkspace.findManifest(specifier, file) : manifests.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, () => NxWorkspace.findManifest(specifier, file)));
+const manifestMemo = (specifier: string, file: string): string | undefined =>
+    NxWorkspace.memory(manifests)
+        .getOrInsertComputed(file, () => new Map())
+        .getOrInsertComputed(specifier, () => NxWorkspace.findManifest(specifier, file));
 
 const batchMissing = <K, V>({ keys, keyOf, store, fetch, fallback }: { readonly keys: readonly K[]; readonly keyOf: (item: K) => string; readonly store: Map<string, Promise<V>>; readonly fetch: (missed: Array.NonEmptyReadonlyArray<K>) => Promise<readonly V[]>; readonly fallback: V }): readonly Promise<V>[] => {
     const keyed = keys.map((item) => [keyOf(item), item] as const);
@@ -188,22 +188,17 @@ const toEffect = <A>(value: MaybeAsync<A>): Effect.Effect<A, Error> =>
         : Effect.promise(() => Promise.resolve(value));
 
 const resolveImports: (files: readonly string[], follow: (at: string) => boolean, seen?: ReadonlySet<string>) => Effect.Effect<readonly string[]> = Effect.fnUntraced(function* (files, follow, seen = new Set(files)) {
-    const fresh = NxWorkspace.freshOnDisk();
-    const uncached = fresh ? [...files] : files.filter((file) => !fileImports.has(file));
+    const imports = NxWorkspace.memory(fileImports);
+    const targets = NxWorkspace.memory(resolvedTargets);
+    const uncached = files.filter((file) => !imports.has(file));
     const scanned = Array.isReadonlyArrayNonEmpty(uncached) ? (yield* Effect.promise(() => import('nx/src/native'))).findImports({ [NxWorkspace.library.name]: uncached }) : [];
     const grouped = Array.groupBy(scanned, Struct.get('file'));
-    const pairs = files.flatMap((file) => {
-        const read = () => (grouped[file] ?? []).flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const));
-        return fresh ? read() : fileImports.getOrInsertComputed(file, read);
-    });
-    const resolutions = pairs.map(([specifier, file]) => {
-        const resolveTarget = () => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => manifestMemo(specifier.startsWith('#') ? pathToFileURL(file).href : specifier, file) });
-        return isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))
+    const pairs = files.flatMap((file) => imports.getOrInsertComputed(file, () => (grouped[file] ?? []).flatMap(({ staticImportExpressions, dynamicImportExpressions }) => [...staticImportExpressions, ...dynamicImportExpressions].map((specifier) => [specifier, file] as const))));
+    const resolutions = pairs.map(([specifier, file]) =>
+        isBuiltin(specifier) || (!/^(?:[.#/]|file:)/u.test(specifier) && !Option.exists(Option.fromUndefinedOr(manifestMemo(specifier, file)), (manifest) => follow(manifest) || follow(realpathMemo(manifest))))
             ? Result.fail(undefined)
-            : fresh
-              ? resolveTarget()
-              : resolvedTargets.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, resolveTarget);
-    });
+            : targets.getOrInsertComputed(file, () => new Map()).getOrInsertComputed(specifier, () => Result.try({ try: () => createRequire(file).resolve(specifier), catch: () => manifestMemo(specifier.startsWith('#') ? pathToFileURL(file).href : specifier, file) })),
+    );
     const [modules, unresolved] = Array.partition(resolutions, (entry) => entry);
     const next = Array.dedupe(modules).filter((at) => isAbsolute(at) && follow(at) && !seen.has(at));
     const packages = unresolved.filter(Predicate.isNotUndefined).map((at) => dirname(realpathMemo(at)));
@@ -215,11 +210,10 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
     Array.match(entries, {
         onEmpty: () => Promise.resolve(Array.empty<string>()),
         onNonEmpty: (nonEmpty) => {
-            const fresh = NxWorkspace.freshOnDisk();
             const sourcePromises = batchMissing({
                 keys: nonEmpty.map(Struct.get('sources')),
                 keyOf: (sources) => hashArray([...sources]),
-                store: fresh ? new Map<string, Promise<string>>() : sourceGroupHashes,
+                store: NxWorkspace.memory(sourceGroupHashes),
                 fetch: (groups) =>
                     hashMultiGlobWithWorkspaceContext(
                         workspaceRoot,
@@ -230,24 +224,21 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
             const listingPromises = batchMissing({
                 keys: nonEmpty.flatMap(Struct.get('listings')),
                 keyOf: Function.identity,
-                store: fresh ? new Map<string, Promise<readonly string[]>>() : listingGlobs,
+                store: NxWorkspace.memory(listingGlobs),
                 fetch: (patterns) => multiGlobWithWorkspaceContext(workspaceRoot, [...patterns]),
                 fallback: Array.empty<string>(),
             });
-            const precomputed = nonEmpty.map(({ installed, environment, executables = [] }) => {
-                const computeInstalled = () => hashObject(installed.map((at) => [at, hashFileMemo(at)]));
-                return {
-                    installedHash: fresh ? computeInstalled() : installedHashes.getOrInsertComputed(hashArray([...installed]), computeInstalled),
-                    envHash: hashObject(
-                        environment.flatMap((name): readonly (readonly [string, string | null])[] =>
-                            name.endsWith('*')
-                                ? Array.filterMap(Record.toEntries(env), ([key, value]) => (key.startsWith(name.slice(0, -1)) && Predicate.isString(value) ? Result.succeed([key, value] as const) : Result.failVoid)).toSorted(([left], [right]) => left.localeCompare(right))
-                                : [[name, env[name] ?? null] as const],
-                        ),
+            const precomputed = nonEmpty.map(({ installed, environment, executables = [] }) => ({
+                installedHash: NxWorkspace.memory(installedHashes).getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, hashFileMemo(at)]))),
+                envHash: hashObject(
+                    environment.flatMap((name): readonly (readonly [string, string | null])[] =>
+                        name.endsWith('*')
+                            ? Array.filterMap(Record.toEntries(env), ([key, value]) => (key.startsWith(name.slice(0, -1)) && Predicate.isString(value) ? Result.succeed([key, value] as const) : Result.failVoid)).toSorted(([left], [right]) => left.localeCompare(right))
+                            : [[name, env[name] ?? null] as const],
                     ),
-                    executables,
-                };
-            });
+                ),
+                executables,
+            }));
             const offsets = Array.scan(
                 nonEmpty.map((entry) => entry.listings.length),
                 0,
@@ -270,8 +261,7 @@ const computeStamps = (workspaceRoot: string, entries: readonly StampTrackers[])
                             ? [
                                   hashObject(
                                       executables.map((cmd) => {
-                                          const resolveExecutable = () => whichModule.default.sync(cmd, { nothrow: true });
-                                          const resolved = fresh ? resolveExecutable() : executablePaths.getOrInsertComputed(cmd, resolveExecutable);
+                                          const resolved = NxWorkspace.memory(executablePaths).getOrInsertComputed(cmd, () => whichModule.default.sync(cmd, { nothrow: true }));
                                           return [cmd, resolved === null ? null : [resolved, hashFileMemo(resolved)]] as const;
                                       }),
                                   ),
@@ -419,7 +409,8 @@ const createPlugin = <Options, Encoded>(
                             })[]
                         >(`${cachePrefix}.hash`);
                         const envGeneration = getDaemonClientEnvGeneration();
-                        const cachedMemory = fresh ? undefined : codeDigests.get(spec.module ?? pluginName);
+                        const digests = NxWorkspace.memory(codeDigests);
+                        const cachedMemory = digests.get(spec.module ?? pluginName);
                         const digestPromise: Promise<{ readonly files: readonly string[]; readonly code: string; readonly writeDigest?: () => void }> =
                             cachedMemory === undefined
                                 ? UndefinedOr.match(spec.module, {
@@ -448,7 +439,9 @@ const createPlugin = <Options, Encoded>(
                                                               files: read,
                                                               code,
                                                               writeDigest: () => {
-                                                                  digestCache.writeToDisk();
+                                                                  if (getDaemonClientEnvGeneration() === envGeneration) {
+                                                                      digestCache.writeToDisk();
+                                                                  }
                                                               },
                                                           };
                                                       });
@@ -461,9 +454,7 @@ const createPlugin = <Options, Encoded>(
                         const keyFor = (file: string) => hashObject({ file, options: raw ?? {}, workspaceRoot });
                         return digestPromise
                             .then((digest) => {
-                                if (!fresh) {
-                                    codeDigests.set(spec.module ?? pluginName, { files: digest.files, code: digest.code });
-                                }
+                                digests.set(spec.module ?? pluginName, { files: digest.files, code: digest.code });
                                 const current = fresh ? digest.files.every((file) => UndefinedOr.map(UndefinedOr.liftThrowable((at: string) => statSync(at))(file), ({ mtimeMs }) => Math.floor(mtimeMs) <= loadTime) ?? false) : true;
                                 const candidates = current ? files.flatMap((file) => Array.fromNullishOr(cache.get(keyFor(file))?.find((entry) => entry.code === digest.code)).map((entry) => ({ file, entry }))) : [];
                                 return computeStamps(workspaceRoot, candidates.map(Struct.get('entry'))).then((stamps) => {
@@ -488,9 +479,7 @@ const createPlugin = <Options, Encoded>(
                                     files.filter((file) => !hits.has(file)),
                                     {
                                         onEmpty: () => {
-                                            if (getDaemonClientEnvGeneration() === envGeneration) {
-                                                digest.writeDigest?.();
-                                            }
+                                            digest.writeDigest?.();
                                             return hitResults;
                                         },
                                         onNonEmpty: (missed) =>
@@ -831,12 +820,7 @@ const createPlugin = <Options, Encoded>(
                                                 freshEntries.forEach(({ file, entry }, index) => {
                                                     cache.set(keyFor(file), [{ code: digest.code, stamp: freshStamps[index] ?? '', ...entry }]);
                                                 });
-                                                yield* Effect.when(
-                                                    Effect.sync(() => {
-                                                        digest.writeDigest?.();
-                                                    }),
-                                                    Effect.sync(() => digest.writeDigest !== undefined && getDaemonClientEnvGeneration() === envGeneration),
-                                                );
+                                                yield* Effect.sync(() => digest.writeDigest?.());
                                                 yield* Effect.when(
                                                     Effect.sync(() => cache.writeToDisk()),
                                                     Effect.sync(() => freshEntries.length > 0 && getDaemonClientEnvGeneration() === envGeneration),

@@ -5,7 +5,7 @@ import { env } from 'node:process';
 import { escapeGlob, normalizePath, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { getDaemonClientEnvGeneration, hashObject, type PackageJson, PluginCache } from '@nx/devkit/internal';
 import type { RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
-import { Array, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Boolean, Combiner, Effect, FileSystem, Function, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { isOnDaemon } from 'nx/src/daemon/is-on-daemon';
 import { findImports } from 'nx/src/native';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -87,6 +87,8 @@ const library = readPackageManifest(import.meta.url);
 
 const freshOnDisk = (): boolean => env['NX_DAEMON_PROCESS'] === 'true' || isOnDaemon() || env['VITEST'] === 'true';
 
+const visits = Struct.makeCombiner<TsconfigVisit>({ emitting: Boolean.ReducerOr, files: Array.getReadonlyReducerConcat(), seen: Combiner.last() });
+
 const walkPackages = (workspaceRoot: string, edges: readonly (readonly [specifier: string, from: string])[], seen: ReadonlySet<string> = new Set()): { readonly workspace: readonly { readonly name: string; readonly root: string }[]; readonly packages: readonly string[]; readonly installed: readonly string[] } => {
     const found = Array.dedupeWith(
         edges.filter(([specifier]) => !/^(?:[#.]|node:)/u.test(specifier)).flatMap(([specifier, from]) => Array.fromNullishOr(findManifest(specifier, from)).map((manifestPath) => ({ manifestPath, real: realpathSync(manifestPath) }))),
@@ -111,9 +113,16 @@ const walkPackages = (workspaceRoot: string, edges: readonly (readonly [specifie
 
 const extendsChain = (at: string, jsonCache: RawTsconfigJsonCache): readonly (readonly [file: string, raw: unknown])[] => {
     const load: (id: '@nx/js/internal') => { readonly walkTsconfigExtendsChain: typeof walkTsconfigExtendsChain } = createRequire(import.meta.url);
-    const chain: (readonly [string, unknown])[] = [];
-    load('@nx/js/internal').walkTsconfigExtendsChain(at, (file, raw) => (chain.push([file, raw]), 'continue'), { jsonCache });
-    return chain;
+    const chain = new Map<string, unknown>();
+    load('@nx/js/internal').walkTsconfigExtendsChain(
+        at,
+        (file, raw) => {
+            chain.set(file, raw);
+            return 'continue';
+        },
+        { jsonCache },
+    );
+    return [...chain];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -160,6 +169,7 @@ const NxWorkspace = {
             Effect.flatMap(Array.match({ onEmpty: () => Effect.void, onNonEmpty: (changed) => Effect.fail(NxError.of({ _tag: 'Stale', changed, rebuild }, artifact)) })),
         ),
     freshOnDisk,
+    memory: <K, V>(store: Map<K, V>): Map<K, V> => (freshOnDisk() ? new Map<K, V>() : store),
     cache: <A, Encoded>({ workspaceRoot, name, schema }: { readonly workspaceRoot: string; readonly name: string; readonly schema: Schema.Codec<A, Encoded> }) => {
         const envGeneration = getDaemonClientEnvGeneration();
         const cache = new PluginCache<{ readonly stamp: string; readonly encoded: Encoded }>(dataDirectory(workspaceRoot, `${name}.hash`));
@@ -198,8 +208,8 @@ const NxWorkspace = {
     Dependencies,
     Platform: Schema.Literals(['darwin', 'linux', 'win32'] as const satisfies readonly NodeJS.Platform[]),
     readTsconfigEmit: (workspaceRoot: string, root: string, jsonCache: RawTsconfigJsonCache = new Map()): { readonly emitting: boolean; readonly sources: readonly string[]; readonly installed: readonly string[] } => {
-        const entry = posix.join(normalizeRoot(root), 'tsconfig.json');
         const packageDir = resolve(workspaceRoot, normalizeRoot(root));
+        const config = join(packageDir, 'tsconfig.json');
         const visit = (configAbs: string, seen: ReadonlySet<string>): TsconfigVisit => {
             const chain = extendsChain(configAbs, jsonCache);
             const decoded = chain.map(([, raw]) => Schema.decodeUnknownOption(TsconfigJson)(raw).pipe(Option.getOrElse((): TsconfigJson => ({}))));
@@ -208,16 +218,13 @@ const NxWorkspace = {
             const references = Array.reduce<string, TsconfigVisit>(
                 (own?.references ?? []).map(({ path }) => resolve(dirname(configAbs), extname(path) === '.json' ? path : join(path, 'tsconfig.json'))).filter((refAbs) => isContained(relative(packageDir, refAbs))),
                 { emitting: false, files: Array.empty<string>(), seen: seen.union(new Set([configAbs])) },
-                (held, refAbs) => (held.seen.has(refAbs) ? held : (({ emitting, files, seen: reached }) => ({ emitting: held.emitting || emitting, files: [...held.files, ...files], seen: reached }))(visit(refAbs, held.seen))),
+                (held, refAbs) => (held.seen.has(refAbs) ? held : visits.combine(held, visit(refAbs, held.seen))),
             );
             return { ...references, emitting: (!(own?.files?.length === 0 && own.include === undefined) && !Option.contains(noEmit, true)) || references.emitting, files: [configAbs, ...chain.map(([at]) => at), ...references.files] };
         };
-        return existsSync(join(workspaceRoot, entry))
-            ? (({ emitting, files }) => {
-                  const [sources, installed] = Array.partition(Array.dedupe(files), (file) => Result.liftPredicate(relativize(workspaceRoot, file), isWorkspacePath, () => file));
-                  return { emitting, sources: sources.map((at) => escapeGlob(at)), installed };
-              })(visit(resolve(packageDir, 'tsconfig.json'), new Set()))
-            : { emitting: false, sources: [escapeGlob(entry)], installed: [] };
+        const { emitting, files } = existsSync(config) ? visit(config, new Set()) : { emitting: false, files: [config] };
+        const [sources, installed] = Array.partition(Array.dedupe(files), (file) => Result.liftPredicate(relativize(workspaceRoot, file), isWorkspacePath, () => file));
+        return { emitting, sources: sources.map((at) => escapeGlob(at)), installed };
     },
 
     // --- [INPUTS]
@@ -230,6 +237,7 @@ const NxWorkspace = {
         packages,
         folders = [root],
         codegen,
+        declared = {},
         jsonCache = new Map(),
     }: {
         readonly workspaceRoot: string;
@@ -239,7 +247,7 @@ const NxWorkspace = {
         readonly packages: readonly string[];
         readonly folders?: readonly string[];
         readonly codegen?: string;
-        declared = {},
+        readonly declared?: Record.ReadonlyRecord<string, unknown>;
         readonly jsonCache?: RawTsconfigJsonCache;
     }) => {
         const probes = folders.filter(isWorkspacePath).map((folder) =>
@@ -249,7 +257,6 @@ const NxWorkspace = {
             ),
         );
         const extended = Array.dedupe(probes.flatMap(([, present]) => Array.take(present, 1))).flatMap((tsconfig) => extendsChain(join(workspaceRoot, tsconfig), jsonCache).map(([at]) => relativize(workspaceRoot, at)));
-        readonly declared?: Record.ReadonlyRecord<string, unknown>;
         const outside = (at: string) => isWorkspacePath(at) && posix.dirname(at) !== root;
         return {
             dependsOn: codegen === undefined ? [] : [...(codegen in declared ? [codegen] : []), `^${codegen}`],
@@ -279,8 +286,8 @@ const NxWorkspace = {
             }),
         };
     },
-    findPackages: (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[]; readonly generated?: { readonly root: string; readonly names: readonly string[] } }) => {
-        const compute = () => {
+    findPackages: (input: { readonly workspaceRoot: string; readonly file: string; readonly specifiers: readonly string[]; readonly loaded: readonly string[]; readonly generated?: { readonly root: string; readonly names: readonly string[] } }) =>
+        NxWorkspace.memory(packageResolutions).getOrInsertComputed(hashObject(input), () => {
             const { workspaceRoot, file, specifiers, loaded, generated } = input;
             const scanned = Array.isReadonlyArrayEmpty(loaded) ? [] : findImports({ [library.name]: loaded.map((at) => join(workspaceRoot, at)) }).flatMap((imported) => [...imported.staticImportExpressions, ...imported.dynamicImportExpressions].map((specifier) => [specifier, imported.file] as const));
             const found = [...specifiers.map((specifier) => [specifier, join(workspaceRoot, file)] as const), ...scanned]
@@ -292,9 +299,7 @@ const NxWorkspace = {
                 return at.split(sep).includes('node_modules') ? Result.succeed(name) : Result.fail(name);
             });
             return { installed, packages: Array.dedupe(external), projects: Array.dedupe(projects) };
-        };
-        return freshOnDisk() ? compute() : packageResolutions.getOrInsertComputed(hashObject(input), compute);
-    },
+        }),
     joinInputs: (inputs: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => {
         const [external, kept] = Array.partition(inputs, (entry) => (Predicate.hasProperty(entry, 'externalDependencies') && Array.isArray(entry.externalDependencies) ? Result.succeed(entry.externalDependencies) : Result.fail(entry)));
         const deps = Array.dedupe(external.flat());

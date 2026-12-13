@@ -87,15 +87,12 @@ const BenchGate = {
         readonly forceBaselineReset?: boolean;
     } & ConstructorParameters<typeof Policy>[0]) {
         const directory = diagnostic ? undefined : baselinesDir;
-        if (diagnostic && updateBaseline) {
-            return yield* NxError.of({ _tag: 'Refused', detail: 'a diagnostic benchmark run cannot update a baseline' }, suite);
-        }
-        if (Array.isReadonlyArrayNonEmpty(words) && (directory !== undefined || updateBaseline)) {
-            return yield* NxError.of({ _tag: 'Refused', detail: 'a benchmark baseline covers one complete run, not a partial one with forwarded arguments', findings: words }, suite);
-        }
-        if (updateBaseline && baselinesDir === undefined) {
-            return yield* NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suite);
-        }
+        const refusals = [
+            diagnostic && updateBaseline && NxError.of({ _tag: 'Refused', detail: 'a diagnostic benchmark run cannot update a baseline' }, suite),
+            Array.isReadonlyArrayNonEmpty(words) && (directory !== undefined || updateBaseline) && NxError.of({ _tag: 'Refused', detail: 'a benchmark baseline covers one complete run, not a partial one with forwarded arguments', findings: words }, suite),
+            updateBaseline && baselinesDir === undefined && NxError.of({ _tag: 'Missing', expected: 'baselinesDir for baseline updates' }, suite),
+        ].filter((refusal) => refusal !== false);
+        yield* Effect.forEach(refusals, Effect.fail);
         const policy = new Policy(thresholds);
         const reset = updateBaseline && forceBaselineReset;
         const baselineFile = Option.fromUndefinedOr(directory).pipe(Option.map((folder) => Suite.resolvePath({ directory: resolve(root, folder), ecosystem, suite, ...(gpu !== undefined && { gpu }) })));
@@ -119,10 +116,9 @@ const BenchGate = {
             yield* Option.fromUndefinedOr(artifact).pipe(
                 Option.map((file) => candidate.writeAtomic(file)),
                 Effect.transposeOption,
+                Effect.as(candidate.benchmarks),
+                Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => NxError.of({ _tag: 'Missing', expected: 'benchmark entries' }, suite)),
             );
-            if (candidate.benchmarks.length === 0) {
-                return yield* NxError.of({ _tag: 'Missing', expected: 'benchmark entries' }, suite);
-            }
             const findings = candidate.erroredEntries().map(({ benchmark, message }) => `${benchmark}: ${message}`);
             return yield* Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(NxError.of({ _tag: 'Refused', detail: 'benchmarks errored, skipped or recorded no metrics', findings }, suite)) : Effect.succeed(candidate);
         });
@@ -144,9 +140,7 @@ const BenchGate = {
                 notes: reason === 'none' ? '' : reason,
             }));
             yield* Effect.forEach(evaluation.comparisons, (row) => Console.log(Policy.formatComparison(row)), { discard: true });
-            if (ledgerPath !== undefined && Array.isReadonlyArrayNonEmpty(rows)) {
-                yield* appendDecisions(resolve(root, ledgerPath), rows);
-            }
+            yield* Effect.forEach(Option.all([Option.fromUndefinedOr(ledgerPath), Option.liftPredicate(rows, Array.isReadonlyArrayNonEmpty)]).pipe(Option.toArray), ([ledger, entries]) => appendDecisions(resolve(root, ledger), entries), { discard: true });
             yield* Policy.accept(evaluation, suite);
         });
         const record = Effect.fnUntraced(function* (file: string, candidate: Suite) {

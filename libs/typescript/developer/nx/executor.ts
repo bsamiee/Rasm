@@ -65,7 +65,9 @@ class Step extends Schema.Opaque<Step>()(
         return outcomes.every(({ success }) => success) ? undefined : yield* new Cause.UnknownError(undefined, `${stated.executor} failed for ${context.projectName ?? context.root}`);
     });
     static readonly Entry = Schema.Union([Command.Entry, Step]);
-    static readonly perform = (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) => (isStep(entry) ? Step.run(entry, options) : Effect.asVoid(Command.run(entry, options)));
+    static readonly perform = Effect.fnUntraced(function* (entry: Command | Step, options: Parameters<typeof Command.run>[1] & Parameters<typeof Step.run>[1]) {
+        yield* isStep(entry) ? Step.run(entry, options) : Command.run(entry, options);
+    });
 }
 
 const isStep = Schema.is(Step);

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { FsTree, quoteShellArg, runCommandsExecutor } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Predicate, Record, Result, Schema, SemVer, Struct } from 'effect';
 import { DEFAULT_VERSION_ACTIONS_PATH } from 'nx/src/command-line/release/config/config';
 import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
 import { packageRegistryView } from 'nx/src/utils/package-manager';
@@ -91,22 +91,21 @@ const releasePublish = executor(
         );
         const published = readings.filter(({ found }) => found?.currentVersion === head.extractedVersion);
         yield* Effect.forEach(published, ({ file, found }) => Console.log(`skipped ${file ?? project.name}: registry already holds ${head.extractedVersion} (${found?.logText ?? ''})`), { discard: true });
-        if (Array.isReadonlyArrayNonEmpty(readings) && published.length === readings.length) {
-            yield* Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`);
-        }
+        yield* Effect.fromResult(
+            Result.liftPredicate(
+                published,
+                (held) => held.length < readings.length || Array.isReadonlyArrayEmpty(readings),
+                () => Cause.Done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`),
+            ),
+        );
         const unpublished = packed.filter((file) => !published.some((reading) => reading.file === file));
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
         const expand = (templates: readonly string[]) => templates.flatMap((template) => (template.includes('{args.file}') ? unpublished.map((file) => substitute({ ...tokens, '{args.file}': file })(template)) : [substitute(tokens)(template)]));
-        if (dryRun) {
-            yield* Effect.forEach(expand(commands), (line) => Console.log(`would run: ${line}`), { discard: true });
-        }
-        const planned = expand(dryRun ? (preview ?? []) : commands);
-        if (Array.isReadonlyArrayNonEmpty(planned)) {
-            yield* Effect.tryPromise({
-                try: () => runCommandsExecutor({ commands: planned, cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context),
-                catch: NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name),
-            }).pipe(Effect.filterOrFail(Struct.get('success'), () => NxError.of({ _tag: 'Refused', detail: 'release publish command failed' }, project.name)));
-        }
+        yield* Effect.forEach(dryRun ? expand(commands) : [], (line) => Console.log(`would run: ${line}`), { discard: true });
+        yield* Effect.tryPromise({
+            try: () => runCommandsExecutor({ commands: expand(dryRun ? (preview ?? []) : commands), cwd, ...(env !== undefined && { env: { ...env } }), parallel: false, __unparsed__: [...__unparsed__] }, context),
+            catch: NxError.from({ _tag: 'Refused', detail: 'release publish command failed' }, project.name),
+        }).pipe(Effect.filterOrFail(Struct.get('success'), () => NxError.of({ _tag: 'Refused', detail: 'release publish command failed' }, project.name)));
     },
 );
 

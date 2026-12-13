@@ -214,10 +214,9 @@ if (import.meta.main && parentPort !== null) {
                                       });
                                       const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
                                       recording.edges.push([finalUrl, specifier]);
-                                      const parentUrl = Option.fromUndefinedOr(context.parentURL).pipe(Option.filter(() => !specifier.startsWith('file://') && !isAbsolute(specifier)));
-                                      if (Option.isSome(parentUrl)) {
-                                          staticGraph.getOrInsertComputed(parentUrl.value, () => new Map()).set(finalUrl, specifier);
-                                      }
+                                      (specifier.startsWith('file://') || isAbsolute(specifier) ? [] : Array.fromNullishOr(context.parentURL)).forEach((parentUrl) => {
+                                          staticGraph.getOrInsertComputed(parentUrl, () => new Map()).set(finalUrl, specifier);
+                                      });
                                       return Option.match(targetUrl, { onNone: () => resolved, onSome: (url) => ({ ...resolved, url }) });
                                   },
                               });

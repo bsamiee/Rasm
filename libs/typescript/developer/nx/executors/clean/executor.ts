@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { run } from '@rasm/process/child/run';
-import { Array, Config, Console, Effect, FileSystem, Glob, Option, Order, Path, PathFilter, Record, Schema, String } from 'effect';
+import { Array, Config, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, PathFilter, Record, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
 import { getOutputs } from 'nx/src/tasks-runner/utils';
 import { executor } from '#/executor';
@@ -91,10 +91,7 @@ const clean = executor(
         const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
             Effect.when(fs.remove(path.join(root, parent), { recursive: true }).pipe(Effect.andThen(Console.log(`removed: ${parent}, empty`))), Effect.map(fs.readDirectory(path.join(root, parent)), Array.isReadonlyArrayEmpty)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
         );
-        const failed = [...unread, ...unremoved, ...unpruned];
-        if (Array.isReadonlyArrayNonEmpty(failed)) {
-            yield* Effect.fail(failed);
-        }
+        yield* Effect.fromResult(Result.liftPredicate([...unread, ...unremoved, ...unpruned], Array.isReadonlyArrayEmpty, Function.identity));
     },
 );
 
