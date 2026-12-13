@@ -184,7 +184,7 @@ public sealed class PassEncoder : IDisposable {
                           from valid in bound.Find(entry => !entry.Texture.Supports(Device, MTLTextureUsage.ShaderRead)).Match(
                               Some: static entry => IO.fail<Unit>(Fault.Of(ImagingReason.Unsupported, (entry.Texture.Label, entry.Texture.TextureType, entry.Texture.StorageMode, entry.Texture.Usage))),
                               None: static () => IO.pure(unit))
-                          from digests in IO.lift(() => Digested(pipeline.Value, bound, sums))
+                          from digests in IO.lift(Digested(pipeline.Value, bound, sums))
                           select digests).Bracket(),
         };
 

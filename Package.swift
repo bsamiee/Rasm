@@ -11,7 +11,6 @@ let swiftSettings: [SwiftSetting] = [
     .unsafeFlags(["-Xcc", "-std=\(cLanguageStandard.rawValue)", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
     .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error)
 ]
-let moduleSettings = swiftSettings + [.treatWarning("UntypedThrows", as: .error)]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
 let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("all"), .enableWarning("extra")]
 let suiteDependencies = ["TestSupport", "TestingSupport", "CustomDump", "IssueReportingTestSupport"]
@@ -70,7 +69,7 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 func library(
-    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = moduleSettings, linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
+    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], swift: [SwiftSetting] = swiftSettings, linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
 ) -> Target { .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, swiftSettings: swift, linkerSettings: linker, plugins: plugins) }
 func suite(of subject: Target, _ dependencies: [String]) -> Target {
     .testTarget(
@@ -201,14 +200,14 @@ let exported: [(target: Target, suite: [String]?)] = [
             [
                 "Applications", "Concurrency", "Encoding", "Files", "Hosting", "Interface", "JSONRPC", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore",
                 "IdentifiedCollections", "Logging", "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tracing"
-            ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: moduleSettings + [.defaultIsolation(MainActor.self)]),
+            ], exclude: ["AGENTS.md", "CLAUDE.md", "Helpers", "RelayMain.swift", "icons"], swift: swiftSettings + [.defaultIsolation(MainActor.self)]),
         ["CasePathsCore", "Encoding", "Interface", "IdentifiedCollections", "OrderedCollections"]
     ), (library("Rasad", "products/macos/rasad", ["Automation"], exclude: ["icons", "server"]), nil),
     (library("Atelier", "products/apps/adobe/atelier", ["Applications", "Automation"], exclude: ["Info.plist", "icons", "server"]), nil),
 
     // --- [SUPPORT]
 
-    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"], swift: swiftSettings), nil)
+    (library("TestSupport", "tests/support/swift/TestSupport", ["Encoding"]), nil)
 ]
 let darwinExports: (target: Target, suite: [String]?) = (
     target: library("DarwinExports", "libs/swift/macos/DarwinExports", ["Concurrency", "DarwinExportsABI", "Encoding", "VisionRecognition", "CasePaths", "OrderedCollections"], linker: linkerSettings),
@@ -228,12 +227,12 @@ let unexported: [Target] = [
             ])
         ]),
     .executableTarget(
-        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
+        name: "MetalCompiler", dependencies: ["Concurrency", "Subprocess"].map(dependency), path: "libs/swift/graphics/MetalCompiler", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
     .macro(
         name: "EncodingMacros",
         dependencies: ["SwiftBasicFormat", "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacros"].map(dependency),
-        path: "libs/swift/serialization/EncodingMacros", swiftSettings: moduleSettings, linkerSettings: linkerSettings),
-    library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"], swift: swiftSettings)
+        path: "libs/swift/serialization/EncodingMacros", swiftSettings: swiftSettings, linkerSettings: linkerSettings),
+    library("TestingSupport", "tests/support/swift/TestingSupport", ["Files", "TestSupport"])
 ]
 
 let package = Package(

@@ -74,7 +74,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         => compiled is { Length: var count } && count == stated.Count
             && stated.Map(static (tensor, index) => (tensor.Handle, index)).ToHashMap() is var indices && indices.Count == count
                 ? toSeq(compiled).TraverseM(tensor => indices.Find(tensor.Handle)).As()
-                    .Map(static order => order.Strict()).Filter(order => order.Distinct().Count() == count)
+                    .Map(static order => order.Strict()).Filter(order => Enumerable.ToHashSet(order).Count == count)
                 : None;
 
     // --- [RELEASE]

@@ -54,7 +54,7 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
 
     public void Dispose() {
         lock (_gate) {
-            _kernels.Values.Iter(static kernel => kernel.Dispose());
+            _kernels.Values.AsIterable().Iter(static kernel => kernel.Dispose());
             _kernels.Clear();
         }
     }

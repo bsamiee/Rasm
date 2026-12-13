@@ -74,29 +74,24 @@ const REPORTS = {
                       },
                   ];
         });
-        return Array.match(candidates, {
-            onEmpty: Array.empty,
-            onNonEmpty: ([first]) =>
-                pipe(
-                    candidates.reduce(
-                        (groups, { rule, variant, signature }) =>
-                            HashMap.modifyAt(groups, signature, (held) =>
-                                held.pipe(
-                                    Option.match({
-                                        onNone: () => ({ rule, variants: HashSet.make(variant) }),
-                                        onSome: (group) => ({ ...group, variants: HashSet.add(group.variants, variant) }),
-                                    }),
-                                    Option.some,
-                                ),
-                            ),
-                        HashMap.empty<typeof first.signature, { readonly rule: Rule; readonly variants: HashSet.HashSet<Member['variant']> }>(),
+        return pipe(
+            candidates.reduce(
+                (groups, { rule, variant, signature }) =>
+                    HashMap.modifyAt(groups, signature, (held) =>
+                        Option.some(
+                            Option.match(held, {
+                                onNone: () => ({ rule, variants: HashSet.make(variant) }),
+                                onSome: (group) => ({ ...group, variants: HashSet.add(group.variants, variant) }),
+                            }),
+                        ),
                     ),
-                    HashMap.values,
-                    Array.fromIterable,
-                ).flatMap(({ rule, variants }) => {
-                    const count = HashSet.size(variants);
-                    return count < 2 ? [] : [{ node: rule, message: 'attribute' as const, args: [count, family] as const }];
-                }),
+                HashMap.empty<(typeof candidates)[number]['signature'], { readonly rule: Rule; readonly variants: HashSet.HashSet<Member['variant']> }>(),
+            ),
+            HashMap.values,
+            Iterator.from,
+        ).flatMap(({ rule, variants }) => {
+            const count = HashSet.size(variants);
+            return count < 2 ? [] : [{ node: rule, message: 'attribute' as const, args: [count, family] as const }];
         });
     },
     number: (family: string, members: readonly Member[], { minRun }: Pick<Schema.Struct<typeof OPTIONS>['Type'], 'minRun'>) =>
@@ -141,12 +136,13 @@ const REPORTS = {
                             start !== undefined &&
                             next !== undefined &&
                             next.unit === start.unit &&
-                            rest.every(
-                                ({ unit, value, index }) =>
-                                    unit === start.unit &&
-                                    BigDecimal.equals(
-                                        value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(step(next.index, start.index))),
-                                        next.value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(step(index, start.index))),
+                            pipe(
+                                { stride: step(next.index, start.index), delta: BigDecimal.subtract(next.value, start.value) },
+                                ({ stride, delta }) =>
+                                    rest.every(
+                                        ({ unit, value, index }) =>
+                                            unit === start.unit &&
+                                            BigDecimal.equals(value.pipe(BigDecimal.subtract(start.value), BigDecimal.multiply(stride)), BigDecimal.multiply(delta, step(index, start.index))),
                                     ),
                             ),
                     );
