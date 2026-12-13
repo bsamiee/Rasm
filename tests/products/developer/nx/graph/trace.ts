@@ -7,7 +7,7 @@ import { env } from 'node:process';
 import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
 import workerThreads from 'node:worker_threads';
-import { Formatter, Match, Predicate, Schema } from 'effect';
+import { Array, Formatter, Match, Predicate, Schema } from 'effect';
 import { TraceEvent } from '#/trace-event';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -90,22 +90,14 @@ const pendingImports = new Map<string, { readonly specifier: string; readonly at
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
         const resolved = nextResolve(specifier, context);
-        const heavy = HEAVY.test(specifier);
-        const at = context.parentURL;
-        if (heavy) {
-            pendingImports.delete(resolved.url);
-        }
-        if (heavy && at !== undefined && ownedBy(owners, at)) {
-            pendingImports.set(resolved.url, { specifier, at });
-        }
+        pendingImports.set(resolved.url, { specifier, at: context.parentURL ?? '' });
         return resolved;
     },
     load: (url, context, nextLoad) => {
-        const hit = pendingImports.get(url);
+        Array.fromNullishOr(pendingImports.get(url))
+            .filter(({ specifier, at }) => HEAVY.test(specifier) && ownedBy(owners, at))
+            .forEach(({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }));
         pendingImports.delete(url);
-        if (hit !== undefined) {
-            writeEvent({ kind: 'import', what: hit.specifier, at: hit.at, owned: true });
-        }
         return nextLoad(url, context);
     },
 });
