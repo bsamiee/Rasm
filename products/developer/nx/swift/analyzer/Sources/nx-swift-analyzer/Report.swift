@@ -174,7 +174,7 @@ enum AnalyzerError: CustomNSError, LocalizedError {
 
 extension CocoaError { init(bridging error: any Error) { self = error as? Self ?? .init(.fileReadUnknown, userInfo: [NSUnderlyingErrorKey: error as NSError]) } }
 
-extension DecodingError { init(bridging error: any Error) { self = error as? DecodingError ?? .dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "", underlyingError: error)) } }
+extension DecodingError { init(bridging error: any Error) { self = error as? Self ?? .dataCorrupted(.init(codingPath: [], debugDescription: "", underlyingError: error)) } }
 
 func exists(_ path: FilePath) -> Bool { FileManager.default.fileExists(atPath: path.string) }
 

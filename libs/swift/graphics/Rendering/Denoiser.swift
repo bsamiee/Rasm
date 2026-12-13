@@ -70,7 +70,6 @@ public struct Denoiser: Sendable {
         case lightmap(directional: Bool = false, inputScale: Float? = nil)
         case albedo
         case normal
-
     }
 
     public struct Job: Sendable {
@@ -303,8 +302,7 @@ public struct Denoiser: Sendable {
             )
         {
         case (let digest?, let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):
-            unsafe DenoiserRuntime(
-                handle: handle, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
+            unsafe DenoiserRuntime(handle: handle, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
         default: nil
         }
     }

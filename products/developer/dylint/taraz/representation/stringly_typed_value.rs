@@ -1,4 +1,5 @@
 use core::iter;
+
 use clippy_utils::consts::{ConstEvalCtxt, Constant};
 use clippy_utils::macros::matching_root_macro_call;
 use clippy_utils::paths::PathNS;
@@ -153,7 +154,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let value = peel_hir_expr_while(subject, |inner| text_view(cx, inner));
             match place(cx, value) {
                 Some(held) => record(self.branches.entry(held).or_default(), expr.span.source_callsite(), tags),
-                None if !self.interned.is_empty() && let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
+                None if !self.interned.is_empty()
+                    && let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
                     && let Some(callee) = fn_def_id(cx, value)
                     && let Some(&comparison) = self.interned.get(&callee).or_else(|| {
                         let body = body_of(callee)?;
