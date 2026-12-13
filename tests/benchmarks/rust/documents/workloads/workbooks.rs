@@ -1,6 +1,4 @@
-use core::cell::RefCell;
-use core::{array, iter, mem};
-use std::sync::Arc;
+use core::{array, iter};
 
 use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range, RangeDeserializerBuilder, Reader as _};
 use itertools::iproduct;
@@ -9,8 +7,8 @@ use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use rasm_workbooks::{Uncached, WorkbooksError, fill, open, recalculate, records, writing};
-use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use strum::{IntoStaticStr, VariantArray};
 use umya_spreadsheet::{CellRawValue, DefinedName};
 
@@ -125,8 +123,8 @@ impl Cells {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const CELLS: [u32; 2] = [10_000, 200_000];
-const FILLED: [u32; 2] = [1_000, 50_000];
+const CELLS: [u32; 2] = [2_000, 200_000];
+const FILLED: [u32; 2] = [500, 50_000];
 const COLUMNS: u32 = 10;
 const SPAN: u32 = 5;
 const RATES: u32 = 97;
@@ -135,7 +133,7 @@ const TIMEZONE: &str = "UTC";
 const TEMPLATE: &str = "Openings";
 const SHADE: &str = "FFD9E1F2";
 const SEED: u64 = 11;
-const TOLERANCE: f64 = 1e-9;
+const TOLERANCE: f64 = 1.0e-9;
 const NOON: civil::DateTime = civil::date(1899, 12, 30).at(12, 0, 0, 0);
 const MIDNIGHT: civil::DateTime = civil::date(1899, 12, 30).at(0, 0, 0, 0);
 
@@ -163,9 +161,7 @@ impl Generated for Measure {
         Self { quantity, price, surcharge, discount, cost, extended, combined, net, doubled, total }
     }
 
-    fn cells(&self) -> [Data; 10] {
-        [self.quantity, self.price, self.surcharge, self.discount, self.cost, self.extended, self.combined, self.net, self.doubled, self.total].map(Data::Float)
-    }
+    fn cells(&self) -> [Data; 10] { [self.quantity, self.price, self.surcharge, self.discount, self.cost, self.extended, self.combined, self.net, self.doubled, self.total].map(Data::Float) }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -219,22 +215,21 @@ impl Generated for Opening {
     }
 }
 
-#[derive(Clone)]
 struct Schedule {
     book: umya_spreadsheet::Workbook,
-    expected: Arc<[f64]>,
+    expected: Vec<f64>,
     rows: u32,
 }
 
 impl Schedule {
     fn new(formula: Formula, cells: u32) -> Self {
         let rows = cells / COLUMNS;
-        Self { book: formula.book(rows), expected: formula.evaluated(rows).into(), rows }
+        Self { book: formula.book(rows), expected: formula.evaluated(rows), rows }
     }
 
-    fn evaluated(&self, uncached: &Result<Vec<Uncached>, WorkbooksError>) -> Result<u64, Refused> {
+    fn evaluated(&self, (book, uncached): &(umya_spreadsheet::Workbook, Result<Vec<Uncached>, WorkbooksError>)) -> Result<u64, Refused> {
         Refused::unless(uncached.as_ref().or_refuse("recalculate")?.is_empty(), "every formula caches a result")?;
-        let sheet = self.book.sheet(0).or_refuse("schedule sheet")?;
+        let sheet = book.sheet(0).or_refuse("schedule sheet")?;
         let values = iproduct!(1..=self.rows, 5..=COLUMNS)
             .map(|(row, column)| match sheet.cell((column, row)).map(umya_spreadsheet::Cell::raw_value) {
                 Some(CellRawValue::Numeric(number)) => Ok(*number),
@@ -242,7 +237,7 @@ impl Schedule {
             })
             .try_collect::<Vec<_>>()?;
         Refused::equal(values.len(), self.expected.len(), "formula cell count")?;
-        let deviation = iter::zip(&values, self.expected.iter()).map(|(actual, expected)| (actual - expected).abs()).fold(0.0, f64::max);
+        let deviation = iter::zip(&values, &self.expected).map(|(actual, expected)| (actual - expected).abs()).fold(0.0, f64::max);
         Refused::near(deviation, 0.0, TOLERANCE, "formulas equal the independent schedule")?;
         Ok(digest(values.iter().map(|number| number.to_bits().to_le_bytes())))
     }
@@ -259,48 +254,49 @@ impl Block {
         Self { expected: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range }
     }
 
-    fn written(&self) -> (RefCell<rust_xlsxwriter::Workbook>, Result<(), WorkbooksError>) {
-        let mut book = rust_xlsxwriter::Workbook::new();
-        let written = writing::block(book.add_worksheet(), (0, 0), &self.range);
-        (RefCell::new(book), written)
+    fn written(&self, mut sheet: rust_xlsxwriter::Worksheet) -> (rust_xlsxwriter::Worksheet, Result<(), WorkbooksError>) {
+        let written = writing::block(&mut sheet, (0, 0), &self.range);
+        (sheet, written)
     }
 
-    fn read_back(&self, (book, written): &(RefCell<rust_xlsxwriter::Workbook>, Result<(), WorkbooksError>)) -> Result<u64, Refused> {
-        written.as_ref().or_refuse("worksheet block")?;
-        let bytes = book.borrow_mut().save_to_buffer().or_refuse("workbook save")?;
+    fn read_back(&self, (sheet, written): (rust_xlsxwriter::Worksheet, Result<(), WorkbooksError>)) -> Result<u64, Refused> {
+        written.or_refuse("worksheet block")?;
+        let mut book = rust_xlsxwriter::Workbook::new();
+        book.push_worksheet(sheet);
+        let bytes = book.save_to_buffer().or_refuse("workbook save")?;
         let range = open(bytes, None).or_refuse("calamine open")?.worksheet_range_at(0).or_refuse("written sheet")?.or_refuse("written range")?;
         let actual = digest(range.used_cells().map(|(_, _, datum)| encoded(datum)));
         Refused::equal(actual, self.expected, "calamine read-back equals the written block").map(|()| actual)
     }
 }
 
-#[derive(Clone)]
 struct Rows<R> {
     range: Range<Data>,
-    expected: Arc<[R]>,
+    expected: Vec<R>,
     digest: u64,
 }
 
 impl<R> Rows<R>
-where R: Generated + DeserializeOwned + PartialEq
+where R: Generated + DeserializeOwned + PartialEq + 'static
 {
     fn new(cells: u32) -> Self {
         let expected = generated::<R>(cells / COLUMNS);
         let range = tabulated(Some(R::HEADERS), &expected);
-        Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected: expected.into() }
+        Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
     }
 
-    fn decoded(&mut self) -> Result<Vec<R>, WorkbooksError> { records(mem::take(&mut self.range), &RangeDeserializerBuilder::with_headers(&R::HEADERS)) }
-
     fn equal(&self, decoded: &Result<Vec<R>, WorkbooksError>) -> Result<u64, Refused> {
-        Refused::unless(decoded.as_ref().or_refuse("records")?.as_slice() == &*self.expected, "records equal the generated ones").map(|()| self.digest)
+        Refused::unless(*decoded.as_ref().or_refuse("records")? == self.expected, "records equal the generated ones").map(|()| self.digest)
+    }
+
+    fn case(id: Id, throughput: Throughput, cells: u32) -> Case {
+        Case::per_call(id, throughput, move || Self::new(cells), |rows| rows.range.clone(), |_, range| records(range, &RangeDeserializerBuilder::with_headers(&R::HEADERS)), Self::equal)
     }
 }
 
-#[derive(Clone)]
 struct Template {
     book: umya_spreadsheet::Workbook,
-    block: Arc<Range<Data>>,
+    block: Range<Data>,
     sheet: String,
     rows: u32,
 }
@@ -326,21 +322,27 @@ impl Template {
         let mut generator = ChaCha8Rng::seed_from_u64(SEED);
         let mut block = Range::new((0, 0), (rows - 1, SPAN - 1));
         iproduct!(0..rows, 0..SPAN).for_each(|(row, column)| {
-            block.set_value((row, column), match column {
-                0 => Data::String(format!("W-{row:06}")),
-                _ => Data::Float(f64::from(generator.random_range(400..3_000_u32)) / 4.0),
-            });
+            block.set_value(
+                (row, column),
+                match column {
+                    0 => Data::String(format!("W-{row:06}")),
+                    _ => Data::Float(f64::from(generator.random_range(400..3_000_u32)) / 4.0),
+                },
+            );
         });
-        Self { book, block: Arc::new(block), sheet: name, rows }
+        Self { book, block, sheet: name, rows }
     }
 
-    fn filled(&mut self) -> Result<(), WorkbooksError> { fill(&mut self.book, TEMPLATE, &self.block) }
+    fn filled(&self, mut book: umya_spreadsheet::Workbook) -> (umya_spreadsheet::Workbook, Result<(), WorkbooksError>) {
+        let filled = fill(&mut book, TEMPLATE, &self.block);
+        (book, filled)
+    }
 
-    fn styled(&self, filled: &Result<(), WorkbooksError>) -> Result<u64, Refused> {
+    fn styled(&self, (book, filled): &(umya_spreadsheet::Workbook, Result<(), WorkbooksError>)) -> Result<u64, Refused> {
         filled.as_ref().or_refuse("template fill")?;
-        let grown = self.book.defined_names().iter().find(|defined| defined.name() == TEMPLATE).or_refuse("template name")?;
+        let grown = book.defined_names().iter().find(|defined| defined.name() == TEMPLATE).or_refuse("template name")?;
         Refused::equal(grown.address(), format!("{}!$A$2:$E${}", self.sheet, self.rows + 1), "template name grows over the block")?;
-        let sheet = self.book.sheet(0).or_refuse("template sheet")?;
+        let sheet = book.sheet(0).or_refuse("template sheet")?;
         let values = iproduct!(0..self.rows, 0..SPAN)
             .map(|(row, column)| {
                 let cell = sheet.cell((column + 1, row + 2)).or_refuse("filled cell")?;
@@ -396,28 +398,32 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     iproduct!(Formula::VARIANTS, CELLS)
         .map(move |(&formula, count)| {
             let (size, throughput) = cells(count);
-            Case::mutating(
+            Case::per_call(
                 Id::new("workbook-recalculate", formula.into(), size),
                 throughput,
                 move || Schedule::new(formula, count),
-                |schedule: &mut Schedule| recalculate(&mut schedule.book, LOCALE, TIMEZONE),
+                |schedule| schedule.book.clone(),
+                |_, mut book| {
+                    let uncached = recalculate(&mut book, LOCALE, TIMEZONE);
+                    (book, uncached)
+                },
                 Schedule::evaluated,
             )
         })
         .chain(iproduct!(Cells::VARIANTS, CELLS).map(move |(&kind, count)| {
             let (size, throughput) = cells(count);
-            Case::new(Id::new("workbook-write", kind.into(), size), throughput, move || Block::new(kind, count), Block::written, Block::read_back)
+            Case::consumed_per_call(Id::new("workbook-write", kind.into(), size), throughput, move || Block::new(kind, count), |_| rust_xlsxwriter::Worksheet::new(), Block::written, Block::read_back)
         }))
         .chain(iproduct!(Cells::VARIANTS, CELLS).map(move |(&kind, count)| {
             let (size, throughput) = cells(count);
             let id = Id::new("workbook-records", kind.into(), size);
             match kind {
-                Cells::Float => Case::mutating(id, throughput, move || Rows::<Measure>::new(count), Rows::decoded, Rows::equal),
-                Cells::Mixed => Case::mutating(id, throughput, move || Rows::<Opening>::new(count), Rows::decoded, Rows::equal),
+                Cells::Float => Rows::<Measure>::case(id, throughput, count),
+                Cells::Mixed => Rows::<Opening>::case(id, throughput, count),
             }
         }))
         .chain(FILLED.into_iter().map(move |count| {
             let (size, throughput) = cells(count);
-            Case::mutating(Id::new("workbook-fill", "styled", size), throughput, move || Template::new(count), Template::filled, Template::styled)
+            Case::per_call(Id::new("workbook-fill", "styled", size), throughput, move || Template::new(count), |template| template.book.clone(), Template::filled, Template::styled)
         }))
 }

@@ -59,9 +59,9 @@ impl Format {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PAGES: [u32; 2] = [4, 40];
-const RECORDS: [u32; 2] = [16, 1_024];
-const DIAGRAMS: [u32; 2] = [4, 64];
+const PAGES: [u32; 2] = [4, 400];
+const RECORDS: [u32; 2] = [16, 1_600];
+const DIAGRAMS: [u32; 2] = [2, 200];
 const MAIN: &str = "report.typ";
 const NOW: &str = "2026-06-15T12:00:00Z[UTC]";
 const FAMILY: &str = "Libertinus Serif";
@@ -108,12 +108,7 @@ impl Report {
         ]
         .concat();
         let sections = (1..=pages).map(|page| (section_id(page), Bytes::from_string(section(page, ORIGINAL))));
-        Self {
-            files: iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect(),
-            revised: Bytes::from_string(section(pages, REVISED)),
-            last: section_id(pages),
-            pages,
-        }
+        Self { files: iter::once((file_id(MAIN), Bytes::from_string(main))).chain(sections).collect(), revised: Bytes::from_string(section(pages, REVISED)), last: section_id(pages), pages }
     }
 
     fn project(&self) -> Project { project(self.files.clone()) }
@@ -137,26 +132,20 @@ impl Report {
 }
 
 struct Session {
-    report: Arc<Report>,
+    report: Report,
     warmth: Warmth,
-    project: Project,
-}
-
-impl Clone for Session {
-    fn clone(&self) -> Self { Self::staged(Arc::clone(&self.report), self.warmth) }
 }
 
 impl Session {
-    fn staged(report: Arc<Report>, warmth: Warmth) -> Self {
+    fn project(&self) -> Project {
         comemo::evict(0);
-        let project = match warmth {
-            Warmth::Cold => report.project(),
-            Warmth::Incremental => report.edited(),
-        };
-        Self { report, warmth, project }
+        match self.warmth {
+            Warmth::Cold => self.report.project(),
+            Warmth::Incremental => self.report.edited(),
+        }
     }
 
-    fn laid_out(&self, compiled: &Result<Warned<PagedDocument>, TypesetError>) -> Result<u64, Refused> {
+    fn laid_out(&self, (compiled, project): &(Result<Warned<PagedDocument>, TypesetError>, Project)) -> Result<u64, Refused> {
         fn content(frame: &Frame) -> (usize, usize) {
             frame
                 .items()
@@ -170,8 +159,8 @@ impl Session {
         }
         let document = &compiled.as_ref().or_refuse("typst compile")?.output;
         Refused::equal(document.pages().len(), usize::try_from(self.report.pages).or_refuse("page count fits")?, "compiled page count")?;
-        let found = selector(&self.project, SECTION).or_refuse("section selector")?;
-        let records = query::<PagedDocument, (u32, u32)>(document, &found).ok().map_err(|errors| errors.iter().join("\n")).or_refuse("section records")?;
+        let found = selector(project, SECTION).or_refuse("section selector")?;
+        let records = query::<PagedDocument, (u32, u32)>(document, &found).ok().map_err(|errors| Refused::joined("section records", errors))?;
         let records = records.into_iter().map(|(_, record)| record).collect::<Vec<_>>();
         Refused::unless(records == self.report.records(self.warmth), "every section and its revision reach the layout")?;
         Refused::unless(
@@ -194,9 +183,7 @@ impl Ledger {
     fn new(count: u32) -> Self {
         Self {
             project: project(HashMap::from([(file_id(MAIN), Bytes::from_string(LEDGER.to_owned()))])),
-            records: (1..=count)
-                .map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=MARKS).map(|mark| format!("W-{number:04}-{mark:02}")).collect() })
-                .collect(),
+            records: (1..=count).map(|number| Sheet { number, title: format!("Facade bay {number}"), marks: (1..=MARKS).map(|mark| format!("W-{number:04}-{mark:02}")).collect() }).collect(),
         }
     }
 
@@ -207,7 +194,7 @@ impl Ledger {
         let found = selector(&self.project, RECORD).or_refuse("record selector")?;
         iter::zip(compiled, &self.records).try_for_each(|(result, record)| {
             let document = &result.as_ref().or_refuse("record compile")?.output;
-            let queried = query::<PagedDocument, Sheet>(document, &found).ok().map_err(|errors| errors.iter().join("\n")).or_refuse("record metadata")?;
+            let queried = query::<PagedDocument, Sheet>(document, &found).ok().map_err(|errors| Refused::joined("record metadata", errors))?;
             Refused::unless(document.pages().len() == 1 && matches!(queried.as_slice(), [(_, sheet)] if sheet == record), "each page's metadata holds its record")
         })?;
         Ok(digest(self.records.iter().map(|record| record.title.as_bytes())))
@@ -234,10 +221,10 @@ impl Rendition {
     }
 
     fn unchanged(&self, exported: &Result<(IndexMap<VirtualPath, u128>, Result<Vec<File>, TypesetError>), NEVec<TypesetError>>) -> Result<u64, Refused> {
-        let (cache, files) = exported.as_ref().map_err(|errors| errors.iter().join("\n")).or_refuse("typst export")?;
+        let (cache, files) = exported.as_ref().map_err(|errors| Refused::joined("typst export", errors))?;
         let files = files.as_ref().or_refuse("typst export files")?;
         Refused::equal(files.len(), self.format.files(self.document.pages().len()), "one file per document or page")?;
-        let rerun = paged(&self.project, &self.document, self.format.target(), &self.options, &self.raster, cache).ok().map_err(|errors| errors.iter().join("\n")).or_refuse("typst export rerun")?;
+        let rerun = paged(&self.project, &self.document, self.format.target(), &self.options, &self.raster, cache).ok().map_err(|errors| Refused::joined("typst export rerun", errors))?;
         Refused::unless(rerun.removed.is_empty() && rerun.files.count() == 0, "a rerun with the prior cache writes nothing")?;
         Ok(digest(files.iter().map(|file| file.bytes.as_slice())))
     }
@@ -252,7 +239,7 @@ struct Chart {
 }
 
 impl Chart {
-    fn charting(count: u32) -> Charting {
+    fn new(count: u32) -> Self {
         let main = [
             "#import \"report.mermaid.typ\": mermaid\n#show: mermaid\n#set page(width: 420pt, height: 297pt, margin: 24pt)\n",
             &(1..=count).map(|diagram| format!("#include \"diagram-{diagram}.typ\"\n")).join("#pagebreak()\n"),
@@ -265,37 +252,27 @@ impl Chart {
             })
             .collect::<Vec<_>>();
         let control = OperationControl::new();
-        let chart = Self {
+        Self {
             blocks: sections.iter().flat_map(|(id, text)| diagrams::blocks(&Source::new(*id, text.clone()))).map(|(id, _)| id).collect(),
             files: iter::once((file_id(MAIN), main)).chain(sections).map(|(id, text)| (id, Bytes::from_string(text))).collect(),
             renderer: Renderer::new(),
             request: must(diagrams::svg_request(&FONTS, [FAMILY], SvgRequest::default(), NativeFontLimits::default(), &control)),
             control,
-        };
-        Charting { project: chart.project(), chart: Arc::new(chart) }
+        }
     }
 
     fn project(&self) -> Project { project(self.files.clone()) }
-}
 
-struct Charting {
-    chart: Arc<Chart>,
-    project: Project,
-}
+    fn rendered(&self, mut project: Project) -> (Compilation<PagedDocument>, Project) { (diagrams::compile::<PagedDocument, _>(&mut project, &self.renderer, &self.request, &self.control), project) }
 
-impl Clone for Charting {
-    fn clone(&self) -> Self { Self { chart: Arc::clone(&self.chart), project: self.chart.project() } }
-}
-
-impl Charting {
-    fn settled(&self, compilation: &Compilation<PagedDocument>) -> Result<u64, Refused> {
+    fn settled(&self, (compilation, project): &(Compilation<PagedDocument>, Project)) -> Result<u64, Refused> {
         let document = &compilation.output.as_ref().or_refuse("diagram compile")?.output;
         Refused::unless(compilation.errors.is_empty(), "every diagram renders")?;
-        Refused::equal(compilation.evidence.len(), self.chart.blocks.len(), "each block renders once")?;
-        let rendered = &self.project.files.loader().diagrams;
-        Refused::unless(self.chart.blocks.iter().all(|id| rendered.contains_key(id)), "every block id settles within two passes")?;
-        Refused::equal(document.pages().len(), self.chart.blocks.len(), "one page per diagram")?;
-        Ok(digest(self.chart.blocks.iter().map(|id| id.vpath().get_with_slash().as_bytes())))
+        Refused::equal(compilation.evidence.len(), self.blocks.len(), "each block renders once")?;
+        let rendered = &project.files.loader().diagrams;
+        Refused::unless(self.blocks.iter().all(|id| rendered.contains_key(id)), "every block id settles within two passes")?;
+        Refused::equal(document.pages().len(), self.blocks.len(), "one page per diagram")?;
+        Ok(digest(self.blocks.iter().map(|id| id.vpath().get_with_slash().as_bytes())))
     }
 }
 
@@ -306,14 +283,7 @@ fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(Vi
 fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
 
 fn project(files: HashMap<FileId, Bytes>) -> Project {
-    must(Project::new(
-        &HashMap::<String, String>::new(),
-        Features::default(),
-        Arc::clone(&FONTS),
-        Files { overlay: files, ..Files::default() },
-        must(VirtualPath::new(MAIN)),
-        must(NOW.parse()),
-    ))
+    must(Project::new(&HashMap::<String, String>::new(), Features::default(), Arc::clone(&FONTS), Files { overlay: files, ..Files::default() }, must(VirtualPath::new(MAIN)), must(NOW.parse())))
 }
 
 fn section(page: u32, revision: u32) -> String {
@@ -346,11 +316,12 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     iproduct!(Warmth::VARIANTS, PAGES)
         .map(move |(&warmth, count)| {
             let (size, throughput) = pages(count);
-            Case::mutating(
+            Case::per_call(
                 Id::new("typst-compile", warmth.into(), size),
                 throughput,
-                move || Session::staged(Arc::new(Report::new(count)), warmth),
-                |session: &mut Session| compile::<PagedDocument>(&session.project),
+                move || Session { report: Report::new(count), warmth },
+                Session::project,
+                |_, project| (compile::<PagedDocument>(&project), project),
                 Session::laid_out,
             )
             .pooled()
@@ -370,12 +341,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Case::new(Id::new("typst-export", format.into(), size), throughput, move || Rendition::new(format, count), Rendition::exported, Rendition::unchanged).pooled()
         }))
         .chain(DIAGRAMS.into_iter().map(|count| {
-            Case::mutating(
+            Case::per_call(
                 Id::new("typst-diagrams", "mermaid", Size::new(u64::from(count), "diagrams")),
                 Throughput::Elements(u64::from(count)),
-                move || Chart::charting(count),
-                |charting: &mut Charting| diagrams::compile::<PagedDocument, _>(&mut charting.project, &charting.chart.renderer, &charting.chart.request, &charting.chart.control),
-                Charting::settled,
+                move || Chart::new(count),
+                Chart::project,
+                Chart::rendered,
+                Chart::settled,
             )
             .pooled()
         }))

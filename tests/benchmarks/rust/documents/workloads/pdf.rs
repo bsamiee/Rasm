@@ -6,7 +6,7 @@ use std::sync::Arc;
 use color::{OpaqueColor, Srgb};
 use image::RgbaImage;
 use image_compare::{Algorithm, Similarity};
-use itertools::{Itertools as _, iproduct};
+use itertools::{iproduct, join};
 use jiff::Timestamp;
 use krilla::configure::Archival;
 use krilla::metadata::Metadata;
@@ -109,9 +109,9 @@ enum Archive {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PAGES: [u32; 2] = [10, 200];
-const DPI: [u32; 2] = [72, 300];
-const RECTANGLES: [u32; 2] = [1_000, 50_000];
+const PAGES: [u32; 2] = [10, 1_000];
+const DPI: [u32; 2] = [36, 360];
+const RECTANGLES: [u32; 2] = [1_000, 100_000];
 const SHEET: [u32; 2] = [612, 792];
 const CELLS: u32 = 96;
 const LINES: u32 = 48;
@@ -278,7 +278,7 @@ impl Pair {
     fn scored(&self, compared: &Result<Similarity, PdfError>) -> Result<u64, Refused> {
         let score = compared.as_ref().or_refuse("pdf compare")?.score;
         match self.change {
-            Change::Equal => Refused::near(score, 1.0, 1e-9, "equal pages score SSIM 1"),
+            Change::Equal => Refused::near(score, 1.0, 1.0e-9, "equal pages score SSIM 1"),
             Change::Shifted => Refused::unless(score < 1.0, "a shifted marker lowers SSIM below 1"),
         }?;
         Ok(digest([score.to_bits().to_le_bytes()]))
@@ -321,7 +321,7 @@ impl Plan {
             .collect::<Vec<_>>();
         Refused::equal(rectangles.len(), self.count, "every authored rectangle traces as one rectangle")?;
         let area = rectangles.iter().map(Rect::area).sum::<f64>();
-        Refused::near(area, self.area, 1e-6 * self.area, "traced rectangle areas sum to the authored total")?;
+        Refused::near(area, self.area, 1.0e-6 * self.area, "traced rectangle areas sum to the authored total")?;
         Ok(digest([rectangles.len().to_le_bytes(), area.to_bits().to_le_bytes()]))
     }
 }
@@ -417,12 +417,10 @@ impl Fielding {
     }
 }
 
-#[derive(Clone)]
 struct Saving {
     document: Document,
-    generator: ChaCha8Rng,
-    edits: Vec<BTreeMap<Arc<str>, Arc<str>>>,
     pages: usize,
+    edits: Vec<BTreeMap<Arc<str>, Arc<str>>>,
 }
 
 impl Saving {
@@ -430,13 +428,12 @@ impl Saving {
         let Fielding { document, edits, stamp } = Fielding::new(pages);
         Self {
             document: must(set_fields(&document, APPLICATION, edits.iter().map(|(page, entry)| (*page, entry)), stamp)),
-            generator: ChaCha8Rng::seed_from_u64(SEED),
             pages: edits.len(),
             edits: edits.into_iter().map(|(_, entry)| entry).collect(),
         }
     }
 
-    fn saved(&mut self) -> Result<Vec<u8>, PdfError> { save(&self.document, SaveOptions::full_rewrite(), &mut self.generator) }
+    fn saved(&self, mut generator: ChaCha8Rng) -> Result<Vec<u8>, PdfError> { save(&self.document, SaveOptions::full_rewrite(), &mut generator) }
 
     fn reachable(&self, saved: &Result<Vec<u8>, PdfError>) -> Result<u64, Refused> {
         let bytes = saved.as_ref().or_refuse("pdf save")?;
@@ -504,11 +501,7 @@ fn filled(rectangle: Rect) -> Element { Element::Fill { region: must(Region::new
 
 fn cell_marks(sheet: u32, cell: u32) -> [Element; 2] {
     let area = Rect::from_origin_size((f64::from(48 + 66 * (cell % 8)), f64::from(132 + 46 * (cell / 8))), (f64::from(40 + sheet % 5), 28.0));
-    let outline = Element::Stroke {
-        path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))),
-        pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. },
-        linetype: None,
-    };
+    let outline = Element::Stroke { path: must(Path::try_new(area.inflate(3.0, 3.0).to_path(0.1))), pen: Pen { width: as_const!(PositiveFinite, 1.0), color: Color::Srgb(BLUE), .. }, linetype: None };
     [filled(area), outline]
 }
 
@@ -520,7 +513,7 @@ fn probed(document: &Document, page: usize, probes: &[Probe]) -> Result<Vec<[u8;
 }
 
 fn specification(pages: u32) -> (Document, Vec<String>) {
-    let text = (0..pages).map(|page| (0..ROWS).map(|row| format!("P{page:03}-R{row:02} Section {} masonry concrete tolerance {} mm", row + 1, 5 + row % 7)).join("\n")).collect::<Vec<_>>();
+    let text = (0..pages).map(|page| join((0..ROWS).map(|row| format!("P{page:03}-R{row:02} Section {} masonry concrete tolerance {} mm", row + 1, 5 + row % 7)), "\n")).collect::<Vec<_>>();
     let mut structure = lopdf::Document::with_version("1.7");
     let parent = must(structure.try_new_object_id());
     let font = must(structure.try_add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier" }));
@@ -560,8 +553,8 @@ fn lines(spans: &[Vec<TextSpan>]) -> Result<u64, Refused> {
                 }),
                 "spans keep the left margin inside the page",
             )?;
-            Refused::unless(page.iter().tuple_windows().all(|(upper, lower)| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")?;
-            Ok(page.iter().map(|span| span.text.as_str()).join("\n"))
+            Refused::unless(page.array_windows().all(|[upper, lower]| (12.0..=16.0).contains(&(upper.bbox.y - lower.bbox.y).abs())), "spans keep the 14-point row pitch")
+                .map(|()| join(page.iter().map(|span| span.text.as_str()), "\n"))
         })
         .try_collect::<Vec<_>>()?;
     Ok(digest(pages))
@@ -586,17 +579,18 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Case::new(Id::new("pdf-author", drawing.into(), size), throughput, move || Survey::new(drawing, count), Survey::authored, Survey::drawn).pooled()
         })
         .chain(iproduct!(Proof::VARIANTS, DPI).map(move |(&proof, dpi)| {
-            Case::new(Id::new("pdf-render", proof.into(), Size::new(u64::from(dpi), "dpi")), pixels(dpi), move || Proofs::new(proof, dpi), Proofs::rendered, Proofs::proofed)
+            Case::new(Id::new("pdf-render", proof.into(), Size::new(u64::from(dpi), "dpi")), pixels(dpi), move || Proofs::new(proof, dpi), Proofs::rendered, Proofs::proofed).concurrent()
         }))
         .chain(iproduct!(Change::VARIANTS, DPI).map(move |(&change, dpi)| {
-            Case::new(Id::new("pdf-compare", change.into(), Size::new(u64::from(dpi), "dpi")), pixels(dpi), move || Pair::new(change, dpi), Pair::compared, Pair::scored)
+            Case::new(Id::new("pdf-compare", change.into(), Size::new(u64::from(dpi), "dpi")), pixels(dpi), move || Pair::new(change, dpi), Pair::compared, Pair::scored).pooled()
         }))
         .chain(RECTANGLES.into_iter().map(|count| {
-            Case::new(Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")), Throughput::Elements(u64::from(count)), move || Plan::new(count), Plan::traced, Plan::rectangles).pooled()
+            Case::new(Id::new("pdf-paths", "rectangles", Size::new(u64::from(count), "paths")), Throughput::Elements(u64::from(count)), move || Plan::new(count), Plan::traced, Plan::rectangles)
+                .pooled()
         }))
         .chain(PAGES.into_iter().map(move |count| {
             let (size, throughput) = pages(count);
-            Case::new(Id::new("pdf-text", "spans", size), throughput, move || Specification::new(count), Specification::spans, Specification::read)
+            Case::new(Id::new("pdf-text", "spans", size), throughput, move || Specification::new(count), Specification::spans, Specification::read).concurrent()
         }))
         .chain(iproduct!(Edit::VARIANTS, PAGES).map(move |(&edit, count)| {
             let (size, throughput) = pages(count);
@@ -605,15 +599,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Edit::Assemble => Case::new(id, throughput, move || Assembly::new(count), Assembly::assembled, Assembly::ordered).pooled(),
                 Edit::Overlay => Case::new(id, throughput, move || Revisions::new(count), Revisions::overlaid, Revisions::colored).pooled(),
                 Edit::SetFields => Case::new(id, throughput, move || Fielding::new(count), Fielding::fielded, Fielding::persisted).pooled(),
-                Edit::Save => Case::mutating(id, throughput, move || Saving::new(count), Saving::saved, Saving::reachable),
+                Edit::Save => Case::per_call(id, throughput, move || Saving::new(count), |_| ChaCha8Rng::seed_from_u64(SEED), Saving::saved, Saving::reachable),
             }
         }))
         .chain(iproduct!(Archive::VARIANTS, PAGES).map(move |(&archive, count)| {
             let (size, throughput) = pages(count);
             let id = Id::new("pdf-archive", archive.into(), size);
             match archive {
-                Archive::Validate => Case::new(id, throughput, move || Archived::new(archive, count), Archived::validated, |_, validated| validated.as_deref().or_refuse("pdf validate").and_then(conformant)),
-                Archive::Convert => Case::new(id, throughput, move || Archived::new(archive, count), Archived::converted, Archived::archived),
+                Archive::Validate =>
+                    Case::new(id, throughput, move || Archived::new(archive, count), Archived::validated, |_, validated| validated.as_deref().or_refuse("pdf validate").and_then(conformant))
+                        .concurrent(),
+                Archive::Convert => Case::new(id, throughput, move || Archived::new(archive, count), Archived::converted, Archived::archived).concurrent(),
             }
         }))
 }

@@ -1,6 +1,5 @@
 use core::iter;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use itertools::{Itertools as _, iproduct};
 use nalgebra::Point3;
@@ -17,14 +16,12 @@ use rasm_ifc::edits::{diff, merge};
 use rasm_ifc::geometry::{Instance, Shape, instances};
 use rasm_ifc::schemas::{Attribute as _, Name, attribute};
 use rasm_ifc::spatial::{Class, Relation, relations};
-use rasm_ifc::{Header, IfcError, Layer, Model, Path, read};
+use rasm_ifc::{IfcError, Layer, Model, Path, read};
 use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 use strum::VariantArray as _;
 use uom::si::f64::Length;
 use uom::si::length::meter;
-
-use super::joined;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,28 +48,12 @@ impl Depth {
     }
 }
 
-#[derive(Clone, Copy, strum::IntoStaticStr, strum::VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Stack {
-    Flat,
-    Layered,
-}
-
-impl Stack {
-    const fn layers(self) -> &'static [&'static [Part]] {
-        match self {
-            Self::Flat => &[&[Part::Children, Part::Class, Part::Name]],
-            Self::Layered => &[&[Part::Children], &[Part::Class], &[Part::Name]],
-        }
-    }
-}
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NODES: [u32; 2] = [1_000, 100_000];
 const MESHES: [u32; 2] = [100, 10_000];
 const QUERIES: [u32; 2] = [1_000, 100_000];
-const EVERY_PART: &[Part] = &[Part::Children, Part::Class, Part::Name];
+const EVERY_PART: [Part; 3] = [Part::Children, Part::Class, Part::Name];
 const CLASSIFICATION: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3";
 const TITLE: &str = "North facade";
 const ESCAPED: &str = "Façade \\ \"north\"\n施工";
@@ -169,16 +150,16 @@ impl Schedule {
             .collect()
     }
 
-    fn layer(self, label: impl Fn(u32) -> &'static str) -> Layer {
-        must(read(&encoded("schedule", schemas(), self.data(EVERY_PART, label)), None))
-    }
+    fn layer(self, label: impl Fn(u32) -> &'static str) -> Layer { must(read(&encoded("schedule", schemas(), self.data(&EVERY_PART, label)), None)) }
 
     // --- [ORACLES]
 
-    fn row(self, index: u32, label: &str) -> Row { Row { path: guid(index), class: self.class(index).to_owned(), label: label.to_owned(), children: self.children(index).map(|child| (guid(child), guid(child))).collect() } }
+    fn row(self, index: u32, label: &str) -> Row {
+        Row { path: guid(index), class: self.class(index).to_owned(), label: label.to_owned(), children: self.children(index).map(|child| (guid(child), guid(child))).collect() }
+    }
 
-    fn matched(self, label: impl Fn(u32) -> &'static str, rows: impl Iterator<Item = Result<Row, Refused>>) -> Result<u64, Refused> {
-        let rows = rows.try_collect::<Vec<_>>()?;
+    fn matched(self, label: impl Fn(u32) -> &'static str, mut rows: impl Iterator<Item = Result<Row, Refused>>) -> Result<u64, Refused> {
+        let rows = Iterator::try_collect::<Vec<_>>(&mut rows)?;
         Refused::equal(rows.len(), must(usize::try_from(self.count)), "node count")?;
         iter::zip(0..self.count, &rows).try_for_each(|(index, row)| Refused::unless(*row == self.row(index, label(index)), "identity, classification, label and child mapping"))?;
         Ok(digest(
@@ -195,7 +176,9 @@ impl Schedule {
                 let class = Class::deserialize(node.attributes.get(Class::ID).and_then(Option::as_ref).or_refuse("parsed classification")?).or_refuse("classification record")?;
                 let Name(label) = Name::deserialize(node.attributes.get(Name::ID).and_then(Option::as_ref).or_refuse("parsed label")?).or_refuse("label record")?;
                 Refused::unless(class.uri.as_str() == CLASSIFICATION, "classification URI")?;
-                let children = node.children.iter().map(|(name, child)| Ok::<_, Refused>((name.to_string(), child.as_ref().or_refuse("parsed child path")?.to_string()))).try_collect::<BTreeMap<_, _>>()?;
+                let children = Iterator::try_collect::<BTreeMap<_, _>>(
+                    &mut node.children.iter().map(|(name, child)| Ok::<_, Refused>((name.to_string(), child.as_ref().or_refuse("parsed child path")?.to_string()))),
+                )?;
                 Ok::<_, Refused>(Row { path: node.path.to_string(), class: class.code.into(), label: label.into(), children })
             }),
         )
@@ -231,7 +214,7 @@ struct Encoded {
 impl Encoded {
     fn new(depth: Depth, count: u32) -> Self {
         let schedule = depth.schedule(count);
-        Self { bytes: encoded("schedule", schemas(), schedule.data(EVERY_PART, |_| schedule.title)), schedule }
+        Self { bytes: encoded("schedule", schemas(), schedule.data(&EVERY_PART, |_| schedule.title)), schedule }
     }
 
     fn read(&self) -> Result<Layer, IfcError> { read(&self.bytes, None) }
@@ -239,23 +222,20 @@ impl Encoded {
     fn check(&self, found: &Result<Layer, IfcError>) -> Result<u64, Refused> { self.schedule.parsed(found.as_ref().or_refuse("IFCX read")?) }
 }
 
-#[derive(Clone)]
 struct Federated {
-    layers: Option<NEVec<Layer>>,
+    layers: NEVec<Layer>,
     schedule: Schedule,
 }
 
 impl Federated {
-    fn new(stack: Stack, count: u32) -> Self {
-        let schedule = Schedule::new(count, 2, TITLE);
-        let layers = stack.layers().iter().zip(0_u8..).map(|(parts, index)| must(read(&encoded(&format!("layer-{index}"), schemas(), schedule.data(parts, |_| TITLE)), None))).collect_vec();
-        Self { layers: Some(must(NEVec::try_from_vec(layers).ok_or("one layer at least"))), schedule }
+    fn new(depth: Depth, count: u32) -> Self {
+        let schedule = depth.schedule(count);
+        let [children, class, name] = EVERY_PART.map(|part| must(read(&encoded("schedule", schemas(), schedule.data(&[part], |_| schedule.title)), None)));
+        Self { layers: nev![children, class, name], schedule }
     }
 
-    fn compose(&mut self) -> Option<Result<Model, NEVec<IfcError>>> { self.layers.take().map(compose) }
-
-    fn check(&self, found: &Option<Result<Model, NEVec<IfcError>>>) -> Result<u64, Refused> {
-        self.schedule.composed(|_| TITLE, found.as_ref().or_refuse("staged layers")?.as_ref().map_err(joined).or_refuse("IFCX composition")?)
+    fn check(&self, found: &Result<Model, NEVec<IfcError>>) -> Result<u64, Refused> {
+        self.schedule.composed(|_| self.schedule.title, found.as_ref().map_err(|errors| Refused::joined("IFCX composition", errors))?)
     }
 }
 
@@ -267,7 +247,7 @@ struct Spatial {
 impl Spatial {
     fn new(count: u32) -> Self {
         let schedule = Schedule::new(count, 2, TITLE);
-        Self { model: must(compose(nev![schedule.layer(|_| TITLE)]).map_err(joined)), schedule }
+        Self { model: must(compose(nev![schedule.layer(|_| TITLE)]).map_err(|errors| Refused::joined("IFCX composition", errors))), schedule }
     }
 
     fn relations(&self) -> Result<[usize; 3], NEVec<IfcError>> {
@@ -279,13 +259,13 @@ impl Spatial {
     }
 
     fn check(&self, found: &Result<[usize; 3], NEVec<IfcError>>) -> Result<u64, Refused> {
-        let counts = *found.as_ref().map_err(joined).or_refuse("spatial relations")?;
+        let counts = *found.as_ref().map_err(|errors| Refused::joined("spatial relations", errors))?;
         let schedule = self.schedule;
         Refused::unless(
             counts == [schedule.depth + schedule.storeys, schedule.walls(), schedule.count - 1].map(|count| must(usize::try_from(count))),
             "aggregation edges, wall containment edges and one relation per non-root node",
         )?;
-        let graph = relations(&self.model).map_err(joined).or_refuse("spatial relations")?;
+        let graph = relations(&self.model).map_err(|errors| Refused::joined("spatial relations", errors))?;
         (1..schedule.count).try_for_each(|index| {
             let parent = &self.model.get(&path(schedule.parent(index))).or_refuse("parent node")?.path;
             let child = &self.model.get(&path(index)).or_refuse("child node")?.path;
@@ -297,31 +277,20 @@ impl Spatial {
     }
 }
 
-#[derive(Clone)]
 struct Edited {
-    header: Option<Header>,
-    base: Rc<Layer>,
-    left: Rc<Layer>,
-    right: Rc<Layer>,
+    base: Layer,
+    left: Layer,
+    right: Layer,
     schedule: Schedule,
 }
 
 impl Edited {
     fn new(count: u32) -> Self {
         let schedule = Schedule::new(count, 2, TITLE);
-        let base = schedule.layer(|_| TITLE);
-        Self {
-            header: Some(base.header.clone()),
-            left: Rc::new(schedule.layer(schedule.edited(LEFT_STRIDE, 0))),
-            right: Rc::new(schedule.layer(schedule.edited(RIGHT_STRIDE, 1))),
-            base: Rc::new(base),
-            schedule,
-        }
+        Self { base: schedule.layer(|_| TITLE), left: schedule.layer(schedule.edited(LEFT_STRIDE, 0)), right: schedule.layer(schedule.edited(RIGHT_STRIDE, 1)), schedule }
     }
 
     fn diff(&self) -> Layer { diff(&self.base, &self.left) }
-
-    fn merge(&mut self) -> Option<Result<Layer, NEVec<IfcError>>> { self.header.take().map(|header| merge(header, &self.base, &self.left, &self.right)) }
 
     fn edits(&self, sides: &[(u32, u32)]) -> Vec<String> {
         (self.schedule.first_wall()..self.schedule.count).filter(|&index| sides.iter().any(|&(stride, skip)| self.schedule.edited(stride, skip)(index) == EDITED)).map(guid).collect()
@@ -339,8 +308,8 @@ impl Edited {
 
     fn diffed(&self, found: &Layer) -> Result<u64, Refused> { self.patched(found, &[(LEFT_STRIDE, 0)]) }
 
-    fn merged(&self, found: &Option<Result<Layer, NEVec<IfcError>>>) -> Result<u64, Refused> {
-        let merged = found.as_ref().or_refuse("staged header")?.as_ref().map_err(joined).or_refuse("three-way merge")?;
+    fn merged(&self, found: &Result<Layer, NEVec<IfcError>>) -> Result<u64, Refused> {
+        let merged = found.as_ref().map_err(|errors| Refused::joined("three-way merge", errors))?;
         Refused::equal(merged.data.len(), must(usize::try_from(self.schedule.count)), "merged node count")?;
         self.patched(&diff(&self.base, merged), &[(LEFT_STRIDE, 0), (RIGHT_STRIDE, 1)])
     }
@@ -369,29 +338,26 @@ impl Placed {
             }))
             .collect();
         let schemas = json!({ (MESH): { "value": { "dataType": "Object" } }, (XFORM): { "value": { "dataType": "Object" } } });
-        Self { model: must(compose(nev![must(read(&encoded("meshes", schemas, data), None))]).map_err(joined)), meshes }
+        Self { model: must(compose(nev![must(read(&encoded("meshes", schemas, data), None))]).map_err(|errors| Refused::joined("mesh composition", errors))), meshes }
     }
 
     fn instances(&self) -> Result<Vec<Instance>, NEVec<IfcError>> { instances(&self.model, None, TriMeshFlags::empty()) }
 
     fn check(&self, found: &Result<Vec<Instance>, NEVec<IfcError>>) -> Result<u64, Refused> {
-        let found = found.as_ref().map_err(joined).or_refuse("mesh instances")?;
-        let placed = found
-            .iter()
-            .map(|instance| {
-                let mesh = match &instance.shape {
-                    Shape::Mesh(mesh) => Some(mesh),
-                    _ => None,
-                }
-                .or_refuse("mesh shape")?;
-                let points = mesh.vertices().iter().map(|vertex| instance.placement.world * Point3::from(vertex.to_array())).collect_vec();
-                let bound = |pick: fn(f64, f64) -> f64| [0, 1, 2].map(|axis| points.iter().map(|point| point[axis]).reduce(pick).unwrap_or(f64::NAN));
-                Ok::<_, Refused>((bound(f64::min), bound(f64::max)))
-            })
-            .try_collect::<Vec<_>>()?
-            .into_iter()
-            .sorted_by(|(left, _), (right, _)| left[0].total_cmp(&right[0]))
-            .collect_vec();
+        let found = found.as_ref().map_err(|errors| Refused::joined("mesh instances", errors))?;
+        let placed = Iterator::try_collect::<Vec<_>>(&mut found.iter().map(|instance| {
+            let mesh = match &instance.shape {
+                Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            }
+            .or_refuse("mesh shape")?;
+            let points = mesh.vertices().iter().map(|vertex| instance.placement.world * Point3::from(vertex.to_array())).collect_vec();
+            let bound = |pick: fn(f64, f64) -> f64| [0, 1, 2].map(|axis| points.iter().map(|point| point[axis]).reduce(pick).unwrap_or(f64::NAN));
+            Ok::<_, Refused>((bound(f64::min), bound(f64::max)))
+        }))?
+        .into_iter()
+        .sorted_by(|(left, _), (right, _)| left[0].total_cmp(&right[0]))
+        .collect_vec();
         Refused::equal(placed.len(), must(usize::try_from(self.meshes)), "one instance per mesh node")?;
         iter::zip(0..self.meshes, &placed).try_for_each(|(index, (low, high))| {
             let start = PITCH * f64::from(index);
@@ -412,9 +378,7 @@ impl Aligned {
     fn new(queries: u32) -> Self {
         const HORIZONTAL: &str = "bsi::ifc::alignmenthorizontalsegment";
         const LAYOUT: &str = "bsi::ifc::alignment";
-        let segment = |start: f64, end_radius: f64, length: f64, kind: &str| {
-            json!({ "StartPoint": [start, 0.0], "StartDirection": 0.0, "StartRadiusOfCurvature": 0.0, "EndRadiusOfCurvature": end_radius, "SegmentLength": length, "GeometryType": kind })
-        };
+        let segment = |start: f64, end_radius: f64, length: f64, kind: &str| json!({ "StartPoint": [start, 0.0], "StartDirection": 0.0, "StartRadiusOfCurvature": 0.0, "EndRadiusOfCurvature": end_radius, "SegmentLength": length, "GeometryType": kind });
         let data = vec![
             json!({ "path": ALIGNMENT, "children": { "H": "H" } }),
             json!({ "path": "H", "attributes": { (LAYOUT): { "segments": [{ "ref": "H_0" }, { "ref": "H_1" }] } } }),
@@ -422,8 +386,8 @@ impl Aligned {
             json!({ "path": "H_1", "attributes": { (HORIZONTAL): segment(TANGENT, RADIUS, SPIRAL, "CLOTHOID") } }),
         ];
         let schemas = json!({ (LAYOUT): { "value": { "dataType": "Object" } }, (HORIZONTAL): { "value": { "dataType": "Object" } } });
-        let model = must(compose(nev![must(read(&encoded("alignment", schemas, data), None))]).map_err(joined));
-        let (alignment, refused) = must(Alignment::new(&model, &must(ALIGNMENT.parse::<Path>()), &Evaluation { .. }).map_err(joined));
+        let model = must(compose(nev![must(read(&encoded("alignment", schemas, data), None))]).map_err(|errors| Refused::joined("alignment composition", errors)));
+        let (alignment, refused) = must(Alignment::new(&model, &must(ALIGNMENT.parse::<Path>()), &Evaluation { .. }).map_err(|errors| Refused::joined("alignment layout", errors)));
         let alignment = must(refused.is_empty().then_some(alignment).ok_or("alignment without refused segments"));
         let mut rng = ChaCha8Rng::seed_from_u64(u64::from(queries));
         let span = TANGENT + SPIRAL;
@@ -431,12 +395,8 @@ impl Aligned {
         let points = references
             .iter()
             .map(|&[station, lateral]| {
-                let reference = LinearReference {
-                    station: Length::new::<meter>(station),
-                    offset_lateral: Length::new::<meter>(lateral),
-                    offset_vertical: Length::new::<meter>(0.0),
-                    cartesian_point: [0.0; 3],
-                };
+                let reference =
+                    LinearReference { station: Length::new::<meter>(station), offset_lateral: Length::new::<meter>(lateral), offset_vertical: Length::new::<meter>(0.0), cartesian_point: [0.0; 3] };
                 Point3::from(must(alignment.placement(&reference).ok_or("placement on the alignment")).translation.vector)
             })
             .collect();
@@ -448,14 +408,12 @@ impl Aligned {
     fn check(&self, found: &Option<Vec<LinearReference>>) -> Result<u64, Refused> {
         let found = found.as_ref().or_refuse("projection of every query onto the alignment")?;
         Refused::equal(found.len(), self.references.len(), "one reference per query")?;
-        let stations = iter::zip(found, &self.references)
-            .map(|(reference, &[station, lateral])| {
-                let projected = reference.station.get::<meter>();
-                Refused::near(projected, station, NEAR, "projected station returns itself")?;
-                Refused::near(reference.offset_lateral.get::<meter>(), lateral, NEAR, "projected lateral offset")?;
-                Refused::near(reference.offset_vertical.get::<meter>(), 0.0, NEAR, "projected vertical offset").map(|()| projected)
-            })
-            .try_collect::<Vec<_>>()?;
+        let stations = Iterator::try_collect::<Vec<_>>(&mut iter::zip(found, &self.references).map(|(reference, &[station, lateral])| {
+            let projected = reference.station.get::<meter>();
+            Refused::near(projected, station, NEAR, "projected station returns itself")?;
+            Refused::near(reference.offset_lateral.get::<meter>(), lateral, NEAR, "projected lateral offset")?;
+            Refused::near(reference.offset_vertical.get::<meter>(), 0.0, NEAR, "projected vertical offset").map(|()| projected)
+        }))?;
         Ok(digest(stations.into_iter().map(|station| (station * 1.0e6).round().to_le_bytes())))
     }
 }
@@ -465,13 +423,15 @@ impl Aligned {
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let reads = iproduct!(Depth::VARIANTS, NODES).map(|(&depth, nodes)| {
         Case::new(Id::new("ifcx-read", depth.into(), Size::new(u64::from(nodes), "nodes")), Throughput::Elements(u64::from(nodes)), move || Encoded::new(depth, nodes), Encoded::read, Encoded::check)
+            .concurrent()
     });
-    let compositions = iproduct!(Stack::VARIANTS, NODES).map(|(&stack, nodes)| {
-        Case::mutating(
-            Id::new("ifcx-compose", stack.into(), Size::new(u64::from(nodes), "nodes")),
+    let compositions = iproduct!(Depth::VARIANTS, NODES).map(|(&depth, nodes)| {
+        Case::per_call(
+            Id::new("ifcx-compose", depth.into(), Size::new(u64::from(nodes), "nodes")),
             Throughput::Elements(u64::from(nodes)),
-            move || Federated::new(stack, nodes),
-            Federated::compose,
+            move || Federated::new(depth, nodes),
+            |federated| federated.layers.clone(),
+            |_, layers| compose(layers),
             Federated::check,
         )
     });
@@ -482,10 +442,18 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         Case::new(Id::new("ifcx-diff", "edited-subset", Size::new(u64::from(nodes), "nodes")), Throughput::Elements(u64::from(nodes)), move || Edited::new(nodes), Edited::diff, Edited::diffed)
     });
     let merges = NODES.into_iter().map(|nodes| {
-        Case::mutating(Id::new("ifcx-merge", "edited-subset", Size::new(u64::from(nodes), "nodes")), Throughput::Elements(u64::from(nodes)), move || Edited::new(nodes), Edited::merge, Edited::merged)
+        Case::per_call(
+            Id::new("ifcx-merge", "edited-subset", Size::new(u64::from(nodes), "nodes")),
+            Throughput::Elements(u64::from(nodes)),
+            move || Edited::new(nodes),
+            |edited| edited.base.header.clone(),
+            |edited, header| merge(header, &edited.base, &edited.left, &edited.right),
+            Edited::merged,
+        )
     });
     let placements = MESHES.into_iter().map(|meshes| {
         Case::new(Id::new("ifcx-instances", "meshes", Size::new(u64::from(meshes), "meshes")), Throughput::Elements(u64::from(meshes)), move || Placed::new(meshes), Placed::instances, Placed::check)
+            .concurrent()
     });
     let projections = QUERIES.into_iter().map(|queries| {
         Case::new(
@@ -495,6 +463,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Aligned::project,
             Aligned::check,
         )
+        .concurrent()
     });
     reads.chain(compositions).chain(relations).chain(diffs).chain(merges).chain(placements).chain(projections)
 }
