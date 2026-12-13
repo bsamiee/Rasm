@@ -7752,6 +7752,7 @@ dependencies = [
     { name = "expression" },
     { name = "hypothesis" },
     { name = "msgspec" },
+    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-randomly" },
     { name = "pytest-socket" },

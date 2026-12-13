@@ -8,11 +8,11 @@ classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]
-dependencies      = ["expression", "hypothesis", "msgspec", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout", "rasm-records"]
+dependencies      = ["expression", "hypothesis", "msgspec", "packaging", "pytest", "pytest-randomly", "pytest-socket", "pytest-timeout", "rasm-records"]
 
 [project.optional-dependencies]
 arrays    = ["numpy"]
-bench     = ["pytest-benchmark==5.3.1", "pytest-memray; sys_platform != 'win32'"]
+bench     = ["pytest-benchmark", "pytest-memray; sys_platform != 'win32'"]
 fonts     = ["fonttools"]
 hosting   = ["anyio", "hypercorn"]
 ocio      = ["opencolorio; python_version == '3.13'"]
