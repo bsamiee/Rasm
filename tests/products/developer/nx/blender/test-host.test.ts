@@ -44,7 +44,7 @@ const setupSuite = async (workspace: Workspace) => {
         'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
         'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
         'tests/products/apps/blender/darkroom/test_alpha.py': 'def test_alpha(): pass\n',
-        'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-bench"\nversion = "0.1.0"\ndependencies = ["rasm-blender-host"]\n',
+        'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-bench-darkroom"\nversion = "0.1.0"\ndependencies = ["rasm-blender-host"]\n',
         'tests/benchmarks/python/blender/darkroom/bench_alpha.py': 'def test_bench_alpha(benchmark): pass\n',
     });
     await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
@@ -244,7 +244,7 @@ describe('@rasm/nx-blender:test-host', () => {
         const dump = join(workspace.root, 'viewport.txt');
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript([0.01], dump) });
 
-        await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'viewport' }, { smoke: true, __unparsed__: ['-m', 'blender_ui'] });
+        await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'viewport' }, { smoke: true, __unparsed__: ['-m', 'blender_ui'] });
         const invocation = readFileSync(dump, 'utf-8').trim().split('|');
 
         expect(invocation.slice(0, 2)).toStrictEqual(['viewport', 'metal']);
@@ -260,23 +260,23 @@ describe('@rasm/nx-blender:test-host', () => {
         const slow = Array.from({ length: 15 }, (_, index) => 0.03 + index * 0.0001);
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(fast, dump) });
 
-        const filtered = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'update' }, { __unparsed__: ['-k', 'alpha'] }).catch((error: unknown) => error);
-        const created = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' });
-        const baselineFile = join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/rasm-darkroom-bench.json');
+        const filtered = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'update' }, { __unparsed__: ['-k', 'alpha'] }).catch((error: unknown) => error);
+        const created = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' });
+        const baselineFile = join(workspace.root, 'tests/benchmarks/baselines/blender/darwin-arm64-metal/rasm-bench-darkroom.json');
         const baselineExists = existsSync(baselineFile);
 
-        const updated = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }, { updateBaseline: true });
+        const updated = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true });
         const [mode, gpu, cycles, disabled, args] = readFileSync(dump, 'utf-8').trim().split('|');
         const ledger = 'tests/benchmarks/ledger/decision.tsv';
         workspace.committed();
-        const passed = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' });
+        const passed = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' });
         const ledgerHasBench = readFileSync(join(workspace.root, ledger), 'utf-8').includes('test_bench_alpha');
 
         expect({
             filtered: refused(/not a partial one/u)(filtered),
             created,
             baselineExists,
-            packageSelected: args?.includes('--package rasm-darkroom-bench'),
+            packageSelected: args?.includes('--package rasm-bench-darkroom'),
             benchmarkSamples: args?.includes('--benchmark-save-data'),
             benchmarkDiscovery: args?.includes('-o python_files=bench_*.py'),
             updated,
@@ -298,29 +298,29 @@ describe('@rasm/nx-blender:test-host', () => {
 
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(fast, undefined, 0.97) });
 
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
-        await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }, { updateBaseline: true })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
+        await expect(workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
+        await expect(workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true })).rejects.toSatisfy(refused(/P-core residency below 98%/u));
 
         const committed = readFileSync(baselineFile, 'utf-8');
         Workspace.prependPath(join(workspace.root, '.bin'), { uv: benchUvScript(slow) });
 
-        const regressed = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }).catch((error: unknown) => error);
+        const regressed = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }).catch((error: unknown) => error);
         const ledgerRejected = readFileSync(join(workspace.root, ledger), 'utf-8').includes('revert\tblender\tmedian-regression');
 
         const loosened = await decodeBlenderBenchmark({
             benchmarkText: Formatter.formatJson({ benchmarks: [{ name: 'test_bench_alpha', stats: { data: slow }, extra_info: { digest: 'deadbeef' } }] }),
             verdictText: '{"ru_maxrss_bytes":1048576,"phys_footprint_bytes":2097152,"instructions":500000,"pcore_ratio":0.99}',
             metricsText: '{"cycles_log":[{"render_time_no_sync_s":0.42,"avg_time_per_sample_s":0.01,"peak_bytes":134742016}]}',
-            suiteName: 'rasm-darkroom-bench',
+            suiteName: 'rasm-bench-darkroom',
             subject: 'benchmark.json',
             gpu: 'metal',
         }).pipe(Effect.runPromise);
         writeFileSync(baselineFile, loosened.encode());
-        const updateRejected = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'gpu' }, { updateBaseline: true }).catch((error: unknown) => error);
+        const updateRejected = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'gpu' }, { updateBaseline: true }).catch((error: unknown) => error);
         const baselineHeld = readFileSync(baselineFile, 'utf-8') === loosened.encode();
         writeFileSync(baselineFile, committed);
 
-        const smoked = await workspace.execute(testHost, { graph, project: 'rasm-darkroom-bench', target: 'bench', configuration: 'smoke' });
+        const smoked = await workspace.execute(testHost, { graph, project: 'rasm-bench-darkroom', target: 'bench', configuration: 'smoke' });
 
         expect({ regressed: refused(/regression/u)(regressed), ledgerRejected, updateRejected: refused(/floor-guard rejected loosened benchmark baseline/u)(updateRejected), baselineHeld, smoked }).toStrictEqual({
             regressed: true,

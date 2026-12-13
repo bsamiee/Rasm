@@ -196,7 +196,7 @@ describe('@rasm/nx-blender project inference', () => {
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-tests"\nversion = "0.1.0"\n',
                 'tests/products/apps/blender/darkroom/test_queue.py': 'def test_q(): pass\n',
-                'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom-bench"\nversion = "0.1.0"\n',
+                'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-bench-darkroom"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/darkroom/bench_queue.py': 'def test_bench(benchmark): pass\n',
                 'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n',
                 'tests/support/python/blender_host/probe_extension/blender_manifest.toml': MANIFEST('probe_extension', '0.1.0'),
@@ -237,13 +237,13 @@ describe('@rasm/nx-blender project inference', () => {
             configurations: { ui: { mode: 'ui' } },
         });
         expect({
-            darkroom: graph.nodes['rasm-darkroom-bench']?.data.targets?.['bench'],
+            darkroom: graph.nodes['rasm-bench-darkroom']?.data.targets?.['bench'],
             extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench'],
             probe: graph.nodes['probe_extension']?.data.targets?.['pack'],
         }).toMatchObject({
             darkroom: {
                 dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
-                options: { mode: 'bench', suitePackage: 'rasm-darkroom-bench', workspace: 'libs/python/blender' },
+                options: { mode: 'bench', suitePackage: 'rasm-bench-darkroom', workspace: 'libs/python/blender' },
                 configurations: { viewport: { mode: 'viewport', gpuBackend: 'auto' } },
             },
             extension: {
