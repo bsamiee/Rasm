@@ -2,6 +2,7 @@ using Darkroom.Catalog;
 using Darkroom.Chain;
 using Darkroom.Queue;
 using Microsoft.Extensions.Time.Testing;
+using NodaTime;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Document.Files;
@@ -11,8 +12,6 @@ using Rhino.Commands;
 using Xunit;
 
 namespace Darkroom.Tests;
-
-using NodaTime;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -232,7 +231,7 @@ public sealed class QueueTests {
         QueueDocument previous = new(Some("/work/copy.3dm"), 17);
         Option<string> job = Some("/work/job.json");
         Instant start = Instant.FromUnixTimeSeconds(100);
-        QueueProgress record = new(job, 123, start, 0, Duration.Zero, Some(RunEnd.Stopped), []) { Document = Some(previous) };
+        QueueProgress record = new(job, 123, start, 0, NodaTime.Duration.Zero, Some(RunEnd.Stopped), []) { Document = Some(previous) };
 
         Assert.True(record.Resumes(job, previous with { Serial = 23 }, 321, start));
         Assert.False(record.Resumes(job, new QueueDocument(Some("/other/copy.3dm"), 17), 321, start));
@@ -244,11 +243,11 @@ public sealed class QueueTests {
         try {
             OutputPath progress = OutputPath.Of(Path.Join(folder.FullName, "progress.json")).ThrowIfFail();
             QueueProgress crashed = new(Some(Path.Join(folder.FullName, "deleted-job.json")), 123,
-                Instant.FromUnixTimeSeconds(100), 0, Duration.Zero, None, []);
+                Instant.FromUnixTimeSeconds(100), 0, NodaTime.Duration.Zero, None, []);
             QueueProgress completed = crashed with { Ended = Some(RunEnd.Succeeded) };
             QueueProgress.Write(progress, completed).Run();
-            QueueSettings settings = new(0, Duration.Zero, SampleEstimate: false, KeepAwake: false, ShutDownAfterSuccess: false,
-                new QueueHeartbeat(Duration.FromSeconds(1), 1), new NoticeSettings(new Uri("https://example.com"), None));
+            QueueSettings settings = new(0, NodaTime.Duration.Zero, SampleEstimate: false, KeepAwake: false, ShutDownAfterSuccess: false,
+                new QueueHeartbeat(NodaTime.Duration.FromSeconds(1), 1), new NoticeSettings(new Uri("https://example.com"), None));
             QueueContext context = new(progress, IO.pure(settings), new FakeTimeProvider(),
                 static _ => IO.fail<Unit>(Error.New("A superseded relaunch cannot issue notices")));
             Relaunch pending = crashed.Relaunch.IfNone(static () => throw new InvalidOperationException("missing relaunch"));
@@ -265,24 +264,24 @@ public sealed class QueueTests {
     [Fact]
     public void IdenticalEffectsReadOnlyTheTimeOfTheirOwnFrameBinding() {
         ChainState state = new([], ValueSet.Of([]));
-        ChainFrame first = new(state, new ChainScene { Time = Some(Duration.FromSeconds(2)) }, [], None);
-        ChainFrame second = first with { Scene = new ChainScene { Time = Some(Duration.FromSeconds(5)) } };
+        ChainFrame first = new(state, new ChainScene { Time = Some(NodaTime.Duration.FromSeconds(2)) }, [], None);
+        ChainFrame second = first with { Scene = new ChainScene { Time = Some(NodaTime.Duration.FromSeconds(5)) } };
         PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
 
-        (Option<Duration> earlier, Option<Duration> later) = first.Scoped(firstKey => second.Scoped(secondKey =>
+        (Option<NodaTime.Duration> earlier, Option<NodaTime.Duration> later) = first.Scoped(firstKey => second.Scoped(secondKey =>
             from later in ChainFrame.Bound(state with { Frame = Some(secondKey) }, extent)
             from earlier in ChainFrame.Bound(state with { Frame = Some(firstKey) }, extent)
             select (Earlier: earlier.Scene.Time, Later: later.Scene.Time))).Run();
 
-        Assert.Equal(Some(Duration.FromSeconds(2)), earlier);
-        Assert.Equal(Some(Duration.FromSeconds(5)), later);
+        Assert.Equal(Some(NodaTime.Duration.FromSeconds(2)), earlier);
+        Assert.Equal(Some(NodaTime.Duration.FromSeconds(5)), later);
     }
 
     [Fact]
     public void AReleasedFrameKeepsItsEffectSettingsWithoutTakingAnotherFramesScene() {
         Guid formation = EffectKinds.s_imageFormation.Id;
         ChainState state = new([new(formation, On: false, 1f)], ValueSet.Fields(EntryKey.TypeOwner(formation), new ImageFormation(new ToneMapping.Reinhard(), Display.DisplayP3)));
-        ChainFrame first = new(state, new ChainScene { Time = Some(Duration.FromSeconds(2)) }, [], None);
+        ChainFrame first = new(state, new ChainScene { Time = Some(NodaTime.Duration.FromSeconds(2)) }, [], None);
         Guid expired = first.Scoped(IO.pure).Run();
         PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
 
@@ -311,18 +310,18 @@ public sealed class QueueTests {
             OutputPath pixels = staged.Staged(destination);
             Directory.CreateDirectory(pixels.Folder);
             File.WriteAllText(pixels, "original pixels");
-            FramePublication publication = staged.Encoded(Guid.NewGuid(), Duration.FromSeconds(2)).Run();
+            FramePublication publication = staged.Encoded(Guid.NewGuid(), NodaTime.Duration.FromSeconds(2)).Run();
 
             publication.Published(overwrite: false).Run();
-            Assert.Equal(Duration.FromSeconds(2), publication.Published(overwrite: false).Run());
+            Assert.Equal(NodaTime.Duration.FromSeconds(2), publication.Published(overwrite: false).Run());
             Assert.Equal("original pixels", File.ReadAllText(destination));
 
             string replacement = Path.Join(folder.FullName, "replacement.png");
             File.WriteAllText(replacement, "unrelated pixels");
             File.Move(replacement, destination, overwrite: true);
 
-            Fin<Duration> refused = publication.Published(overwrite: false).RunSafe();
-            Assert.Equal(Some(RhinoReason.Taken), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<Duration>.Fail>(refused).Error).Reason);
+            Fin<NodaTime.Duration> refused = publication.Published(overwrite: false).RunSafe();
+            Assert.Equal(Some(RhinoReason.Taken), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<NodaTime.Duration>.Fail>(refused).Error).Reason);
             Assert.Equal("unrelated pixels", File.ReadAllText(destination));
         } finally {
             folder.Delete(recursive: true);
@@ -343,15 +342,15 @@ public sealed class QueueTests {
             File.WriteAllText(firstStage, "display pixels");
             File.WriteAllText(reserved.Staged(second), "linear pixels");
             Guid session = Guid.NewGuid();
-            FramePublication publication = reserved.Encoded(session, Duration.FromSeconds(2)).Run();
-            QueueProgress.Write(progress, new QueueProgress(None, 123, Instant.FromUnixTimeSeconds(100), 0, Duration.Zero, None,
+            FramePublication publication = reserved.Encoded(session, NodaTime.Duration.FromSeconds(2)).Run();
+            QueueProgress.Write(progress, new QueueProgress(None, 123, Instant.FromUnixTimeSeconds(100), 0, NodaTime.Duration.Zero, None,
                 HashMap<UInt128, EntryProgress>().Add(entry, EntryProgress.Unstarted with { Pending = Some(publication) }))).Run();
             File.Move(firstStage, destination);
             QueueProgress restored = QueueProgress.Read(progress).Run().IfNone(static () => throw new InvalidOperationException("missing checkpoint"));
             FramePublication stored = restored.Entries[entry].Pending.IfNone(static () => throw new InvalidOperationException("missing frame"));
             Assert.Equal(Some(session), stored.Rendered.Map(static rendered => rendered.Session));
 
-            Assert.Equal(Duration.FromSeconds(2), stored.Published(overwrite: false).Run());
+            Assert.Equal(NodaTime.Duration.FromSeconds(2), stored.Published(overwrite: false).Run());
 
             Assert.Equal("display pixels", File.ReadAllText(destination));
             Assert.Equal("linear pixels", File.ReadAllText(second));
@@ -375,12 +374,12 @@ public sealed class QueueTests {
             File.WriteAllText(staged, "rendered pixels");
             File.SetLastWriteTimeUtc(staged, written);
             File.WriteAllText(reserved.Staged(second), "linear pixels");
-            FramePublication publication = reserved.Encoded(Guid.NewGuid(), Duration.FromSeconds(2)).Run();
+            FramePublication publication = reserved.Encoded(Guid.NewGuid(), NodaTime.Duration.FromSeconds(2)).Run();
             UnixFileMode mode = File.GetUnixFileMode(linear.FullName);
             try {
                 File.SetUnixFileMode(linear.FullName, mode & ~UnixFileMode.UserWrite);
-                Fin<Duration> interrupted = publication.Published(overwrite: false).RunSafe();
-                Assert.Equal(Some(RhinoReason.Unwritable), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<Duration>.Fail>(interrupted).Error).Reason);
+                Fin<NodaTime.Duration> interrupted = publication.Published(overwrite: false).RunSafe();
+                Assert.Equal(Some(RhinoReason.Unwritable), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<NodaTime.Duration>.Fail>(interrupted).Error).Reason);
                 Assert.Equal("rendered pixels", File.ReadAllText(destination));
             } finally {
                 File.SetUnixFileMode(linear.FullName, mode);
@@ -389,9 +388,9 @@ public sealed class QueueTests {
             File.WriteAllText(destination, "modified pixels");
             File.SetLastWriteTimeUtc(destination, written);
 
-            Fin<Duration> refused = publication.Published(overwrite: false).RunSafe();
+            Fin<NodaTime.Duration> refused = publication.Published(overwrite: false).RunSafe();
 
-            Assert.Equal(Some(RhinoReason.Taken), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<Duration>.Fail>(refused).Error).Reason);
+            Assert.Equal(Some(RhinoReason.Taken), Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<NodaTime.Duration>.Fail>(refused).Error).Reason);
             Assert.Equal("modified pixels", File.ReadAllText(destination));
             Assert.Equal("linear pixels", File.ReadAllText(reserved.Staged(second)));
             Assert.False(File.Exists(second));

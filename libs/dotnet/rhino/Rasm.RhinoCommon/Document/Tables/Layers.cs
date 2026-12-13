@@ -4,10 +4,9 @@ using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.DocObjects;
 using SuperLinq;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Document.Tables;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -29,7 +28,7 @@ public sealed record PlotWeight {
 
     public static PlotWeight NoPlot { get; } = new(-1d);
 
-    public Option<Length> Width => Conversions.Present(_millimeters > 0d, Length.FromMillimeters(Quantities.Exact(_millimeters)));
+    public Option<UnitsNet.Length> Width => Conversions.Present(_millimeters > 0d, UnitsNet.Length.FromMillimeters(Quantities.Exact(_millimeters)));
 
     public static PlotWeight Of(LineWidth width) => FromHost(width.Width.Millimeters.ToDouble());
 

@@ -10,8 +10,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Eto;
 
-using NodaTime;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class SceneView : Drawable {
@@ -75,9 +73,9 @@ public sealed class SceneView : Drawable {
     private readonly UITimer _frames;
     private PlacedControls<Placed> _controls;
     private HashMap<Seq<Key>, Popped> _popups;
-    private Option<Func<Duration, IO<Unit>>> _ticking;
+    private Option<Func<NodaTime.Duration, IO<Unit>>> _ticking;
 
-    public SceneView(StyleSheet sheet, TimeProvider clock, Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
+    public SceneView(StyleSheet sheet, TimeProvider clock, NodaTime.Duration frame, Action<Error> faulted, Seq<SKTypeface> embedded = default) {
         (_sheet, _faulted) = (sheet, faulted);
         using (Bitmap probe = new(1, 1, PixelFormat.Format32bppRgba))
         using (BitmapData data = probe.Lock())
@@ -126,7 +124,7 @@ public sealed class SceneView : Drawable {
             _popups.Iter(static (_, held) => held.Surface.Invalidate());
         });
 
-    private IO<Func<bool, IO<Unit>>> Linked(Func<Duration, IO<Unit>> tick)
+    private IO<Func<bool, IO<Unit>>> Linked(Func<NodaTime.Duration, IO<Unit>> tick)
         => IO.lift<Func<bool, IO<Unit>>>(() => {
             _ticking = tick;
             return animating => when(IO.lift(() => _frames.Started != animating), iff(animating, IO.lift(_frames.Start), IO.lift(_frames.Stop))).As();

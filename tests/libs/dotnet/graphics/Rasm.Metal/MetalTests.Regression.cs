@@ -63,7 +63,7 @@ public sealed partial class MetalTests {
             using PassEncoder encoder = PassEncoder.For(device).Run();
             using IMTLTexture input = Texture(device, extent, source);
             using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);
-            FrameTextures frame = new(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+            FrameTextures frame = new(input, output, []);
 
             using MPSCommandBuffer command = encoder.Encode(pass, frame).Run();
             command.Commit();
@@ -93,7 +93,7 @@ public sealed partial class MetalTests {
             using PassEncoder encoder = PassEncoder.For(device).Run();
             using IMTLTexture input = Texture(device, extent, source);
             using IMTLTexture output = Texture(device, extent, sentinel);
-            FrameTextures frame = new(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+            FrameTextures frame = new(input, output, []);
 
             toSeq(passes).Iter(pass => {
                 using (MPSCommandBuffer command = encoder.Encode(pass, frame).Run()) {
@@ -180,7 +180,7 @@ public sealed partial class MetalTests {
             Seq<ColorTransform> steps = toSeq(Enumerable.Range(0, basis.Length).Where(bit => (index & (1 << bit)) is not 0).Select(bit => basis[bit]));
             PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), ColorTransform.Of(steps));
             using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);
-            FrameTextures frame = new(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+            FrameTextures frame = new(input, output, []);
             using MPSCommandBuffer command = encoder.Encode(pass, frame).Run();
             command.Commit();
             command.WaitUntilCompleted();

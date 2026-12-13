@@ -19,9 +19,9 @@ public sealed class CatchAllArmCodeFix() : RuleCodeFix(new Fix(
         SemanticModel model = (await document.GetSemanticModelAsync(cancellation).ConfigureAwait(false))!;
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(document);
         ILookup<SwitchExpressionSyntax, int> removed = (from diagnostic in diagnostics
-                                                      let arm = Site(root, diagnostic.Location).FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!
-                                                      let switched = (SwitchExpressionSyntax)arm.Parent!
-                                                      select (Switch: switched, Position: switched.Arms.IndexOf(arm)))
+                                                        let arm = Site(root, diagnostic.Location).FirstAncestorOrSelf<SwitchExpressionArmSyntax>()!
+                                                        let switched = (SwitchExpressionSyntax)arm.Parent!
+                                                        select (Switch: switched, Position: switched.Arms.IndexOf(arm)))
             .ToLookup(static found => found.Switch, static found => found.Position);
         return document.WithSyntaxRoot(root.ReplaceNodes(removed.Select(static group => group.Key), (original, current) => {
             SwitchExpressionSyntax kept = current.RemoveNodes(current.Arms.Where((_, index) => removed[original].Contains(index)),

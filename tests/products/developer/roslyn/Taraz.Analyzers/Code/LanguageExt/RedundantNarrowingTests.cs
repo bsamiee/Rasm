@@ -10,7 +10,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNarrowingAnalyzer, LanguageExtCodeFix> {
     [Fact]
     public Task DeletesAsUnaryPlusAndRightShiftLowerOnConcreteValuesAndKeepsTraitWidenedAndUserDefinedForms() {
-        const string otherNarrowing = """
+        const string OtherNarrowing = """
             internal static Option<int> TraitedAs(K<Option, int> value) => value.As();
             internal static Option<int> TraitedPlus(K<Option, int> value) => +value;
             internal static Option<int> TraitedLower(K<Option, int> value) => value >> lower;
@@ -35,7 +35,7 @@ public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNar
                 internal static Fin<int> NarrowedAs(Fin<int> value) => value.{|#0:As()|};
                 internal static Option<int> NarrowedPlus(Option<int> value) => {|#1:+value|};
                 internal static Seq<int> NarrowedLower(Seq<int> value) => {|#2:value >> lower|};
-            {{otherNarrowing}}
+            {{OtherNarrowing}}
             """,
             [
                 Diagnostic().WithLocation(0).WithArguments("value.As()", "Fin<int>", "value"),
@@ -51,7 +51,7 @@ public sealed class RedundantNarrowingTests : CSharpCodeFixVerifier<RedundantNar
                 internal static Fin<int> NarrowedAs(Fin<int> value) => value;
                 internal static Option<int> NarrowedPlus(Option<int> value) => value;
                 internal static Seq<int> NarrowedLower(Seq<int> value) => value;
-            {{otherNarrowing}}
+            {{OtherNarrowing}}
             """);
     }
 }

@@ -7,10 +7,9 @@ using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Persistence;
 using Rhino;
 using Rhino.DocObjects;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Annotation.Styles;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -131,7 +130,7 @@ public static class DimensionStyles {
              from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnitSystem, LengthValue.StringFormat.CleanProperFraction))
              from scale in use(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat))
              from written in IO.lift(() => {
-                 double Page(Length length) => Quantities.As(length, doc.PageUnits);
+                 double Page(UnitsNet.Length length) => Quantities.As(length, doc.PageUnits);
                  (DimensionStyle.ArrowType arrow, double arrowLength) = (
                      metrics.Convention.Terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
                      Page(metrics.TerminatorLength));

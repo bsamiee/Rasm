@@ -15,8 +15,6 @@ using Svg.Skia.TypefaceProviders;
 
 namespace Rasm.UI.Rendering;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -37,11 +35,11 @@ internal abstract partial record LoadedMedia : IDisposable {
 
     internal SKRect Fitted(SKRect box) => ImageFit.Contain.Fitted(box, Bounds.Size);
 
-    internal void Seek(Duration now)
+    internal void Seek(NodaTime.Duration now)
         => Switch(now,
             picture: static (_, _) => { },
             smil: static (now, smil) => smil.Document.SetAnimationTime(now.ToTimeSpan()),
-            lottie: static (now, lottie) => lottie.Motion.Seek(lottie.Motion.Duration switch { { Ticks: > 0L } length => now / Duration.FromTimeSpan(length) % 1d, _ => 0d }));
+            lottie: static (now, lottie) => lottie.Motion.Seek(lottie.Motion.Duration switch { { Ticks: > 0L } length => now / NodaTime.Duration.FromTimeSpan(length) % 1d, _ => 0d }));
 
     internal void Draw(SKCanvas canvas, SKRect into, Option<SKPaint> tint) {
         using SKAutoCanvasRestore restore = new(canvas);
@@ -83,15 +81,15 @@ internal abstract partial record LoadedMedia : IDisposable {
     internal sealed record Lottie(Animation Motion) : LoadedMedia;
 }
 
-internal sealed class Decoded(Seq<(SKImage Image, Duration Shown)> frames) : IDisposable {
-    private readonly Seq<(SKImage Image, Duration End)> _timeline =
-        frames.Zip(frames.Scan(Duration.Zero, static (end, frame) => end + frame.Shown).Tail, static (frame, end) => (frame.Image, end)).Strict();
+internal sealed class Decoded(Seq<(SKImage Image, NodaTime.Duration Shown)> frames) : IDisposable {
+    private readonly Seq<(SKImage Image, NodaTime.Duration End)> _timeline =
+        frames.Zip(frames.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame.Shown).Tail, static (frame, end) => (frame.Image, end)).Strict();
 
     internal bool Animated => _timeline.Count > 1;
 
-    internal Option<SKImage> At(Duration now)
+    internal Option<SKImage> At(NodaTime.Duration now)
         => from last in _timeline.Last
-           let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => Duration.Zero }
+           let phase = last.End switch { { TotalNanoseconds: > 0d } period => period * (now / period % 1d), _ => NodaTime.Duration.Zero }
            from shown in _timeline.Find(frame => frame.End > phase) | Some(last)
            select shown.Image;
 
@@ -180,17 +178,17 @@ internal sealed class Decoding {
         return (from step in timeline.Zip(timeline.Scan(SKCodecOptions.Default.PriorFrame, static (prior, frame) => frame.Restores ? prior : frame.Index))
                 let based = step.First.Dependent ? step.Second : SKCodecOptions.Default.PriorFrame
                 select (step.First.Index, step.First.Timing, Based: based, Into: step.First.Restores ? restored : canvas, Seeded: step.First.Restores && based >= 0))
-            .FoldM(Seq<(SKImage Image, Duration Shown)>(), (frames, frame) =>
+            .FoldM(Seq<(SKImage Image, NodaTime.Duration Shown)>(), (frames, frame) =>
                 (from seeded in Fault.Unless(!frame.Seeded || canvas.CopyTo(frame.Into), UIReason.Refused, raw.Size)
                  from read in codec.GetPixels(raw, frame.Into.GetPixels(), new SKCodecOptions(frame.Index, frame.Based)) switch {
                      SKCodecResult.Success or SKCodecResult.IncompleteInput => Fin.Succ(unit),
                      var result => Fault.Of(UIReason.Unreadable, result),
                  }
                  from shown in frame.Timing.Map(timing => codec.EncodedFormat switch {
-                     SKEncodedImageFormat.Heif when codec.GetFrameInfo(frame.Index, out SKCodecFrameInfo settled) => Fin.Succ(Duration.FromMilliseconds(settled.Duration)),
+                     SKEncodedImageFormat.Heif when codec.GetFrameInfo(frame.Index, out SKCodecFrameInfo settled) => Fin.Succ(NodaTime.Duration.FromMilliseconds(settled.Duration)),
                      SKEncodedImageFormat.Heif => Fault.Of(UIReason.Unreadable, frame.Index),
-                     _ => Duration.FromMilliseconds(timing.Duration),
-                 }).IfNone(Duration.Zero)
+                     _ => NodaTime.Duration.FromMilliseconds(timing.Duration),
+                 }).IfNone(NodaTime.Duration.Zero)
                  select shown)
                 .Map(shown => {
                     owned.Canvas.DrawBitmap(frame.Into, 0f, 0f, SKSamplingOptions.Default, s_replace);

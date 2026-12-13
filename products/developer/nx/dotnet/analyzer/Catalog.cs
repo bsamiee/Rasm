@@ -38,11 +38,11 @@ internal static partial class Catalog {
 
     public static IO<int> Upgrade(string root, string solution, bool dry)
         => from pins in IO.lift(() => Pinned(solution))
-        from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
-        let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
-        from settled in IO.lift(() => Settled(ranked, released))
-        from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version > current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
-        select moved;
+           from released in Released(root, pins.Bind(static pin => pin.Ids).Distinct())
+           let ranked = pins.Map(pin => (Pin: pin, Candidates: Ranked(pin, released))).Strict()
+           from settled in IO.lift(() => Settled(ranked, released))
+           from moved in IO.lift(() => Written(ranked.Choose(held => settled.Find(held.Pin.Element).Filter(version => held.Candidates.Last.Exists(current => version > current)).Map(version => (held.Pin, Spelled: held.Pin.Spelled(version)))), dry))
+           select moved;
 
     private static Seq<Pin> Pinned(string solution) {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
@@ -125,9 +125,9 @@ internal static partial class Catalog {
     private static Seq<NuGetVersion> Ranked(Pin pin, HashMap<string, HashMap<NuGetVersion, IPackageSearchMetadata>> released) {
         bool Usable(NuGetVersion current, NuGetVersion version)
             => (from id in pin.Ids
-             let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
-             select Release(released, id, version).Exists(found =>
-                 (!version.IsPrerelease || (!version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published))) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
+                let prior = Release(released, id, current).Bind(static found => Optional(found.Published))
+                select Release(released, id, version).Exists(found =>
+                    (!version.IsPrerelease || (!version.ReleaseLabels.Any(Commit.IsMatch) && prior.ForAll(published => found.Published >= published))) && pin.Consumers.ForAll(consumer => Dependencies(found, consumer.Framework).IsSome && consumer.Supplied.Find(id).ForAll(supplied => (version.Major, version.Minor).CompareTo((supplied.Major, supplied.Minor)) <= 0))))
             .ForAll(identity);
         return Optional(pin.Range.MinVersion).ToSeq().Bind(current => toSeq(pin.Ids.Bind(id => released.Find(id).ToSeq()).Bind(static versions => versions.Keys.ToSeq()).Distinct().OrderDescending())
             .Filter(version => version > current && pin.Range.Satisfies(version) && Usable(current, version))

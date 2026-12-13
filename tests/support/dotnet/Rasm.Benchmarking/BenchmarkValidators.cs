@@ -1,8 +1,7 @@
 using System.Collections.Generic;
+using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
-
-using BenchmarkDotNet.Validators;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -13,10 +12,10 @@ public sealed class MandatoryCategoryValidator : IValidator {
 
     public bool TreatsWarningsAsErrors => true;
 
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) =>
-        validationParameters.Benchmarks
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => validationParameters.Benchmarks
             .Where(static benchmark => benchmark.Descriptor.Categories.Length is 0)
-            .Select(static benchmark => new ValidationError(isCritical: true, $"Benchmark '{benchmark.Descriptor.DisplayInfo}' must declare at least one [BenchmarkCategory].", benchmark))
+            .Select(static benchmark => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"Benchmark '{benchmark.Descriptor.DisplayInfo}' must declare at least one [BenchmarkCategory].", benchmark))
             .ToAsyncEnumerable();
 }
 
@@ -27,11 +26,11 @@ public sealed class UniqueArgumentsValidator : IValidator {
 
     public bool TreatsWarningsAsErrors => true;
 
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) =>
-        validationParameters.Benchmarks
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => validationParameters.Benchmarks
             .GroupBy(static benchmark => (Method: benchmark.Descriptor.DisplayInfo, Job: benchmark.Job.ResolvedId, Arguments: benchmark.Parameters.DisplayInfo))
             .Where(static group => group.Skip(1).Any())
-            .Select(static group => new ValidationError(isCritical: true, $"Duplicate benchmark argument combination '{group.Key.Arguments}' on '{group.Key.Method}'.", group.First()))
+            .Select(static group => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"Duplicate benchmark argument combination '{group.Key.Arguments}' on '{group.Key.Method}'.", group.First()))
             .ToAsyncEnumerable();
 }
 
@@ -44,10 +43,10 @@ public sealed class TooManyTestCasesValidator : IValidator {
 
     public bool TreatsWarningsAsErrors => true;
 
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) =>
-        validationParameters.Benchmarks
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => validationParameters.Benchmarks
             .GroupBy(static benchmark => (benchmark.Descriptor, Job: benchmark.Job.ResolvedId))
             .Where(static group => group.Skip(Limit).Any())
-            .Select(static group => new ValidationError(isCritical: true, $"Benchmark '{group.Key.Descriptor.DisplayInfo}' has {group.Count()} argument combinations for job '{group.Key.Job}'; limit is {Limit}.", group.First()))
+            .Select(static group => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"Benchmark '{group.Key.Descriptor.DisplayInfo}' has {group.Count()} argument combinations for job '{group.Key.Job}'; limit is {Limit}.", group.First()))
             .ToAsyncEnumerable();
 }

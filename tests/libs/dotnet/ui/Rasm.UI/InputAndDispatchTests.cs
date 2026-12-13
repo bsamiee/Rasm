@@ -11,8 +11,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class InputAndDispatchTests {
@@ -225,23 +223,23 @@ public sealed class InputAndDispatchTests {
         View root = new View.Flex(PhysicalAxis.Vertical, [button, dropZone, plot]) { Key = new Key.Named("root") };
         Mount mounted = Mount.Create(CoreStateTests.DefaultHost(size: new SKSize(300f, 240f)), StyleSheet.Empty, root, shaping).ThrowIfFail();
 
-        Mount down = mounted.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(10));
-        Mount upOutside = down.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(250f, 200f))), 1), Duration.FromMilliseconds(20));
+        Mount down = mounted.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), NodaTime.Duration.FromMilliseconds(10));
+        Mount upOutside = down.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(250f, 200f))), 1), NodaTime.Duration.FromMilliseconds(20));
         await RunEffectsAsync(upOutside.Output.Effects.IfNone([]));
         Assert.Equal(0, clicks.Value);
 
-        Mount down2 = upOutside.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(30));
-        Mount upInside = down2.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(40));
+        Mount down2 = upOutside.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), NodaTime.Duration.FromMilliseconds(30));
+        Mount upInside = down2.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(20f, 15f))), 1), NodaTime.Duration.FromMilliseconds(40));
         await RunEffectsAsync(upInside.Output.Effects.IfNone([]));
         Assert.Equal(1, clicks.Value);
 
-        Mount afterDrop = upInside.Receive(new InputEvent.Drop(new SKPoint(20f, 50f), Edit.Of(EditPhase.Commit, (Transfer)new Transfer.Text("hello"))), Duration.FromMilliseconds(50));
+        Mount afterDrop = upInside.Receive(new InputEvent.Drop(new SKPoint(20f, 50f), Edit.Of(EditPhase.Commit, (Transfer)new Transfer.Text("hello"))), NodaTime.Duration.FromMilliseconds(50));
         await RunEffectsAsync(afterDrop.Output.Effects.IfNone([]));
         Assert.Equal(Some(("hello", Placement.Inside)), dropped.Value);
 
-        Mount focusedPlot = afterDrop.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 100f))), 1), Duration.FromMilliseconds(60))
-            .Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(20f, 100f))), 1), Duration.FromMilliseconds(70));
-        Mount walked = focusedPlot.Receive(new InputEvent.Perform(Act.Right, new Input.Target.Focused()), Duration.FromMilliseconds(80));
+        Mount focusedPlot = afterDrop.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 100f))), 1), NodaTime.Duration.FromMilliseconds(60))
+            .Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Commit, new PointerSample(new SKPoint(20f, 100f))), 1), NodaTime.Duration.FromMilliseconds(70));
+        Mount walked = focusedPlot.Receive(new InputEvent.Perform(Act.Right, new Input.Target.Focused()), NodaTime.Duration.FromMilliseconds(80));
         Assert.Contains(walked.Output.Notices, static notice => notice is AccessibilityNotice.Announced { Text: var text } && text.Contains("Signal", StringComparison.Ordinal));
 
         View withModal = new View.Overlay(root, [
@@ -253,7 +251,7 @@ public sealed class InputAndDispatchTests {
             },
         ]);
         Mount modalMounted = Mount.Create(CoreStateTests.DefaultHost(size: new SKSize(300f, 240f)), StyleSheet.Empty, withModal, shaping).ThrowIfFail();
-        Mount cancelled = modalMounted.Receive(new InputEvent.Perform(Act.Cancel, new Input.Target.Focused()), Duration.FromMilliseconds(90));
+        Mount cancelled = modalMounted.Receive(new InputEvent.Perform(Act.Cancel, new Input.Target.Focused()), NodaTime.Duration.FromMilliseconds(90));
         await RunEffectsAsync(cancelled.Output.Effects.IfNone([]));
         Assert.Equal(1, dismissed.Value);
     }

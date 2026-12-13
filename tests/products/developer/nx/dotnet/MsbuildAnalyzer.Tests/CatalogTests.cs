@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using Xunit;
 
 namespace MsbuildAnalyzer.Tests;
@@ -75,7 +76,7 @@ public sealed class CatalogTests : IDisposable {
 
     [Fact]
     public async Task UpgradeKeepsSharedPinsInLockstepAndRespectsConsumedDependencyRanges() {
-        const string pins = """
+        const string Pins = """
             <Project>
               <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
               <ItemGroup>
@@ -84,7 +85,7 @@ public sealed class CatalogTests : IDisposable {
               </ItemGroup>
             </Project>
             """;
-        const string expected = """
+        const string Expected = """
             <Project>
               <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
               <ItemGroup>
@@ -93,18 +94,18 @@ public sealed class CatalogTests : IDisposable {
               </ItemGroup>
             </Project>
             """;
-        Feed(pins, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), """<ItemGroup><PackageReference Include="Fake.A" /><PackageReference Include="Fake.B" /><PackageReference Include="Fake.C" /></ItemGroup>""");
-        _workspace.Write("app/packages.lock.json", """
+        Feed(Pins, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), """<ItemGroup><PackageReference Include="Fake.A" /><PackageReference Include="Fake.B" /><PackageReference Include="Fake.C" /></ItemGroup>""");
+        _workspace.Write("app/packages.lock.json", JsonElement.Parse("""
                 { "version": 2, "dependencies": { "net10.0": {
                   "Fake.A": { "type": "Direct", "requested": "[1.0.0, )", "resolved": "1.0.0", "contentHash": "a", "dependencies": { "Fake.B": "[1.0.0, 2.0.0)" } },
                   "Fake.B": { "type": "Direct", "requested": "[1.0.0, )", "resolved": "1.0.0", "contentHash": "b" },
                   "Fake.C": { "type": "Direct", "requested": "[1.0.0, )", "resolved": "1.0.0", "contentHash": "c" }
                 } } }
-                """);
-        const string dependency = """<group targetFramework="net10.0"><dependency id="Fake.B" version="[1.0.0, 2.0.0)" /></group>""";
-        Package("Fake.A", "1.0.0", dependency);
-        Package("Fake.A", "1.9.0", dependency);
-        Package("Fake.A", "2.0.0", dependency);
+                """).GetRawText());
+        const string Dependency = """<group targetFramework="net10.0"><dependency id="Fake.B" version="[1.0.0, 2.0.0)" /></group>""";
+        Package("Fake.A", "1.0.0", Dependency);
+        Package("Fake.A", "1.9.0", Dependency);
+        Package("Fake.A", "2.0.0", Dependency);
         Package("Fake.B", "1.0.0");
         Package("Fake.B", "2.0.0");
         Package("Fake.C", "1.0.0");
@@ -112,7 +113,7 @@ public sealed class CatalogTests : IDisposable {
 
         string applied = await TempWorkspace.RunAsync("", TestContext.Current.CancellationToken, "upgrade", _workspace.Located("Workspace.slnx"));
 
-        Assert.Equal(expected, _workspace.Read("Directory.Packages.props"));
+        Assert.Equal(Expected, _workspace.Read("Directory.Packages.props"));
         Assert.Equal("Fake.A, Fake.C: 1.0.0 -> 1.9.0", applied.Trim());
     }
 }

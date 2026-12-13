@@ -13,8 +13,6 @@ using Xunit.Sdk;
 
 namespace Rasm.Imaging.Tests;
 
-using UnitsNet;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Collection<ImageProbeGroup>]
@@ -86,7 +84,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Dng(frame, Gamut.Acescg, "Rasm-Cam", Some(1.5f), Some(Length.FromMillimeters(50d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Dng(frame, Gamut.Acescg, "Rasm-Cam", Some(1.5f), Some(UnitsNet.Length.FromMillimeters(50d)), Some(2.8f)).Write(s_metadata, stream).RunAsync(cancellation);
 
         using Tiff tiff = OpenTagged(path, [.. Seq(TiffTag.EXIF_FNUMBER, TiffTag.EXIF_FOCALLENGTH)
             .Map(static tag => new TiffFieldInfo(tag, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: false, passCount: false, tag.ToString()))]);
@@ -101,7 +99,7 @@ public sealed class TiffTests(ImageProbeFixture probe) : IDisposable {
 
         await using MemoryStream sink = new();
         _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", Some(float.PositiveInfinity), None, None).Write(s_metadata, sink), ImagingReason.Range);
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", None, Some(Length.FromMillimeters(-1d)), None).Write(s_metadata, sink), ImagingReason.Range);
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", None, Some(UnitsNet.Length.FromMillimeters(-1d)), None).Write(s_metadata, sink), ImagingReason.Range);
         _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, Gamut.Acescg, "Cam", None, None, Some(-2f)).Write(s_metadata, sink), ImagingReason.Range);
     }
 

@@ -43,13 +43,13 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
 
     public ImmutableArray<MetadataReference> PackageReferences { get; init; } = AdditionalMetadataReferences.Packages;
 
-    protected override CompilationOptions CreateCompilationOptions() =>
-        ((CSharpCompilationOptions)base.CreateCompilationOptions())
+    protected override CompilationOptions CreateCompilationOptions()
+        => ((CSharpCompilationOptions)base.CreateCompilationOptions())
             .WithOutputKind(OutputKind)
             .WithNullableContextOptions(NullableContextOptions.Enable);
 
-    protected override ParseOptions CreateParseOptions() =>
-        new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
+    protected override ParseOptions CreateParseOptions()
+        => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
     protected override IEnumerable<Type> GetSourceGenerators() => Thinktecture ? AdditionalMetadataReferences.Generators : [];
 }
@@ -57,17 +57,17 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
 public abstract class CSharpCodeFixVerifier<TAnalyzer, TCodeFix> : CodeFixVerifier<TAnalyzer, TCodeFix, CSharpCodeFixTest<TAnalyzer, TCodeFix>, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new()
     where TCodeFix : CodeFixProvider, new() {
-    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
-        VerifyAsync(new() { TestCode = source }, expected);
+    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source }, expected);
 
-    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
-        VerifyAsync(new() { TestCode = source, Thinktecture = true }, expected);
+    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source, Thinktecture = true }, expected);
 
-    protected new Task VerifyCodeFixAsync(string source, string fixedSource) =>
-        VerifyCodeFixAsync(source, [], fixedSource);
+    protected new Task VerifyCodeFixAsync(string source, string fixedSource)
+        => VerifyCodeFixAsync(source, [], fixedSource);
 
-    protected new Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource) =>
-        VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);
+    protected new Task VerifyCodeFixAsync(string source, DiagnosticResult[] expected, string fixedSource)
+        => VerifyAsync(new() { TestCode = source, FixedCode = fixedSource }, expected);
 
     protected static Task VerifyAsync(CSharpCodeFixTest<TAnalyzer, TCodeFix> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);

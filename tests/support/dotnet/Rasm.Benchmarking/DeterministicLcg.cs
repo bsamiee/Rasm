@@ -12,25 +12,25 @@ public readonly record struct DeterministicLcg(uint State) {
     private const uint Increment = 1_013_904_223u;
     private const double Scale = 1d / 4_294_967_296d;
 
-    public (uint Value, DeterministicLcg Next) NextUInt32() =>
-        unchecked((State * Multiplier) + Increment) switch {
+    public (uint Value, DeterministicLcg Next) NextUInt32()
+        => unchecked((State * Multiplier) + Increment) switch {
             var next => (next, new DeterministicLcg(next)),
         };
 
-    public (double Value, DeterministicLcg Next) NextUnit() =>
-        NextUInt32() switch {
+    public (double Value, DeterministicLcg Next) NextUnit()
+        => NextUInt32() switch {
             var (raw, next) => (raw * Scale, next),
         };
 
-    public (float Value, DeterministicLcg Next) NextSingle() =>
-        NextUnit() switch {
+    public (float Value, DeterministicLcg Next) NextSingle()
+        => NextUnit() switch {
             var (value, next) => ((float)value, next),
         };
 
     public (double Value, DeterministicLcg Next) NextSigned() => NextRange(-1d, 1d);
 
-    public (double Value, DeterministicLcg Next) NextRange(double min, double max) =>
-        NextUnit() switch {
+    public (double Value, DeterministicLcg Next) NextRange(double min, double max)
+        => NextUnit() switch {
             var (unitValue, next) => (min + ((max - min) * unitValue), next),
         };
 
@@ -58,6 +58,7 @@ public readonly record struct DeterministicLcg(uint State) {
             (int swapAt, cursor) = cursor.NextInt(0, index + 1);
             (buffer[index], buffer[swapAt]) = (buffer[swapAt], buffer[index]);
         }
+
         return (ImmutableCollectionsMarshal.AsImmutableArray(buffer), cursor);
     }
 }

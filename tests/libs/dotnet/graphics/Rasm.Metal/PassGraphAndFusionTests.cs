@@ -132,7 +132,7 @@ public sealed class PassGraphAndFusionTests {
     // --- [FIXTURES]
 
     private static void RunOnce(PassEncoder encoder, PixelPass pass, IMTLTexture input, IMTLTexture output) {
-        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty)).Run();
+        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, [])).Run();
         command.Commit();
         command.WaitUntilCompleted();
         Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);

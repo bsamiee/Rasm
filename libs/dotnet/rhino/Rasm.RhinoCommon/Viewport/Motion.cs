@@ -5,27 +5,25 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Viewport;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration Span, Func<double, double> Progress, RedrawPolicy Redraw) {
+public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.Duration Span, Func<double, double> Progress, RedrawPolicy Redraw) {
 
     // --- [SOURCES]
 
-    internal Reduced<double> Sample(Duration elapsed)
+    internal Reduced<double> Sample(NodaTime.Duration elapsed)
         => elapsed < Span ? Reduced.Continue(Progress(elapsed / Span)) : Reduced.Done(Progress(1d));
 
     // --- [DRIVING]
 
-    public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<Duration>, IO<Unit>>? frames = null)
+    public IO<MotionHandle> Drive(RhinoDoc document, Func<Sink<NodaTime.Duration>, IO<Unit>>? frames = null)
         => from rows in Viewport.Viewports.Resolve(document, Viewports)
            from motions in rows.TraverseM(static row => Cameras.Read(row.Viewport).Map(pose => new ViewportMotion(row, pose))).As()
            from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
-           from ticks in use(IO.lift(static () => Conduit.make(Buffer<Duration>.New)), static open => open.Complete())
+           from ticks in use(IO.lift(static () => Conduit.make(Buffer<NodaTime.Duration>.New)), static open => open.Complete())
            from motion in use(IO.lift(() => new Motion(
                document, this, frames ?? (sink => ScreenFrames(document, sink)), ticks,
-               Ref(new MotionState(motions, To, Duration.Zero, Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
+               Ref(new MotionState(motions, To, NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused())))), static state => state.Halt())
            from consumer in use(
                motion.Ticks.Reduce(unit, (_, tick) => motion.Frame(tick)).Finally(motion.Halt()).Fork(),
                static fork => fork.Cancel)
@@ -33,7 +31,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, Duration S
            from resumed in handle.Resume()
            select handle;
 
-    private static IO<Unit> ScreenFrames(RhinoDoc document, Sink<Duration> sink)
+    private static IO<Unit> ScreenFrames(RhinoDoc document, Sink<NodaTime.Duration> sink)
         => (from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(document)))
             from linked in IHostPlatform.Current.FrameLink(window, tick => Session.Run(sink.Post(tick).Map(static _ => true), failed: false))
             from started in linked(true)
@@ -55,11 +53,11 @@ internal abstract partial record Phase {
     internal sealed record Stopped : Phase;
 }
 
-internal sealed record MotionState(Seq<ViewportMotion> Viewports, CameraPose To, Duration Start, Duration Clock, Option<Duration> Last, Phase Phase);
+internal sealed record MotionState(Seq<ViewportMotion> Viewports, CameraPose To, NodaTime.Duration Start, NodaTime.Duration Clock, Option<NodaTime.Duration> Last, Phase Phase);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Duration>, IO<Unit>> Frames, Conduit<Duration, Duration> Ticks, Ref<MotionState> State) {
+internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<NodaTime.Duration>, IO<Unit>> Frames, Conduit<NodaTime.Duration, NodaTime.Duration> Ticks, Ref<MotionState> State) {
     public IO<(MotionState Prior, MotionState Next)> Transition(Func<MotionState, MotionState> next)
         => atomicIO(() => (Prior: State.Value, Next: swap(State, next)));
 
@@ -86,7 +84,7 @@ internal sealed record Motion(RhinoDoc Document, CameraMove Move, Func<Sink<Dura
     internal static IO<Unit> Written(ViewportRef row, CameraPose pose)
         => IO.lift(() => Cameras.Write(row.Viewport, pose)) >> row.Commit;
 
-    internal IO<Reduced<Unit>> Frame(Duration tick)
+    internal IO<Reduced<Unit>> Frame(NodaTime.Duration tick)
         => Transition(held => held.Phase is Phase.Running
              ? held with { Clock = held.Last.Match(Some: last => held.Clock + (tick - last), None: () => held.Clock), Last = tick }
              : held).Bind(moved => moved.Next.Phase.Switch(

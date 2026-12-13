@@ -8,8 +8,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests;
 
-using UnitsNet;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class AnnotationAndStylesTests {
@@ -76,7 +74,7 @@ public sealed class AnnotationAndStylesTests {
         Point2d end = new(1d, 0.25d);
         (double[] stored, Seq<double> decoded, Point2d[] tapered, Point2d[] simplified) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from row in Rows.Add(doc, Linetypes.Kind, Some("Asymmetric dash"), [
-                Linetypes.SetPattern(toSeq(pattern).Map(static value => Length.FromMillimeters(Quantities.Exact(value)))),
+                Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(Quantities.Exact(value)))),
                 Linetypes.SetTaper(start.Y, waist, end.Y),
             ])
             let before = row.GetTaperPoints()

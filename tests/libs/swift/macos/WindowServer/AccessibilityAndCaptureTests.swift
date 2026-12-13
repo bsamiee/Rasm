@@ -3,15 +3,16 @@ internal import Clocks
 internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CustomDump
+internal import Desktop
 internal import Foundation
-internal import Rendering
 @unsafe @preconcurrency internal import IOSurface
+internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
 internal import SwiftUI
 internal import Synchronization
-internal import Testing
 internal import TestSupport
-internal import Desktop
+internal import Testing
+
 @testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -138,7 +139,7 @@ private final class TestCaptureState: Sendable {
 
         let result = await FrameWriter(accessor: accessor, policy: FrameWritePolicy(mode: .tripleSet, suspendEnhancedUserInterface: true, verifyReadBack: true)).apply(target, to: 11, pid: 99)
         expectNoDifference(result.outcome, .applied(target))
-        #expect(result.restorationFailure == nil)
+        expectNoDifference(result.restorationFailure, nil)
 
         let writeAttrs = double.state.withLock(\.writeCalls).map(\.attribute)
         expectNoDifference(writeAttrs, [.size, .position, .size])
@@ -278,7 +279,7 @@ private final class TestCaptureState: Sendable {
 
         let assistiveResult = await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99)
         expectNoDifference(assistiveResult.outcome, .applied(target))
-        #expect(assistiveResult.restorationFailure == nil)
+        expectNoDifference(assistiveResult.restorationFailure, nil)
         expectNoDifference(assistiveDouble.state.withLock(\.enhancedToggleCalls).isEmpty, true)
 
         let electronDouble = TestAXWindowState()
@@ -290,7 +291,7 @@ private final class TestCaptureState: Sendable {
             accessor: electronDouble.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: true, verifyReadBack: true), isAssistiveTechnologyActive: { false }
         ).apply(target, to: 12, pid: 100)
         expectNoDifference(electronResult.outcome, .applied(target))
-        #expect(electronResult.restorationFailure == nil)
+        expectNoDifference(electronResult.restorationFailure, nil)
         expectNoDifference(electronDouble.state.withLock(\.writeCalls).map(\.attribute), [.position, .size])
 
         electronDouble.state.withLock { current in current.readBackError = WindowServerError(.unanswered) }

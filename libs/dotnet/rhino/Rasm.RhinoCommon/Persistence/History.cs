@@ -1,3 +1,4 @@
+using NodaTime;
 using Rasm.RhinoCommon.Document;
 using Rasm.RhinoCommon.PlugIns;
 using Rhino;
@@ -5,12 +6,10 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Persistence;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record HistoryLimits(int Capacity, Duration Window) {
-    public static HistoryLimits Default { get; } = new(10, Duration.FromSeconds(5));
+public sealed record HistoryLimits(int Capacity, NodaTime.Duration Window) {
+    public static HistoryLimits Default { get; } = new(10, NodaTime.Duration.FromSeconds(5));
 }
 
 public sealed record HistoryEntry(long Serial, ValueDiff Diff, Instant At);

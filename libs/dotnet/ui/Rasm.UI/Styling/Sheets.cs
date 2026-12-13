@@ -10,8 +10,6 @@ using Wacton.Unicolour.Datasets;
 
 namespace Rasm.UI.Styling;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ViewStyle : Monoid<ViewStyle> {
@@ -81,9 +79,9 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     // --- [TRANSITIONS]
 
     private static readonly Factor s_rest = new(0.001f);
-    private static readonly TimingCurve s_eased = new TimingCurve.Eased(Duration.FromMilliseconds(120), Easing.EaseOut);
-    private static readonly TimingCurve s_critical = new TimingCurve.Spring(Duration.FromMilliseconds(500), Factor.Unit, s_rest);
-    private static readonly TimingCurve s_underdamped = new TimingCurve.Spring(Duration.FromMilliseconds(500), new Factor(0.85f), s_rest);
+    private static readonly TimingCurve s_eased = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(120), Easing.EaseOut);
+    private static readonly TimingCurve s_critical = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(500), Factor.Unit, s_rest);
+    private static readonly TimingCurve s_underdamped = new TimingCurve.Spring(NodaTime.Duration.FromMilliseconds(500), new Factor(0.85f), s_rest);
 
     // --- [FACES]
 

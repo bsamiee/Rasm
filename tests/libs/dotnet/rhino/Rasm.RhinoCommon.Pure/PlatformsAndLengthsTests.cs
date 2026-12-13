@@ -8,8 +8,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-using UnitsNet;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class PlatformsAndLengthsTests {
@@ -109,7 +107,7 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters)
-        => _ = Expect.FailedReason(Resolution.Validated(Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
+        => _ = Expect.FailedReason(Resolution.Validated(UnitsNet.Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
 
     // --- [LOADER]
 

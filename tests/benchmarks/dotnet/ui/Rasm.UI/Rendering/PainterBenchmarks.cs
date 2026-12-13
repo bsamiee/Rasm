@@ -5,8 +5,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Rendering;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum PainterRegime {
@@ -46,7 +44,7 @@ public class PainterBenchmarks {
                 from damaged in use(() => new SKRegion(damage))
                 select (canvas, paints, damaged)).Run(_scope);
             _surface = surface;
-            _paint = () => Painter.Paint(surface.Canvas, transform, cache, mount, region, Duration.Zero, None);
+            _paint = () => Painter.Paint(surface.Canvas, transform, cache, mount, region, NodaTime.Duration.Zero, None);
             _expected = Digest();
         } catch {
             _scope.Dispose();

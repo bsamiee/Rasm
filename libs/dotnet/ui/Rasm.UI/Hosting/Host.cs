@@ -9,8 +9,6 @@ using SuperLinq;
 
 namespace Rasm.UI.Hosting;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
@@ -47,7 +45,7 @@ public sealed record SceneBackend(
     SKImageInfo Format,
     Func<SKImageInfo, Fin<SKSurface>> Allocated,
     Func<Seq<SKRectI>, IO<Unit>> Invalidated,
-    Func<Func<Duration, IO<Unit>>, IO<Func<bool, IO<Unit>>>> DisplayLinked) {
+    Func<Func<NodaTime.Duration, IO<Unit>>, IO<Func<bool, IO<Unit>>>> DisplayLinked) {
     public Func<Mount, IO<Unit>> Applied { get; init; } = static _ => IO.pure(unit);
     public Option<Func<Transfer, SKPoint, IO<Unit>>> Lifted { get; init; }
 }

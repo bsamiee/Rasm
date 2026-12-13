@@ -43,15 +43,15 @@ public static class BenchmarkEntry {
         };
     }
 
-    public static ManualConfig Configured(BenchHost host, string artifactsPath) =>
-        Optional(Environment.GetEnvironmentVariable(ProfileVariable)).Map(static name => name.Trim()).Filter(static name => name.Length > 0).Match(
+    public static ManualConfig Configured(BenchHost host, string artifactsPath)
+        => Optional(Environment.GetEnvironmentVariable(ProfileVariable)).Map(static name => name.Trim()).Filter(static name => name.Length > 0).Match(
             Some: static name => BenchProfile.TryGet(name, out BenchProfile? found)
                 ? found
                 : throw new ArgumentException($"Unknown benchmark profile '{name}'. Expected one of: {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(name)),
             None: static () => BenchProfile.Default).Create(host, artifactsPath);
 
-    public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args) =>
-        ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
+    public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args)
+        => ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
 
     public static string ResolveArtifactsPath(Assembly assembly, string? launchDirectory = null) {
         string name = assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;

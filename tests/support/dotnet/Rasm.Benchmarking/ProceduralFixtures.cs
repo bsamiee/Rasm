@@ -29,8 +29,8 @@ public static class ProceduralFixtures {
 
     public static RecyclableMemoryStreamManager Streams { get; } = new();
 
-    public static T Required<T>(T? value, [CallerArgumentExpression(nameof(value))] string name = "") where T : class =>
-        value ?? throw new InvalidOperationException($"Benchmark fixture {name} has not been initialized.");
+    public static T Required<T>(T? value, [CallerArgumentExpression(nameof(value))] string name = "") where T : class
+        => value ?? throw new InvalidOperationException($"Benchmark fixture {name} has not been initialized.");
 
     private static readonly string[] s_latinWords = [
         "architecture", "elevation", "cantilever", "colonnade", "truss", "masonry", "pavilion", "fenestration",

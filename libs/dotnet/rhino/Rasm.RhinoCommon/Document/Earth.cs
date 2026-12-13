@@ -1,10 +1,9 @@
 using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.DocObjects;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Document;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +23,7 @@ public sealed record GeoCoordinate {
     public static Fin<GeoCoordinate> From(double latitude, double longitude) => Validated(Angle.FromDegrees(Quantities.Exact(latitude)), Angle.FromDegrees(Quantities.Exact(longitude)));
 }
 
-public sealed record EarthLocation(GeoCoordinate Place, Length Elevation);
+public sealed record EarthLocation(GeoCoordinate Place, UnitsNet.Length Elevation);
 
 public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem Datum, Plane Compass) {
 
@@ -50,7 +49,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     private static Fin<EarthAnchor> Of(EarthAnchorPoint anchor)
         => GeoCoordinate.From(anchor.EarthBasepointLatitude, anchor.EarthBasepointLongitude).Map(place => new EarthAnchor(
-            new EarthLocation(place, Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
+            new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(anchor.EarthBasepointElevation))), anchor.EarthBasepointElevationCoordinateSystem, anchor.GetModelCompass()) {
             Name = anchor.Name, Description = anchor.Description,
         });
 
@@ -81,7 +80,7 @@ public sealed record Georeference {
 
     public Fin<EarthLocation> ToEarth(Point3d point)
         => (ModelToEarth * point) switch {
-            var earth => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, Length.FromMeters(Quantities.Exact(earth.Z)))),
+            var earth => GeoCoordinate.From(earth.Y, earth.X).Map(place => new EarthLocation(place, UnitsNet.Length.FromMeters(Quantities.Exact(earth.Z)))),
         };
 
     public Point3d ToModel(EarthLocation location)

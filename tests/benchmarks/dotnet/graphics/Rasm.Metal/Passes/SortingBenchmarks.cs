@@ -37,6 +37,6 @@ public class SortingBenchmarks : FramePassBenchmarks {
         => [.. pixels.Chunk(width).SelectMany<Vector4[], Vector4>(row => regime switch {
             SortingRegime.Ascending => row.OrderBy(static pixel => pixel.X),
             SortingRegime.Descending => row.OrderByDescending(static pixel => pixel.X),
-            SortingRegime.Shuffled => new DeterministicLcg(ProceduralFixtures.DefaultSeed).Shuffle<Vector4>(row).Shuffled,
+            SortingRegime.Shuffled => new DeterministicLcg(ProceduralFixtures.DefaultSeed).Shuffle(row).Shuffled,
         })];
 }

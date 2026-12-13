@@ -2,7 +2,7 @@ import { parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Effect, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue } from 'effect';
 import type { Node, Root } from 'postcss';
-import stylelint, { type PostcssResult, type Problem, type Rule, type RuleMessages } from 'stylelint';
+import stylelint, { type Plugin, type PostcssResult, type Problem, type RuleMessages } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
 import type { Value } from '#/ast/value';
 import { manifest } from '#/manifest';
@@ -70,7 +70,7 @@ const LintRule = {
                 }[keyof M]
             >;
         },
-    ) {
+    ): Extract<Plugin, { ruleName: string }> {
         const { name } = parse(fileURLToPath(url));
         const ruleName = `${manifest.namespace}/${name}` as const;
         const messages = stylelint.utils.ruleMessages(ruleName, spec.messages);
@@ -115,7 +115,7 @@ const LintRule = {
                 },
                 { ruleName, messages, meta: { url: manifest.page(name), ...(spec.fixable === true && { fixable: true }) } },
             ),
-        } as const satisfies { readonly ruleName: string; readonly rule: Rule };
+        };
     },
 } as const;
 

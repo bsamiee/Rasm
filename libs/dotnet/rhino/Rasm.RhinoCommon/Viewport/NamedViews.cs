@@ -13,8 +13,6 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Viewport;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record RestorePacing {
@@ -35,12 +33,12 @@ public sealed record RestorePacing {
     public static RestorePacing MatchAspect { get; } =
         new(static (table, index, viewport) => !OperatingSystem.IsMacOS() && table.RestoreWithAspectRatio(index, viewport), RhinoReason.Unsupported);
 
-    public static Fin<RestorePacing> ConstantSpeed(double unitsPerFrame, Duration delay)
-        => Conversions.Whole(delay, Duration.FromMilliseconds(1)).Map(milliseconds =>
+    public static Fin<RestorePacing> ConstantSpeed(double unitsPerFrame, NodaTime.Duration delay)
+        => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1)).Map(milliseconds =>
             new RestorePacing((table, index, viewport) => table.RestoreAnimatedConstantSpeed(index, viewport, unitsPerFrame, milliseconds), RhinoReason.Declined));
 
-    public static Fin<RestorePacing> ConstantTime(int frames, Duration delay)
-        => Conversions.Whole(delay, Duration.FromMilliseconds(1)).Map(milliseconds =>
+    public static Fin<RestorePacing> ConstantTime(int frames, NodaTime.Duration delay)
+        => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1)).Map(milliseconds =>
             new RestorePacing((table, index, viewport) => table.RestoreAnimatedConstantTime(index, viewport, frames, milliseconds), RhinoReason.Declined));
 }
 

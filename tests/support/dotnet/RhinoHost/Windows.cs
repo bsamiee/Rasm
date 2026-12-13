@@ -53,7 +53,7 @@ internal static partial class RhinoPlatform {
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
         using WaitHandle completed = ((IAsyncResult)work).AsyncWaitHandle;
         nint handle = completed.SafeWaitHandle.DangerousGetHandle();
-        _ = Monad.recur<IO, uint, Unit>(0u, milliseconds =>
+        _ = Monad.recur(0u, milliseconds =>
             IO.lift(() => Wait(count: 1u, in handle, milliseconds, AllInput, InputAvailable)).Bind(signal => signal switch {
                 Completed => IO.pure(Next.Done<uint, Unit>(unit)),
                 Queued => IO.lift(() => {

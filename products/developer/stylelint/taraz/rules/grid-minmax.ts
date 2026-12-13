@@ -4,7 +4,6 @@ import { isTokenComma, isTokenDelim, isTokenDimension } from '@csstools/css-toke
 import { Array, Effect, Match, Option, Schema, Struct } from 'effect';
 import type { PostcssResult } from 'stylelint';
 import { Selector } from '#/ast/selector';
-import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
 import { LintRule } from '#/lint-rule';
 
@@ -110,7 +109,7 @@ const gridMinmax = LintRule.make(import.meta.url, {
                 ),
                 Match.orElse(() => []),
             );
-            return inspected.length === 0 || Option.exists(Sheet.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical))
+            return inspected.length === 0 || Option.exists(Selector.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical))
                 ? []
                 : inspected.map(({ message, track, floor }) => {
                       const value = Value.parsed(decl);

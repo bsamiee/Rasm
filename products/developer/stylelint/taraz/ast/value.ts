@@ -5,7 +5,7 @@ import { isTokenColon, isTokenComma, isTokenDelim, isTokenDimension, isTokenIden
 import { type CustomMedia, isCustomMedia, isMediaFeature, isMediaQueryInvalid, type MediaFeature, type MediaQuery, parseFromTokens } from '@csstools/media-query-list-parser';
 import type { Lexer } from 'css-tree';
 import { Array, Data, Filter, Option, Predicate, pipe, Record, Result } from 'effect';
-import { type AtRule, Declaration } from 'postcss';
+import type { AtRule, Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 
     static #source(node: Declaration | AtRule): string {
-        return pipe(node instanceof Declaration ? { text: node.value, raw: node.raws.value } : { text: node.params, raw: node.raws.params }, ({ text, raw }) => (raw?.value === text ? raw.raw : text));
+        return pipe(node.type === 'decl' ? { text: node.value, raw: node.raws.value } : { text: node.params, raw: node.raws.params }, ({ text, raw }) => (raw?.value === text ? raw.raw : text));
     }
 
     // --- [TRAVERSAL]
@@ -250,7 +250,7 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
     }
 
     get offset(): number {
-        return this.node instanceof Declaration
+        return this.node.type === 'decl'
             ? [rawPart(this.node.raws['prop'], 'prefix'), rawPart(this.node.raws['prop'], 'raw', this.node.prop), rawPart(this.node.raws['prop'], 'suffix'), rawPart(this.node.raws, 'between', ':'), rawPart(this.node.raws.value, 'prefix')].join('').length
             : 1 + this.node.name.length + (this.node.raws.afterName?.length ?? 0);
     }
@@ -277,7 +277,7 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
             edits.forEach(({ start, end, text }) => {
                 shifts.set(end, text.length - (end - start));
             });
-            this.node.assign(this.node instanceof Declaration ? { value: next } : { params: next });
+            this.node.assign(this.node.type === 'decl' ? { value: next } : { params: next });
         };
     }
 }

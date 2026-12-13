@@ -322,13 +322,16 @@ public struct GridCell: Hashable, Codable, Sendable {
 
     public var command: WindowCommand { .place(action: action) }
 
+    private static func insetRegion(margin: Double) -> CGRect {
+        let clamped = min(max(margin, 0), 0.45)
+        return CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped)
+    }
+
     public var action: WindowAction {
         switch self {
         case .grid(let cell): .region(rect: cell.region)
         case .maximize: .region(rect: WindowPlacement.maximize)
-        case .inset(let margin):
-            let clamped = min(max(margin, 0), 0.45)
-            return .region(rect: CGRect(x: clamped, y: clamped, width: 1 - 2 * clamped, height: 1 - 2 * clamped))
+        case .inset(let margin): .region(rect: Self.insetRegion(margin: margin))
         case .maximizeAxis(let axis): .maximizeAxis(axis: axis)
         case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.maximize.divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
         case .anchor(let anchor): .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))

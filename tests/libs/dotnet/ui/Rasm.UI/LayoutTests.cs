@@ -12,8 +12,6 @@ using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LayoutTests {
@@ -244,7 +242,7 @@ public sealed class LayoutTests {
         View scroll = new View.Scroll(PhysicalAxis.Vertical, content) { Key = new Key.Named("scroll") };
 
         Mount mounted = Mount.Create(host, StyleSheet.Empty, scroll, shaping).ThrowIfFail();
-        Mount scrolled = mounted.Receive(new InputEvent.Scroll(new SKPoint(50f, 50f), Edit.Of(EditPhase.Step, new Vector2(0f, -60f))), Duration.FromMilliseconds(10));
+        Mount scrolled = mounted.Receive(new InputEvent.Scroll(new SKPoint(50f, 50f), Edit.Of(EditPhase.Step, new Vector2(0f, -60f))), NodaTime.Duration.FromMilliseconds(10));
         SKRect headerFrame = Require(scrolled.Scene.Frame([new Key.Named("content"), new Key.Named("header")]), "header frame");
         Assert.Equal(0f, headerFrame.Top, precision: 2);
 

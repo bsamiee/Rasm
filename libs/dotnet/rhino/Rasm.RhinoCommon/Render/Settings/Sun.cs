@@ -1,5 +1,6 @@
 using System.Drawing;
 using MathNet.Numerics.RootFinding;
+using NodaTime;
 using Rasm.RhinoCommon.Document;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -7,8 +8,6 @@ using UnitsNet;
 using Rasm.RhinoCommon.Document.Units;
 
 namespace Rasm.RhinoCommon.Render.Settings;
-
-using NodaTime;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -18,14 +17,14 @@ public sealed record SunSite {
 
     private static readonly Offset s_minStandard = Offset.FromHours(-12);
     private static readonly Offset s_maxStandard = Offset.FromHours(13);
-    private static readonly Duration s_maxSaving = Duration.FromMinutes(120);
+    private static readonly NodaTime.Duration s_maxSaving = NodaTime.Duration.FromMinutes(120);
 
-    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving) => (Place, North, Standard, Saving) = (place, north, standard, saving);
+    private SunSite(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving) => (Place, North, Standard, Saving) = (place, north, standard, saving);
 
     public GeoCoordinate Place { get; }
     public Angle North { get; }
     public Offset Standard { get; }
-    public Option<Duration> Saving { get; }
+    public Option<NodaTime.Duration> Saving { get; }
 
     public Offset Wall => Standard + Offset.FromSeconds(Minutes * NodaConstants.SecondsPerMinute);
 
@@ -33,21 +32,21 @@ public sealed record SunSite {
 
     private int Minutes => Saving.Map(static saving => (int)saving.TotalMinutes).IfNone(0);
 
-    public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<Duration> saving)
+    public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving)
         => Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
 
     public static Fin<SunSite> Read(Sun sun)
         => (GeoCoordinate.From(sun.Latitude, sun.Longitude),
          Clock(
              Offset.FromSeconds((int)Math.Round(sun.TimeZone * NodaConstants.SecondsPerHour, MidpointRounding.ToEven)),
-             Conversions.Present(sun.DaylightSavingOn, Duration.FromMinutes(sun.DaylightSavingMinutes))))
+             Conversions.Present(sun.DaylightSavingOn, NodaTime.Duration.FromMinutes(sun.DaylightSavingMinutes))))
             .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
             .As();
 
     public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment)
         => moment.GetZoneInterval() switch {
             var interval => Validated(place, north, interval.StandardOffset,
-                Conversions.Present(interval.Savings > Offset.Zero, Duration.FromSeconds(interval.Savings.Seconds))),
+                Conversions.Present(interval.Savings > Offset.Zero, NodaTime.Duration.FromSeconds(interval.Savings.Seconds))),
         };
 
     public static IO<SunSite> Here(Angle north, LocalDateTime moment)
@@ -56,9 +55,9 @@ public sealed record SunSite {
            from site in IO.lift(GeoCoordinate.From(located.Latitude, located.Longitude).Bind(place => Placed(place, north, moment.InZoneLeniently(zone))))
            select site;
 
-    private static Fin<(Offset Standard, Option<Duration> Saving)> Clock(Offset standard, Option<Duration> saving)
+    private static Fin<(Offset Standard, Option<NodaTime.Duration> Saving)> Clock(Offset standard, Option<NodaTime.Duration> saving)
         => (Fault.Unless(standard >= s_minStandard && standard <= s_maxStandard, RhinoReason.OutOfRange, standard),
-         Fault.Unless(saving.ForAll(static held => held >= Duration.Zero && held <= s_maxSaving), RhinoReason.OutOfRange, saving))
+         Fault.Unless(saving.ForAll(static held => held >= NodaTime.Duration.Zero && held <= s_maxSaving), RhinoReason.OutOfRange, saving))
             .Apply((_, _) => (Standard: standard, Saving: saving))
             .As();
 
@@ -116,10 +115,10 @@ public sealed record SunSite {
            from noon in Root(hour => altitude(hour + HourAccuracy) - altitude(hour - HourAccuracy), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
            from daylight in Lit(altitude, noon, RiseAltitude)
            from twilight in Lit(altitude, noon, Sun.TwilightZone())
-           select new SunDay(At(date, noon), new Interval(At(date, daylight.Rise), At(date, daylight.Set)), new Interval(At(date, twilight.Rise), At(date, twilight.Set)));
+           select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, twilight.Rise), At(date, twilight.Set)));
 
     private Instant At(LocalDate date, double hour)
-        => date.AtMidnight().WithOffset(Wall).ToInstant() + Duration.FromHours(hour);
+        => date.AtMidnight().WithOffset(Wall).ToInstant() + NodaTime.Duration.FromHours(hour);
 
     private static Fin<(double Rise, double Set)> Lit(Func<double, double> altitude, double noon, double threshold)
         => altitude(noon) <= threshold
@@ -137,7 +136,7 @@ public sealed record SunSite {
 
 public sealed record SunSample(Vector3d Direction, Angle Azimuth, Angle Altitude, Color Color, double JulianDay);
 
-public sealed record SunDay(Instant Noon, Interval Daylight, Interval Twilight);
+public sealed record SunDay(Instant Noon, NodaTime.Interval Daylight, NodaTime.Interval Twilight);
 
 [ComplexValueObject]
 [ValidationError<Fault<RhinoReason>>]
@@ -178,7 +177,7 @@ public sealed partial class SunWindow {
     private static Fin<Unit> Rule(LocalDateTime start, LocalDateTime end, Period step)
         => (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),
          Fault.Unless(step.Years is 0 && step.Months is 0 && (step.HasTimeComponent ? !step.HasDateComponent && start.Date == end.Date : start.TimeOfDay == end.TimeOfDay), RhinoReason.Invalid, step)
-             .Bind(_ => Conversions.Whole(step.ToDuration(), step.HasTimeComponent ? Duration.FromMinutes(1) : Duration.FromDays(1)))
+             .Bind(_ => Conversions.Whole(step.ToDuration(), step.HasTimeComponent ? NodaTime.Duration.FromMinutes(1) : NodaTime.Duration.FromDays(1)))
              .Bind(static count => Fault.Unless(count > 0, RhinoReason.OutOfRange, count)))
             .Apply(static (_, _) => unit)
             .As();

@@ -1,8 +1,7 @@
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,11 +18,11 @@ public sealed class LinesTests {
             (LineGroup.Group070, 0.35m, 0.5m, 0.7m, 1.4m, 3.5m),
             (LineGroup.Group100, 0.5m, 0.7m, 1m, 2m, 5m)),
             static row => {
-                Assert.Equal(Length.FromMillimeters(row.Narrow), row.Group.Width(LineWeight.Narrow).Width);
-                Assert.Equal(Length.FromMillimeters(row.Medium), row.Group.Width(LineWeight.Medium).Width);
-                Assert.Equal(Length.FromMillimeters(row.Wide), row.Group.Width(LineWeight.Wide).Width);
-                Assert.Equal(Length.FromMillimeters(row.ExtraWide), row.Group.Width(LineWeight.ExtraWide).Width);
-                Assert.Equal((Angle.FromDegrees(45), Length.FromMillimeters(row.HatchSpacing)), row.Group.Hatching);
+                Assert.Equal(UnitsNet.Length.FromMillimeters(row.Narrow), row.Group.Width(LineWeight.Narrow).Width);
+                Assert.Equal(UnitsNet.Length.FromMillimeters(row.Medium), row.Group.Width(LineWeight.Medium).Width);
+                Assert.Equal(UnitsNet.Length.FromMillimeters(row.Wide), row.Group.Width(LineWeight.Wide).Width);
+                Assert.Equal(UnitsNet.Length.FromMillimeters(row.ExtraWide), row.Group.Width(LineWeight.ExtraWide).Width);
+                Assert.Equal((Angle.FromDegrees(45), UnitsNet.Length.FromMillimeters(row.HatchSpacing)), row.Group.Hatching);
             });
 
     // --- [PATTERNS_AND_CAPS]
@@ -36,15 +35,15 @@ public sealed class LinesTests {
             (LineType.Dotted, [0.25m, -1.5m], [0m, -2m]),
             (LineType.LongDashedDotted, [12m, -1.5m, 0.25m, -1.5m], [11.5m, -2m, 0m, -2m])),
             static row => {
-                Assert.Equal(row.ButtMm.Map(static mm => Length.FromMillimeters(mm)), toSeq(row.Type.Pattern(LineWidth.Width050, LineCap.Butt)));
-                Assert.Equal(row.RoundMm.Map(static mm => Length.FromMillimeters(mm)), toSeq(row.Type.Pattern(LineWidth.Width050, LineCap.Round)));
+                Assert.Equal(row.ButtMm.Map(static mm => UnitsNet.Length.FromMillimeters(mm)), toSeq(row.Type.Pattern(LineWidth.Width050, LineCap.Butt)));
+                Assert.Equal(row.RoundMm.Map(static mm => UnitsNet.Length.FromMillimeters(mm)), toSeq(row.Type.Pattern(LineWidth.Width050, LineCap.Round)));
             });
 
     [Fact]
     public void RoundCapConservesDashGapPeriodWhenAllStrokesExceedLineWidth()
         => Assert.All(Seq(LineType.Dashed, LineType.DashedSpaced, LineType.LongDashedShortDashed, LineType.LongDashedDoubleShortDashed), static lineType => {
-            Length buttPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Butt)).Fold(Length.Zero, static (sum, seg) => sum + seg.Abs());
-            Length roundPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Round)).Fold(Length.Zero, static (sum, seg) => sum + seg.Abs());
+            UnitsNet.Length buttPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Butt)).Fold(UnitsNet.Length.Zero, static (sum, seg) => sum + seg.Abs());
+            UnitsNet.Length roundPeriod = toSeq(lineType.Pattern(LineWidth.Width035, LineCap.Round)).Fold(UnitsNet.Length.Zero, static (sum, seg) => sum + seg.Abs());
             Assert.Equal(buttPeriod, roundPeriod);
         });
 }

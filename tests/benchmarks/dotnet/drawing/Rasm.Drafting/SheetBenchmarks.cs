@@ -2,10 +2,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using UnitsNet;
 
 namespace Rasm.Drafting.Benchmarks;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,7 +18,7 @@ public sealed record SheetCase(string Name, SheetSize.Standard Size, SheetOrient
 public class SheetBenchmarks {
     private const int Probes = 1_024;
     private Sheet? _sheet;
-    private ImmutableArray<(Length X, Length Y)> _probes = [];
+    private ImmutableArray<(UnitsNet.Length X, UnitsNet.Length Y)> _probes = [];
     private (ulong Located, ulong Framed) _expected;
 
     [ParamsSource(nameof(Cases))]
@@ -37,7 +36,7 @@ public class SheetBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         Sheet sheet = new(Case.Size, Case.Orientation, Case.Size.Convention);
-        (Length width, Length height) = sheet.Extent;
+        (UnitsNet.Length width, UnitsNet.Length height) = sheet.Extent;
         _sheet = sheet;
         _probes = new DeterministicLcg(61u).Generate(Probes, (rng, _) => {
             (double u, DeterministicLcg afterU) = rng.NextRange(-0.05d, 1.05d);
@@ -51,7 +50,7 @@ public class SheetBenchmarks {
     public int Locate() {
         Sheet sheet = ProceduralFixtures.Required(_sheet);
         int located = 0;
-        foreach ((Length x, Length y) in _probes.AsSpan())
+        foreach ((UnitsNet.Length x, UnitsNet.Length y) in _probes.AsSpan())
             located += sheet.Locate(x, y).Map(static zone => zone.Length).IfNone(0);
         return located;
     }

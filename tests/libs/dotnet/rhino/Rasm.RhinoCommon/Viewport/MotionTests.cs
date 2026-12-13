@@ -8,11 +8,10 @@ using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
-
-using NodaTime;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,7 +52,7 @@ public sealed class MotionTests(Fixtures fixtures) {
         Vector3d away = eye - target;
         Vector3d right = Vector3d.CrossProduct(up, away);
         CameraPose pose = new(new Plane(eye, right, Vector3d.CrossProduct(away, right)), target,
-            new CameraLens.TwoPoint(UnitsNet.Angle.FromDegrees(Quantities.Exact(35d)), up));
+            new CameraLens.TwoPoint(Angle.FromDegrees(Quantities.Exact(35d)), up));
 
         (bool twoPoint, Point3d location, Point3d aimed) = await RhinoHost.RunAsync(IO.lift(() => {
             using RhinoViewport viewport = new();
@@ -83,11 +82,11 @@ public sealed class MotionTests(Fixtures fixtures) {
         (CameraPose opening, CameraPose ended) = await RhinoHost.RunAsync((
             from view in IO.lift(() => doc.Views.Add(nameof(MotionTests), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 300, 200), floating: true))
             from start in Cameras.Read(view.MainViewport)
-            let move = new CameraMove(new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber)), Moved(start, offset), Duration.FromSeconds(span), share => {
+            let move = new CameraMove(new ViewportSet.One(new ViewportTarget.Serial(view.RuntimeSerialNumber)), Moved(start, offset), NodaTime.Duration.FromSeconds(span), share => {
                 sampled.Writer.TryWrite(share);
                 return share * share / 2d;
             }, new RedrawPolicy.Silent())
-            from handle in move.Drive(doc, sink => toSeq(ticks).TraverseM(tick => sink.Post(Duration.FromSeconds(tick)) >> Paced(sampled.Reader, tick).Bind(share => IO.lift(() => shares.Swap(held => held.Add(share))))).As().Map(static _ => unit))
+            from handle in move.Drive(doc, sink => toSeq(ticks).TraverseM(tick => sink.Post(NodaTime.Duration.FromSeconds(tick)) >> Paced(sampled.Reader, tick).Bind(share => IO.lift(() => shares.Swap(held => held.Add(share))))).As().Map(static _ => unit))
             from completed in Ended(handle)
             from shown in Cameras.Read(view.MainViewport)
             select (start, shown)).OnUiThread());
@@ -165,7 +164,7 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 
-    private static readonly Gen<UnitsNet.Angle> s_opening = Gen.Int[20_000, 60_000].Select(static steps => UnitsNet.Angle.FromRadians(Quantities.Exact(steps * RhinoMath.DefaultAngleTolerance / 1000d)));
+    private static readonly Gen<Angle> s_opening = Gen.Int[20_000, 60_000].Select(static steps => Angle.FromRadians(Quantities.Exact(steps * RhinoMath.DefaultAngleTolerance / 1000d)));
 
     private static readonly Gen<CameraLens.Parallel> s_parallel = ModelGrid.Size.Select(static extent => new CameraLens.Parallel(extent));
 

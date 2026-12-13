@@ -5,6 +5,7 @@ Reports a function or inherent method that calls another operation with each unc
 ## [01]-[REASON]
 
 Functions passing their parameters unchanged to another function add a name and a call with no behavior.
+An untracked function that calls a `#[track_caller]` operation fixes the location that operation sees, including when it reports a panic.
 
 ## [02]-[REWRITE]
 
@@ -19,4 +20,5 @@ fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) }
 ```
 
 - Call the target directly, preserving the order in which arguments are evaluated
-- Fixed generic choices, input conversions, caller locations, and safe interfaces over unsafe calls add behavior
+- Keep the function where it supplies a fixed generic choice, input conversion, or safe interface over an unsafe call
+- A function-pointer coercion can make a tracked operation see its definition site through a compiler-generated shim

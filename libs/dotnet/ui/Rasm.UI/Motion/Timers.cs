@@ -3,25 +3,23 @@ using SkiaSharp;
 
 namespace Rasm.UI.Motion;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Expiry(Duration Lifetime, IO<Unit> Elapsed);
+public sealed record Expiry(NodaTime.Duration Lifetime, IO<Unit> Elapsed);
 
-internal sealed record Countdown(Duration Left, Option<Duration> Since) {
-    internal static Countdown Expired { get; } = new(Duration.Zero, None);
+internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duration> Since) {
+    internal static Countdown Expired { get; } = new(NodaTime.Duration.Zero, None);
 
-    internal Option<Duration> Deadline => Since.Map(since => since + Left);
+    internal Option<NodaTime.Duration> Deadline => Since.Map(since => since + Left);
 
-    internal bool Elapsed(Duration now) => Deadline.Exists(deadline => deadline <= now);
+    internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
 
-    internal Countdown Held(bool held, Duration now)
+    internal Countdown Held(bool held, NodaTime.Duration now)
         => Since.Match(
-            Some: since => held && Left - (now - since) > Duration.Zero ? new Countdown(Left - (now - since), None) : this,
-            None: () => !held && Left > Duration.Zero ? this with { Since = Some(now) } : this);
+            Some: since => held && Left - (now - since) > NodaTime.Duration.Zero ? new Countdown(Left - (now - since), None) : this,
+            None: () => !held && Left > NodaTime.Duration.Zero ? this with { Since = Some(now) } : this);
 
-    internal static Countdown Started(Duration left, Duration now) => new(left, Some(now));
+    internal static Countdown Started(NodaTime.Duration left, NodaTime.Duration now) => new(left, Some(now));
 }
 
 internal sealed record Timers {
@@ -30,9 +28,9 @@ internal sealed record Timers {
     internal HashMap<Seq<Key>, Countdown> Expiries { get; init; }
     internal HashMap<Seq<Key>, Countdown> Hovers { get; init; }
 
-    internal Option<Duration> Due => (toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline).Min<Seq, Duration>();
+    internal Option<NodaTime.Duration> Due => (toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline).Min<Seq, NodaTime.Duration>();
 
-    internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, Duration> hovering, Duration now)
+    internal Timers Rearmed(Scene scene, Option<SKPoint> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering, NodaTime.Duration now)
         => this with {
             Expiries = toHashMap(scene.Order.Choose(layout => layout.View.Expires.Map(expiry => (layout.Path,
                 Expiries.Find(layout.Path).IfNone(() => Countdown.Started(expiry.Lifetime, now))

@@ -12,8 +12,6 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -173,12 +171,12 @@ public abstract partial record Trigger {
     internal Seq<Act> Acts { get; }
     internal bool AtPointer => Map(hover: false, press: false, secondary: true);
     internal Option<AccessRole> AnchorRole => Map(hover: None, press: Some(AccessRole.PopUpButton), secondary: None);
-    internal Option<Duration> Hovered => Switch(hover: static hover => Some(hover.Delay), press: static press => press.Delay, secondary: static _ => None);
+    internal Option<NodaTime.Duration> Hovered => Switch(hover: static hover => Some(hover.Delay), press: static press => press.Delay, secondary: static _ => None);
 
-    public sealed record Hover(Duration Delay) : Trigger([]);
+    public sealed record Hover(NodaTime.Duration Delay) : Trigger([]);
 
     public sealed record Press() : Trigger([Act.Press, Act.Confirm]) {
-        public Option<Duration> Delay { get; init; }
+        public Option<NodaTime.Duration> Delay { get; init; }
     }
 
     public sealed record Secondary() : Trigger([Act.ShowMenu]);

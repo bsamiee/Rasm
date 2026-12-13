@@ -44,7 +44,7 @@ public sealed class ScalerCoreImagePresenterTests {
             using IMTLTexture source = MetalTests.Texture(device, low, color);
             using IMTLTexture shared = RenderTarget(device, high);
             PixelPass boundSpatialPass = new PixelPass.Upscaled(new PixelPass.Frame(), high, spatialMode);
-            using MPSCommandBuffer command = encoder.Encode(boundSpatialPass, new FrameTextures(source, shared, FrozenDictionary<GuideRole, IMTLTexture>.Empty)).Run();
+            using MPSCommandBuffer command = encoder.Encode(boundSpatialPass, new FrameTextures(source, shared, [])).Run();
             command.Commit();
             command.WaitUntilCompleted();
             Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);

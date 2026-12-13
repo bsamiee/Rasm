@@ -5,8 +5,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Input;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum InputEventRegime {
@@ -34,13 +32,13 @@ public class InputEventBenchmarks {
         (_mount, _input) = Regime switch {
             InputEventRegime.Hover => (mount, new InputEvent.Hover(Some(at))),
             InputEventRegime.Press => (mount, new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(at)), Clicks: 1)),
-            InputEventRegime.Key => (mount.Receive(new InputEvent.Perform(Act.Next, new Target.Focused()), Duration.Zero), (InputEvent)new InputEvent.Perform(Act.Down, new Target.Focused())),
+            InputEventRegime.Key => (mount.Receive(new InputEvent.Perform(Act.Next, new Target.Focused()), NodaTime.Duration.Zero), (InputEvent)new InputEvent.Perform(Act.Down, new Target.Focused())),
         };
         _expected = MountFixtures.Digest(nameof(Receive), Receive());
     }
 
     [Benchmark]
-    public Mount Receive() => ProceduralFixtures.Required(_mount).Receive(ProceduralFixtures.Required(_input), Duration.Zero);
+    public Mount Receive() => ProceduralFixtures.Required(_mount).Receive(ProceduralFixtures.Required(_input), NodaTime.Duration.Zero);
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Receive), _expected, MountFixtures.Digest(nameof(Receive), Receive()));

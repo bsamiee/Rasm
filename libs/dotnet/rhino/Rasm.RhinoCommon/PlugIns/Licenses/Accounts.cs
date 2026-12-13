@@ -5,8 +5,6 @@ using Rhino.Runtime.RhinoAccounts;
 
 namespace Rasm.RhinoCommon.PlugIns.Licenses;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]
@@ -43,8 +41,8 @@ public static class Accounts {
         => Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, key, token)).Map(AuthTokens.Of);
 
     public static IO<AuthTokens> GetAuthTokens(
-        string clientId, string clientSecret, Seq<string> scope, Option<string> prompt, Option<Duration> maxAge, bool showUI, Option<IProgress<RhinoAccoountsProgressInfo>> progress)
-        => IO.lift(maxAge.Traverse(static age => Conversions.Whole(age, Duration.FromSeconds(1))).As())
+        string clientId, string clientSecret, Seq<string> scope, Option<string> prompt, Option<NodaTime.Duration> maxAge, bool showUI, Option<IProgress<RhinoAccoountsProgressInfo>> progress)
+        => IO.lift(maxAge.Traverse(static age => Conversions.Whole(age, NodaTime.Duration.FromSeconds(1))).As())
             .Bind(seconds => Protected((key, token) => RhinoAccountsManager.GetAuthTokensAsync(
                 clientId, clientSecret, scope, prompt.ValueUnsafe(), seconds.ToNullable(), showUI, progress.ValueUnsafe(), key, token)))
             .Map(AuthTokens.Of);

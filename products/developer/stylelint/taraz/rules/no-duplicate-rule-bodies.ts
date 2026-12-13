@@ -1,7 +1,7 @@
 import { isFunctionNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenCloseParen, TokenType } from '@csstools/css-tokenizer';
 import { Equal, Hash, Option, Predicate } from 'effect';
-import { AtRule, type Container, Declaration, Rule } from 'postcss';
+import type { AtRule, Container, Declaration, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -18,7 +18,7 @@ const FUNCTION_CONDITIONS = new Set(['media', 'supports']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const declarations = (container: Container) => ((container.nodes ?? []).every((child) => child instanceof Declaration || child.type === 'comment') ? Sheet.declarations(container) : []);
+const declarations = (container: Container) => ((container.nodes ?? []).every((child) => child.type === 'decl' || child.type === 'comment') ? Sheet.declarations(container) : []);
 
 const functionBody = (node: AtRule, conditions: readonly AtRule[] = []): Option.Option<readonly { readonly decl: Declaration; readonly conditions: readonly AtRule[] }[]> =>
     Option.map(
@@ -26,7 +26,7 @@ const functionBody = (node: AtRule, conditions: readonly AtRule[] = []): Option.
             (node.nodes ?? [])
                 .filter((child) => child.type !== 'comment')
                 .map((child): ReturnType<typeof functionBody> =>
-                    child instanceof Declaration ? Option.some([{ decl: child, conditions }]) : Option.liftPredicate(child, (held): held is AtRule => held instanceof AtRule && FUNCTION_CONDITIONS.has(held.name.toLowerCase())).pipe(Option.flatMap((condition) => functionBody(condition, [...conditions, condition]))),
+                    child.type === 'decl' ? Option.some([{ decl: child, conditions }]) : Option.liftPredicate(child, (held): held is AtRule => held.type === 'atrule' && FUNCTION_CONDITIONS.has(held.name.toLowerCase())).pipe(Option.flatMap((condition) => functionBody(condition, [...conditions, condition]))),
                 ),
         ),
         (rows) => rows.flat(),
@@ -148,7 +148,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                 .values()
                 .flatMap((node) => {
                     const prior = node.prev();
-                    return prior instanceof Rule && prior.source?.input === node.source?.input ? [[prior, node] as const] : [];
+                    return prior?.type === 'rule' && prior.source?.input === node.source?.input ? [[prior, node] as const] : [];
                 })
                 .flatMap(([prior, node]) => {
                     const current = declarations(node);
@@ -156,7 +156,7 @@ const noDuplicateRuleBodies = LintRule.make(import.meta.url, {
                     const body = keys(current);
                     const samePrefix = prefix.length > 0 && prefix.every((decl, index) => Equal.equals(decl, body[index]));
                     const rollsBack = samePrefix && current.slice(prefix.length).some((decl) => Value.collect(Value.of(decl), (part) => ({ emit: Option.contains(Value.ident(part), 'revert-rule') || (isFunctionNode(part) && part.getName().startsWith('--')) ? [true] : [] })).length > 0);
-                    const style = samePrefix && !rollsBack && Sheet.ancestors(node).every((parent) => parent.type === 'root' || parent instanceof Rule || (parent instanceof AtRule && STYLE_GROUPS.has(parent.name.toLowerCase())));
+                    const style = samePrefix && !rollsBack && Sheet.ancestors(node).every((parent) => parent.type !== 'atrule' || STYLE_GROUPS.has(parent.name.toLowerCase()));
                     const compatible = style && Selector.of(prior).canonical !== Selector.of(node).canonical && Option.exists(Option.all([selectorFeatures(prior), selectorFeatures(node)]), ([left, right]) => left.size === right.size && left.isSubsetOf(right));
                     const message = prefix.length === body.length ? 'repeated' : 'repeatedPrefix';
                     return compatible ? [{ node, message, args: [prior.selector], span: { start: 0, end: Selector.of(node).source.length } } as const] : [];

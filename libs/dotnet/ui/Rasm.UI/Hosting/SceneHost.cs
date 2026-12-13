@@ -6,8 +6,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Hosting;
 
-using NodaTime;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class SceneHost : IDisposable {
@@ -25,7 +23,7 @@ public sealed class SceneHost : IDisposable {
         internal void Damaged(Seq<SKRect> rects)
             => rects.Iter(rect => _damage.Op(SKRectI.Intersect(SKRectI.Ceiling(_device.MapRect(rect), outwards: true), info.Rect), SKRegionOperation.Union));
 
-        internal Fin<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, Duration now)
+        internal Fin<SKSurface> Drawn(Mount mount, Option<Seq<Key>> popup, NodaTime.Duration now)
             => _damage.IsEmpty ? surface : Painter.Paint(surface.Canvas, SKMatrix.CreateScale(scale, scale), cache, mount, _damage, now, popup).Map(_ => {
                 surface.Flush(submit: true);
                 _damage.SetEmpty();
@@ -67,7 +65,7 @@ public sealed class SceneHost : IDisposable {
 
     // --- [DERIVED]
 
-    public IO<Duration> Now => IO.lift(() => _clock.GetElapsedTime(0L).ToDuration());
+    public IO<NodaTime.Duration> Now => IO.lift(() => _clock.GetElapsedTime(0L).ToDuration());
 
     public Option<SKSize> Preferred(SKSize offered) => Current.Map(held => held.Scene.Preferred(offered));
 
@@ -81,7 +79,7 @@ public sealed class SceneHost : IDisposable {
     public IO<Unit> Rehost(Host host, StyleSheet sheet)
         => Changed(held => held.Hosting == Some((Host: host, Sheet: sheet)) ? None : Some(held with { Hosting = Some((Host: host, Sheet: sheet)) }), (current, now) => current.Rehost(host, sheet, now));
 
-    public IO<bool> Receive(InputEvent input, Duration at)
+    public IO<bool> Receive(InputEvent input, NodaTime.Duration at)
         => Applied(held => held.Stepped(held.Current.Map(current => (Fin<Mount>)current.Receive(input, at))));
 
     public IO<Unit> Released
@@ -90,7 +88,7 @@ public sealed class SceneHost : IDisposable {
            from stopped in held.Running.Traverse(static run => run(false)).As()
            select unit;
 
-    private IO<Unit> Changed(Func<Session, Option<Session>> changed, Func<Mount, Duration, Fin<Mount>> step)
+    private IO<Unit> Changed(Func<Session, Option<Session>> changed, Func<Mount, NodaTime.Duration, Fin<Mount>> step)
         => from now in Now
            from applied in Applied(held => changed(held).Match(
                Some: next => next.Stepped(next.Current.Map(current => step(current, now)) || (from placed in next.Hosting from view in next.View select Mount.Create(placed.Host, placed.Sheet, view, _shaping))),
@@ -110,7 +108,7 @@ public sealed class SceneHost : IDisposable {
            from context in IO.syncContext
            from now in Now
            from stored in IO.lift(() => Stored(held => (held with { Context = context }, unit)))
-           from armed in IO.lift(() => _timer.Change(mount.Timers.Due.Map(at => Duration.Max(at - now, Duration.Zero).ToTimeSpan()).IfNone(Timeout.InfiniteTimeSpan), period: Timeout.InfiniteTimeSpan))
+           from armed in IO.lift(() => _timer.Change(mount.Timers.Due.Map(at => NodaTime.Duration.Max(at - now, NodaTime.Duration.Zero).ToTimeSpan()).IfNone(Timeout.InfiniteTimeSpan), period: Timeout.InfiniteTimeSpan))
            from applied in _backend.Applied(mount)
            from answered in mount.Output.Effects.IfNone([]).Iter(static effect => effect).As()
            from lifted in (from held in mount.Output.Lifted from export in _backend.Lifted select held.Transfer.Bind(transfer => export(transfer, held.At))).IfNone(IO.pure(unit))

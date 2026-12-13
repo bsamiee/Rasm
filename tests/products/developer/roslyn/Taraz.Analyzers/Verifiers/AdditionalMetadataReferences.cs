@@ -33,8 +33,8 @@ public static class AdditionalMetadataReferences {
         test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
     }
 
-    internal static Solution AddPackages(Solution solution, ImmutableArray<MetadataReference> packages) =>
-        packages.IsEmpty
+    internal static Solution AddPackages(Solution solution, ImmutableArray<MetadataReference> packages)
+        => packages.IsEmpty
             ? solution
             : solution.ProjectIds.Aggregate(solution, (current, id) => current.AddMetadataReferences(id, packages));
 }

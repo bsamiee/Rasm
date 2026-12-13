@@ -2,13 +2,12 @@ using System.Globalization;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance.Buffers;
 using MathNet.Numerics;
+using NodaTime;
 using NodaTime.Text;
 using Rasm.UI.Motion;
 using SuperLinq;
 
 namespace Rasm.UI.Plotting;
-
-using NodaTime;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -274,7 +273,7 @@ public abstract partial record Axis : IInterpolated<Axis> {
 
         private Instant Placing(LocalDateTime local) => local.InZoneLeniently(Zone).ToInstant();
 
-        private LocalDateTime Local(float seconds) => (Origin + Duration.FromSeconds(seconds)).InZone(Zone).LocalDateTime;
+        private LocalDateTime Local(float seconds) => (Origin + NodaTime.Duration.FromSeconds(seconds)).InZone(Zone).LocalDateTime;
 
         private static Period Stride(PeriodUnits units, long count) => new PeriodBuilder { [units] = count }.Build();
     }

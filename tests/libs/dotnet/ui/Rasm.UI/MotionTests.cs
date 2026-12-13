@@ -11,8 +11,6 @@ using Rasm.UI.Typography;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class MotionTests {
@@ -61,15 +59,15 @@ public sealed class MotionTests {
     [InlineData(1.0f)]
     [InlineData(1.6f)]
     public void SpringSatisfiesHarmonicOscillatorDifferentialEquationAndSettles(float dampingRatio) {
-        Duration response = Duration.FromMilliseconds(400);
+        NodaTime.Duration response = NodaTime.Duration.FromMilliseconds(400);
         double omega = double.Tau / response.TotalSeconds;
         TimingCurve.Spring spring = new(response, Factor.Validated(dampingRatio).ThrowIfFail(), Factor.Validated(1e-4f).ThrowIfFail()) { Initial = 0.5d };
 
         const double Delta = 1e-3d;
         Assert.All(Seq(0.05d, 0.15d, 0.30d), t => {
-            (double xPrev, double vPrev) = spring.At(Duration.FromSeconds(t - Delta)).IfNone(static () => throw new InvalidOperationException());
-            (double xCurr, double vCurr) = spring.At(Duration.FromSeconds(t)).IfNone(static () => throw new InvalidOperationException());
-            (double xNext, double vNext) = spring.At(Duration.FromSeconds(t + Delta)).IfNone(static () => throw new InvalidOperationException());
+            (double xPrev, double vPrev) = spring.At(NodaTime.Duration.FromSeconds(t - Delta)).IfNone(static () => throw new InvalidOperationException());
+            (double xCurr, double vCurr) = spring.At(NodaTime.Duration.FromSeconds(t)).IfNone(static () => throw new InvalidOperationException());
+            (double xNext, double vNext) = spring.At(NodaTime.Duration.FromSeconds(t + Delta)).IfNone(static () => throw new InvalidOperationException());
 
             double numericV = (xNext - xPrev) / (2d * Delta);
             double numericA = (vNext - vPrev) / (2d * Delta);
@@ -79,21 +77,21 @@ public sealed class MotionTests {
             Assert.InRange(double.Abs(odeResidual), 0d, 0.5d);
         });
 
-        Assert.True(spring.At(Duration.FromSeconds(20d)).IsNone);
+        Assert.True(spring.At(NodaTime.Duration.FromSeconds(20d)).IsNone);
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(-100)]
     public void TimingCurvesWithNonPositiveDurationSettleImmediatelyWithoutNaNOrInfinity(int milliseconds) {
-        Duration bad = Duration.FromMilliseconds(milliseconds);
+        NodaTime.Duration bad = NodaTime.Duration.FromMilliseconds(milliseconds);
         Factor rest = Factor.Validated(0.001f).ThrowIfFail();
 
         TimingCurve.Eased eased = new(bad, Easing.EaseOut);
         TimingCurve.Spring spring = new(bad, Factor.Unit, rest);
         TimingCurve.Decay decay = new(bad, rest);
 
-        Assert.All(Seq(Duration.Zero, Duration.FromMilliseconds(10), Duration.FromMilliseconds(-5)), elapsed => {
+        Assert.All(Seq(NodaTime.Duration.Zero, NodaTime.Duration.FromMilliseconds(10), NodaTime.Duration.FromMilliseconds(-5)), elapsed => {
             Assert.True(eased.At(elapsed).IsNone);
             Assert.True(spring.At(elapsed).IsNone);
             Assert.True(decay.At(elapsed).IsNone);
@@ -104,17 +102,17 @@ public sealed class MotionTests {
 
     [Fact]
     public void MorphRetargetedPreservesC1PositionAndVelocityContinuity() {
-        TimingCurve.Spring curve = new(Duration.FromMilliseconds(400), Factor.Unit, Factor.Validated(1e-4f).ThrowIfFail());
-        Morph<Fraction> initial = new(Fraction.MinValue, Fraction.MaxValue, Duration.Zero, curve);
-        Duration cut = Duration.FromMilliseconds(120);
+        TimingCurve.Spring curve = new(NodaTime.Duration.FromMilliseconds(400), Factor.Unit, Factor.Validated(1e-4f).ThrowIfFail());
+        Morph<Fraction> initial = new(Fraction.MinValue, Fraction.MaxValue, NodaTime.Duration.Zero, curve);
+        NodaTime.Duration cut = NodaTime.Duration.FromMilliseconds(120);
 
         float posBefore = (float)initial.At(cut);
         const double Delta = 1e-3d;
-        double velBefore = ((float)initial.At(cut + Duration.FromSeconds(Delta)) - (float)initial.At(cut - Duration.FromSeconds(Delta))) / (2d * Delta);
+        double velBefore = ((float)initial.At(cut + NodaTime.Duration.FromSeconds(Delta)) - (float)initial.At(cut - NodaTime.Duration.FromSeconds(Delta))) / (2d * Delta);
 
         Morph<Fraction> retargeted = initial.Retargeted(Fraction.MinValue, cut, curve, static (from, to) => (float)to - (float)from);
         float posAfter = (float)retargeted.At(cut);
-        double velAfter = ((float)retargeted.At(cut + Duration.FromSeconds(Delta)) - posAfter) / Delta;
+        double velAfter = ((float)retargeted.At(cut + NodaTime.Duration.FromSeconds(Delta)) - posAfter) / Delta;
 
         Assert.Equal(posBefore, posAfter, precision: 4);
         Assert.InRange(double.Abs(velAfter - velBefore), 0d, 0.25d);
@@ -125,7 +123,7 @@ public sealed class MotionTests {
         using Shaping shaping = new();
         View first = new View.Box { Key = new Key.Named("box"), Role = StyleRole.Button, Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) };
         View second = first with { Width = new Sizing.Fixed(120f), Transform = Matrix4x4.CreateTranslation(10f, 0f, 0f) };
-        StyleSheet sheet = new(HashMap((StyleRole.Button, new ViewStyle { Transition = new TimingCurve.Eased(Duration.FromMilliseconds(100), Easing.Linear) })));
+        StyleSheet sheet = new(HashMap((StyleRole.Button, new ViewStyle { Transition = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(100), Easing.Linear) })));
 
         Animations ordinary = Animated(CoreStateTests.DefaultHost());
         Assert.Single(ordinary.Transitions);
@@ -139,7 +137,7 @@ public sealed class MotionTests {
             Cascade cascade = Cascade.Root(host.Theme, sheet, host.Root);
             Scene prior = Scene.Of(cascade, new View.Flex(PhysicalAxis.Horizontal, [first]), host, shaping).ThrowIfFail();
             Scene next = Scene.Of(cascade, new View.Flex(PhysicalAxis.Horizontal, [second]), host, shaping).ThrowIfFail();
-            return Animations.Idle.Started(prior, next, Duration.FromMilliseconds(50));
+            return Animations.Idle.Started(prior, next, NodaTime.Duration.FromMilliseconds(50));
         }
     }
 
@@ -148,34 +146,34 @@ public sealed class MotionTests {
     [Fact]
     public void CountdownPauseResumeAndTimersDueTrackFakeTimeProviderDeterministically() {
         FakeTimeProvider clock = new(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        Duration start = Duration.FromTicks(clock.GetUtcNow().Ticks);
+        NodaTime.Duration start = NodaTime.Duration.FromTicks(clock.GetUtcNow().Ticks);
 
-        Countdown running = Countdown.Started(Duration.FromMilliseconds(200), start);
-        Assert.Equal(Some(start + Duration.FromMilliseconds(200)), running.Deadline);
+        Countdown running = Countdown.Started(NodaTime.Duration.FromMilliseconds(200), start);
+        Assert.Equal(Some(start + NodaTime.Duration.FromMilliseconds(200)), running.Deadline);
 
         clock.Advance(TimeSpan.FromMilliseconds(80));
-        Duration t80 = Duration.FromTicks(clock.GetUtcNow().Ticks);
+        NodaTime.Duration t80 = NodaTime.Duration.FromTicks(clock.GetUtcNow().Ticks);
         Assert.False(running.Elapsed(t80));
 
         Countdown paused = running.Held(held: true, t80);
         Assert.True(paused.Deadline.IsNone);
-        Assert.Equal(Duration.FromMilliseconds(120), paused.Left);
+        Assert.Equal(NodaTime.Duration.FromMilliseconds(120), paused.Left);
 
         clock.Advance(TimeSpan.FromMilliseconds(500));
-        Duration t580 = Duration.FromTicks(clock.GetUtcNow().Ticks);
+        NodaTime.Duration t580 = NodaTime.Duration.FromTicks(clock.GetUtcNow().Ticks);
         Assert.False(paused.Elapsed(t580));
 
         Countdown resumed = paused.Held(held: false, t580);
-        Assert.Equal(Some(t580 + Duration.FromMilliseconds(120)), resumed.Deadline);
+        Assert.Equal(Some(t580 + NodaTime.Duration.FromMilliseconds(120)), resumed.Deadline);
 
         Timers timers = Timers.Idle with {
             Expiries = HashMap((Seq<Key>(new Key.Named("a")), resumed)),
-            Hovers = HashMap((Seq<Key>(new Key.Named("b")), Countdown.Started(Duration.FromMilliseconds(50), t580))),
+            Hovers = HashMap((Seq<Key>(new Key.Named("b")), Countdown.Started(NodaTime.Duration.FromMilliseconds(50), t580))),
         };
-        Assert.Equal(Some(t580 + Duration.FromMilliseconds(50)), timers.Due);
+        Assert.Equal(Some(t580 + NodaTime.Duration.FromMilliseconds(50)), timers.Due);
 
         clock.Advance(TimeSpan.FromMilliseconds(120));
-        Duration t700 = Duration.FromTicks(clock.GetUtcNow().Ticks);
+        NodaTime.Duration t700 = NodaTime.Duration.FromTicks(clock.GetUtcNow().Ticks);
         Assert.True(resumed.Elapsed(t700));
     }
 }

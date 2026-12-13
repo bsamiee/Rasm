@@ -6,12 +6,10 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.UI;
+using UnitsNet;
 using static Rhino.Runtime.Notifications.NotificationCenter;
 
 namespace Rasm.RhinoCommon.UI;
-
-using Rhino.Runtime.Notifications;
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,7 +90,7 @@ public static class Notices {
     public static IO<Unit> Message(string text)
         => use(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local)), static _ => IO.lift(StatusBar.ClearMessagePane)).Map(unit);
 
-    public static IO<Unit> Distance(RhinoDoc doc, Length distance)
+    public static IO<Unit> Distance(RhinoDoc doc, UnitsNet.Length distance)
         => IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits)));
 
     public static IO<Unit> Badge(string label)
@@ -111,22 +109,22 @@ public static class Notices {
 
     // --- [NOTICES]
 
-    public static IO<Notification> Post(Action<Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default)
+    public static IO<Rhino.Runtime.Notifications.Notification> Post(Action<Rhino.Runtime.Notifications.Notification> write, Option<IconResource> icon = default, Option<View.Panel> reveal = default)
         => from raised in use(
-            IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => {
-                Notification created = new([typeof(Notices).Assembly]);
+            IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => {
+                Rhino.Runtime.Notifications.Notification created = new([typeof(Notices).Assembly]);
                 write(created);
                 Notifications.Add(created);
                 return created;
             })),
-            static held => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => Notifications.Remove(held))).Map(unit))
+            static held => IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => Notifications.Remove(held))).Map(unit))
            from banner in IO.lift(static () => Application.Instance.IsActive).Bind(active => unless(active, Banner(raised, icon, reveal)).As())
            select raised;
 
-    public static IO<Unit> Revise(Notification raised, Action<Notification> write)
-        => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(raised)));
+    public static IO<Unit> Revise(Rhino.Runtime.Notifications.Notification raised, Action<Rhino.Runtime.Notifications.Notification> write)
+        => IO.lift(() => Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode(() => write(raised)));
 
-    private static IO<Unit> Banner(Notification raised, Option<IconResource> icon, Option<View.Panel> reveal)
+    private static IO<Unit> Banner(Rhino.Runtime.Notifications.Notification raised, Option<IconResource> icon, Option<View.Panel> reveal)
         => icon.Traverse(static art => Icons.Frames(art, IconSlot.Banner)).As().Bind(image => use(static () => new Eto.Forms.Notification()).Bind(banner => IO.lift(() => {
             (banner.Title, banner.Message, banner.UserData) = (raised.Title, raised.Description, Conversions.Unset(reveal.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))));
             banner.ContentImage = image.ValueUnsafe();

@@ -14,8 +14,6 @@ using Rasm.RhinoCommon.UI.Mac;
 
 namespace Rasm.RhinoCommon.UI.Mac;
 
-using NodaTime;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
@@ -66,13 +64,13 @@ internal sealed class AppKitPlatform : IHostPlatform {
 
     // --- [FRAMES]
 
-    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick)
+    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<NodaTime.Duration, bool> tick)
         => from host in IO.lift(() => Conversions.Required(view.ControlObject switch {
             NSView content => content,
             NSWindow window => window.ContentView,
             _ => null,
         }))
-           from relay in use(() => new NSMenuItem("", (sender, _) => Session.Run(IO.lift(() => Conversions.Required(sender as CADisplayLink).Map(ticked => ticked.Paused = !tick(Duration.FromSeconds(ticked.TargetTimestamp)))))))
+           from relay in use(() => new NSMenuItem("", (sender, _) => Session.Run(IO.lift(() => Conversions.Required(sender as CADisplayLink).Map(ticked => ticked.Paused = !tick(NodaTime.Duration.FromSeconds(ticked.TargetTimestamp)))))))
            from link in use(IO.lift(() => (Conversions.Required(relay.Target), Conversions.Required(relay.Action)).Apply((target, action) => host.GetDisplayLink(target, action)).As()), static held => Products.Each(Seq(IO.lift(held.Invalidate), IO.lift(held.Dispose))).Map(unit))
            from scheduled in IO.lift(() => link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common))
            select fun((bool running) => IO.lift(() => { link.Paused = !running; }));

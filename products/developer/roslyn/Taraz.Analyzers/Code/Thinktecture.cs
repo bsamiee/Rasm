@@ -200,7 +200,7 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
                 IMethodBodyBaseOperation { BlockBody: { } body } => Validation(body, accepted, error, input, infinity),
                 IMethodBodyBaseOperation { ExpressionBody: { } body } => Validation(body, accepted, error, input, infinity),
                 IBlockOperation body => body.Operations.Aggregate(ImmutableArray.Create((Accepted: accepted, Returned: false)),
-                    (paths, step) => paths.SelectMany(path => path.Returned ? [path] : Validation(step, path.Accepted, error, input, infinity)).Distinct().ToImmutableArray()),
+                    (paths, step) => [.. paths.SelectMany(path => path.Returned ? [path] : Validation(step, path.Accepted, error, input, infinity)).Distinct()]),
                 IExpressionStatementOperation statement => Validation(statement.Operation, accepted, error, input, infinity),
                 IConditionalOperation { Type: null } branch =>
                     Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
@@ -222,11 +222,10 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
                     (Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
                         (held.Remaining, Both(Pattern(arm.Pattern, Number(dispatched.Value, input, infinity)),
                             arm.Guard is null ? true : Condition(arm.Guard, input, infinity))) switch {
-                            (false, _) or (_, false) => held,
-                            (_, true) => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), false),
-                            _ => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), true),
-                        }).Matches,
-                { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
+                                (false, _) or (_, false) => held,
+                                (_, true) => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), false),
+                                _ => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), true),
+                            }).Matches, { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
                 IObjectCreationOperation => [false],
                 IThrowOperation => [],
                 _ => [null],
@@ -351,22 +350,22 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
         (IOperation Left, IOperation Right, StringComparison Comparison)? Compared(IOperation? body)
             => body is IInvocationOperation call
                 ? (call, call.Arguments.Sort(static (first, second) => Nullable.Compare(first.Parameter?.Ordinal, second.Parameter?.Ordinal))) switch {
-                    ({ Instance: { } read, TargetMethod: var method }, [var right, { Value.ConstantValue.Value: int kind }])
+                    ( { Instance: { } read, TargetMethod: var method }, [var right, { Value.ConstantValue.Value: int kind }])
                         when Among(method, stringEquals) => (read, right.Value, (StringComparison)kind),
-                    ({ Instance: null, TargetMethod: var method }, [var left, var right, { Value.ConstantValue.Value: int kind }])
+                    ( { Instance: null, TargetMethod: var method }, [var left, var right, { Value.ConstantValue.Value: int kind }])
                         when Among(method, stringEquals) => (left.Value, right.Value, (StringComparison)kind),
-                    ({ Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
+                    ( { Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
                         when Among(method, comparerEquals) && Among(comparer, ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
-                    ({ Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
+                    ( { Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
                         when Among(method, comparerEquals) && Among(comparer, ordinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
-                    ({ Instance: { } read, TargetMethod: var method }, [var probe]) when Equates(method) => (read, probe.Value, StringComparison.Ordinal),
-                    ({ Instance: null, TargetMethod: var method }, [var left, var right]) when Equates(method) => (left.Value, right.Value, StringComparison.Ordinal),
+                    ( { Instance: { } read, TargetMethod: var method }, [var probe]) when Equates(method) => (read, probe.Value, StringComparison.Ordinal),
+                    ( { Instance: null, TargetMethod: var method }, [var left, var right]) when Equates(method) => (left.Value, right.Value, StringComparison.Ordinal),
                     _ => null,
                 } : body switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (left, right, StringComparison.Ordinal),
-                IIsPatternOperation { Value: var read, Pattern: IConstantPatternOperation { Value: var probe } } => (read, probe, StringComparison.Ordinal),
-                _ => null,
-            };
+                    IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (left, right, StringComparison.Ordinal),
+                    IIsPatternOperation { Value: var read, Pattern: IConstantPatternOperation { Value: var probe } } => (read, probe, StringComparison.Ordinal),
+                    _ => null,
+                };
         return listings.IsEmpty
             ? []
             : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>

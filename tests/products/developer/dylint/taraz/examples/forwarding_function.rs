@@ -16,6 +16,11 @@ impl Gauge {
     fn lifted(&self, step: u32) -> u32 { self.raised(step) } //~ forwarding_function
 
     fn level(&self) -> u32 { self.level }
+
+    fn row(&self) -> u32 { self.current_row() }
+
+    #[track_caller]
+    fn caller_row(&self) -> u32 { self.current_row() } //~ forwarding_function
 }
 
 impl From<u32> for Gauge {
@@ -30,23 +35,30 @@ trait Calibration {
     type Value;
 
     fn adjust(value: Self::Value) -> u64;
+
+    fn current_row(&self) -> u32;
 }
 
 impl Calibration for Gauge {
     type Value = u32;
 
     fn adjust(value: u32) -> u64 { u64::from(value).strict_add(1) }
+
+    #[track_caller]
+    fn current_row(&self) -> u32 { Location::caller().line().strict_add(self.level) }
 }
 
 impl Calibration for u8 {
     type Value = u32;
 
     fn adjust(value: u32) -> u64 { u64::from(value.min(u32::from(Self::MAX))) }
+
+    fn current_row(&self) -> u32 { u32::from(*self) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) } //~ forwarding_function
+fn scaled(value: u32, factor: u32) -> u32 { value.strict_mul(factor) }
 
 fn forwarded(value: u32, factor: u32) -> u32 { scaled(value, factor) } //~ forwarding_function
 
@@ -85,6 +97,11 @@ fn defined_here() -> &'static Location<'static> { Location::caller() }
 #[track_caller]
 fn defined_by_caller() -> &'static Location<'static> { Location::caller() } //~ forwarding_function
 
+#[track_caller]
+fn caller_line() -> u32 { Location::caller().line() }
+
+fn entry_line() -> u32 { caller_line() }
+
 fn countdown(steps: u32) -> u32 { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } }
 
 async fn fetched(value: u32) -> u32 { ready(value).await } //~ forwarding_function
@@ -107,7 +124,15 @@ async fn main() {
     black_box((forwarded(1, 2), swapped(1, 2), expanded(3), squared(4), borrowed(String::new()), trimmed(" "), widened(4), countdown(2), gauge.lifted(1), gauge.level()));
     discarded(5);
     relayed(6);
-    black_box((defined_here(), defined_by_caller()));
+    black_box((defined_here(), defined_by_caller(), entry_line(), caller_line(), gauge.caller_row(), gauge.row()));
     black_box(awaited(7).await);
     black_box((parsed("42").ok(), signature_bytes(b"magic"), relayed_prefix::<1>(b"magic"), gauge_calibration(4), calibrated::<u8>(256)));
+}
+
+#[test]
+fn tracking_propagates_the_call_site_across_the_trait_implementation() {
+    let gauge = Gauge::from(1);
+    assert_eq!(gauge.caller_row(), line!().strict_add(gauge.level()));
+    assert_ne!(gauge.row(), gauge.current_row());
+    assert_ne!(entry_line(), caller_line());
 }

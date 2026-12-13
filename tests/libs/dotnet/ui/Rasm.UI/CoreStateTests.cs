@@ -15,8 +15,6 @@ using Wacton.Unicolour;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class CoreStateTests {
@@ -258,7 +256,7 @@ public sealed class CoreStateTests {
         Assert.Equal([SKRect.Create(host.Size)], mounted.Output.Damage);
 
         View updated = initial with { Accessible = new Accessible { Role = AccessRole.Text, Label = "Saved", Value = new AccessValue.Text("100%"), Interrupts = false } };
-        Mount after = mounted.Show(updated, Duration.FromMilliseconds(100)).ThrowIfFail();
+        Mount after = mounted.Show(updated, NodaTime.Duration.FromMilliseconds(100)).ThrowIfFail();
         Assert.Contains(after.Output.Notices, static notice => notice is AccessibilityNotice.Announced { Text: var text, Interrupts: false } && text.Contains("Saved", StringComparison.Ordinal));
         Assert.Contains(after.Output.Notices, static notice => notice is AccessibilityNotice.Changed { Change: var change } && change.Equals(ElementChange.Value));
     }
@@ -275,11 +273,11 @@ public sealed class CoreStateTests {
             Part = new Part.Press(static _ => IO.pure(unit)),
         };
         Mount mounted = Mount.Create(active, StyleSheet.Base, button, shaping).ThrowIfFail();
-        Mount pressed = mounted.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), Duration.FromMilliseconds(10));
+        Mount pressed = mounted.Receive(new InputEvent.Pointer(Edit.Of(EditPhase.Begin, new PointerSample(new SKPoint(20f, 15f))), 1), NodaTime.Duration.FromMilliseconds(10));
         Assert.True(pressed.Captured.IsSome);
 
         Host lostFocus = active with { Size = new SKSize(400f, 250f), Visibility = Visibility.Shown };
-        Mount rehosted = pressed.Rehost(lostFocus, StyleSheet.Base, Duration.FromMilliseconds(20));
+        Mount rehosted = pressed.Rehost(lostFocus, StyleSheet.Base, NodaTime.Duration.FromMilliseconds(20));
         Assert.True(rehosted.Captured.IsNone);
         Assert.Equal(new SKSize(400f, 250f), rehosted.Host.Size);
     }
@@ -293,7 +291,7 @@ public sealed class CoreStateTests {
             Key = new Key.Named("anchor"),
             Width = new Sizing.Fixed(80f),
             Height = new Sizing.Fixed(30f),
-            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => {
+            Expires = new Expiry(NodaTime.Duration.FromMilliseconds(200), IO.lift(() => {
                 expiredCount.Swap(static n => n + 1);
                 return unit;
             })),
@@ -305,23 +303,23 @@ public sealed class CoreStateTests {
         }) {
             Key = new Key.Named("tip-layer"),
             Anchor = Some(Seq<Key>(new Key.Named("anchor"))),
-            Trigger = new Trigger.Hover(Duration.FromMilliseconds(150)),
+            Trigger = new Trigger.Hover(NodaTime.Duration.FromMilliseconds(150)),
         };
         View root = new View.Overlay(anchor, [tip]) { Key = new Key.Named("root") };
         Mount mounted = Mount.Create(host, StyleSheet.Base, root, shaping).ThrowIfFail();
 
-        Mount hovered = mounted.Receive(new InputEvent.Hover(Some(new SKPoint(20f, 10f))), Duration.FromMilliseconds(50));
+        Mount hovered = mounted.Receive(new InputEvent.Hover(Some(new SKPoint(20f, 10f))), NodaTime.Duration.FromMilliseconds(50));
         Assert.Empty(hovered.Layers);
 
-        Mount at150 = hovered.Tick(Duration.FromMilliseconds(150), []);
+        Mount at150 = hovered.Tick(NodaTime.Duration.FromMilliseconds(150), []);
         Assert.Empty(at150.Layers);
 
-        Mount at210 = at150.Tick(Duration.FromMilliseconds(210), []);
+        Mount at210 = at150.Tick(NodaTime.Duration.FromMilliseconds(210), []);
         Assert.NotEmpty(at210.Layers);
         Assert.Equal(0, expiredCount.Value);
 
-        Mount left = at210.Receive(new InputEvent.Hover(None), Duration.FromMilliseconds(220));
-        Mount expired = left.Tick(Duration.FromMilliseconds(500), []);
+        Mount left = at210.Receive(new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(220));
+        Mount expired = left.Tick(NodaTime.Duration.FromMilliseconds(500), []);
         _ = await expired.Output.Effects.IfNone([]).TraverseM(identity).As().RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, expiredCount.Value);
     }
@@ -348,14 +346,14 @@ public sealed class CoreStateTests {
         ]) { Key = new Key.Named("root") };
 
         Mount mounted = Mount.Create(host, StyleSheet.Base, closedView, shaping).ThrowIfFail();
-        Mount focusedOuter = mounted.Receive(new InputEvent.Perform(Act.Next, new Input.Target.Focused()), Duration.FromMilliseconds(10));
+        Mount focusedOuter = mounted.Receive(new InputEvent.Perform(Act.Next, new Input.Target.Focused()), NodaTime.Duration.FromMilliseconds(10));
         Option<Seq<Key>> outerFocus = focusedOuter.Focused;
         Assert.True(outerFocus.Exists(static path => path.Last == Some<Key>(new Key.Named("outer"))));
 
-        Mount withModal = focusedOuter.Show(openedView, Duration.FromMilliseconds(20)).ThrowIfFail();
+        Mount withModal = focusedOuter.Show(openedView, NodaTime.Duration.FromMilliseconds(20)).ThrowIfFail();
         Assert.True(withModal.Focused.Exists(static path => path.Last == Some<Key>(new Key.Named("inside"))));
 
-        Mount afterClose = withModal.Show(closedView, Duration.FromMilliseconds(30)).ThrowIfFail();
+        Mount afterClose = withModal.Show(closedView, NodaTime.Duration.FromMilliseconds(30)).ThrowIfFail();
         Assert.Equal(outerFocus, afterClose.Focused);
     }
 }

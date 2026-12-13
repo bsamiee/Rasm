@@ -82,6 +82,39 @@ describe('pack', () => {
         ).toStrictEqual(accepted);
         expect(accepted).toStrictEqual(['app', 'kit', 'nx_fixture_sealed']);
     });
+
+    it('infers archives only where Cargo can normalize Git dependencies', async ({ workspace }) => {
+        const git = 'git = "https://example.invalid/dependency"';
+        const cases = [
+            { name: 'normal', dependency: `[dependencies]\nsource = { ${git} }\n`, packages: false },
+            { name: 'inherited', dependency: "[target.'cfg(any( unix, windows ))'.build-dependencies]\nsource.workspace = true\n", packages: false },
+            { name: 'development', dependency: '[dev-dependencies]\nsource.workspace = true\n', packages: true },
+            { name: 'versioned', dependency: `[dependencies]\nsource = { ${git}, version = "1" }\n`, packages: true },
+            { name: 'wildcard', dependency: `[dependencies]\nsource = { ${git}, version = "*" }\n`, packages: true },
+        ];
+        const graph = await workspace
+            .write({
+                'rust/Cargo.toml': `${crates['rust/Cargo.toml']}\n[workspace.dependencies]\nsource = { ${git}, package = "upstream" }\n`,
+                ...Record.fromEntries(
+                    cases.flatMap(
+                        ({ name, dependency }) =>
+                            [
+                                [`rust/crates/${name}/Cargo.toml`, `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n\n${dependency}`],
+                                [`rust/crates/${name}/src/lib.rs`, ''],
+                            ] as const,
+                    ),
+                ),
+            })
+            .graph(rust);
+
+        expect(
+            cases.map(({ name }) => {
+                const { status, stderr } = spawnSync(...workspace.spawned('cargo', ['package', '-p', name, '--allow-dirty', '--exclude-lockfile', '--no-verify', '--offline'], { cwd: join(workspace.root, 'rust'), encoding: 'utf-8' }));
+                const { pack, attach, 'nx-release-publish': publish } = graph.nodes[name]?.data.targets ?? {};
+                return [name, status === 0, stderr.includes('does not specify a version'), Boolean(pack), Boolean(attach), Boolean(publish), Boolean(graph.nodes[name]?.data.release)];
+            }),
+        ).toStrictEqual(cases.map(({ name, packages }) => [name, packages, !packages, packages, packages, packages, true]));
+    });
 });
 
 describe('nx-release-publish', () => {

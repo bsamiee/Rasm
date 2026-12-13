@@ -10,7 +10,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadAnalyzer, LanguageExtCodeFix> {
     [Fact]
     public Task RewritesSpreadThatCopiesTheSeqStepAccumulatorAndKeepsSpreadsOfOtherSequencesAndArrays() {
-        const string otherSpreads = """
+        const string OtherSpreads = """
             internal static int[] Arrayed(int[] values) {
                 int[] copied = [];
                 foreach (int value in values)
@@ -40,7 +40,7 @@ public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadAnalyzer, La
                         held = {|#1:[.. held, value]|};
                     return held;
                 }
-            {{otherSpreads}}
+            {{OtherSpreads}}
             }
             """,
             [
@@ -59,7 +59,7 @@ public sealed class SeqSpreadTests : CSharpCodeFixVerifier<SeqSpreadAnalyzer, La
                         held = held.Add(value);
                     return held;
                 }
-            {{otherSpreads}}
+            {{OtherSpreads}}
             }
             """);
     }

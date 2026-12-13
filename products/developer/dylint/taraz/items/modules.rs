@@ -13,7 +13,6 @@ use clippy_utils::{desugar_await, get_async_fn_body, peel_blocks_with_stmt, peel
 use itertools::{Either, Itertools as _};
 use rustc_ast::visit;
 use rustc_attr_ir::find_attr;
-use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet, FxIndexMap};
 use rustc_errors::emitter::SilentEmitter;
 use rustc_errors::{DiagCtxt, FatalError, catch_fatal_errors};
@@ -25,6 +24,7 @@ use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item,
 use rustc_lexer::TokenKind;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
+use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::ty::{self, GenericArg, GenericArgKind, Ty, TyCtxt, TypeckResults, TypingEnv, Unnormalized};
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::{new_parser_from_source_str, unwrap_or_emit_fatal};
@@ -210,6 +210,7 @@ fn forwarded_call<'tcx>(cx: &LateContext<'tcx>, owner: LocalDefId, body: &'tcx B
         _ => None,
     }?;
     let target = signature(tcx, callee);
+    let tracks_caller = |item| tcx.codegen_fn_attrs(item).flags.contains(CodegenFnAttrFlags::TRACK_CALLER);
     let selected = |argument: GenericArg<'_>| match argument.kind() {
         GenericArgKind::Type(held) => !matches!(held.kind(), ty::Param(_)),
         GenericArgKind::Const(held) => !matches!(held.kind(), ty::ConstKind::Param(_)),
@@ -219,7 +220,10 @@ fn forwarded_call<'tcx>(cx: &LateContext<'tcx>, owner: LocalDefId, body: &'tcx B
         && arguments.map(position).sorted().eq((0..body.params.len()).map(Some))
         && unchanged(typeck.expr_ty(result)) == unchanged(awaited_output(tcx, owner.to_def_id()))
         && (!target.safety().is_unsafe() || contract.safety().is_unsafe())
-        && (!target.output().peel_refs().is_lang_item(cx, LangItem::PanicLocation) || !find_attr!(tcx, callee, TrackCaller(..)) || find_attr!(tcx, owner, TrackCaller(..)))
+        && (tracks_caller(tcx.hir_enclosing_body_owner(call.hir_id).to_def_id())
+            || !tracks_caller(callee)
+                && (tcx.trait_of_assoc(callee).is_none()
+                    || ty::Instance::try_resolve(tcx, cx.typing_env(), callee, generics).is_ok_and(|resolved| resolved.is_some_and(|instance| !instance.def.requires_caller_location(tcx)))))
         && (!exported(cx, owner) || callee.as_local().is_none_or(|callee| exported(cx, callee)))
         && generics.iter().enumerate().all(|(index, argument)| {
             !selected(argument)

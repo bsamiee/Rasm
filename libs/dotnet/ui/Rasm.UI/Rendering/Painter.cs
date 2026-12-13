@@ -11,8 +11,6 @@ using SuperLinq;
 
 namespace Rasm.UI.Rendering;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Context(SKMatrix Device, Func<StatePalette, Func<Seq<int>, SKColorF>> Palettes) {
@@ -37,7 +35,7 @@ internal static class Painter {
 
     // --- [SCENES]
 
-    internal sealed record Pass(PaintCache Cache, Mount Mount, HashMap<InteractionState, float> StateLayers, Duration Now) {
+    internal sealed record Pass(PaintCache Cache, Mount Mount, HashMap<InteractionState, float> StateLayers, NodaTime.Duration Now) {
         internal HashSet<Seq<Key>> Live { get; } = Cache.Moving.Union(StateLayers.Keys.Map(static key => key.Path)).Union(Mount.Animations.Morphing);
 
         internal float Clock => (float)Now.TotalSeconds;
@@ -48,7 +46,7 @@ internal static class Painter {
         internal Option<Outline> Outlined(LayoutNode layout, SKRect frame, float offset) => Outline.Of(Mount.Scene.Outlines, layout, frame, offset).ToOption();
     }
 
-    internal static Fin<Unit> Paint(SKCanvas canvas, SKMatrix transform, PaintCache cache, Mount mount, SKRegion damage, Duration now, Option<Seq<Key>> popup) {
+    internal static Fin<Unit> Paint(SKCanvas canvas, SKMatrix transform, PaintCache cache, Mount mount, SKRegion damage, NodaTime.Duration now, Option<Seq<Key>> popup) {
         Scene scene = mount.Scene;
         return cache.Retain(scene, mount.Animations.Leaving.Map(static left => left.Last), transform.MapRadius(1f)).Map(_ => {
             Pass pass = new(cache, mount, mount.StateLayers(now), now);

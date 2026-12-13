@@ -33,6 +33,10 @@ name       = "duplicate_trait_constant_exported"
 crate-type = ["lib"]
 
 [[example]]
+name = "forwarding_function"
+test = true
+
+[[example]]
 name       = "macro_alias_exported"
 crate-type = ["lib"]
 

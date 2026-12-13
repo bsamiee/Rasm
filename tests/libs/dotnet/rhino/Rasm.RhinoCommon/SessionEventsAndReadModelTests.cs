@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Rhino;
 using Rhino.Runtime;
 using Xunit;
 

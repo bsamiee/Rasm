@@ -81,7 +81,6 @@ public sealed class TempWorkspace : IDisposable {
 
 public abstract class Analyzed : IAsyncLifetime {
     private readonly string[] _paths;
-    private Report? _report;
 
     protected Analyzed(params (string Path, string Text)[] files)
         => _paths = Array.ConvertAll(files, file => {
@@ -91,7 +90,10 @@ public abstract class Analyzed : IAsyncLifetime {
 
     protected TempWorkspace Workspace { get; } = new();
 
-    internal Report Report => _report ?? throw new InvalidOperationException("The workspace has not been analyzed");
+    internal Report Report {
+        get => field ?? throw new InvalidOperationException("The workspace has not been analyzed");
+        private set;
+    }
 
     internal Node Node(string file)
         => Report.Nodes.Where(node => node.File.Equals(file, StringComparison.Ordinal)).ToArray() is [var node]
@@ -99,7 +101,7 @@ public abstract class Analyzed : IAsyncLifetime {
             : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {string.Join('\n', Report.Failures)}");
 
     public virtual async ValueTask InitializeAsync()
-        => _report = await Workspace.AnalyzeAsync(_paths, TestContext.Current.CancellationToken).ConfigureAwait(false);
+        => Report = await Workspace.AnalyzeAsync(_paths, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
     public ValueTask DisposeAsync() {
         Workspace.Dispose();

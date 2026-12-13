@@ -8,8 +8,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Motion;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
@@ -18,12 +16,12 @@ internal interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Morph<T>(T From, T To, Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
-    internal T At(Duration now) => From.Toward(To, (float)Curve.At(now - Start).Map(static at => at.Progress).IfNone(1d)).IfNone(To);
+internal sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
+    internal T At(NodaTime.Duration now) => From.Toward(To, (float)Curve.At(now - Start).Map(static at => at.Progress).IfNone(1d)).IfNone(To);
 
-    internal bool Settled(Duration now) => Curve.At(now - Start).IsNone;
+    internal bool Settled(NodaTime.Duration now) => Curve.At(now - Start).IsNone;
 
-    internal Morph<T> Retargeted(T to, Duration now, TimingCurve curve, Func<T, T, float> distance)
+    internal Morph<T> Retargeted(T to, NodaTime.Duration now, TimingCurve curve, Func<T, T, float> distance)
         => To.Equals(to) ? this : At(now) switch {
             var at => new(at, to, now, curve.WithVelocity(distance(at, to) switch {
                 0f => 0d,
@@ -89,15 +87,15 @@ internal sealed record Animations {
 
     internal Seq<ExitTransition> Leaving => toSeq(Exiting.Values) + toSeq(Departing.Values);
 
-    internal HashMap<InteractionState, float> StateLayers(HashSet<InteractionState> active, Duration now)
+    internal HashMap<InteractionState, float> StateLayers(HashSet<InteractionState> active, NodaTime.Duration now)
         => toHashMap(active.ToSeq().Map(key => (Key: key, Weight: Fades.Find(key).Map(fade => (float)fade.At(now)).IfNone(1f)))
             .Concat(toSeq(Fades.Filter((key, _) => !active.Contains(key)).AsIterable()).Map(entry => (entry.Key, Weight: (float)entry.Value.At(now))))
             .Filter(static entry => entry.Weight > 0f));
 
-    internal Seq<Hosted> Hosted(Scene scene, Duration now)
+    internal Seq<Hosted> Hosted(Scene scene, NodaTime.Duration now)
         => scene.Hosted.Map(hosted => hosted with { Frame = Place.Absolute(hosted.Frame, Shift(scene, hosted.Path, now)) });
 
-    private Seq<SKRect> Reach(Scene scene, Duration at)
+    private Seq<SKRect> Reach(Scene scene, NodaTime.Duration at)
         => Fades.Keys.ToSeq().Choose(key => Bounds(scene, key).Map(static held => held.Damage))
         + (Transitions.Keys.ToSeq() + Planes.Keys.ToSeq() + Figures.Keys.ToSeq()).Choose(path =>
             from layout in scene.Index.Find(path)
@@ -106,7 +104,7 @@ internal sealed record Animations {
         + Transforms.Keys.ToSeq().Choose(path => scene.Places.Find(path).Map(static place => place.Clip))
         + Leaving.Map(static left => SKRect.Intersect(Place.Absolute(left.Last.SubtreeBounds, left.Place.Origin), left.Place.Clip));
 
-    private SKPoint Shift(Scene scene, Seq<Key> path, Duration now)
+    private SKPoint Shift(Scene scene, Seq<Key> path, NodaTime.Duration now)
         => path.Inits.Choose(above =>
             from transition in Transitions.Find(above)
             from layout in scene.Index.Find(above)
@@ -116,7 +114,7 @@ internal sealed record Animations {
 
     // --- [TRANSITIONS]
 
-    internal Animations Started(Scene prior, Scene next, Duration now)
+    internal Animations Started(Scene prior, Scene next, NodaTime.Duration now)
         => this with {
             Transitions = toHashMap(next.Order.Filter(static layout => layout.View.Key.IsSome).Choose(layout => Transited(prior, layout, now, Reduced(next)).Map(transition => (layout.Path, transition)))),
             Transforms = Morphs(prior, next, Transforms, now, s_turned),
@@ -129,7 +127,7 @@ internal sealed record Animations {
             Departing = Departed(prior, next, now),
         };
 
-    internal Animations Restyled(Scene prior, Scene next, Duration now)
+    internal Animations Restyled(Scene prior, Scene next, NodaTime.Duration now)
         => ReferenceEquals(prior, next) ? this : (Reduced(next) && !Reduced(prior) ? (this with {
             Transitions = Transitions.Map(static open => open with { From = open.From with { Frame = open.To.Frame } }).Filter(static open => open.From != open.To),
             Transforms = [],
@@ -146,7 +144,7 @@ internal sealed record Animations {
             Departing = Departing.Filter((path, _) => scene.Index.ContainsKey(path)),
         };
 
-    private Option<Morph<Tween>> Transited(Scene prior, LayoutNode layout, Duration now, bool settled) {
+    private Option<Morph<Tween>> Transited(Scene prior, LayoutNode layout, NodaTime.Duration now, bool settled) {
         Tween target = Tween.Of(layout);
         Tween Aligned(Tween held) => settled ? held with { Frame = target.Frame } : held;
         Option<Morph<Tween>> Moved(Morph<Tween> open, TimingCurve curve)
@@ -162,7 +160,7 @@ internal sealed record Animations {
                            : None)));
     }
 
-    private HashMap<Seq<Key>, ExitTransition> Departed(Scene prior, Scene next, Duration now) {
+    private HashMap<Seq<Key>, ExitTransition> Departed(Scene prior, Scene next, NodaTime.Duration now) {
         bool Restyled(Seq<Key> path)
             => prior.Index.Find(path).Exists(was => next.Index.Find(path).Exists(kept => kept.View.Key.IsSome && kept.Style.Transition.Animates && was.Style.States != kept.Style.States));
         return Departing.Filter((path, _) => next.Index.ContainsKey(path)).AddOrUpdateRange(next.Order
@@ -173,7 +171,7 @@ internal sealed record Animations {
                 select (layout.Path, new ExitTransition(was, place, new Morph<Fraction>(Departing.Find(layout.Path).Map(held => held.Opacity.At(now)).IfNone(Fraction.MaxValue), Fraction.MinValue, now, layout.Style.Transition)))));
     }
 
-    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
+    private static HashMap<Seq<Key>, Morph<T>> Morphs<T>(Scene prior, Scene next, HashMap<Seq<Key>, Morph<T>> open, NodaTime.Duration now, Func<LayoutNode, Option<T>> value) where T : IInterpolated<T>
         => Reduced(next) ? [] : toHashMap(next.Order.Filter(static layout => layout.Style.Transition.Animates).Choose(layout =>
             from to in value(layout)
             from was in prior.Index.Find(layout.Path).Bind(value)
@@ -187,7 +185,7 @@ internal sealed record Animations {
 
     // --- [FADE]
 
-    internal (Animations Animations, Seq<SKRect> Damage) Fading(Scene prior, Scene scene, HashSet<InteractionState> was, HashSet<InteractionState> active, Duration now) {
+    internal (Animations Animations, Seq<SKRect> Damage) Fading(Scene prior, Scene scene, HashSet<InteractionState> was, HashSet<InteractionState> active, NodaTime.Duration now) {
         HashSet<InteractionState> changed = was.SymmetricExcept(active);
         return (this with { Fades = changed.ToSeq().Fold(Fades.Filter((key, _) => scene.Index.ContainsKey(key.Path)), (fades, key) => Faded(scene, fades, key, active, now)) },
             from key in toSeq(was.Union(active).Union(toHashSet(Fades.Filter(fade => !fade.Settled(now)).Keys)))
@@ -198,7 +196,7 @@ internal sealed record Animations {
             select damage);
     }
 
-    private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, Duration now) {
+    private static HashMap<InteractionState, Morph<Fraction>> Faded(Scene scene, HashMap<InteractionState, Morph<Fraction>> fades, InteractionState key, HashSet<InteractionState> active, NodaTime.Duration now) {
         TimingCurve curve = Bounds(scene, key).Map(static held => held.Transition).IfNone(new TimingCurve.Instant());
         Fraction target = active.Contains(key) ? Fraction.MaxValue : Fraction.MinValue;
         Morph<Fraction> fade = fades.Find(key).Map(open => open.Retargeted(target, now, curve, s_signed)).IfNone(new Morph<Fraction>(target.Complement, target, now, curve));
@@ -216,7 +214,7 @@ internal sealed record Animations {
 
     // --- [TICK]
 
-    internal (Animations Animations, Seq<SKRect> Damage) Tick(Scene scene, Duration prior, Duration now)
+    internal (Animations Animations, Seq<SKRect> Damage) Tick(Scene scene, NodaTime.Duration prior, NodaTime.Duration now)
         => (this with {
             Fades = Fades.Filter(fade => !fade.Settled(now)),
             Transitions = Transitions.Filter(morph => !morph.Settled(now)),

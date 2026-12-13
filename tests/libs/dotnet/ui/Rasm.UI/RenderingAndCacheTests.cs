@@ -14,8 +14,6 @@ using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class RenderingAndCacheTests {
@@ -105,7 +103,7 @@ public sealed class RenderingAndCacheTests {
                 Mount mount = Mount.Create(host, sheet, new View.Mark(figure) { Role = StyleRole.Series }, shaping).ThrowIfFail();
                 using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
                 surface.Canvas.Clear(SKColors.Transparent);
-                Marks.Mark(surface.Canvas, new Painter.Pass(cache, mount, [], Duration.Zero), mount.Scene.Layout, context, figure, frame);
+                Marks.Mark(surface.Canvas, new Painter.Pass(cache, mount, [], NodaTime.Duration.Zero), mount.Scene.Layout, context, figure, frame);
                 using SKPixmap pixels = surface.PeekPixels();
                 return pixels.GetPixelColor(16, 32);
             }
@@ -123,16 +121,16 @@ public sealed class RenderingAndCacheTests {
         using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
         LayoutNode.Text layout = Assert.IsType<LayoutNode.Text>(mount.Scene.Layout);
         Context context = new(SKMatrix.Identity, cache.Palettes) { Plot = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size)) };
-        Painter.Pass pass = new(cache, mount, [], Duration.Zero);
-        const float advance = 40f;
+        Painter.Pass pass = new(cache, mount, [], NodaTime.Duration.Zero);
+        const float Advance = 40f;
 
         Marks.Label(surface.Canvas, pass, layout, context, label, SKColors.Black);
-        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = advance }, SKColors.Black);
-        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = info.Width + advance }, SKColors.Black);
+        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = Advance }, SKColors.Black);
+        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = info.Width + Advance }, SKColors.Black);
 
         float[] left = [.. cache.Labels.Values.Somes().Map(static blob => blob.Bounds.Left).Order()];
         Assert.Equal(2, left.Length);
-        Assert.Equal(advance, left[1] - left[0], tolerance: 0.25f);
+        Assert.Equal(Advance, left[1] - left[0], tolerance: 0.25f);
     }
 
     // --- [CAPTURE]
@@ -189,7 +187,7 @@ public sealed class RenderingAndCacheTests {
         Decoding decoding = new(info, shaping, static req => Optional(SKSurface.Create(req)));
         using Decoded decoded = decoding.Decode((encoded, new SKSizeI(16, 12))).ThrowIfFail();
         Assert.False(decoded.Animated);
-        Assert.Equal(Some(16), decoded.At(Duration.Zero).Map(static frame => frame.Width));
+        Assert.Equal(Some(16), decoded.At(NodaTime.Duration.Zero).Map(static frame => frame.Width));
 
         using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
         GlyphSource svgGlyph = new("dot", svgData);
@@ -201,12 +199,12 @@ public sealed class RenderingAndCacheTests {
         GlyphSource lottieGlyph = new("anim", lottieData);
         using LoadedMedia loadedLottie = decoding.Load(new ArtKey.Lottie(lottieGlyph, Shaded: false)).ThrowIfFail();
         Assert.True(loadedLottie.Animated);
-        loadedLottie.Seek(Duration.FromMilliseconds(250));
+        loadedLottie.Seek(NodaTime.Duration.FromMilliseconds(250));
 
         using SKData zeroLottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}""");
         GlyphSource zeroLottieGlyph = new("zero-anim", zeroLottieData);
         using LoadedMedia zeroLottie = decoding.Load(new ArtKey.Lottie(zeroLottieGlyph, Shaded: false)).ThrowIfFail();
-        zeroLottie.Seek(Duration.FromMilliseconds(100));
+        zeroLottie.Seek(NodaTime.Duration.FromMilliseconds(100));
     }
 
     private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json)

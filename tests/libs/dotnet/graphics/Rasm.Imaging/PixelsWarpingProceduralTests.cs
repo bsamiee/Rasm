@@ -10,12 +10,11 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
+using UnitsNet;
 using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -108,7 +107,7 @@ public sealed class PixelsWarpingProceduralTests {
         ViewWindow window = ViewWindow.Centered(2f, extent).ThrowIfFail().Raised(0.1f).ThrowIfFail();
         Assert.Equal(0.1f, window.Center.Y, 1e-6f);
         _ = Expect.FailedReason(ViewWindow.Validated(Vector2.Zero, new(0f, 1f)), ImagingReason.Range);
-        _ = Expect.FailedReason(LensFocus.Validated(Length.FromMillimeters(50d), Length.FromMillimeters(40d), 2.8d), ImagingReason.Range);
+        _ = Expect.FailedReason(LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), UnitsNet.Length.FromMillimeters(40d), 2.8d), ImagingReason.Range);
 
         FrameQuad quad = FrameQuad.Validated(new(10f, 20f), new(110f, 25f), new(105f, 95f), new(15f, 90f)).ThrowIfFail();
         Assert.False(quad.Mirrored);
@@ -191,7 +190,7 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData(16.01d, 17)]
     public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
         ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A😀B", "Menlo", cell).ThrowIfFail();
-        Assert.Equal(["A", "😀", "B"], glyphs.Elements.ToArray());
+        Assert.Equal(["A", "😀", "B"], glyphs.Elements);
         Assert.Equal((cell, side, 2, side * 2, side * 2), (glyphs.Cell, glyphs.Side, glyphs.Columns, glyphs.Extent.Width, glyphs.Extent.Height));
     }
 

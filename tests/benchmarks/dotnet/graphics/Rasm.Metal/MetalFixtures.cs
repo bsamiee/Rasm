@@ -216,14 +216,14 @@ internal static class MetalFixtures {
         => seeds.Map(seed => Frame(extent, Plate(extent, seed), output.IfNone(extent))).Strict();
 
     internal static FrameTextures Frame(PixelExtent extent, ReadOnlySpan<Vector4> pixels, PixelExtent output, FrozenDictionary<GuideRole, IMTLTexture>? guides = null)
-        => new(Texture(extent, pixels), Texture(output), guides ?? FrozenDictionary<GuideRole, IMTLTexture>.Empty);
+        => new(Texture(extent, pixels), Texture(output), guides ?? []);
 
     internal static PixelPass Data(PixelExtent extent, Vector4[] pixels)
         => new PixelPass.Data(new ImageSource.Frame(new PixelFrame(default, extent, extent, block => pixels.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block)))));
 
     // --- [TEXTURES]
 
-    internal static unsafe IMTLTexture Texture(PixelExtent extent, ReadOnlySpan<Vector4> pixels = default) {
+    internal static IMTLTexture Texture(PixelExtent extent, ReadOnlySpan<Vector4> pixels = default) {
         using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
         (descriptor.StorageMode, descriptor.Usage) = (MTLStorageMode.Shared, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget);
         IMTLTexture texture = Optional(Device.CreateTexture(descriptor)).ToFin(Error.New("Metal refused a frame texture.")).ThrowIfFail();
@@ -232,14 +232,14 @@ internal static class MetalFixtures {
         return texture;
     }
 
-    internal static unsafe Vector4[] Pixels(IMTLTexture texture) {
+    internal static Vector4[] Pixels(IMTLTexture texture) {
         Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>((int)(texture.Width * texture.Height));
         fixed (Vector4* start = pixels)
             texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
         return pixels;
     }
 
-    private static unsafe Unit Replaced(IMTLTexture texture, PixelExtent extent, nint pixels) {
+    private static Unit Replaced(IMTLTexture texture, PixelExtent extent, nint pixels) {
         texture.ReplaceRegion(MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0, pixels, (nuint)extent.Width * (nuint)sizeof(Vector4));
         return unit;
     }

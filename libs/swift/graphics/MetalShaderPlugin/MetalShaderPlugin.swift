@@ -28,13 +28,27 @@ enum ShaderPluginError: Error, CustomStringConvertible {
         let generatedShaders = generatedSources.filter(\.isMetalSource)
         let linked = try target.directTargets.filter(\.isNative).map { native throws(ShaderPluginError) in try native.directoryURL.regularFiles() }.flatMap(\.self).filter(\.isMetalSource)
         let kernels = Set(local.filter(\.isMetalSource) + linked + declaredShaders + generatedShaders)
-        return switch kernels.isEmpty {
-        case true: []
-        case false:
-            try buildCommands(
-                context: context, target: target, localDirectories: localDirectories, local: local, declared: declared, generatedSources: generatedSources, declaredShaders: declaredShaders,
-                generatedShaders: generatedShaders, kernels: kernels)
-        }
+        let shaders: [Command] =
+            switch kernels.isEmpty {
+            case true: []
+            case false:
+                try buildCommands(
+                    context: context, target: target, localDirectories: localDirectories, local: local, declared: declared, generatedSources: generatedSources, declaredShaders: declaredShaders,
+                    generatedShaders: generatedShaders, kernels: kernels)
+            }
+        return shaders
+            + target.directTargets.filter { $0.name == "Denoising" }.map { native in
+                let root = context.package.directoryURL.appending(path: "libs/cpp", directoryHint: .isDirectory)
+                let header = native.directoryURL.appending(component: "denoiser.h")
+                let script = context.package.directoryURL.appending(path: ".config/cmake/digest.cmake")
+                let output = context.pluginWorkDirectoryURL.appending(component: "DenoisingInterface.swift")
+                return .buildCommand(
+                    displayName: "Generate \(native.name) interface digest", executable: URL(filePath: "/usr/bin/env"),
+                    arguments: [
+                        "cmake", "-Dinterface_root:PATH=\(root.filePath)", "-Dinterface_headers:FILEPATH=\(header.filePath)", "-Dinterface_output:FILEPATH=\(output.filePath)",
+                        "-Dinterface_content:STRING=let denoisingInterfaceDigest: UInt64 = 0x@digest@", "-P", script.filePath
+                    ], inputFiles: [header, script], outputFiles: [output])
+            }
     }
 
     private func buildCommands(

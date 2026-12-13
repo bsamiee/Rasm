@@ -225,7 +225,6 @@ private final class DenoiserHandle: Sendable {
     private static let libraryName = "librasm-denoising.dylib"
 
     private let handleAddress: UInt
-    private let digestFn: @convention(c) () -> UInt64
     private let errorMessageFn: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     private let errorDestroyFn: @convention(c) (OpaquePointer?) -> Void
     private let createFn: @convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
@@ -234,15 +233,13 @@ private final class DenoiserHandle: Sendable {
     private let syncFn: @convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
 
     @unsafe private init(
-        handle: UnsafeMutableRawPointer, digestFn: @escaping @convention(c) () -> UInt64, errorMessageFn: @escaping @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>,
-        errorDestroyFn: @escaping @convention(c) (OpaquePointer?) -> Void,
+        handle: UnsafeMutableRawPointer, errorMessageFn: @escaping @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>, errorDestroyFn: @escaping @convention(c) (OpaquePointer?) -> Void,
         createFn: @escaping @convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus,
         destroyFn: @escaping @convention(c) (OpaquePointer?) -> Void,
         executeFn: @escaping @convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus,
         syncFn: @escaping @convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
     ) {
         self.handleAddress = UInt(bitPattern: handle)
-        self.digestFn = digestFn
         unsafe self.errorMessageFn = errorMessageFn
         unsafe self.errorDestroyFn = errorDestroyFn
         unsafe self.createFn = createFn
@@ -306,7 +303,6 @@ private final class DenoiserHandle: Sendable {
         func symbol<Fn>(_ name: String, as type: Fn.Type) -> Fn? { unsafe dlsym(handle, name).map { pointer in unsafe unsafeBitCast(pointer, to: type) } }
         return
             switch unsafe (
-                symbol("rasm_metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self),
                 symbol("rasm_metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
                 symbol("rasm_metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
                 symbol(
@@ -317,8 +313,8 @@ private final class DenoiserHandle: Sendable {
                 symbol("rasm_metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
             )
         {
-        case (let digest?, let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):
-            unsafe DenoiserRuntime(handle: handle, digestFn: digest, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
+        case (let message?, let errorDestroy?, let create?, let destroy?, let execute?, let sync?):
+            unsafe DenoiserRuntime(handle: handle, errorMessageFn: message, errorDestroyFn: errorDestroy, createFn: create, destroyFn: destroy, executeFn: execute, syncFn: sync)
         default: nil
         }
     }
@@ -327,7 +323,7 @@ private final class DenoiserHandle: Sendable {
         var denoiser: OpaquePointer?
         var error: OpaquePointer?
         let queuePointer = unsafe Unmanaged.passUnretained(commandQueue as AnyObject).toOpaque()
-        let status = unsafe createFn(digestFn(), queuePointer, &denoiser, &error)
+        let status = unsafe createFn(denoisingInterfaceDigest, queuePointer, &denoiser, &error)
         try unsafe check(status, error: error)
         return switch unsafe denoiser {
         case let handle?: unsafe handle

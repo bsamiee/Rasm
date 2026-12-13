@@ -7,13 +7,11 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Printing;
 
-using UnitsNet;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record PrinterMargins(Length Left, Length Top, Length Right, Length Bottom);
+public sealed record PrinterMargins(UnitsNet.Length Left, UnitsNet.Length Top, UnitsNet.Length Right, UnitsNet.Length Bottom);
 
-public sealed record PrinterForm(string Name, Length Width, Length Height, HashMap<SheetOrientation, PrinterMargins> Margins);
+public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Length Height, HashMap<SheetOrientation, PrinterMargins> Margins);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,7 +32,7 @@ public static class Printers {
             var dots => (dots is ( > 0d, > 0d), dots),
         });
 
-    private static Length Millimeters(double value) => Length.FromMillimeters(Quantities.Exact(value));
+    private static UnitsNet.Length Millimeters(double value) => UnitsNet.Length.FromMillimeters(Quantities.Exact(value));
 
     // --- [CUSTOM_PAGES]
 

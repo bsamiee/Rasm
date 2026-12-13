@@ -477,7 +477,7 @@ public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.s_sin
         };
         bool CoversBoth(IOperation operation, IOperation code, bool equality, ImmutableArray<ControlFlow.Value> origins, CancellationToken token)
             => Consumer(operation) is IBinaryOperation joined && (joined.OperatorKind, equality) is (BinaryOperatorKind.ConditionalOr, true) or (BinaryOperatorKind.ConditionalAnd, false)
-                && Comparison(Stripped(joined.LeftOperand) == operation ? joined.RightOperand : joined.LeftOperand) is ({ } other, { } second, var alsoEqual)
+                && Comparison(Stripped(joined.LeftOperand) == operation ? joined.RightOperand : joined.LeftOperand) is ( { } other, { } second, var alsoEqual)
                 && equality == alsoEqual && !Equals(code.ConstantValue.Value, second.ConstantValue.Value)
                 && flow.Origins(ControlFlow.At(other), token).SequenceEqual(origins);
         return coded.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Binary, OperationKind.IsPattern], (operation, analysis) =>

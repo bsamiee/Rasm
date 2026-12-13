@@ -1,10 +1,9 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using MathNet.Numerics;
+using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,13 +23,13 @@ public sealed partial class ViewWindow {
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 public sealed partial class LensFocus {
-    public Length FocalLength { get; }
-    public Length FocusDistance { get; }
+    public UnitsNet.Length FocalLength { get; }
+    public UnitsNet.Length FocusDistance { get; }
     public double FNumber { get; }
 
-    public static Fin<LensFocus> Validated(Length focalLength, Length focusDistance, double fNumber)
+    public static Fin<LensFocus> Validated(UnitsNet.Length focalLength, UnitsNet.Length focusDistance, double fNumber)
         => Fault.Unless(
-                focalLength > Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber > 0d && double.IsFinite(fNumber),
+                focalLength > UnitsNet.Length.Zero && focusDistance > focalLength && QuantityValue.IsFinite(focusDistance.Value) && fNumber > 0d && double.IsFinite(fNumber),
                 ImagingReason.Range, (focalLength, focusDistance, fNumber))
             .Map(_ => new LensFocus(focalLength, focusDistance, fNumber));
 }

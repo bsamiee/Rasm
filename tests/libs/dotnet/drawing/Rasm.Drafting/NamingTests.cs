@@ -61,9 +61,9 @@ public sealed class NamingTests {
         NameField number = new("number", FieldRole.Sequence, 1, None, Required: true, "0123456789");
         NamingStandard standard = NamingStandard.Validated("Segments", new NameLayout.Positional('_'), [family, variant, segment, number]).ThrowIfFail();
 
-        const string text = "A_____BC01234";
-        StandardName name = StandardName.From(standard, text).ThrowIfFail();
-        Assert.Equal(text, name.Text);
+        const string Text = "A_____BC01234";
+        StandardName name = StandardName.From(standard, Text).ThrowIfFail();
+        Assert.Equal(Text, name.Text);
         Assert.Equal(Some("BC"), name.Fields.Find(segment));
         Assert.True(name.Fields.Find(variant).IsNone);
         Expect.FailedReason(StandardName.From(standard, "A_____B"), DraftingReason.NameBroken);

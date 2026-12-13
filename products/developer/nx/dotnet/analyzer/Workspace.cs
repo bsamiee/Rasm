@@ -287,9 +287,9 @@ internal static partial class Workspace {
                 .Map(input => Relative(root, input));
         Seq<string> Items(Seq<string> types)
             => from instance in instances
-            from type in types
-            from item in toSeq(instance.GetItems(type))
-            select item.GetMetadataValue("FullPath");
+               from type in types
+               from item in toSeq(instance.GetItems(type))
+               select item.GetMetadataValue("FullPath");
         Seq<string> content = Items(Seq("EmbeddedResource", "Content", "None"));
         ImmutableArray<string> Stated(string type) => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);

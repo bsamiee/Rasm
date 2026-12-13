@@ -1,10 +1,9 @@
 using Rasm.Drafting;
 using Rhino;
 using Rhino.Input;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Document.Units;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -12,7 +11,7 @@ public static class UnitText {
 
     // --- [LENGTHS]
 
-    public static IO<Length> ParseLength(string text, StringParserSettings settings, LengthUnit spaceUnit)
+    public static IO<UnitsNet.Length> ParseLength(string text, StringParserSettings settings, LengthUnit spaceUnit)
         => Parsed(text, settings, spaceUnit).Map(value => Quantities.From(value, spaceUnit));
 
     public static IO<double> ParseNumber(string text, StringParserSettings settings)

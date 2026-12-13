@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Reflection;
 using Analyzer.Utilities;
@@ -119,7 +118,7 @@ public sealed class DuplicateBodyAnalyzer() : RuleAnalyzer(Descriptors.s_duplica
             ICoalesceOperation coalesce when coalesce.ValueConversion.IsIdentity => With(),
             IConditionalOperation conditional => With(detail: conditional.IsRef),
             ISimpleAssignmentOperation assignment => With(detail: assignment.IsRef),
-            IAnonymousFunctionOperation { Symbol: { IsAsync: false } } => With(),
+            IAnonymousFunctionOperation { Symbol.IsAsync: false } => With(),
             ITypeOfOperation type => With(type.TypeOperand),
             IIsTypeOperation type => With(type.TypeOperand, type.IsNegated),
             IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } pattern => With(pattern.MatchedType, (bindings[local], pattern.MatchesNull)),

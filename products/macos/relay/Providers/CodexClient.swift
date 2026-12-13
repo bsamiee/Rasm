@@ -89,12 +89,15 @@ actor CodexClient {
         let incoming = locations.codexHome(account.id)
         let homes = [activeHome, incoming, outgoing.map { locations.codexHome($0.id) }].compactMap(\.self)
         await withTaskCancellationShield { await homes.async.forEach { await stopServer($0) } }
-        let incomingAuth = try CodexAuthFile.read(in: incoming)
         let (saved, identity): (Data, AccountIdentity) =
-            switch (incomingAuth?.data, incomingAuth?.identity) {
-            case (let data?, let identity?) where identity.isSameAccount(as: account.identity): (data, identity)
-            case (.some, .some): throw AccountError(.signInRequired(.openAI, .otherAccount))
-            case (_, nil): throw AccountError(.signInRequired(.openAI, .missing))
+            switch try CodexAuthFile.read(in: incoming) {
+            case let auth?:
+                switch auth.identity {
+                case let identity? where identity.isSameAccount(as: account.identity): (auth.data, identity)
+                case .some: throw AccountError(.signInRequired(.openAI, .otherAccount))
+                case nil: throw AccountError(.signInRequired(.openAI, .missing))
+                }
+            case nil: throw AccountError(.signInRequired(.openAI, .missing))
             }
         let active = try CodexAuthFile.read(in: activeHome)
         switch active?.identity {
@@ -187,10 +190,12 @@ actor CodexClient {
         _ = try identity(at: home, matching: account.identity)
         let connection = try await connection(for: home)
         return .request { () async throws(AccountError) in
-            async let profile = connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
+            async let profile = Result { () async throws(AccountError) in
+                try await connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
+            }
             let report = try await connection.request(
                 .accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
-            let info = await Result { () async throws(AccountError) in try await profile }[case: \.success]
+            let info = await profile[case: \.success]
             let current = try self.identity(at: home, matching: account.identity)
             return (info?.enrich(current) ?? current, try report.usage(identity: current, observedAt: Date()))
         }
@@ -201,7 +206,10 @@ actor CodexClient {
     func shutdown() async { await withTaskCancellationShield { await Array(servers.keys).async.forEach { await stopServer($0) } } }
 
     private func resolveExecutable() async throws(AccountError) -> FilePath {
-        switch await Result({ () async throws(SubprocessError) in try await Executable.name("codex").resolveExecutablePath(in: .custom(environment)) }) {
+        let resolved: Result<FilePath, SubprocessError> = await Result(catching: { () async throws(SubprocessError) in
+            try await Executable.name("codex").resolveExecutablePath(in: .custom(environment))
+        })
+        switch resolved {
         case .success(let path): return path
         case .failure(let error) where error.code == .executableNotFound:
             let package = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.desktopBundleIdentifier).flatMap(Bundle.init(url:))?.url(forResource: "codex-cli", withExtension: nil)

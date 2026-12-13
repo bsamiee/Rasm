@@ -8,8 +8,6 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI.Rendering;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface ISlot : IDisposable {
@@ -264,7 +262,7 @@ internal sealed class PaintCache : IDisposable {
 
     internal Option<LoadedMedia> Art(LayoutNode layout, GlyphSource source) => _retained.Bind(held => held.Art.Find((layout, source)));
 
-    internal Option<SKImage> Frame(LayoutNode layout, View.Image image, Duration now)
+    internal Option<SKImage> Frame(LayoutNode layout, View.Image image, NodaTime.Duration now)
         => image.Source.Switch(
             (Cache: this, Layout: layout, Image: image, Now: now),
             still: static (_, still) => Some(still.Image),

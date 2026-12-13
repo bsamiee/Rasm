@@ -13,10 +13,9 @@ using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.UI;
 using Rhino.UI.Controls;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.UI.Inputs;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -252,7 +251,7 @@ public static class Values {
             Attached = Digits,
         };
 
-    public static ValueRow<NumericUpDownWithUnitParsing, Length> Distance(Option<Length> value, Length low, Length high, Space space, Func<Edit<Length>, IO<Unit>> edited)
+    public static ValueRow<NumericUpDownWithUnitParsing, UnitsNet.Length> Distance(Option<UnitsNet.Length> value, UnitsNet.Length low, UnitsNet.Length high, Space space, Func<Edit<UnitsNet.Length>, IO<Unit>> edited)
         => new(static () => Fielded(new NumericUpDownWithUnitParsing()),
             (field, scope) =>
                 from doc in scope.DocumentIO

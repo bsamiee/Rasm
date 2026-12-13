@@ -10,8 +10,6 @@ using SkiaSharp;
 
 namespace Rasm.UI.Controls;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CommandPresentation(Key Key, string Caption) {
@@ -169,7 +167,7 @@ public sealed record CommandHost<TGate, TInvoke>(
                     [new View.Layer(listed) {
                         Key = new Key.Named("menu"),
                         Side = new UnitPoint(Fraction.MaxValue, Fraction.MinValue),
-                        Trigger = split.IsSome ? new Trigger.Hover(Duration.Zero) : (Trigger)new Trigger.Press { Delay = Duration.Zero },
+                        Trigger = split.IsSome ? new Trigger.Hover(NodaTime.Duration.Zero) : (Trigger)new Trigger.Press { Delay = NodaTime.Duration.Zero },
                         Accessible = new Accessible { Role = AccessRole.Menu },
                     }])));
 

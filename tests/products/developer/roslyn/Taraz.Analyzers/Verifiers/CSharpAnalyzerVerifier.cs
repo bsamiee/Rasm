@@ -47,11 +47,11 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
 
     public override string Language => LanguageNames.CSharp;
 
-    protected override CompilationOptions CreateCompilationOptions() =>
-        new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
+    protected override CompilationOptions CreateCompilationOptions()
+        => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
 
-    protected override ParseOptions CreateParseOptions() =>
-        new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
+    protected override ParseOptions CreateParseOptions()
+        => new CSharpParseOptions(LanguageVersion, DocumentationMode.Parse);
 
     protected override IEnumerable<DiagnosticAnalyzer> GetDiagnosticAnalyzers() => [new TAnalyzer()];
 
@@ -60,11 +60,11 @@ public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier
 
 public abstract class CSharpAnalyzerVerifier<TAnalyzer> : AnalyzerVerifier<TAnalyzer, CSharpAnalyzerTest<TAnalyzer>, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new() {
-    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
-        VerifyAsync(new() { TestCode = source }, expected);
+    protected new Task VerifyAnalyzerAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source }, expected);
 
-    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected) =>
-        VerifyAsync(new() { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
+    protected Task VerifyThinktectureAnalyzerAsync(string source, params DiagnosticResult[] expected)
+        => VerifyAsync(new() { TestCode = source, Generators = AdditionalMetadataReferences.Generators }, expected);
 
     protected static Task VerifyAsync(CSharpAnalyzerTest<TAnalyzer> test, params DiagnosticResult[] expected) {
         test.ExpectedDiagnostics.AddRange(expected);

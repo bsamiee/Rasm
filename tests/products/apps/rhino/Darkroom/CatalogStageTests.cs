@@ -19,8 +19,6 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class CatalogStageTests {
@@ -33,7 +31,7 @@ public sealed class CatalogStageTests {
     [InlineData(0L)]
     [InlineData(-1L)]
     public void HoldOutsideOneMillisecondThroughEightSecondsIsRejected(long nanoseconds) {
-        Assert.False(Hold.TryCreate(Duration.FromNanoseconds(nanoseconds), out _, out Fault<DarkroomReason>? error));
+        Assert.False(Hold.TryCreate(NodaTime.Duration.FromNanoseconds(nanoseconds), out _, out Fault<DarkroomReason>? error));
         Assert.Equal(Some(DarkroomReason.HoldRange), Assert.IsType<Fault<DarkroomReason>>(error).Reason);
     }
 
@@ -41,7 +39,7 @@ public sealed class CatalogStageTests {
     [InlineData(1_000_000L)]
     [InlineData(8_000_000_000L)]
     public void InclusiveHoldLimitsAreAccepted(long nanoseconds)
-        => Assert.Equal(Duration.FromNanoseconds(nanoseconds), Hold.Create(Duration.FromNanoseconds(nanoseconds)).Held(Duration.FromNanoseconds(nanoseconds)));
+        => Assert.Equal(NodaTime.Duration.FromNanoseconds(nanoseconds), Hold.Create(NodaTime.Duration.FromNanoseconds(nanoseconds)).Held(NodaTime.Duration.FromNanoseconds(nanoseconds)));
 
     [Theory]
     [InlineData(-201L, 4294967293u, -300L)]
@@ -52,20 +50,20 @@ public sealed class CatalogStageTests {
     [InlineData(100L, 1u, 100L)]
     [InlineData(201L, 2u, 200L)]
     public void HoldUsesFloorRatherThanTruncationBeforeTheClockOrigin(long milliseconds, uint shot, long floor) {
-        Hold hold = Hold.Create(Duration.FromMilliseconds(100));
-        Duration time = Duration.FromMilliseconds(milliseconds);
+        Hold hold = Hold.Create(NodaTime.Duration.FromMilliseconds(100));
+        NodaTime.Duration time = NodaTime.Duration.FromMilliseconds(milliseconds);
 
         Assert.Equal(shot, hold.Period(time));
-        Assert.Equal(Duration.FromMilliseconds(floor), hold.Held(time));
+        Assert.Equal(NodaTime.Duration.FromMilliseconds(floor), hold.Held(time));
     }
 
     [Fact]
     public void HeldTimeAlwaysBracketsTheInputWithinOnePeriod()
         => Gen.Int[1, 8_000].Select(Gen.Int[-20_000, 20_000]).Sample(static sample => {
-            Duration interval = Duration.FromMilliseconds(sample.Item1);
-            Duration time = Duration.FromMilliseconds(sample.Item2);
+            NodaTime.Duration interval = NodaTime.Duration.FromMilliseconds(sample.Item1);
+            NodaTime.Duration time = NodaTime.Duration.FromMilliseconds(sample.Item2);
             Hold hold = Hold.Create(interval);
-            Duration held = hold.Held(time);
+            NodaTime.Duration held = hold.Held(time);
 
             Assert.True(held <= time && time < held + interval);
             Assert.Equal(held, hold.Held(held));
@@ -79,11 +77,11 @@ public sealed class CatalogStageTests {
     [InlineData(-16385d, 1f, 0d, -1d)]
     [InlineData(7d, -2f, 5d, -3d)]
     public void TimingScalesSceneTimeBeforeWrappingAt16384Seconds(double clock, float pace, double scene, double expected)
-        => Assert.Equal(Duration.FromSeconds(expected), new Timing(Duration.FromSeconds(clock), pace).At(Context() with { Time = Some(Duration.FromSeconds(scene)) }));
+        => Assert.Equal(NodaTime.Duration.FromSeconds(expected), new Timing(NodaTime.Duration.FromSeconds(clock), pace).At(Context() with { Time = Some(NodaTime.Duration.FromSeconds(scene)) }));
 
     [Fact]
     public void MissingSceneTimeUsesOnlyTheClockOffset()
-        => Assert.Equal(Duration.FromSeconds(7.5d), new Timing(Duration.FromSeconds(7.5d), 23f).At(Context()));
+        => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new Timing(NodaTime.Duration.FromSeconds(7.5d), 23f).At(Context()));
 
     // --- [RAMPS]
 
@@ -202,7 +200,7 @@ public sealed class CatalogStageTests {
     public void CrtWithNoActiveComponentIsAnIdentityButScanlinesCarryTheirFramePhase() {
         CrtDisplay neutral = CrtDisplay.Default with { MaskStrength = 0f, ScanlineDepth = 0f, Collapse = 0f, Curvature = 0f, Glow = None };
         PixelPass input = new PixelPass.Frame();
-        PassContext context = Context() with { Time = Some(Duration.FromSeconds(2)) };
+        PassContext context = Context() with { Time = Some(NodaTime.Duration.FromSeconds(2)) };
         CrtDisplay lines = neutral with { Lines = ScanLines.Create(1), Interlaced = true, ScanlineDepth = 0.625f, Pitch = ShortSideLength.Create(0.125f) };
 
         Assert.True(CrtDisplay.Pass(neutral, input, context).ThrowIfFail().IsNone);
@@ -228,7 +226,7 @@ public sealed class CatalogStageTests {
     public void AnalogHumUsesFractionalPhaseAndRec709Luminance() {
         AnalogVideo state = AnalogVideo.Default with { Matrix = VideoStandard.Rec709, Hum = 0.6f, HumRate = 0.5f, Seed = 93 };
         PixelPass input = new PixelPass.Frame();
-        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(state, input, Context() with { Time = Some(Duration.FromSeconds(2.5d)) }));
+        PixelPass.Positional output = Assert.IsType<PixelPass.Positional>(PassOf(state, input, Context() with { Time = Some(NodaTime.Duration.FromSeconds(2.5d)) }));
         PositionalOperation.Snow snow = Assert.IsType<PositionalOperation.Snow>(output.Operation);
 
         Assert.Same(input, output.Input);

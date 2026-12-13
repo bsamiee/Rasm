@@ -64,9 +64,9 @@ public sealed record ObjectDefinition<T>(DictionaryCodec<T> Codec, Func<Toleranc
                 Left: transform => Some<Func<T, Fin<T>>>(state => Transformed(state, transform)),
                 Right: morph => Morphed.Map<Func<T, Fin<T>>>(move => state => move(state, morph)))
             .Iter(move => _ = (from state in State(owner)
-                              from moved in move(state)
-                              from written in Write(owner.Geometry, moved)
-                              select written).IfFail(static error => Session.Failed(error)));
+                               from moved in move(state)
+                               from written in Write(owner.Geometry, moved)
+                               select written).IfFail(static error => Session.Failed(error)));
 
     internal string Name(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 

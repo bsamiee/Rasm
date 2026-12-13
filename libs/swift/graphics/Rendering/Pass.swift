@@ -248,7 +248,7 @@ public struct Pass: Sendable {
         }
 
         public static func draw(
-            _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument] = [:], fragmentBindings: [Binding: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
+            _ shader: RenderShader, _ geometry: Draw, vertexBindings: [Binding: Argument], fragmentBindings: [Binding: Argument] = [:], depthStencil: (any MTLDepthStencilState)? = nil
         ) -> Self {
             Self(invocation: .draw(shader, geometry), stageArguments: [.vertex: .indexed(vertexBindings), .fragment: .indexed(fragmentBindings)], sharedArguments: [:], depthStencil: depthStencil)
         }

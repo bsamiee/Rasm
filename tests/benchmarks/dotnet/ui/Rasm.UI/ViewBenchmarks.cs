@@ -3,8 +3,6 @@ using Rasm.Benchmarking;
 
 namespace Rasm.UI.Benchmarks;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Mount")]
@@ -24,7 +22,7 @@ public class ViewBenchmarks {
     }
 
     [Benchmark]
-    public Mount Show() => ProceduralFixtures.Required(_mount).Show(ProceduralFixtures.Required(_view), Duration.Zero).ThrowIfFail();
+    public Mount Show() => ProceduralFixtures.Required(_mount).Show(ProceduralFixtures.Required(_view), NodaTime.Duration.Zero).ThrowIfFail();
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Show), _expected, MountFixtures.Digest(nameof(Show), Show()));

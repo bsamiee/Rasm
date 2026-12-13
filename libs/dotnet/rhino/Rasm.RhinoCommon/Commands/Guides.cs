@@ -6,10 +6,9 @@ using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Commands;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -215,7 +214,7 @@ public sealed class PointOption {
 
     [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Distance<TResult>(
-        RhinoDoc document, string caption, Length initial, Option<Length> minimum, Option<Length> maximum, Func<PointOption, IO<Length>, IO<TResult>> body)
+        RhinoDoc document, string caption, UnitsNet.Length initial, Option<UnitsNet.Length> minimum, Option<UnitsNet.Length> maximum, Func<PointOption, IO<UnitsNet.Length>, IO<TResult>> body)
         => IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
             .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), minimum.Map(value => Quantities.As(value, documentUnit)), maximum.Map(value => Quantities.As(value, documentUnit)),
                 rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));

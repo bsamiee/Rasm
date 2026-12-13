@@ -79,35 +79,35 @@ internal static class Listing {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Program {
-    public static async Task Main() =>
-        Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}"))).RunAsync().ConfigureAwait(false));
+    public static async Task Main()
+        => Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}"))).RunAsync().ConfigureAwait(false));
 
-    private static IO<string> Report =>
-        from text in IO.liftAsync(static env => File.ReadAllTextAsync(Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
-        from plugin in Read(text, Wire.Default.Plugin)
-        from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [], Wire.Default.Slots)
-        from applications in toSeq(slots.Payload.GroupBy(static slot => slot.Pid)).Traverse(Ask).As()
-        select applications.IsEmpty ? "No Rhino serves a document" : string.Join('\n', applications);
+    private static IO<string> Report
+        => from text in IO.liftAsync(static env => File.ReadAllTextAsync(Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
+           from plugin in Read(text, Wire.Default.Plugin)
+           from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [], Wire.Default.Slots)
+           from applications in toSeq(slots.Payload.GroupBy(static slot => slot.Pid)).Traverse(Ask).As()
+           select applications.IsEmpty ? "No Rhino serves a document" : string.Join('\n', applications);
 
-    private static IO<string> Ask(IGrouping<int, Slot> application) =>
-        Call(application.First().Endpoint, "run_csharp", new() { ["script"] = Loader(application) }, Wire.Default.Output).Map(static output => output.Stdout)
+    private static IO<string> Ask(IGrouping<int, Slot> application)
+        => Call(application.First().Endpoint, "run_csharp", new() { ["script"] = Loader(application) }, Wire.Default.Output).Map(static output => output.Stdout)
             | @catch(Unanswered, error => IO.pure($"Process ID {application.Key} listing failed. {error.Message}"));
 
-    private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer) =>
-        from result in IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)).Bracket(
+    private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
+        => from result in IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)).Bracket(
             Use: client => IO.liftVAsync(env => client.CallToolAsync(tool, arguments, cancellationToken: env.Token)),
             Fin: static client => IO.liftVAsync(() => client.DisposeAsync().ToUnit()))
-        let text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text))
-        from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
-        select decoded;
+           let text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text))
+           from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
+           select decoded;
 
-    private static IO<T> Read<T>(string json, JsonTypeInfo<T> type) =>
-        IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
+    private static IO<T> Read<T>(string json, JsonTypeInfo<T> type)
+        => IO.lift(() => Optional(JsonSerializer.Deserialize(json, type)).ToFin(Error.New($"{type.Type.Name} JSON is null")));
 
     private static bool Unanswered(Error error) => error.IsExpected || error.HasException<HttpRequestException>() || error.HasException<McpException>();
 
-    private static string Loader(IEnumerable<Slot> slots) =>
-        $$"""
+    private static string Loader(IEnumerable<Slot> slots)
+        => $$"""
         var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
         try {
             context.LoadFromStream(new System.IO.MemoryStream(System.IO.File.ReadAllBytes({{JsonSerializer.Serialize(typeof(Listing).Assembly.Location)}})))

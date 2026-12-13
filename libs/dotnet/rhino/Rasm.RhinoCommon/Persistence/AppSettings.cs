@@ -4,10 +4,9 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
 using Rhino.UI;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Persistence;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -96,7 +95,7 @@ public static class AppSettings {
 
     // --- [NUDGES]
 
-    public static Preference<(Length Nudge, Length Ctrl, Length Shift)> NudgeSteps(RhinoDoc doc)
+    public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc)
         => Of(
                 IO.lift(static () => (Nudge: ModelAidSettings.NudgeKeyStep, Ctrl: ModelAidSettings.CtrlNudgeKeyStep, Shift: ModelAidSettings.ShiftNudgeKeyStep)),
                 static steps => IO.lift(() => { (ModelAidSettings.NudgeKeyStep, ModelAidSettings.CtrlNudgeKeyStep, ModelAidSettings.ShiftNudgeKeyStep) = steps; }))

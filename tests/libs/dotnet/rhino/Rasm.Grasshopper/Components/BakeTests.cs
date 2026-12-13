@@ -54,7 +54,7 @@ public sealed class BakeTests {
             Assert.True(TypeAssistantServer.Register(new LightAssistant()));
             Guid process = Guid.NewGuid();
             Seq<Guid> originals = Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite).Run();
-            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList<Light>([light]), StashOverwriteMode.Overwrite).RunSafe();
+            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList([light]), StashOverwriteMode.Overwrite).RunSafe();
 
             Assert.True(Assert.IsType<Fin<Seq<Guid>>.Fail>(refused).Error.HasException<NotSupportedException>());
             Assert.Equal(2, target.Objects.Count);

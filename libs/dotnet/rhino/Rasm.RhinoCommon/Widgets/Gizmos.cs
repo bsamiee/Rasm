@@ -7,10 +7,9 @@ using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Gumball;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Widgets;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -61,7 +60,7 @@ public enum GumballMenu {
     AlignView = (int)rasm_rhino_gumball_menu.align_view,
 }
 
-public sealed record GumballSnap(Option<Length> Step, Option<Angle> Turn);
+public sealed record GumballSnap(Option<UnitsNet.Length> Step, Option<Angle> Turn);
 
 public sealed record GumballDrag(GumballFrame Frame, Seq<Guid> Objects) {
     public GumballAppearance Appearance { get; init; } = new();

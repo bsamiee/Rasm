@@ -6,10 +6,9 @@ using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.UI;
 using SuperLinq;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Commands;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -68,7 +67,7 @@ public static class OptionType {
             static (getter, name, holder) => getter.AddOptionInteger(name, ref holder),
             static holder => holder.CurrentValue);
 
-    public static OptionType<Length> Distance(LengthUnit spaceUnit)
+    public static OptionType<UnitsNet.Length> Distance(LengthUnit spaceUnit)
         => Number(None, None).Map(value => Quantities.From(value, spaceUnit), length => Quantities.As(length, spaceUnit));
 
     public static OptionType<string> Text(bool allowEmpty)

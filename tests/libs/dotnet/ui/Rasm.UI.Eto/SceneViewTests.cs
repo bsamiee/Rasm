@@ -10,8 +10,6 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Trait("Platform", "macOS")]
@@ -158,6 +156,6 @@ public sealed class SceneViewTests {
         });
 
     private static SceneView Create()
-        => new(StyleSheet.Empty, new FakeTimeProvider(), Duration.FromMilliseconds(16), static error => throw new InvalidOperationException(error.Message));
+        => new(StyleSheet.Empty, new FakeTimeProvider(), NodaTime.Duration.FromMilliseconds(16), static error => throw new InvalidOperationException(error.Message));
 
 }

@@ -35,6 +35,7 @@ public class SectionsBenchmarks {
         } finally {
             plates.Iter(static plate => plate.Dispose());
         }
+
         _subject = SectionSubject.Shape.Of(_tower).ThrowIfFail();
         double step = (Floors - 1) * ModelingFixtures.Storey / (Planes + 1);
         _frames = new Frames.Linear(new Plane(new Point3d(0d, 0d, step), Vector3d.ZAxis), new Vector3d(0d, 0d, step), Planes);

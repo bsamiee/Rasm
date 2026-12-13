@@ -145,7 +145,7 @@ public sealed class PipelineAndShaderAbiTests(TestContext context) {
                 done.Set();
         });
 
-        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, FrozenDictionary<GuideRole, IMTLTexture>.Empty), Some(progress)).Run();
+        using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
         command.Commit();
         command.WaitUntilCompleted();
         Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);

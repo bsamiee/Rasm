@@ -35,7 +35,7 @@ public sealed class RoutedWire<TRoute> : WireShape where TRoute : IWireRoute {
 
     public RoutedWire(PointF source, PointF target) : base(source, target) {
         _line = (TRoute.Route(source, target), TRoute.Radius) switch {
-            ({ Count: > 2 } route, > 0f and var radius) => [route[0].ToPointF().To3d(),
+            ( { Count: > 2 } route, > 0f and var radius) => [route[0].ToPointF().To3d(),
                 .. Enumerable.Range(1, route.Count - 2).SelectMany(index => Corner(route[index - 1].ToPointF(), route[index].ToPointF(), route[index + 1].ToPointF(), radius)).Select(static point => point.To3d()),
                 route[^1].ToPointF().To3d()],
             var (route, _) => route,

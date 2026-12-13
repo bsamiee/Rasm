@@ -148,12 +148,12 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateAn
                 }
             }
             """;
-        const string caught = "supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0))";
+        const string Caught = "supplied | @catch(predicate: static _ => false, Fail: static _ => IO.pure(0))";
         return VerifyCodeFixAsync(
             Source(
                 looped: "{|#0:supplied.Catch(static _ => false, static _ => IO.pure(0))|}",
                 finalized: "{|#1:supplied.Catch(static _ => false, static _ => IO.pure(0))|}"),
             [Diagnostic().WithLocation(0), Diagnostic().WithLocation(1)],
-            Source(caught, caught));
+            Source(Caught, Caught));
     }
 }

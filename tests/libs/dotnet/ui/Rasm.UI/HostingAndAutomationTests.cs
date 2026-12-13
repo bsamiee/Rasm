@@ -17,8 +17,6 @@ using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class HostingAndAutomationTests {
@@ -62,13 +60,13 @@ public sealed class HostingAndAutomationTests {
             new View.Slot { Key = new Key.Named("slot1"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
             new View.Slot { Key = new Key.Named("slot2"), Width = new Sizing.Fixed(40f), Height = new Sizing.Fixed(20f) },
         ]);
-        Mount m2 = m1.Show(v2, Duration.FromMilliseconds(10)).ThrowIfFail();
+        Mount m2 = m1.Show(v2, NodaTime.Duration.FromMilliseconds(10)).ThrowIfFail();
         PlacedControls<string> moved = await repeated.Reconciled(m2).RunAsync(TestContext.Current.CancellationToken);
         Assert.Contains("move:slot1:30", events.Value, StringComparer.Ordinal);
         Assert.Contains("add:slot2", events.Value, StringComparer.Ordinal);
         Assert.Equal(2, moved.Controls.Count);
 
-        Mount m3 = m2.Show(v1, Duration.FromMilliseconds(20)).ThrowIfFail();
+        Mount m3 = m2.Show(v1, NodaTime.Duration.FromMilliseconds(20)).ThrowIfFail();
         PlacedControls<string> removed = await moved.Reconciled(m3).RunAsync(TestContext.Current.CancellationToken);
         Assert.Contains("remove:slot2", events.Value, StringComparer.Ordinal);
         Assert.Single(removed.Controls);
@@ -86,7 +84,7 @@ public sealed class HostingAndAutomationTests {
         Atom<int> applied = Atom(0);
         Atom<int> expired = Atom(0);
         Atom<bool> displayLinkRunning = Atom(value: false);
-        Atom<Option<Func<Duration, IO<Unit>>>> tickCallback = Atom(Option<Func<Duration, IO<Unit>>>.None);
+        Atom<Option<Func<NodaTime.Duration, IO<Unit>>>> tickCallback = Atom(Option<Func<NodaTime.Duration, IO<Unit>>>.None);
 
         using SKColorSpace srgb = SKColorSpace.CreateSrgb();
         SceneBackend backend = new(
@@ -116,7 +114,7 @@ public sealed class HostingAndAutomationTests {
             Role = StyleRole.Card,
             Width = new Sizing.Fixed(120f),
             Height = new Sizing.Fixed(40f),
-            Expires = new Expiry(Duration.FromMilliseconds(200), IO.lift(() => {
+            Expires = new Expiry(NodaTime.Duration.FromMilliseconds(200), IO.lift(() => {
                 expired.Swap(static n => n + 1);
                 return unit;
             })),
@@ -143,8 +141,8 @@ public sealed class HostingAndAutomationTests {
         Assert.Equal(new SKSize(120f, 40f), preferred);
 
         clock.Advance(TimeSpan.FromMilliseconds(250));
-        Duration now = await sceneHost.Now.RunAsync(TestContext.Current.CancellationToken);
-        Func<Duration, IO<Unit>> tick = tickCallback.Value.IfNone(static () => throw new InvalidOperationException());
+        NodaTime.Duration now = await sceneHost.Now.RunAsync(TestContext.Current.CancellationToken);
+        Func<NodaTime.Duration, IO<Unit>> tick = tickCallback.Value.IfNone(static () => throw new InvalidOperationException());
         await tick(now).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(1, expired.Value);
 

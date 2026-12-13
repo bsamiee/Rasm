@@ -8,8 +8,6 @@ using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Persistence;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum CommandPromptStyle { Links = 0, Graphical = 1, Buttons = 2 }
@@ -258,15 +256,15 @@ public static class Appearance {
 
     private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
 
-    public static Preference<Duration> TextChangingDelay { get; } =
+    public static Preference<NodaTime.Duration> TextChangingDelay { get; } =
         Delay(Products.Scoped(static () => get_TextChangingEventsDelay(owner: null)), "TextChangingEventsDelay");
 
-    public static Preference<Duration> StepDelay { get; } =
+    public static Preference<NodaTime.Duration> StepDelay { get; } =
         Delay(Products.Scoped(static () => get_StepEventsDelay(owner: null)), "StepEventsDelay");
 
-    private static Preference<Duration> Delay(IO<double> seconds, string key)
+    private static Preference<NodaTime.Duration> Delay(IO<double> seconds, string key)
         => Preference.Of(
-            seconds.Map(Duration.FromSeconds),
+            seconds.Map(NodaTime.Duration.FromSeconds),
             delay => s_runtime.Created.Bind(node => IO.lift(() => node.SetDouble(key, delay.TotalSeconds))),
             Some(s_runtime.Saved));
 

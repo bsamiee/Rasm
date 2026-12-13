@@ -4,13 +4,12 @@ using QuikGraph.Algorithms.Condensation;
 using Rasm.RhinoCommon.Blocks;
 using Rasm.RhinoCommon.Document.Tables;
 using Rasm.RhinoCommon.UI.Numeric;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.Testing;
 using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
-
-using Widgets;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

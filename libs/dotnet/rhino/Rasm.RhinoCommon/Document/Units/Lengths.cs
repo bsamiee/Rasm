@@ -2,11 +2,10 @@ using System.Globalization;
 using Rhino;
 using Rhino.Geometry.Intersect;
 using Rhino.UI;
+using UnitsNet;
 using static Rhino.DocObjects.DimensionStyle;
 
 namespace Rasm.RhinoCommon.Document.Units;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,15 +29,15 @@ public sealed partial class Tolerances {
         && Vector3d.VectorAngle(left.YAxis, right.YAxis) <= Angle;
 }
 
-[ValueObject<Length>(SkipFactoryMethods = true, KeyMemberName = nameof(Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
+[ValueObject<UnitsNet.Length>(SkipFactoryMethods = true, KeyMemberName = nameof(UnitsNet.Length), KeyMemberAccessModifier = AccessModifier.Public, KeyMemberKind = MemberKind.Property)]
 public sealed partial class Resolution {
-    public static Fin<Resolution> Validated(Length length)
-        => Fault.Unless(QuantityValue.IsFinite(length.Value) && length > Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
+    public static Fin<Resolution> Validated(UnitsNet.Length length)
+        => Fault.Unless(QuantityValue.IsFinite(length.Value) && length > UnitsNet.Length.Zero, RhinoReason.OutOfRange, length).Map(_ => new Resolution(length));
 
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
         => new(display switch {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)),
+            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => UnitsNet.Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)),
         });
 
     public int Precision(LengthDisplay display, LengthUnit spaceUnit)
@@ -69,7 +68,7 @@ public sealed partial class UnitsAndTolerances {
     public static IO<Unit> Adjust(RhinoDoc doc, Space space, LengthUnit units, bool scale)
         => Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, units, scale));
 
-    public string Format(Length length, bool appendUnitSystemName)
+    public string Format(UnitsNet.Length length, bool appendUnitSystemName)
         => Localization.FormatNumber(Quantities.As(length, LengthUnit), LengthUnit, Display, Precision, appendUnitSystemName);
 
     private static IO<Unit> Assigned(RhinoDoc doc, Space space, UnitsAndTolerances value)
@@ -108,10 +107,10 @@ public sealed partial class Space {
 public static class Quantities {
     public static QuantityValue Exact(double value) => QuantityValue.FromDoubleRounded(value, 17);
 
-    public static Length From(double value, LengthUnit spaceUnit) => From(Exact(value), spaceUnit);
+    public static UnitsNet.Length From(double value, LengthUnit spaceUnit) => From(Exact(value), spaceUnit);
 
-    public static Length From(QuantityValue value, LengthUnit spaceUnit) => Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
+    public static UnitsNet.Length From(QuantityValue value, LengthUnit spaceUnit) => UnitsNet.Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
 
-    public static double As(Length length, LengthUnit spaceUnit)
+    public static double As(UnitsNet.Length length, LengthUnit spaceUnit)
         => (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
 }

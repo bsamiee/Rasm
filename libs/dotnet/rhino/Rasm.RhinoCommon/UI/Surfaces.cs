@@ -7,8 +7,6 @@ using Rhino.UI.Theme;
 
 namespace Rasm.RhinoCommon.UI;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]
@@ -30,7 +28,7 @@ public sealed class Surface<TState> : Drawable where TState : notnull {
 
     public IO<Unit> Show(TState next) => _state.SwapIO(_ => next).Bind(_ => IO.lift(() => Invalidate()));
 
-    internal bool Stepped(Duration now, Func<Duration, TState, Option<TState>> step)
+    internal bool Stepped(NodaTime.Duration now, Func<NodaTime.Duration, TState, Option<TState>> step)
         => step(now, _state.Value).Match(
             Some: next => {
                 _state.Swap(_ => next);
@@ -85,7 +83,7 @@ public static class Surfaces {
 
     // --- [FRAMES]
 
-    public static IO<IO<Unit>> Animated<TState>(Surface<TState> surface, Func<Duration, TState, Option<TState>> step) where TState : notnull
+    public static IO<IO<Unit>> Animated<TState>(Surface<TState> surface, Func<NodaTime.Duration, TState, Option<TState>> step) where TState : notnull
         => from running in IO.lift(static () => Ref(Option<Func<bool, IO<Unit>>>.None))
            from linked in ViewOps.Loaded(surface,
                from link in IHostPlatform.Current.FrameLink(surface, now => surface.Stepped(now, step))

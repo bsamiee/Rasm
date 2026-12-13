@@ -5,8 +5,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class NamingAndPublicationTests(Fixtures fixtures) {
@@ -167,11 +165,11 @@ public sealed class NamingAndPublicationTests(Fixtures fixtures) {
 
     [Fact]
     public void ConversionsWholeUniqueAndWithinEnforceExactBoundaries() {
-        Assert.Equal(4, Conversions.Whole(Duration.FromSeconds(2), Duration.FromMilliseconds(500)).ThrowIfFail());
-        Assert.Equal(0, Conversions.Whole(Duration.Zero, Duration.FromSeconds(1)).ThrowIfFail());
-        _ = Expect.FailedReason(Conversions.Whole(Duration.FromSeconds(1), Duration.Zero), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Whole(Duration.FromMilliseconds(10), Duration.FromMilliseconds(3)), RhinoReason.OutOfRange);
-        _ = Expect.FailedReason(Conversions.Whole(Duration.FromSeconds(-1), Duration.FromSeconds(1)), RhinoReason.OutOfRange);
+        Assert.Equal(4, Conversions.Whole(NodaTime.Duration.FromSeconds(2), NodaTime.Duration.FromMilliseconds(500)).ThrowIfFail());
+        Assert.Equal(0, Conversions.Whole(NodaTime.Duration.Zero, NodaTime.Duration.FromSeconds(1)).ThrowIfFail());
+        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromSeconds(1), NodaTime.Duration.Zero), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromMilliseconds(10), NodaTime.Duration.FromMilliseconds(3)), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(Conversions.Whole(NodaTime.Duration.FromSeconds(-1), NodaTime.Duration.FromSeconds(1)), RhinoReason.OutOfRange);
 
         Assert.Equal(Seq("a", "b"), Conversions.Unique(Seq("a", "b"), identity).ThrowIfFail());
         _ = Expect.FailedReason(Conversions.Unique(Seq("a", "b", "a"), identity), RhinoReason.Repeated);

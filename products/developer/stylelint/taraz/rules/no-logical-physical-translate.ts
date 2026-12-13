@@ -2,7 +2,7 @@ import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
 import { Array, Option, Predicate, Record } from 'effect';
-import { AtRule, type Declaration, Rule } from 'postcss';
+import type { AtRule, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -79,14 +79,14 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
                 .filter((rule) => Option.isSome(Selector.of(rule).direction))
                 .flatMap((rule) => {
                     const ancestors = Sheet.ancestors(rule);
-                    const parent = ancestors.find((node) => node instanceof Rule);
+                    const parent = ancestors.find((node) => node.type === 'rule');
                     const refinesDirection = Option.exists(Selector.of(rule).ast, ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && Selector.pseudoName(part) === ':dir')));
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
                     const families =
                         refinesDirection && parent !== undefined
                             ? [Selector.of(parent).canonical]
                             : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
-                    const scope = ancestors.flatMap((node) => (node instanceof AtRule && node.name.toLowerCase() !== 'layer' ? [node] : []));
+                    const scope = ancestors.flatMap((node) => (node.type === 'atrule' && node.name.toLowerCase() !== 'layer' ? [node] : []));
                     return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
                 }),
         );
@@ -103,7 +103,7 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
             .flatMap((rule) =>
                 Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
                     const family = Selector.of(rule).canonical;
-                    const ancestors = Sheet.ancestors(rule).filter((node) => node instanceof AtRule);
+                    const ancestors = Sheet.ancestors(rule).filter((node) => node.type === 'atrule');
                     const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
                     const covered = overrides.get(family);
                     const declarations = Sheet.declarations(rule);

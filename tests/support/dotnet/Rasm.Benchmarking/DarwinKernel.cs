@@ -61,26 +61,26 @@ internal static partial class DarwinKernel {
         };
     }
 
-    public static Fin<LevelCounts> ProcessCounts() =>
-        Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles), new PerfCounts(info.Instructions, info.Cycles)));
+    public static Fin<LevelCounts> ProcessCounts()
+        => Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles), new PerfCounts(info.Instructions, info.Cycles)));
 
-    private static PerfCounts Total(ReadOnlySpan<PerfCounts> levels) =>
-        levels is [var first, .. var rest] ? first + Total(rest) : default;
+    private static PerfCounts Total(ReadOnlySpan<PerfCounts> levels)
+        => levels is [var first, .. var rest] ? first + Total(rest) : default;
 
     // --- [FOOTPRINT]
 
     public static Fin<Footprint> ProcessFootprint() => Rusage().Map(static info => new Footprint((long)info.PhysFootprint, (long)info.IntervalMaxPhysFootprint));
 
-    public static Fin<Unit> ResetFootprintInterval() =>
-        ProcResetFootprintInterval(Environment.ProcessId) switch {
+    public static Fin<Unit> ResetFootprintInterval()
+        => ProcResetFootprintInterval(Environment.ProcessId) switch {
             0 => unit,
             _ => Failed("proc_reset_footprint_interval"),
         };
 
     // --- [SCHEDULING]
 
-    public static Fin<Unit> Interactive() =>
-        QosClassSelf() switch {
+    public static Fin<Unit> Interactive()
+        => QosClassSelf() switch {
             QosClassUserInteractive => unit,
             _ => PthreadSetQosClassSelf(QosClassUserInteractive, 0) switch {
                 0 => unit,
@@ -90,14 +90,14 @@ internal static partial class DarwinKernel {
 
     // --- [IMPORTS]
 
-    private static Fin<RusageInfoV6> Rusage() =>
-        ProcPidRusage(Environment.ProcessId, RusageInfoV6Flavor, out RusageInfoV6 info) switch {
+    private static Fin<RusageInfoV6> Rusage()
+        => ProcPidRusage(Environment.ProcessId, RusageInfoV6Flavor, out RusageInfoV6 info) switch {
             0 => info,
             _ => Failed("proc_pid_rusage(RUSAGE_INFO_V6)"),
         };
 
-    private static Error Failed(string call) =>
-        Marshal.GetLastPInvokeError() switch {
+    private static Error Failed(string call)
+        => Marshal.GetLastPInvokeError() switch {
             var errno => Error.New(errno, $"{call} failed: {Marshal.GetPInvokeErrorMessage(errno)}"),
         };
 

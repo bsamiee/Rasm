@@ -48,7 +48,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Usings">
-        <Using Include="Grasshopper2.Types.Numeric" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <Using Include="HyperJet" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'HyperJet'))" />
         <Using Include="LanguageExt;LanguageExt.Common;LanguageExt.Traits;LanguageExt.UnsafeValueAccess" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Core'))" />
         <Using Include="LanguageExt.Prelude" Static="true" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'LanguageExt.Core'))" />

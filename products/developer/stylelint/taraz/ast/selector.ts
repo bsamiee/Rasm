@@ -1,7 +1,7 @@
 import { isTokenIdent, isTokenWhitespace, tokenize } from '@csstools/css-tokenizer';
 import { resolveNestedSelector } from '@csstools/selector-resolve-nested';
 import { Array, Data, Match, Option, Predicate, pipe, Result, Schema } from 'effect';
-import { type Node, Rule } from 'postcss';
+import type { AtRule, Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -33,12 +33,12 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
               });
     }
 
-    static #parent(node: Node): Option.Option<Rule> {
-        return Option.flatMap(Option.fromNullishOr(node.parent), (parent) => (parent instanceof Rule ? Option.some(parent) : Selector.#parent(parent)));
+    static owner({ parent }: AtRule | Declaration | Rule): Option.Option<Rule> {
+        return parent?.type === 'atrule' ? Selector.owner(parent) : Option.liftPredicate(parent, (node) => node?.type === 'rule');
     }
 
     get resolved(): Option.Option<selectorParser.Root> {
-        const parent = Option.map(Selector.#parent(this.rule), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
+        const parent = Option.map(Selector.owner(this.rule), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
         const held = this.#resolution;
         return held !== undefined && held.parent === parent
             ? held.ast

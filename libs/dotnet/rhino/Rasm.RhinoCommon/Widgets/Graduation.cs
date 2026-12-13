@@ -8,8 +8,6 @@ using static Rhino.DocObjects.DimensionStyle;
 
 namespace Rasm.RhinoCommon.Widgets;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Graduation(double Step, int Divisions, ValueFormat Format) {
@@ -98,14 +96,14 @@ public sealed record Graduation(double Step, int Divisions, ValueFormat Format) 
 
     // --- [TIME]
 
-    private static readonly Seq<(Duration Step, int Divisions)> s_clock = [
-        (Duration.FromSeconds(1), 4), (Duration.FromSeconds(5), 5), (Duration.FromSeconds(10), 5), (Duration.FromSeconds(15), 3), (Duration.FromSeconds(30), 6),
-        (Duration.FromMinutes(1), 6), (Duration.FromMinutes(5), 5), (Duration.FromMinutes(10), 5), (Duration.FromMinutes(15), 3), (Duration.FromMinutes(30), 6),
-        (Duration.FromHours(1), 4),
+    private static readonly Seq<(NodaTime.Duration Step, int Divisions)> s_clock = [
+        (NodaTime.Duration.FromSeconds(1), 4), (NodaTime.Duration.FromSeconds(5), 5), (NodaTime.Duration.FromSeconds(10), 5), (NodaTime.Duration.FromSeconds(15), 3), (NodaTime.Duration.FromSeconds(30), 6),
+        (NodaTime.Duration.FromMinutes(1), 6), (NodaTime.Duration.FromMinutes(5), 5), (NodaTime.Duration.FromMinutes(10), 5), (NodaTime.Duration.FromMinutes(15), 3), (NodaTime.Duration.FromMinutes(30), 6),
+        (NodaTime.Duration.FromHours(1), 4),
     ];
 
     public static Seq<Graduation> Time()
-        => new ValueFormat.Split(Piece(Duration.FromMinutes(1).TotalSeconds, ":"), Piece(Duration.FromHours(1).TotalMinutes, ":")) switch {
+        => new ValueFormat.Split(Piece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), Piece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")) switch {
             var clock => s_clock.Map(row => new Graduation(row.Step.TotalSeconds, row.Divisions, clock)),
         };
 }

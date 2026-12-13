@@ -1,22 +1,22 @@
-namespace Rasm.Drafting;
-
 using UnitsNet;
+
+namespace Rasm.Drafting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LineWidth {
-    public static readonly LineWidth Width013 = new(Length.FromMillimeters(0.13m));
-    public static readonly LineWidth Width018 = new(Length.FromMillimeters(0.18m));
-    public static readonly LineWidth Width025 = new(Length.FromMillimeters(0.25m));
-    public static readonly LineWidth Width035 = new(Length.FromMillimeters(0.35m));
-    public static readonly LineWidth Width050 = new(Length.FromMillimeters(0.5m));
-    public static readonly LineWidth Width070 = new(Length.FromMillimeters(0.7m));
-    public static readonly LineWidth Width100 = new(Length.FromMillimeters(1m));
-    public static readonly LineWidth Width140 = new(Length.FromMillimeters(1.4m));
-    public static readonly LineWidth Width200 = new(Length.FromMillimeters(2m));
+    public static readonly LineWidth Width013 = new(UnitsNet.Length.FromMillimeters(0.13m));
+    public static readonly LineWidth Width018 = new(UnitsNet.Length.FromMillimeters(0.18m));
+    public static readonly LineWidth Width025 = new(UnitsNet.Length.FromMillimeters(0.25m));
+    public static readonly LineWidth Width035 = new(UnitsNet.Length.FromMillimeters(0.35m));
+    public static readonly LineWidth Width050 = new(UnitsNet.Length.FromMillimeters(0.5m));
+    public static readonly LineWidth Width070 = new(UnitsNet.Length.FromMillimeters(0.7m));
+    public static readonly LineWidth Width100 = new(UnitsNet.Length.FromMillimeters(1m));
+    public static readonly LineWidth Width140 = new(UnitsNet.Length.FromMillimeters(1.4m));
+    public static readonly LineWidth Width200 = new(UnitsNet.Length.FromMillimeters(2m));
 
-    public Length Width { get; }
+    public UnitsNet.Length Width { get; }
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -38,7 +38,7 @@ public sealed partial class LineGroup {
     public static readonly LineGroup Group100 = new(LineWidth.Width100);
 
     internal LineWidth Wide { get; }
-    public (Angle Angle, Length Spacing) Hatching => (Angle.FromDegrees(45), Width(LineRole.Hatching.Weight).Width * 10);
+    public (Angle Angle, UnitsNet.Length Spacing) Hatching => (Angle.FromDegrees(45), Width(LineRole.Hatching.Weight).Width * 10);
     public LineWidth Width(LineWeight weight) => LineWidth.Items[LineWidth.Items.Count(width => width.Width < Wide.Width) + weight.Steps];
 }
 
@@ -79,7 +79,7 @@ public sealed partial class LineType {
 
     private readonly IterableNE<QuantityValue> _pattern;
 
-    public IterableNE<Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
+    public IterableNE<UnitsNet.Length> Pattern(LineWidth width, LineCap cap) => _pattern.Map(multiple => width.Width * cap.Drawn(multiple));
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]

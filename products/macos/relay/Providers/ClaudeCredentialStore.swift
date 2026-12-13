@@ -188,28 +188,29 @@ nonisolated struct ClaudeCredentialStore: Sendable {
 
     func moveItems(to destination: Self) async throws(AccountError) -> Bool {
         try await AccountError.catching {
-            let moves = try await Array(
-                Self.itemSuffixes.async.compactMap { suffix async throws(AccountError) -> (source: KeychainItem, copied: Bool)? in
-                    let source = item(service + suffix)
-                    let target = destination.item(destination.service + suffix)
-                    switch try await source.read() {
-                    case nil: return nil
-                    case _ where source.service == target.service: return nil
-                    case let held?:
-                        switch try await target.read() {
-                        case let stored? where stored == held: return (source, false)
-                        case .some: throw AccountError(.keychainItemConflict(target))
-                        case nil: try await target.write(held)
-                        }
-                        switch try await target.read() {
-                        case let stored? where stored == held: return (source, true)
-                        default: throw AccountError(.keychainItemMissing(target))
-                        }
-                    }
-                })
+            let moves = try await Array(Self.itemSuffixes.async.compactMap { suffix in try await moveItem(suffix: suffix, to: destination) })
             try Task.checkCancellation()
             try await moves.async.forEach { try await $0.source.delete() }
             return moves.contains(where: \.copied)
+        }
+    }
+
+    private func moveItem(suffix: String, to destination: Self) async throws(AccountError) -> (source: KeychainItem, copied: Bool)? {
+        let source = item(service + suffix)
+        let target = destination.item(destination.service + suffix)
+        switch try await source.read() {
+        case nil: return nil
+        case _ where source.service == target.service: return nil
+        case let held?:
+            switch try await target.read() {
+            case let stored? where stored == held: return (source, false)
+            case .some: throw AccountError(.keychainItemConflict(target))
+            case nil: try await target.write(held)
+            }
+            switch try await target.read() {
+            case let stored? where stored == held: return (source, true)
+            default: throw AccountError(.keychainItemMissing(target))
+            }
         }
     }
 

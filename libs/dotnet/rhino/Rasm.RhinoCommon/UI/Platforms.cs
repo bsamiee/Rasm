@@ -3,8 +3,6 @@ using Eto.Forms;
 
 namespace Rasm.RhinoCommon.UI;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IHostPlatform {
@@ -16,7 +14,7 @@ internal interface IHostPlatform {
 
     public IO<Unit> Digits(Control control);
 
-    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<Duration, bool> tick);
+    public IO<Func<bool, IO<Unit>>> FrameLink(Control view, Func<NodaTime.Duration, bool> tick);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

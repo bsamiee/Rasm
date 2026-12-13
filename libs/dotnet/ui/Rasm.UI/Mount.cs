@@ -13,8 +13,6 @@ using SuperLinq;
 
 namespace Rasm.UI;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Mount {
@@ -44,7 +42,7 @@ public sealed record Mount {
     internal Animations Animations { get; init; } = Animations.Idle;
     internal Timers Timers { get; init; } = Timers.Idle;
     private HashMap<Seq<Key>, Focus> Returns { get; init; }
-    internal Duration LastTick { get; init; }
+    internal NodaTime.Duration LastTick { get; init; }
 
     // --- [DERIVED]
 
@@ -73,7 +71,7 @@ public sealed record Mount {
     internal bool Animating(Seq<Seq<Key>> animated)
         => Host.Visibility.Drawn && (!Animations.Fades.IsEmpty || !Animations.Morphing.IsEmpty || !Animations.Leaving.IsEmpty || !Clocks(animated).IsEmpty);
 
-    internal HashMap<InteractionState, float> StateLayers(Duration now) => Animations.StateLayers(Active(), now);
+    internal HashMap<InteractionState, float> StateLayers(NodaTime.Duration now) => Animations.StateLayers(Active(), now);
 
     internal Seq<PlacedLayer> Layers => Scene.Layers.Choose(PlacedLayer.Of);
 
@@ -86,15 +84,15 @@ public sealed record Mount {
             var mount => mount with { Output = mount.WithEffects(mount.Watched(None)).Output with { Damage = [SKRect.Create(host.Size)] } },
         });
 
-    public Fin<Mount> Show(View view, Duration now)
+    public Fin<Mount> Show(View view, NodaTime.Duration now)
         => Scene.Reconcile(view).Map(moved => Completed((this with { Animations = Animations.Started(Scene, moved.Scene, now) }).Applied(moved), now));
 
-    public Mount Rehost(Host host, StyleSheet sheet, Duration now)
+    public Mount Rehost(Host host, StyleSheet sheet, NodaTime.Duration now)
         => Completed(Restyled(host, sheet, now).Then(mount => Host.Visibility.HasKeyFocus && !host.Visibility.HasKeyFocus ? mount.Cancel() : mount.Unhandled), now);
 
-    public Mount Receive(InputEvent input, Duration now) => Completed(this.Dispatched(input), now);
+    public Mount Receive(InputEvent input, NodaTime.Duration now) => Completed(this.Dispatched(input), now);
 
-    internal Mount Tick(Duration now, Seq<Seq<Key>> animated) {
+    internal Mount Tick(NodaTime.Duration now, Seq<Seq<Key>> animated) {
         (Animations Animations, Seq<SKRect> Damage) ticked = Animations.Tick(Scene, LastTick, now);
         HashMap<Seq<Key>, Countdown> expired = Timers.Expiries.Filter(countdown => countdown.Elapsed(now));
         HashMap<Seq<Key>, Countdown> opened = Timers.Hovers.Filter(countdown => countdown.Elapsed(now));
@@ -108,7 +106,7 @@ public sealed record Mount {
             : Completed(moved.Then(next => next.Reopened(opened.Keys.Fold(next.Opened, static (held, path) => held.TryAdd(path, None)))), now);
     }
 
-    private Mount Restyled(Host host, StyleSheet sheet, Duration now) {
+    private Mount Restyled(Host host, StyleSheet sheet, NodaTime.Duration now) {
         SceneChange styled = Host with { Size = host.Size, Visibility = host.Visibility } == host && Scene.Layout.Cascade.Sheet.Equals(sheet) ? Scene.Unchanged : Scene.Restyle(host, sheet);
         SceneChange sized = styled.Scene.Layout.Frame.Size == host.Size ? styled.Scene.Unchanged : styled.Scene.Resize(host);
         return this with {
@@ -121,7 +119,7 @@ public sealed record Mount {
 
     // --- [COMPLETION]
 
-    private Mount Completed(Mount routed, Duration now) {
+    private Mount Completed(Mount routed, NodaTime.Duration now) {
         Mount done = routed.Then(static next => next.Opening()).Then(next => next.Revealing(this)).Then(next => next.Pruning(this)).Then(next => next.Layering(this)).Then(static next => next.Hovering())
             .Then(next => next.Nearing(this)).Then(next => next.Fragmenting(this)).Then(next => next.Watching(this)).Then(next => next.Tweening(this, now));
         Option<Vector2> detent = done.Routing.ActiveTrack.Bind(static track => track.Detent);
@@ -230,7 +228,7 @@ public sealed record Mount {
     private Mount Watching(Mount prior)
         => ReferenceEquals(prior.Scene, Scene) && prior.Hover == Hover && prior.Routing.Pointer == Routing.Pointer && prior.Nearest == Nearest ? Unhandled : WithEffects(Watched(Some(prior)));
 
-    private Mount Tweening(Mount prior, Duration now) {
+    private Mount Tweening(Mount prior, NodaTime.Duration now) {
         (Animations Animations, Seq<SKRect> Damage) faded = Animations.Pruned(Scene).Fading(prior.Scene, Scene, prior.Active(), Active(), now);
         return this with { Animations = faded.Animations, Timers = Timers.Rearmed(Scene, Routing.Pointer, Pending, now), LastTick = now, Output = new Output(faded.Damage, [], None) };
     }
@@ -296,7 +294,7 @@ public sealed record Mount {
 
     internal Option<Scroller> Thumb(Seq<Key> path) => Scene.Scroller(path).Filter(scroller => scroller.Owner != path);
 
-    private HashMap<Seq<Key>, Duration> Pending
+    private HashMap<Seq<Key>, NodaTime.Duration> Pending
         => toHashMap(Scene.Triggered.Filter(held => held.Delay.IsSome && !Opened.ContainsKey(held.Layout.Path) && Over(held)).Choose(static held => held.Delay.Map(delay => (held.Layout.Path, delay))));
 
     private bool Over(PlacedLayer held)

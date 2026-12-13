@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
-using Eto.Drawing;
 using Grasshopper2.UI.Snap;
 using Grasshopper2.Undo;
 using Rasm.Benchmarking;

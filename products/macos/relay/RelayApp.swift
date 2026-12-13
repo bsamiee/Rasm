@@ -16,9 +16,7 @@ internal import SwiftUI
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public enum RelayApp {
-    public static func main() -> Never {
-        AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), services: { [MenuBar()] })
-    }
+    public static func main() -> Never { AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400)), { [MenuBar()] }) }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

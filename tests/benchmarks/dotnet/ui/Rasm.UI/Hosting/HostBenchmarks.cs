@@ -4,8 +4,6 @@ using Rasm.UI.Hosting;
 
 namespace Rasm.UI.Benchmarks.Hosting;
 
-using NodaTime;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum HostRegime {
@@ -36,7 +34,7 @@ public class HostBenchmarks {
     }
 
     [Benchmark]
-    public Mount Rehost() => ProceduralFixtures.Required(_mount).Rehost(ProceduralFixtures.Required(_host), MountFixtures.Spacious, Duration.Zero);
+    public Mount Rehost() => ProceduralFixtures.Required(_mount).Rehost(ProceduralFixtures.Required(_host), MountFixtures.Spacious, NodaTime.Duration.Zero);
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Rehost), _expected, MountFixtures.Digest(nameof(Rehost), Rehost()));

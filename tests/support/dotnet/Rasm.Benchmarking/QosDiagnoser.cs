@@ -7,10 +7,9 @@ using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
+using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
-
-using BenchmarkDotNet.Validators;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,7 +32,7 @@ public sealed class QosDiagnoser : IInProcessDiagnoser {
 
     public void DisplayResults(ILogger logger) { }
 
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) => AsyncEnumerable.Empty<ValidationError>();
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters) => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
 
     public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
 
@@ -56,8 +55,8 @@ public sealed class QosHandler : EngineListener, IInProcessDiagnoserHandler {
 
     public string SerializeResults() => "";
 
-    protected override void OnEventWritten(EventWrittenEventArgs eventData) =>
-        _applied = eventData.Opcode is EventOpcode.Start ? _applied.Bind(static _ => DarwinKernel.Interactive()) : _applied;
+    protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        => _applied = eventData.Opcode is EventOpcode.Start ? _applied.Bind(static _ => DarwinKernel.Interactive()) : _applied;
 
     private Unit Released() {
         _ = Mute();

@@ -1,7 +1,7 @@
 import { isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenNumber, isTokenPercentage } from '@csstools/css-tokenizer';
 import { Array, Effect, Filter, Option, pipe, type Predicate, Record, Schema, Struct } from 'effect';
-import { type Declaration, type Node, type Root, Rule } from 'postcss';
+import type { Declaration, Node, Root } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -41,7 +41,7 @@ const keyframed = (decl: Declaration, sheet: Scope['sheet']): boolean =>
     pipe(Value.idents(decl), (names) =>
         sheet.atRules
             .filter((atRule) => Sheet.isKeyframes(atRule) && names.has(atRule.params.trim().toLowerCase()))
-            .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop instanceof Rule ? Sheet.declarations(stop) : [])))
+            .flatMap((atRule) => (atRule.nodes ?? []).flatMap((stop) => (stop.type === 'rule' ? Sheet.declarations(stop) : [])))
             .some((frame) => !ANIMATION_PROPS.has(frame.prop.toLowerCase()) && isolates(frame, sheet)),
     );
 
@@ -73,7 +73,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'backdrop-filter' && isDefinite(decl))
             .flatMap((decl) =>
-                Sheet.owner(decl).pipe(
+                Selector.owner(decl).pipe(
                     Option.flatMap((owner) =>
                         Array.findFirst(
                             Sheet.related(owner)
@@ -92,7 +92,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
         sheet.declarations
             .filter((decl) => decl.prop.toLowerCase() === 'field-sizing' && Value.idents(decl).has('content'))
             .flatMap((decl) =>
-                Sheet.owner(decl).pipe(
+                Selector.owner(decl).pipe(
                     Option.filter(
                         (owner) =>
                             !Sheet.related(owner)
@@ -106,7 +106,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
     startingStyleDiscrete: ({ sheet }) =>
         sheet.atRules.filter(Sheet.at('starting-style')).flatMap((atRule) =>
             pipe(
-                Option.match(Sheet.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child): child is Rule => child instanceof Rule) }),
+                Option.match(Selector.owner(atRule), { onSome: Array.of, onNone: () => (atRule.nodes ?? []).filter((child) => child.type === 'rule') }),
                 (targets) => [...new Set(targets.flatMap((rule) => Sheet.related(rule).element))].flatMap(Sheet.declarations),
                 (decls) => Sheet.transitions(decls).flatMap(({ tokens, mayAllowDiscrete }) => (mayAllowDiscrete ? [] : Array.filterMap(tokens, Filter.fromPredicateOption(Value.ident)))),
                 (transitioned) => Array.findFirst(transitioned, (name) => DISCRETE_PROPS.has(name)),

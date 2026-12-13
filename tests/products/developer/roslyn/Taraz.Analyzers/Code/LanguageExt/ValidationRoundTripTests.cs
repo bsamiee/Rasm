@@ -15,7 +15,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
 
     [Fact]
     public Task DeletesRoundTripConversionsDirectOrThroughApplyOrTraverse() {
-        const string composition = """
+        const string Composition = """
         internal static class CustomComposition {
             internal static Fin<int> Paired(Fin<int> left, Fin<int> right) =>
                 (left.ToValidation(), right.ToValidation()).Pretend(static (first, second) => first + second).As().ToFin();
@@ -64,7 +64,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
                 internal static Fin<int> Commented(Fin<int> value) => value.ToValidation(/* conversion */).{|#10:ToFin()|};
             }
 
-            {{composition}}
+            {{Composition}}
             """,
             [
                 Diagnostic().WithLocation(0).WithArguments("Apply", "ToValidation", "ToFin").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
@@ -111,7 +111,7 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
                 internal static Fin<int> Commented(Fin<int> value) => value /* conversion */;
             }
 
-            {{composition}}
+            {{Composition}}
             """);
     }
 

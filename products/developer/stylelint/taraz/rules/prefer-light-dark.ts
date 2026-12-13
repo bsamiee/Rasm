@@ -1,7 +1,7 @@
 import type { ComponentValue } from '@csstools/css-parser-algorithms';
 import type { DSNode } from 'css-tree';
 import { Array, Option } from 'effect';
-import { Declaration } from 'postcss';
+import type { Declaration } from 'postcss';
 import type { PostcssResult } from 'stylelint';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -43,21 +43,21 @@ const preferLightDark = LintRule.make(import.meta.url, {
             .mediaFeatures()
             .filter(
                 ({ node, feature }) =>
-                    (node instanceof Declaration || Sheet.at('media')(node)) &&
+                    (node.type === 'decl' || Sheet.at('media')(node)) &&
                     feature.getName().toLowerCase() === 'prefers-color-scheme' &&
                     !Sheet.ancestors(node).some((ancestor) => Sheet.at('supports')(ancestor) && Value.collect(Value.of(ancestor), (part) => (Value.isCall('light-dark')(part) ? { emit: [part], recurse: false } : {})).length > 0),
             );
         const media = new Set(features.map(({ node }) => node).filter(Sheet.at('media')));
         const affects = new Set(
             (media.size === 0 ? [] : sheet.declarations).flatMap((decl) => {
-                const guarded = Sheet.ancestors(decl).filter((ancestor) => Sheet.at('media')(ancestor) && media.has(ancestor));
+                const guarded = Sheet.ancestors(decl).filter((ancestor) => ancestor.type === 'atrule' && media.has(ancestor));
                 return guarded.length > 0 && adaptive(result, decl, [Value.of(decl)]) ? guarded : [];
             }),
         );
         return [
             ...features
                 .filter(({ node }) =>
-                    node instanceof Declaration
+                    node.type === 'decl'
                         ? Option.exists(Array.head(Value.significant(Value.of(node))), (part) => {
                               const branches = Value.isCall('if')(part) ? Value.branches(part) : [];
                               return (

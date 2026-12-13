@@ -27,22 +27,22 @@ internal sealed record CaseReading {
 
     public CaseReading Placed(string fact, double value) => this with { Host = Host.SetItem(fact, value) };
 
-    public CaseReading Merged(CaseReading launch) =>
-        new() {
+    public CaseReading Merged(CaseReading launch)
+        => new() {
             Totals = Joined(Totals, launch.Totals, double.Max),
             Series = Joined(Series, launch.Series, static (held, next) => held.AddRange(next)),
             Host = Joined(Host, launch.Host, double.Min),
         };
 
-    private static ImmutableSortedDictionary<string, T> Joined<T>(ImmutableSortedDictionary<string, T> held, ImmutableSortedDictionary<string, T> launch, Func<T, T, T> join) =>
-        launch.Aggregate(held, (joined, entry) => joined.SetItem(entry.Key, joined.TryGetValue(entry.Key, out var prior) ? join(prior, entry.Value) : entry.Value));
+    private static ImmutableSortedDictionary<string, T> Joined<T>(ImmutableSortedDictionary<string, T> held, ImmutableSortedDictionary<string, T> launch, Func<T, T, T> join)
+        => launch.Aggregate(held, (joined, entry) => joined.SetItem(entry.Key, joined.TryGetValue(entry.Key, out T? prior) ? join(prior, entry.Value) : entry.Value));
 
     // --- [CODEC]
 
     public string Encode() => JsonSerializer.Serialize(this, ReadingJson.Default.CaseReading);
 
-    public static CaseReading Decode(string text) =>
-        JsonSerializer.Deserialize(text, ReadingJson.Default.CaseReading) ?? throw new InvalidDataException($"Diagnoser handler sent no reading: '{text}'.");
+    public static CaseReading Decode(string text)
+        => JsonSerializer.Deserialize(text, ReadingJson.Default.CaseReading) ?? throw new InvalidDataException($"Diagnoser handler sent no reading: '{text}'.");
 }
 
 internal sealed record SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>> Series, ImmutableSortedDictionary<string, double> Host, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error);

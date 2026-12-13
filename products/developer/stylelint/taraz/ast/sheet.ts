@@ -4,7 +4,7 @@ import { isTokenString } from '@csstools/css-tokenizer';
 import { type CustomFunction, parseFromTokens, parseFunctionParameters } from '@csstools/custom-function-parser';
 import { type CustomMedia, type MediaFeature, parseCustomMediaFromTokens } from '@csstools/media-query-list-parser';
 import { Array, Data, Filter, HashSet, Match, Option } from 'effect';
-import { AtRule, type ChildNode, Container, Declaration, type Node, type Root, Rule } from 'postcss';
+import type { AnyNode, AtRule, ChildNode, Container, Declaration, Root, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Value } from '#/ast/value';
 
@@ -99,20 +99,20 @@ class Sheet extends Data.Class<{
     static readonly #media = new WeakMap<Value, readonly MediaFeature[]>();
     static readonly #customMedia = new WeakMap<Value, Option.Option<CustomMedia>>();
     static readonly #selectors = new WeakMap<Sheet, ReadonlyMap<string, readonly Rule[]>>();
-    static readonly #layers = new WeakMap<Node, Option.Option<LayerName>>();
+    static readonly #layers = new WeakMap<AnyNode, Option.Option<LayerName>>();
     static readonly #signatures = new WeakMap<Value, Option.Option<CustomFunction>>();
 
     static index(root: Root): Sheet {
         return Sheet.#held.getOrInsertComputed(root, (sheet) => {
             const nodes = Sheet.#tree(sheet);
-            const declarations = nodes.filter((node): node is Declaration => node instanceof Declaration);
-            const rules = nodes.filter((node): node is Rule => node instanceof Rule);
-            const atRules = nodes.filter((node): node is AtRule => node instanceof AtRule);
+            const declarations = nodes.filter((node) => node.type === 'decl');
+            const rules = nodes.filter((node) => node.type === 'rule');
+            const atRules = nodes.filter((node) => node.type === 'atrule');
             return new Sheet({
                 declarations,
                 rules,
                 atRules,
-                containers: [sheet, ...nodes.filter((node): node is AtRule | Rule => node instanceof Rule || node instanceof AtRule)],
+                containers: [sheet, ...nodes.filter((node) => node.type === 'rule' || node.type === 'atrule')],
                 registry: Registry.of(declarations, atRules),
                 shadow: rules.some(Selector.isShadow),
             });
@@ -125,7 +125,7 @@ class Sheet extends Data.Class<{
 
     mediaFeatures(): readonly { readonly node: AtRule | Declaration; readonly feature: MediaFeature }[] {
         return [...this.atRules.filter(({ name }) => MEDIA_PRELUDE.test(name)), ...this.declarations.filter(({ value }) => MEDIA_FUNCTION.test(value) || value.includes('\\'))].flatMap((node) =>
-            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) => (node instanceof Declaration ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
+            Sheet.#media.getOrInsertComputed(Value.parsed(node), ({ nodes }) => (node.type === 'decl' ? Value.collect(nodes, (part) => (Value.isCall('media')(part) ? { emit: Value.media(part), recurse: false } : {})) : Sheet.#mediaPrelude(node, nodes))).map((feature) => ({ node, feature })),
         );
     }
 
@@ -146,21 +146,17 @@ class Sheet extends Data.Class<{
     }
 
     static #tree(container: Container): readonly ChildNode[] {
-        return (container.nodes ?? []).flatMap((child) => (child instanceof Container ? [child, ...Sheet.#tree(child)] : [child]));
+        return (container.nodes ?? []).flatMap((child) => ('nodes' in child ? [child, ...Sheet.#tree(child)] : [child]));
     }
 
     // --- [ANCESTRY]
 
-    static ancestors(node: Node): readonly Node[] {
-        return Array.unfold(node.parent, (current) => Option.map(Option.fromNullishOr(current), (held) => [held, held.parent] as const));
-    }
-
-    static owner(node: Node): Option.Option<Rule> {
-        return Array.head(Sheet.#enclosing(node));
+    static ancestors(node: AtRule | Declaration | Rule): readonly (AtRule | Root | Rule)[] {
+        return Array.unfold(node.parent, (current) => Option.map(Option.fromNullishOr(current), (held) => [held, held.type === 'root' ? undefined : held.parent] as const));
     }
 
     static declarations(container: Container): readonly Declaration[] {
-        return (container.nodes ?? []).filter((child): child is Declaration => child instanceof Declaration);
+        return (container.nodes ?? []).filter((child) => child.type === 'decl');
     }
 
     static transitions(declarations: readonly Declaration[]) {
@@ -182,24 +178,20 @@ class Sheet extends Data.Class<{
     }
 
     static at(name: string) {
-        return (node: Node): node is AtRule => node instanceof AtRule && node.name.toLowerCase() === name;
+        return (node: AnyNode): node is AtRule => node.type === 'atrule' && node.name.toLowerCase() === name;
     }
 
-    static isKeyframes(node: Node): node is AtRule {
-        return node instanceof AtRule && KEYFRAMES.test(node.name);
+    static isKeyframes(node: AnyNode): node is AtRule {
+        return node.type === 'atrule' && KEYFRAMES.test(node.name);
     }
 
     static related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
-        const chain = [rule, ...Sheet.#enclosing(rule)];
+        const chain = [rule, ...Sheet.ancestors(rule).filter((node) => node.type === 'rule')];
         const [same, outer] = Array.span(Array.zip(chain, [true, ...chain.map((entry) => Selector.of(entry).refines)]), ([, reached]) => reached);
         const peers = (rules: readonly (readonly [Rule, boolean])[]): readonly Rule[] => [...new Set(rules.flatMap(([entry]) => Sheet.index(entry.root()).bySelector().get(Selector.of(entry).canonical) ?? [entry]))];
         const element = peers(same);
         const own = new Set(element);
         return { element, enclosing: peers(outer).filter((entry) => !own.has(entry)) };
-    }
-
-    static #enclosing(node: Node): readonly Rule[] {
-        return Sheet.ancestors(node).filter((ancestor): ancestor is Rule => ancestor instanceof Rule);
     }
 
     // --- [LAYERS]
@@ -208,9 +200,12 @@ class Sheet extends Data.Class<{
         return parse(atRule.params);
     }
 
-    static layerOf(node: Node): Option.Option<LayerName> {
-        return Sheet.#layers.getOrInsertComputed(node, (current) =>
-            Option.flatMap(Option.fromNullishOr(current.parent), (parent) => (Sheet.at('layer')(parent) ? Option.map(Array.head(Sheet.layerNames(parent)), (own) => Option.match(Sheet.layerOf(parent), { onNone: () => own, onSome: (prefix) => prefix.concat(own) })) : Sheet.layerOf(parent))),
+    static layerOf(node: AtRule | Declaration | Rule): Option.Option<LayerName> {
+        return Sheet.#layers.getOrInsertComputed(node, () =>
+            Option.flatMap(
+                Option.liftPredicate(node.parent, (held) => held !== undefined && held.type !== 'root'),
+                (parent) => (Sheet.at('layer')(parent) ? Option.map(Array.head(Sheet.layerNames(parent)), (own) => Option.match(Sheet.layerOf(parent), { onNone: () => own, onSome: (prefix) => prefix.concat(own) })) : Sheet.layerOf(parent)),
+            ),
         );
     }
 
@@ -228,7 +223,7 @@ class Sheet extends Data.Class<{
         );
     }
 
-    static isWithinLayer(node: Node, layers: ReadonlySet<string>): boolean {
+    static isWithinLayer(node: AtRule | Declaration | Rule, layers: ReadonlySet<string>): boolean {
         return Sheet.layerOf(node).pipe(
             Option.flatMap((layer) => Array.head(layer.segments())),
             Option.exists((first) => layers.has(first.toLowerCase())),
@@ -237,7 +232,7 @@ class Sheet extends Data.Class<{
 
     // --- [SCOPES]
 
-    static enclosingFunction(node: Node): Option.Option<AtRule> {
+    static enclosingFunction(node: AtRule | Declaration): Option.Option<AtRule> {
         return Array.findFirst(Sheet.ancestors(node), Sheet.at('function'));
     }
 

@@ -13,8 +13,8 @@ namespace Rasm.Benchmarking;
 internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase, Option<CaseReading>> reading) : IExporter {
     public string Name => $"{nameof(IterationSampleExporter)}-{source}";
 
-    public ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken) =>
-        toSeq(summary.Reports).Choose(report => Sampled(report, logger)).Strict() switch {
+    public ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken)
+        => toSeq(summary.Reports).Choose(report => Sampled(report, logger)).Strict() switch {
             { IsEmpty: true } => ValueTask.CompletedTask,
             var sampled => WrittenAsync(
                 Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json"),
@@ -23,8 +23,8 @@ internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase,
                 cancellationToken),
         };
 
-    private Option<(string Benchmark, SampleEntry Entry)> Sampled(BenchmarkReport report, ILogger logger) =>
-        reading(report.BenchmarkCase).Filter(static held => !held.Series.IsEmpty || !held.Host.IsEmpty).Bind(held =>
+    private Option<(string Benchmark, SampleEntry Entry)> Sampled(BenchmarkReport report, ILogger logger)
+        => reading(report.BenchmarkCase).Filter(static held => !held.Series.IsEmpty || !held.Host.IsEmpty).Bind(held =>
             (Benchmark: FullNameProvider.GetBenchmarkName(report.BenchmarkCase),
              Iterations: report.AllMeasurements.Count(static measurement => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual })) switch {
                  var (benchmark, iterations) when held.Series.Values.All(series => series.Length == iterations) => Some((benchmark, new SampleEntry(held.Series, held.Host, Error: null))),

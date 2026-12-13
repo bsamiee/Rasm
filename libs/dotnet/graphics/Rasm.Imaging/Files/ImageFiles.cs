@@ -21,11 +21,10 @@ using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using UnitsNet;
 using static Wacton.Unicolour.RgbModels;
 
 namespace Rasm.Imaging.Files;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -107,7 +106,7 @@ public abstract partial record ImageFile {
             => Scanlines(stream, Frame, Depth, Alpha, metadata, RgbFields(Depth, Encoding, metadata), []);
     }
 
-    public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<Length> FocalLength, Option<float> Aperture) : ImageFile {
+    public sealed record Dng(PixelFrame Frame, Gamut Gamut, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : ImageFile {
         private static readonly float[] s_neutral = [1f, 1f, 1f];
         private static readonly Seq<TiffFieldInfo> s_optics = [
             new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),

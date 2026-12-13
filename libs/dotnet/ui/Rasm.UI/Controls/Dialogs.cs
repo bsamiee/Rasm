@@ -8,8 +8,6 @@ using Rasm.UI.Styling;
 
 namespace Rasm.UI.Controls;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DialogAction(CommandPresentation Presentation, IO<Unit> Run) {
@@ -110,7 +108,7 @@ public sealed record Palette<TItem>(Seq<TItem> Items, Func<TItem, CommandPresent
     }
 }
 
-public sealed record Toast(Key Key, View Content, Option<Duration> Lifetime);
+public sealed record Toast(Key Key, View Content, Option<NodaTime.Duration> Lifetime);
 
 public sealed record Toasts(Seq<Toast> Shown, Func<Key, IO<Unit>> Dismissed) {
     private static readonly Key s_surface = new Key.Ordinal(0);

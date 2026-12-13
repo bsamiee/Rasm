@@ -536,7 +536,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             (0..<8).forEach { _ in
                 group.addTask {
                     try await pipelineLibrary.renderPipeline(
-                        vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.premultipliedAlpha, .opaque],
+                        vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.premultipliedAlpha, .disabled],
                         unspecialized: true)
                 }
             }
@@ -568,10 +568,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         #expect(specialized === specializedCached)
 
         let additiveRender = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.additive, .opaque],
+            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.additive, .disabled],
             writeMasks: [.red, .all])
         let maxBlendRender = try await pipelineLibrary.renderPipeline(
-            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.max, .opaque])
+            vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: [.bgra8Unorm, .rgba32Float], blendModes: [.max, .disabled])
         #expect(additiveRender !== maxBlendRender)
 
         await #expect(throws: RenderingError(.functionNotFound(["missing_kernel"]))) { _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel") }

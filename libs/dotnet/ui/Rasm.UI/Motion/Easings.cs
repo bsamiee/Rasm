@@ -2,8 +2,6 @@ using MathNet.Numerics.RootFinding;
 
 namespace Rasm.UI.Motion;
 
-using NodaTime;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -47,7 +45,7 @@ public abstract partial record TimingCurve {
 
     // --- [SAMPLING]
 
-    internal abstract Option<(double Progress, double Rate)> At(Duration elapsed);
+    internal abstract Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed);
 
     internal virtual TimingCurve WithVelocity(double velocity) => this;
 
@@ -71,36 +69,36 @@ public abstract partial record TimingCurve {
     // --- [CASES]
 
     public sealed record Instant : TimingCurve {
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed) => None;
+        internal override Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed) => None;
     }
 
-    public sealed record Eased(Duration Length, Easing Easing) : TimingCurve {
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
-            => Length > Duration.Zero && elapsed >= Duration.Zero && elapsed < Length
+    public sealed record Eased(NodaTime.Duration Length, Easing Easing) : TimingCurve {
+        internal override Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
+            => Length > NodaTime.Duration.Zero && elapsed >= NodaTime.Duration.Zero && elapsed < Length
                 ? Fraction.Validated((float)(elapsed / Length)).ToOption().Bind(Easing.At).Map(sampled => (sampled.Progress, sampled.Slope / Length.TotalSeconds))
                 : None;
     }
 
-    public sealed record Spring(Duration Response, Factor Damping, Factor Rest) : TimingCurve {
+    public sealed record Spring(NodaTime.Duration Response, Factor Damping, Factor Rest) : TimingCurve {
         public double Initial { get; init; }
 
         private double Frequency => double.Tau / Response.TotalSeconds;
 
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
-            => Response > Duration.Zero && elapsed >= Duration.Zero
+        internal override Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
+            => Response > NodaTime.Duration.Zero && elapsed >= NodaTime.Duration.Zero
                 ? Oscillated((float)Damping, double.Tau * (elapsed / Response), Initial / Frequency, Rest).Map(moved => (moved.Progress, Frequency * moved.Rate))
                 : None;
 
         internal override TimingCurve WithVelocity(double velocity) => this with { Initial = double.IsFinite(velocity) ? velocity : 0d };
     }
 
-    public sealed record Decay(Duration TimeConstant, Factor Rest) : TimingCurve {
+    public sealed record Decay(NodaTime.Duration TimeConstant, Factor Rest) : TimingCurve {
         private readonly Option<double> _initial;
 
-        public double Initial { get => _initial.IfNone(TimeConstant > Duration.Zero ? 1d / TimeConstant.TotalSeconds : 0d); init => _initial = value; }
+        public double Initial { get => _initial.IfNone(TimeConstant > NodaTime.Duration.Zero ? 1d / TimeConstant.TotalSeconds : 0d); init => _initial = value; }
 
-        internal override Option<(double Progress, double Rate)> At(Duration elapsed)
-            => TimeConstant > Duration.Zero && elapsed >= Duration.Zero
+        internal override Option<(double Progress, double Rate)> At(NodaTime.Duration elapsed)
+            => TimeConstant > NodaTime.Duration.Zero && elapsed >= NodaTime.Duration.Zero
                 ? Oscillated(1d, elapsed / TimeConstant, Initial * TimeConstant.TotalSeconds, Rest).Map(moved => (moved.Progress, moved.Rate / TimeConstant.TotalSeconds))
                 : None;
 

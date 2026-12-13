@@ -44,8 +44,13 @@ const OptionalStrings = Schema.Array(Schema.String).pipe(Schema.optionalKey);
 
 const LibraryManifest = Schema.Struct({ package: Schema.Struct({ name: Schema.String }) });
 
+const DependencyTable = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Struct({ git: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String), version: Schema.optionalKey(Schema.String), workspace: Schema.optionalKey(Schema.Boolean) })])).pipe(Schema.optionalKey);
+const DependencyGroups = Schema.Struct(Struct.Record(['dependencies', 'build-dependencies', 'build_dependencies'], DependencyTable));
+const ManifestDependencies = Schema.Struct({ ...DependencyGroups.fields, target: Schema.optionalKey(Schema.Record(Schema.String, DependencyGroups)) });
+
 const RootManifest = Schema.Struct({
-    workspace: Schema.optionalKey(Schema.Struct({ members: OptionalStrings })),
+    ...ManifestDependencies.fields,
+    workspace: Schema.optionalKey(Schema.Struct({ members: OptionalStrings, dependencies: DependencyTable })),
     profile: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ inherits: Schema.optionalKey(Schema.String), panic: Schema.optionalKey(Schema.String) }))),
 });
 
@@ -90,7 +95,7 @@ const plugin = Plugin({
                                     manifest_path: WorkspacePath,
                                     readme: Schema.NullOr(Schema.String),
                                     publish: Schema.String.pipe(Schema.Array, Schema.NullOr),
-                                    dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath) })),
+                                    dependencies: Schema.Array(Schema.Struct({ name: Schema.String, path: Schema.optionalKey(WorkspacePath), source: Schema.NullOr(Schema.String), req: Schema.String, kind: Schema.NullOr(Schema.String) })),
                                     targets: Schema.Array(Schema.Struct({ kind: Schema.Array(Schema.String), crate_types: Schema.Array(Schema.String), name: Schema.String, src_path: WorkspacePath, test: Schema.Boolean, doctest: Schema.Boolean })),
                                     metadata: Schema.NullOr(
                                         Schema.Struct({
@@ -125,10 +130,11 @@ const plugin = Plugin({
                     const directory = join(workspaceRoot, cwd);
                     const manifest = posix.join(cwd, MANIFEST);
                     const environment = Record.map(ENVIRONMENT_VARS, context.env);
-                    const [{ workspace, profile = {} }, configured] = yield* Effect.all(
+                    const [rootManifest, configured] = yield* Effect.all(
                         [NxWorkspace.decodeFile(RootManifest, manifest, { root: workspaceRoot, parse: Toml.parse }), run(['cargo', '-Zunstable-options', 'config', 'get', '--format', 'toml', '--show-origin'], { cwd: directory, env: { RUSTC_BOOTSTRAP: '1' } }).pipe(Effect.map(Struct.get('stdout')))],
                         { concurrency: 'unbounded' },
                     );
+                    const { workspace, profile = {} } = rootManifest;
                     const settings = yield* NxWorkspace.decode(Settings, 'cargo config get', { parse: Toml.parse })(configured);
                     const origin = (fragment: string) =>
                         Option.fromUndefinedOr(String.split(configured, '\n').find((line) => line.includes(fragment) && line.includes(' # '))).pipe(
@@ -159,11 +165,27 @@ const plugin = Plugin({
                     const denied = Option.firstSomeOf([environment.warnings, Option.fromUndefinedOr(settings.build?.warnings)]).pipe(Option.contains('deny'));
                     const linted = (metadata?.dylint?.libraries ?? []).length > 0;
                     const dylint = linted && process.platform !== 'win32';
-                    const crates = packages.map((crate) => {
-                        const kinds = new Set(crate.targets.flatMap(Struct.get('kind')));
-                        const versioned = crate.version !== '0.0.0' || crate.publish === null;
-                        return { ...crate, root: posix.dirname(crate.manifest_path), uplifted: crate.targets.filter(uplifts), kinds, versioned, installable: kinds.has('bin') && versioned, pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path) };
-                    });
+                    const crates = yield* Effect.forEach(
+                        packages,
+                        Effect.fnUntraced(function* (crate) {
+                            const kinds = new Set(crate.targets.flatMap(Struct.get('kind')));
+                            const versioned = crate.version !== '0.0.0' || crate.publish === null;
+                            const ambiguous = crate.dependencies.some(({ kind, req, path, source }) => kind !== 'dev' && req === '*' && (path !== undefined || source?.startsWith('git+') === true));
+                            const declared = ambiguous && crate.manifest_path !== manifest ? yield* NxWorkspace.decodeFile(ManifestDependencies, crate.manifest_path, { root: workspaceRoot, parse: Toml.parse }) : rootManifest;
+                            const normalizable =
+                                !ambiguous ||
+                                [declared, ...Record.values(declared.target ?? {})].every((tables) =>
+                                    Record.keys(DependencyGroups.fields).every((group) =>
+                                        Record.toEntries(tables[group] ?? {}).every(([name, local]) => {
+                                            const dependency = Predicate.isObject(local) && local.workspace === true ? workspace?.dependencies?.[name] : local;
+                                            return !Predicate.isObject(dependency) || dependency.version !== undefined || (dependency.git === undefined && dependency.path === undefined);
+                                        }),
+                                    ),
+                                );
+                            return { ...crate, root: posix.dirname(crate.manifest_path), uplifted: crate.targets.filter(uplifts), kinds, versioned, normalizable, installable: kinds.has('bin') && versioned, pathDependencies: crate.dependencies.flatMap(({ path = [] }) => path) };
+                        }),
+                        { concurrency: 'unbounded' },
+                    );
                     const lintLibraries = yield* Effect.forEach(dylint ? (metadata?.dylint?.libraries ?? []) : [], (row) =>
                         'path' in row ? Effect.map(NxWorkspace.decodeFile(LibraryManifest, posix.join(cwd, row.path, MANIFEST), { root: workspaceRoot, parse: Toml.parse }), ({ package: { name } }) => name) : Effect.succeed(posix.basename(row.pattern)),
                     );
@@ -311,7 +333,8 @@ const plugin = Plugin({
                                     const mutated = crates.filter((other) => crate.pathDependencies.includes(other.root) && other.versioned && !other.targets.some(Struct.get('test'))).map(Struct.get('name'));
                                     const mutation = (tested && Array.isReadonlyArrayNonEmpty(mutated) ? mutants : Option.none()).pipe(Option.map(({ input, output }) => ({ input, folder: Option.map(output, (at) => posix.join(at, projectName)) })));
                                     const snapshots = crate.dependencies.some((dependency) => dependency.name === 'insta') ? [...insta, ...INSTA_ENV_VARS.map((env) => ({ env }))] : [];
-                                    const packed = versioned && linked.every((other) => other.publish?.length !== 0) ? artifacts.map((artifact) => NxWorkspace.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
+                                    const packable = versioned && crate.normalizable && linked.every((other) => other.normalizable && other.publish?.length !== 0);
+                                    const packed = packable ? artifacts.map((artifact) => NxWorkspace.fileset(posix.join(artifact, 'package', `${name}-${version}.crate`))) : [];
                                     const inputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => NxWorkspace.fileset(at)), ...lintInputs];
                                     const selection = [...features, ...COMPILER_FLAGS];
                                     const rows = [
@@ -476,7 +499,7 @@ const plugin = Plugin({
                                                         (row, own) => ({ ...row, target: mergeTargetConfigurations(own.target, row.target) }),
                                                     ),
                                                 ),
-                                                ...(versioned && crate.publish?.length !== 0
+                                                ...(packable && crate.publish?.length !== 0
                                                     ? [
                                                           context.publish({
                                                               options: {

@@ -4,6 +4,7 @@ using System.Text.Json;
 using CsCheck;
 using Darkroom.Queue;
 using Microsoft.Extensions.Time.Testing;
+using NodaTime;
 using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon;
@@ -14,8 +15,6 @@ using Rhino.Render;
 using Xunit;
 
 namespace Darkroom.Tests;
-
-using NodaTime;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -147,7 +146,7 @@ public sealed class QueuePlanningAndEstimationTests {
                     using Process process = Process.GetCurrentProcess();
                     Instant started = process.StartTime.ToUniversalTime().ToInstant();
                     DateTimeOffset now = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
-                    QueueProgress record = new(None, process.Id, row.SameStart ? started : started - Duration.FromSeconds(1), 1, Duration.Zero,
+                    QueueProgress record = new(None, process.Id, row.SameStart ? started : started - NodaTime.Duration.FromSeconds(1), 1, NodaTime.Duration.Zero,
                         row.Ended ? Some(RunEnd.Stopped) : None, []);
                     QueueContext context = Context(folder, new FakeTimeProvider(now), static _ => IO.pure(unit));
                     Assert.IsType<RunState.Idle>(QueueProgress.Observed(context).Run().State);
@@ -169,7 +168,7 @@ public sealed class QueuePlanningAndEstimationTests {
             Instant now = Instant.FromUnixTimeSeconds(1_000_000);
             Atom<Seq<QueueEvent>> notices = Atom(Seq<QueueEvent>());
             QueueContext context = Context(folder, new FakeTimeProvider(now.ToDateTimeOffset()), notice => IO.lift(() => ignore(notices.Swap(held => held.Add(notice)))));
-            QueueProgress crashed = new(Some(Path.Join(folder.FullName, "job.json")), process.Id, now, 1, Duration.FromSeconds(2), None, []);
+            QueueProgress crashed = new(Some(Path.Join(folder.FullName, "job.json")), process.Id, now, 1, NodaTime.Duration.FromSeconds(2), None, []);
             QueueProgress.Write(context.Record, crashed).Run();
 
             Option<Relaunch> first = QueueRuns.Resumable(context).Run();
@@ -193,6 +192,6 @@ public sealed class QueuePlanningAndEstimationTests {
 
     private static QueueContext Context(DirectoryInfo folder, TimeProvider clock, Func<QueueEvent, IO<Unit>> notify)
         => new(OutputPath.Of(Path.Join(folder.FullName, "progress.json")).ThrowIfFail(),
-            IO.pure(new QueueSettings(1, Duration.FromSeconds(2), SampleEstimate: true, KeepAwake: false, ShutDownAfterSuccess: false, new QueueHeartbeat(Duration.FromSeconds(5), 2), new NoticeSettings(new Uri("https://example.invalid"), None))),
+            IO.pure(new QueueSettings(1, NodaTime.Duration.FromSeconds(2), SampleEstimate: true, KeepAwake: false, ShutDownAfterSuccess: false, new QueueHeartbeat(NodaTime.Duration.FromSeconds(5), 2), new NoticeSettings(new Uri("https://example.invalid"), None))),
             clock, notify);
 }

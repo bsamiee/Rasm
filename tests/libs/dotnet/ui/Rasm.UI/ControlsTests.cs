@@ -16,8 +16,6 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI.Tests;
 
-using NodaTime;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ControlsTests {
@@ -62,9 +60,9 @@ public sealed class ControlsTests {
 
     private static Mount Send(Mount mount, params (InputEvent Event, int At, Func<View>? Rebuild)[] steps)
         => steps.Aggregate(mount, static (current, step) => {
-            Mount next = current.Receive(step.Event, Duration.FromMilliseconds(step.At));
+            Mount next = current.Receive(step.Event, NodaTime.Duration.FromMilliseconds(step.At));
             next.Output.Effects.Iter(static effects => effects.Iter(static effect => effect.Run()));
-            return step.Rebuild is { } rebuild ? next.Show(rebuild(), Duration.FromMilliseconds(step.At + 1)).ThrowIfFail() : next;
+            return step.Rebuild is { } rebuild ? next.Show(rebuild(), NodaTime.Duration.FromMilliseconds(step.At + 1)).ThrowIfFail() : next;
         });
 
     private static Func<T, IO<Unit>> Observe<T>(Atom<Seq<T>> events) where T : notnull

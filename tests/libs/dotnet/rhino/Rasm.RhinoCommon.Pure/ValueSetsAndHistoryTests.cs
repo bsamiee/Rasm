@@ -3,12 +3,11 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CsCheck;
 using Microsoft.Extensions.Time.Testing;
+using NodaTime;
 using Rasm.RhinoCommon.Persistence;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
-
-using NodaTime;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -92,7 +91,7 @@ public sealed class ValueSetsAndHistoryTests {
 
     [Fact]
     public void ValueHistoryCoalescesWithinWindowDropsNetZeroCapsCapacityAndWipesRedoOnCommit() {
-        HistoryLimits limits = new(Capacity: 3, Window: Duration.FromSeconds(5));
+        HistoryLimits limits = new(Capacity: 3, Window: NodaTime.Duration.FromSeconds(5));
         Instant t0 = Instant.FromUtc(2026, 1, 1, 12, 0, 0);
         EntryKey keyA = EntryKey.Named("s", "a");
         EntryKey keyB = EntryKey.Named("s", "b");
@@ -105,14 +104,14 @@ public sealed class ValueSetsAndHistoryTests {
         ValueHistory h1 = ValueHistory.Initial.Committed(a01, t0, limits);
         Assert.Single(h1.Done);
 
-        ValueHistory coalesced = h1.Committed(a12, t0 + Duration.FromSeconds(4), limits);
+        ValueHistory coalesced = h1.Committed(a12, t0 + NodaTime.Duration.FromSeconds(4), limits);
         HistoryEntry coalescedEntry = Assert.Single(coalesced.Done);
         Assert.Equal(HashMap((keyA, Change<string>.Mapped("0", "2"))), coalescedEntry.Diff.Changes);
 
-        ValueHistory cancelledOut = coalesced.Committed(a20, t0 + Duration.FromSeconds(5), limits);
+        ValueHistory cancelledOut = coalesced.Committed(a20, t0 + NodaTime.Duration.FromSeconds(5), limits);
         Assert.Empty(cancelledOut.Done);
 
-        ValueHistory splitAtBoundary = h1.Committed(a12, t0 + Duration.FromSeconds(5), limits);
+        ValueHistory splitAtBoundary = h1.Committed(a12, t0 + NodaTime.Duration.FromSeconds(5), limits);
         Assert.Equal(2, splitAtBoundary.Done.Count);
 
         ValueHistory undone = splitAtBoundary.Undo(splitAtBoundary.Done[0].Serial);
@@ -122,7 +121,7 @@ public sealed class ValueSetsAndHistoryTests {
         ValueHistory redone = undone.Redo(undoneEntry.Serial);
         Assert.Equal(splitAtBoundary, redone);
 
-        ValueHistory committedOverUndo = undone.Committed(b01, t0 + Duration.FromSeconds(6), limits);
+        ValueHistory committedOverUndo = undone.Committed(b01, t0 + NodaTime.Duration.FromSeconds(6), limits);
         Assert.Empty(committedOverUndo.Undone);
         Assert.Equal(2, committedOverUndo.Done.Count);
 
@@ -130,10 +129,10 @@ public sealed class ValueSetsAndHistoryTests {
             string key = string.Create(CultureInfo.InvariantCulture, $"k{i}");
             return history.Committed(
                 new ValueSet(HashMap((EntryKey.Named("s", key), "0"))).Diff(new ValueSet(HashMap((EntryKey.Named("s", key), "1")))),
-                t0 + Duration.FromSeconds(i * 10),
+                t0 + NodaTime.Duration.FromSeconds(i * 10),
                 limits);
         });
-        Assert.Equal([t0 + Duration.FromSeconds(50), t0 + Duration.FromSeconds(40), t0 + Duration.FromSeconds(30)], capped.Done.Map(static entry => entry.At).ToArray());
+        Assert.Equal([t0 + NodaTime.Duration.FromSeconds(50), t0 + NodaTime.Duration.FromSeconds(40), t0 + NodaTime.Duration.FromSeconds(30)], capped.Done.Map(static entry => entry.At));
 
         Assert.Equal(Some(new ValueSet(HashMap((keyA, "0")))), splitAtBoundary.Toward(splitAtBoundary.Done[1].Serial));
     }
@@ -148,7 +147,7 @@ public sealed class ValueSetsAndHistoryTests {
         BindingGroup group = new([binding]);
         Atom<HashMap<Guid, ValueHistory>> registry = Atom(HashMap<Guid, ValueHistory>());
         FakeTimeProvider clock = new(new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero));
-        HistoryBinding history = new(Guid.NewGuid(), "Box", group, new HistoryScope.ApplicationScope(registry), new HistoryLimits(8, Duration.FromSeconds(2)), clock);
+        HistoryBinding history = new(Guid.NewGuid(), "Box", group, new HistoryScope.ApplicationScope(registry), new HistoryLimits(8, NodaTime.Duration.FromSeconds(2)), clock);
 
         ValueDiff first = await history.Commit(ValueSet.Fields("box", 5), []).RunAsync(TestContext.Current.CancellationToken);
         Assert.Equal(5, current.Value);

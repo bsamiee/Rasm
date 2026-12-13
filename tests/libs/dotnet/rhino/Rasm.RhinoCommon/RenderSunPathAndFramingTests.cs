@@ -5,11 +5,10 @@ using Rasm.RhinoCommon.Document.Units;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Render;
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

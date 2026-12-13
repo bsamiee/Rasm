@@ -7,10 +7,9 @@ using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
+using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
-
-using BenchmarkDotNet.Validators;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -29,24 +28,24 @@ public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
 
     public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => default;
 
-    public IEnumerable<Metric> ProcessResults(DiagnoserResults results) =>
-        Optional(_readings.GetValueOrDefault(results.BenchmarkCase)).Map(Metrics).IfNone([]);
+    public IEnumerable<Metric> ProcessResults(DiagnoserResults results)
+        => Optional(_readings.GetValueOrDefault(results.BenchmarkCase)).Map(Metrics).IfNone([]);
 
     public void DisplayResults(ILogger logger) { }
 
-    public IAsyncEnumerable<ValidationError> ValidateAsync(ValidationParameters validationParameters) =>
-        validationParameters.Benchmarks
+    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+        => validationParameters.Benchmarks
             .GroupBy(static benchmark => FullNameProvider.GetBenchmarkName(benchmark), StringComparer.Ordinal)
             .Where(static cases => cases.Skip(1).Any())
-            .Select(cases => new ValidationError(isCritical: true, $"{id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
+            .Select(cases => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"{id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
             .ToAsyncEnumerable();
 
     // --- [IN_PROCESS]
 
     public abstract InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase);
 
-    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) =>
-        _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch), CaseReading.Decode(serializedResults));
+    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)
+        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch), CaseReading.Decode(serializedResults));
 
     private protected virtual IEnumerable<Metric> Metrics(CaseReading reading) => [];
 }

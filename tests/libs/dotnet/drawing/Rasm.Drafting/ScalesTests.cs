@@ -1,12 +1,11 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
+using UnitsNet;
 using Xunit;
 using Xunit.Sdk;
 
 namespace Rasm.Drafting.Tests;
-
-using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,8 +41,8 @@ public sealed class ScalesTests {
         DrawingScale reduced = DrawingScale.Parse("4:200").ThrowIfFail();
         Assert.Equal((new BigInteger(1), new BigInteger(50)), reduced.Terms);
         Assert.Equal("1:50", reduced.ToString());
-        Assert.Equal(Length.FromMillimeters(25), reduced.ToPaper(Length.FromMillimeters(1250)));
-        Assert.Equal(Length.FromMillimeters(150), reduced.ToModel(Length.FromMillimeters(3)));
+        Assert.Equal(UnitsNet.Length.FromMillimeters(25), reduced.ToPaper(UnitsNet.Length.FromMillimeters(1250)));
+        Assert.Equal(UnitsNet.Length.FromMillimeters(150), reduced.ToModel(UnitsNet.Length.FromMillimeters(3)));
 
         DrawingScale enlarging = DrawingScale.Parse("10:2").ThrowIfFail();
         Assert.Equal((new BigInteger(5), new BigInteger(1)), enlarging.Terms);
@@ -51,7 +50,7 @@ public sealed class ScalesTests {
 
         Gen.Int[1, 500].Select(Gen.Int[1, 500], Gen.Int[1, 10_000]).Sample(static (paper, model, mm) => {
             DrawingScale scale = DrawingScale.Validated(QuantityValue.FromTerms(paper, model)).ThrowIfFail();
-            Length modelLen = Length.FromMillimeters(mm);
+            UnitsNet.Length modelLen = UnitsNet.Length.FromMillimeters(mm);
             Assert.Equal(modelLen, scale.ToModel(scale.ToPaper(modelLen)));
             Assert.Equal(modelLen, scale.ToPaper(scale.ToModel(modelLen)));
         });

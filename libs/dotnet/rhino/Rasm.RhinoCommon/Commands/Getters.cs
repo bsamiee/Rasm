@@ -9,10 +9,9 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Commands;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,7 +20,7 @@ public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane)
 public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame> View);
 
 public sealed record WorldPick(PointPick Pick, bool GotDefault, Option<Point3d> Base, Option<ObjRef> On, Option<PointSnap> Snap) {
-    public Option<Length> FromBase => Base.Map(start => Quantities.From(Pick.Point.DistanceTo(start), Pick.Unit));
+    public Option<UnitsNet.Length> FromBase => Base.Map(start => Quantities.From(Pick.Point.DistanceTo(start), Pick.Unit));
 }
 
 public sealed record WindowPick(System.Drawing.Point Point, Option<ViewFrame> View);
@@ -42,7 +41,7 @@ public abstract partial record NumberEntry<T> {
     private NumberEntry(bool zero) => Zero = zero;
     public bool Zero { get; }
     public sealed record Plain(bool Zero, Func<double, IO<T>> Then) : NumberEntry<T>(Zero);
-    public sealed record Distance(bool Zero, Func<Length, IO<T>> Then) : NumberEntry<T>(Zero);
+    public sealed record Distance(bool Zero, Func<UnitsNet.Length, IO<T>> Then) : NumberEntry<T>(Zero);
 }
 
 public sealed record NothingEntry<T>(Option<string> Shown, IO<T> Then);
@@ -388,7 +387,7 @@ public static partial class Getters {
     public static IO<T> Integer<T>(RhinoDoc doc, EntryRequest<GetInteger, int, T> request, Func<Entered<int>, IO<T>> entered)
         => Entry(static () => new GetInteger(), doc, request, static (getter, value) => getter.SetDefaultInteger(value), static getter => getter.Get(), GetResult.Number, static getter => getter.Number(), entered);
 
-    public static IO<T> Distance<T>(RhinoDoc doc, EntryRequest<GetNumber, Length, T> request, Func<Entered<Length>, IO<T>> entered)
+    public static IO<T> Distance<T>(RhinoDoc doc, EntryRequest<GetNumber, UnitsNet.Length, T> request, Func<Entered<UnitsNet.Length>, IO<T>> entered)
         => IO.lift(() => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).Bind(space => Entry(
             static () => new GetNumber(), doc, request, (getter, value) => getter.SetDefaultNumber(Quantities.As(value, space)), static getter => getter.Get(), GetResult.Number,
             getter => Quantities.From(getter.Number(), space), entered));

@@ -305,6 +305,6 @@ private struct ScheduledClock: Clock {
         #expect(rule.matches(RuleTarget(appBundleID: "app", title: "Document")))
         let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(rule))
         #expect(encoded["titlePattern"] == .string("^Document$"))
-        #expect(encoded["titleExpression"] == nil)
+        expectNoDifference(encoded["titleExpression"], nil)
     }
 }

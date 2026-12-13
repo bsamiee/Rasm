@@ -1,7 +1,6 @@
 import { isFunctionNode, isTokenNode } from '@csstools/css-parser-algorithms';
 import { isTokenComment, isTokenIdent, isTokenString, isTokenURL, tokenize } from '@csstools/css-tokenizer';
 import { Array, Match, Option } from 'effect';
-import { Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
@@ -94,8 +93,8 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
                           return Array.match(candidates, {
                               onEmpty: Array.empty,
                               onNonEmpty: (found) => {
-                                  const scope = Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)).pipe(
-                                      Option.filter((node) => node instanceof Rule),
+                                  const scope = Array.findFirst(Sheet.ancestors(rule), (node) => node.type === 'rule' || Sheet.at('scope')(node)).pipe(
+                                      Option.filter((node) => node.type === 'rule'),
                                       Option.flatMap((ancestor) => Selector.of(ancestor).resolved),
                                       Option.flatMap((outer) => alternatives(outer.nodes, Option.none(), namespaces)),
                                   );

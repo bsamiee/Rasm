@@ -10,7 +10,7 @@ namespace Taraz.Analyzers.Tests.Code.LanguageExt;
 public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContinuationAnalyzer, LanguageExtCodeFix> {
     [Fact]
     public Task RewritesCallFreeBindContinuationsToMapAndKeepsContinuationsWithEffects() {
-        const string effects = """
+        const string Effects = """
             internal static IO<int> Called(IO<string> source) => source.Bind(static text => IO.lift(() => Measure(text)));
             internal static IO<int> Stored(IO<int> source) => source.Bind(static value => IO.lift(() => last = value));
             internal static IO<int> Stepped(IO<int> source) => source.Bind(static _ => IO.lift(() => ++last));
@@ -31,7 +31,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                 internal static IO<int> Replaced(IO<int> source, int other) => source.{|#6:Bind(_ => IO.pure(other))|};
                 internal static IO<int> Twice(IO<int> source) => source.{|#4:Bind(static first => IO.pure(first + 1))|}.{|#5:Bind(static second => IO.pure(second * 2))|};
                 internal static IO<int> Commented(IO<int> source) => source.{|TRZ1011:Bind(value => /* next */ IO.pure(value + 1 /* one */))|};
-            {{effects}}
+            {{Effects}}
             }
             """,
             [
@@ -56,14 +56,14 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                 internal static IO<int> Replaced(IO<int> source, int other) => source.Map(_ => other);
                 internal static IO<int> Twice(IO<int> source) => source.Map(static first => first + 1).Map(static second => second * 2);
                 internal static IO<int> Commented(IO<int> source) => source.Map(value => /* next */ value + 1 /* one */);
-            {{effects}}
+            {{Effects}}
             }
             """);
     }
 
     [Fact]
     public Task RewritesCallFreeLaterFromClauseToLetAndKeepsFromClausesWithEffects() {
-        const string effects = """
+        const string Effects = """
             internal static IO<int> Measured(IO<string> source) =>
                 from text in source
                 from length in IO.lift(() => Measure(text))
@@ -88,7 +88,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                     from next in {|#0:IO.pure(value + 1)|}
                     select next;
 
-            {{effects}}
+            {{Effects}}
             }
             """,
             [Diagnostic().WithLocation(0).WithArguments("SelectMany", "IO.pure(value + 1)", "let next = value + 1")],
@@ -101,14 +101,14 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                     let next = value + 1
                     select next;
 
-            {{effects}}
+            {{Effects}}
             }
             """);
     }
 
     [Fact]
     public Task LiftsStableResultsInsideContinuationsAndPreservesDeferredFailureAndReads() {
-        const string deferred = """
+        const string Deferred = """
             internal static IO<int> Parsed(IO<string> source) => source.Bind(static text => IO.lift(() => Parse(text)));
             internal static IO<int> Deferred(Fin<int> result, IO<Unit> close) => IO.lift(() => result).Finally(close);
             internal static IO<int> Named(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift<int>(f: () => parsed));
@@ -132,7 +132,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                     from encoded in source
                     from value in {|#1:IO.lift(() => encoded)|}
                     select value + 1;
-            {{deferred}}
+            {{Deferred}}
             }
             """,
             [
@@ -149,7 +149,7 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
                     from encoded in source
                     from value in IO.lift(encoded)
                     select value + 1;
-            {{deferred}}
+            {{Deferred}}
             }
             """);
     }

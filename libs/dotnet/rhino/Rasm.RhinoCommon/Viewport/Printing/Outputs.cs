@@ -7,10 +7,9 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.FileIO;
+using UnitsNet;
 
 namespace Rasm.RhinoCommon.Viewport.Printing;
-
-using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -50,9 +49,9 @@ internal sealed record PrintedPage(IO<ViewCaptureSettings> Settings, Func<Seq<Fi
 }
 
 internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, Func<Seq<FieldRun>, IO<string>> Format) {
-    internal System.Drawing.PointF Placed((Length X, Length Y) point) => new(Dots(point.X), Height - Dots(point.Y));
+    internal System.Drawing.PointF Placed((UnitsNet.Length X, UnitsNet.Length Y) point) => new(Dots(point.X), Height - Dots(point.Y));
 
-    internal float Dots(Length length) => (float)(length.Inches.ToDouble() * Dpi);
+    internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);
 
     internal IO<Unit> Draw(Seq<PageMark> marks) => marks.TraverseM(mark => mark.Draw(this)).As().Map(unit);
 }
@@ -68,20 +67,20 @@ public sealed record PageMark {
     // --- [MARKS]
 
     public static PageMark Text(
-        Seq<FieldRun> runs, (Length X, Length Y) anchor, Length height, Font font, System.Drawing.Color fill, Option<(System.Drawing.Color Color, Length Width)> outline, double rotation,
+        Seq<FieldRun> runs, (UnitsNet.Length X, UnitsNet.Length Y) anchor, UnitsNet.Length height, Font font, System.Drawing.Color fill, Option<(System.Drawing.Color Color, UnitsNet.Length Width)> outline, double rotation,
         TextHorizontalAlignment horizontal, TextVerticalAlignment vertical)
         => new(page =>
             from words in page.Format(runs)
             let at = page.Placed(anchor)
-            let edge = outline.IfNone((System.Drawing.Color.Empty, Length.Zero))
+            let edge = outline.IfNone((System.Drawing.Color.Empty, UnitsNet.Length.Zero))
             from drawn in IO.lift(() => page.Pdf.DrawText(page.Number, words, at.X, at.Y, (float)height.DtpPoints.ToDouble(), font, fill, edge.Color,
                 (float)edge.Width.DtpPoints.ToDouble(), (float)double.RadiansToDegrees(rotation), horizontal, vertical))
             select drawn);
 
-    public static PageMark Line((Length X, Length Y) start, (Length X, Length Y) next, Seq<(Length X, Length Y)> rest, Option<System.Drawing.Color> fill, System.Drawing.Color stroke, Length width)
+    public static PageMark Line((UnitsNet.Length X, UnitsNet.Length Y) start, (UnitsNet.Length X, UnitsNet.Length Y) next, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> rest, Option<System.Drawing.Color> fill, System.Drawing.Color stroke, UnitsNet.Length width)
         => new(page => IO.lift(() => page.Pdf.DrawPolyline(page.Number, [.. start.Cons(next.Cons(rest)).Map(page.Placed)], Conversions.Unset(fill), stroke, page.Dots(width))));
 
-    public static PageMark Image(System.Drawing.Bitmap bitmap, (Length X, Length Y) corner, (Length Width, Length Height) extent, double rotation)
+    public static PageMark Image(System.Drawing.Bitmap bitmap, (UnitsNet.Length X, UnitsNet.Length Y) corner, (UnitsNet.Length Width, UnitsNet.Length Height) extent, double rotation)
         => new(page =>
             IO.pure(page.Placed((corner.X, corner.Y + extent.Height))).Bind(at => IO.lift(() => page.Pdf.DrawBitmap(page.Number, bitmap, at.X, at.Y, page.Dots(extent.Width), page.Dots(extent.Height), (float)double.RadiansToDegrees(rotation)))));
 }
@@ -171,7 +170,7 @@ public static class Outputs {
            from drawn in new PdfPage(pdf, number, blank.Density, page.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs))).Draw(blank.Marks)
            select drawn;
 
-    private static int Pixels(Length length, int density) => int.CreateChecked(double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
+    private static int Pixels(UnitsNet.Length length, int density) => int.CreateChecked(double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
 
     private static IO<FilePdf> Composed(RhinoDoc doc, IterableNE<PdfSource> sources, PageText text, bool layers)
         => from pdf in Products.Of(static () => FilePdf.Create())

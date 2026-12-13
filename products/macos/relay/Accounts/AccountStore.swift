@@ -141,9 +141,9 @@ internal import os
         case .starting, .ready: break
         }
         do throws(CancellationError) {
-            return try await turns.perform(for: provider, cancelled: CancellationError()) { () async -> Value? in
+            return try await turns.perform(for: provider) {
                 switch lifecycle {
-                case .starting, .ready: await work(ProviderTurn(provider: provider, driver: driver(for: provider)))
+                case .starting, .ready: Optional(await work(ProviderTurn(provider: provider, driver: driver(for: provider))))
                 case .stopping: nil
                 }
             }
@@ -245,7 +245,7 @@ internal import os
     func remove(_ id: UUID) {
         perform(.remove, on: id, admitting: canRemove) { [self] model, turn in
             do throws(AccountError) {
-                switch await Result({ () async throws(AccountError) in try await turn.driver.signOut(model.credential, model.isActive) }) {
+                switch await Result(catching: { () async throws(AccountError) in try await turn.driver.signOut(model.credential, model.isActive) }) {
                 case .success: break
                 case .failure(let error) where turn.provider != .antigravity && error.signIn != nil: break
                 case .failure(let error): throw error

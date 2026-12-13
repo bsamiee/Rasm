@@ -1,6 +1,6 @@
 import { isFunctionNode } from '@csstools/css-parser-algorithms';
 import { Array, Filter, Match, Option, UndefinedOr } from 'effect';
-import { AtRule, Container, type Declaration, Rule } from 'postcss';
+import type { AtRule, Declaration, Rule } from 'postcss';
 import { Selector } from '#/ast/selector';
 import { Sheet } from '#/ast/sheet';
 import { Value } from '#/ast/value';
@@ -57,17 +57,17 @@ const requireEllipsisContract = LintRule.make(import.meta.url, {
                     const inheritsMode = [sheet, ...references].some(({ declarations }) => declarations.some(({ prop }) => prop.toLowerCase() === 'writing-mode'));
                     return ellipses.flatMap((decl) => {
                         const ancestors = Sheet.ancestors(decl);
-                        const enclosing = ancestors.filter((node): node is AtRule => node instanceof AtRule);
-                        const [inner, [owner]] = Array.span(ancestors, (node) => !(node instanceof Rule));
-                        const family = owner instanceof Rule ? Selector.of(owner).canonical : undefined;
+                        const enclosing = ancestors.filter((node) => node.type === 'atrule');
+                        const [inner, [owner]] = Array.span(ancestors, (node) => node.type !== 'rule');
+                        const family = owner?.type === 'rule' ? Selector.of(owner).canonical : undefined;
                         const [comparable, uncertain] = Array.partition(
-                            owner instanceof Rule ? Sheet.related(owner).element : [],
+                            owner?.type === 'rule' ? Sheet.related(owner).element : [],
                             Filter.fromPredicate((rule: Rule) => {
-                                const context = Sheet.ancestors(rule).filter((node): node is AtRule => node instanceof AtRule);
+                                const context = Sheet.ancestors(rule).filter((node) => node.type === 'atrule');
                                 return Selector.of(rule).canonical === family && context.every((guard) => hasGuard(enclosing, guard)) && enclosing.every((guard) => hasGuard(context, guard) || CONDITIONAL.has(guard.name.toLowerCase()));
                             }),
                         );
-                        const declarations = [...inner.filter((node): node is Container => node instanceof Container), ...comparable].flatMap(Sheet.declarations).toSorted((left, right) => (left.source?.start?.offset ?? 0) - (right.source?.start?.offset ?? 0));
+                        const declarations = [...inner, ...comparable].flatMap(Sheet.declarations).toSorted((left, right) => (left.source?.start?.offset ?? 0) - (right.source?.start?.offset ?? 0));
                         const writing = winner(declarations, 'writing-mode');
                         const modes = Match.value(writing === undefined ? undefined : Value.idents(writing).values().next().value).pipe(
                             Match.when(
