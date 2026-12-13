@@ -206,7 +206,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
     public async Task CliWritesValidRuiForPlugInWithToolbarsAndRejectsMalformedArguments() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string ruiPath = Path.Combine(folder.FullName, "sample.rui");
-        string refsPath = Path.Combine(folder.FullName, "refs.rsp");
+        string refsPath = Path.Combine(folder.FullName, "sample.rui.references");
         await File.WriteAllTextAsync(refsPath, "", TestContext.Current.CancellationToken);
 
         string outputKey = $"{AppDomain.CurrentDomain.FriendlyName.ToUpperInvariant().Replace('.', '_').Replace('-', '_')}_OUTPUT_DIR";
@@ -214,7 +214,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         try {
             Environment.SetEnvironmentVariable(outputKey, folder.FullName);
 
-            int ok = Program.Main([typeof(FixturePlugIn).Assembly.Location, ruiPath, $"@{refsPath}"]);
+            int ok = Program.Main([typeof(FixturePlugIn).Assembly.Location, ruiPath, refsPath]);
             Assert.Equal(0, ok);
 
             XDocument written = XDocument.Load(ruiPath);

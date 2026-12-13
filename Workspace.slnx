@@ -18,7 +18,6 @@
     <Folder Name="/libs/dotnet/rhino/">
         <Project Path="libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
-        <Project Path="libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
         <Project Path="libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/runtime/">
@@ -41,6 +40,9 @@
     <Folder Name="/products/developer/nx/dotnet/" />
     <Folder Name="/products/developer/nx/dotnet/analyzer/">
         <Project Path="products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj" />
+    </Folder>
+    <Folder Name="/products/developer/rhino/">
+        <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
     <Folder Name="/products/developer/roslyn/">
         <Project Path="products/developer/roslyn/Rasm.Analyzers/CodeFixes/Rasm.Analyzers.CodeFixes.csproj" />
@@ -84,7 +86,6 @@
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
         <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Pure/Rasm.Rhino.Pure.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
         <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
@@ -118,6 +119,9 @@
     <Folder Name="/tests/products/developer/nx/" />
     <Folder Name="/tests/products/developer/nx/dotnet/">
         <Project Path="tests/products/developer/nx/dotnet/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
+    </Folder>
+    <Folder Name="/tests/products/developer/rhino/">
+        <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>
     <Folder Name="/tests/products/developer/roslyn/">
         <Project Path="tests/products/developer/roslyn/Rasm.Analyzers/Rasm.Analyzers.Tests.csproj" />

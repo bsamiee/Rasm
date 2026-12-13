@@ -305,9 +305,9 @@ internal static class RuiFiles {
 internal static class Program {
     public static int Main(string[] args) =>
         ProcessEntry.Run(_ =>
-            from request in IO.lift(Fin<(string PlugIn, string Rui, string References)> () => args is [var plugIn, var rui, ['@', .. var references]]
+            from request in IO.lift(Fin<(string PlugIn, string Rui, string References)> () => args is [var plugIn, var rui, var references]
                 ? (plugIn, rui, references)
-                : Error.New(string.Create(CultureInfo.InvariantCulture, $"Expected <plug-in> <rui> @<references>, received {args.Length}: {string.Join(' ', args)}")))
+                : Error.New(string.Create(CultureInfo.InvariantCulture, $"Expected <plug-in> <rui> <references>, received {args.Length}: {string.Join(' ', args)}")))
             from references in IO.liftAsync(env => File.ReadAllLinesAsync(request.References, env.Token))
             from written in RuiFiles.Write(request.PlugIn, request.Rui, toSeq(references))
             select 0);
