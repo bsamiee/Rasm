@@ -47,7 +47,7 @@ impl Format {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RECORDS: [u64; 2] = [4_096, 65_536];
+const RECORDS: [u64; 2] = [1_024, 131_072];
 const LABELS: [&str; 4] = ["梁", "سطح", "עמוד", "床,\"slab\""];
 const FOLDER: &str = env!("CARGO_TARGET_TMPDIR");
 
@@ -133,6 +133,6 @@ fn served(peer: &Peer, response: &io::Result<Vec<u8>>) -> Result<u64, Refused> {
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     iproduct!(Format::VARIANTS, RECORDS).map(|(&format, records)| {
-        Case::new(Id::new("console-run", format.into(), Size::new(records, "records")), Throughput::Elements(records), move || Peer::new(format, records), serve, served)
+        Case::new(Id::new("console-run", format.into(), Size::new(records, "records")), Throughput::Elements(records), move || Peer::new(format, records), serve, served).pooled()
     })
 }

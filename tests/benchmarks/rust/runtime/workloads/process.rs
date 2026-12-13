@@ -5,7 +5,7 @@ use core::time::Duration;
 use std::io;
 use std::process::{ExitStatus, Stdio};
 
-use futures::future::try_join_all;
+use futures::future::join_all;
 use itertools::iproduct;
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
@@ -116,7 +116,7 @@ async fn reaped(payload: &[u8]) -> io::Result<(ExitStatus, Option<io::Result<Vec
 
 async fn echo<P>(payloads: &P) -> io::Result<Vec<(ExitStatus, Option<io::Result<Vec<u8>>>)>>
 where P: AsRef<[Vec<u8>]> {
-    try_join_all(payloads.as_ref().iter().map(Vec::as_slice).map(reaped)).await
+    join_all(payloads.as_ref().iter().map(Vec::as_slice).map(reaped)).await.into_iter().try_collect()
 }
 
 fn echoed(payloads: &[Vec<u8>], outcomes: &io::Result<Vec<(ExitStatus, Option<io::Result<Vec<u8>>>)>>) -> Result<u64, Refused> {

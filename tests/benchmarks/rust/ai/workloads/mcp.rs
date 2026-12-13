@@ -1,10 +1,11 @@
 use core::error::Error;
+use core::future::ready;
 use core::iter;
 use core::net::Ipv4Addr;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use futures::future::{self, try_join_all};
+use futures::future::{join, join_all};
 use futures::{FutureExt as _, stream};
 use itertools::{Itertools as _, iproduct};
 use rand::rngs::ChaCha8Rng;
@@ -161,7 +162,7 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
     let shared = Arc::<str>::from(asset.as_str());
     let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Asset>| {
         routers.tools(Asset::tool_router())?;
-        routers.resources(ResourceRouter::default().resource(Resource::new(ASSET, ASSET), |held: Asset| future::ready(String::from(&*held.text)), |_| stream::pending()))?;
+        routers.resources(ResourceRouter::default().resource(Resource::new(ASSET, ASSET), |held: Asset| ready(String::from(&*held.text)), |_| stream::pending()))?;
         Ok::<_, McpError>(Asset { text: shared })
     })
     .await?;
@@ -179,11 +180,11 @@ async fn requests(request: Request, clients: usize) -> Result<Requests, Box<dyn 
             Request::ResourceRead => Ok((client(ReadResourceRequestMethod::VALUE, ASSET)?, Bytes::from(message(id, ReadResourceRequest::new(ReadResourceRequestParams::new(ASSET).with_meta(meta())))), asset.clone())),
         }
     });
-    Ok(Requests { request, endpoint: Url::parse(&format!("http://{address}/mcp"))?, calls: calls.collect::<Result<_, _>>()? })
+    Ok(Requests { request, endpoint: Url::parse(&format!("http://{address}/mcp"))?, calls: calls.process_results(|calls| calls.collect())? })
 }
 
 async fn exchange(requests: &Requests) -> reqwest::Result<Vec<(StatusCode, Bytes)>> {
-    try_join_all(requests.calls.iter().map(|(http, body, _)| post(http, &requests.endpoint, body))).await
+    join_all(requests.calls.iter().map(|(http, body, _)| post(http, &requests.endpoint, body))).await.into_iter().process_results(|answers| answers.collect())
 }
 
 fn served(requests: &Requests, exchanged: &reqwest::Result<Vec<(StatusCode, Bytes)>>) -> Result<u64, Refused> {
@@ -207,7 +208,7 @@ fn served(requests: &Requests, exchanged: &reqwest::Result<Vec<(StatusCode, Byte
 async fn submissions(arguments: Arguments, parameters: usize) -> Result<Submissions, Box<dyn Error>> {
     let properties = (0..parameters).map(|index| (parameter(index), json!({"type": "integer"}))).collect::<JsonObject>();
     let route = ToolRoute::new_dyn(Tool::new(FORM, "Accept every declared parameter", object(json!({"type": "object", "properties": properties}))), |_| {
-        future::ready(Ok(CallToolResult::success(vec![ContentBlock::text(ACCEPTED)]).into())).boxed()
+        ready(Ok(CallToolResult::success(vec![ContentBlock::text(ACCEPTED)]).into())).boxed()
     });
     let hub = Hub::routed(rasm_mcp::implementation!(), Settings { .. }, async |routers: Routers<Form>| {
         routers.tools(ToolRouter::new().with_route(route))?;
@@ -217,7 +218,7 @@ async fn submissions(arguments: Arguments, parameters: usize) -> Result<Submissi
     let calls = (0..SUBMISSIONS).map(|submission| arguments.call(submission, parameters)).collect_vec();
     let (near, far) = tokio::io::duplex(DUPLEX);
     let mut wire = Framed::new(near, LinesCodec::new());
-    let (served, warmed) = future::join(Box::pin(hub.connection().serve(far)), ask(&mut wire, &calls[0].0)).await;
+    let (served, warmed) = join(Box::pin(hub.connection().serve(far)), ask(&mut wire, &calls[0].0)).await;
     warmed?;
     Ok(Submissions { wire: Mutex::new(wire), calls, _served: served? })
 }
@@ -239,7 +240,7 @@ fn validated(submissions: &Submissions, answers: &Result<Vec<String>, LinesCodec
         };
         checked.map(|()| text.to_owned())
     });
-    Ok(digest(texts.collect::<Result<Vec<_>, _>>()?))
+    texts.process_results(|texts| digest(texts))
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -274,6 +275,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             submit,
             validated,
         )
+        .concurrent()
     });
     hubs.chain(layouts).chain(validations)
 }

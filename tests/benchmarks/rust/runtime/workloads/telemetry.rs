@@ -249,8 +249,8 @@ fn integer(attributes: &[Attribute], key: &str) -> Option<u64> {
 }
 
 fn intact(span: &Span) -> bool {
-    matches!(span.trace_id.as_slice(), trace @ [_; 16] if trace.iter().any(|byte| *byte != 0))
-        && matches!(span.span_id.as_slice(), id @ [_; 8] if id.iter().any(|byte| *byte != 0))
+    <&[u8; 16]>::try_from(span.trace_id.as_slice()).is_ok_and(|trace| *trace != [0; 16])
+        && <&[u8; 8]>::try_from(span.span_id.as_slice()).is_ok_and(|id| *id != [0; 8])
         && span.start_time_unix_nano > 0
         && span.end_time_unix_nano >= span.start_time_unix_nano
         && span.dropped_attributes_count == 0
@@ -281,7 +281,7 @@ fn log(logged: &Logged) -> Vec<u8> {
 }
 
 fn recorded(logged: &Logged, written: &[u8]) -> Result<u64, Refused> {
-    let records = Deserializer::from_slice(written).into_iter::<Map<String, Value>>().collect::<Result<Vec<_>, _>>().or_refuse("records decode")?;
+    let records = Iterator::try_collect::<Vec<_>>(&mut Deserializer::from_slice(written).into_iter::<Map<String, Value>>()).or_refuse("records decode")?;
     Refused::equal(records.len(), usize::try_from(logged.events).or_refuse("event count")?, "one record per event")?;
     let resource = json!({SERVICE_NAME: SERVICE, PROCESS_PID: process::id()});
     records
@@ -295,8 +295,7 @@ fn recorded(logged: &Logged, written: &[u8]) -> Result<u64, Refused> {
             Refused::unless(stamped && described && located && record == logged.outcome.expected(sequence), "each record holds its event's severity, body, scope, location, attributes, and resource")
                 .map(|()| record.to_string())
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map(digest)
+        .process_results(|records| digest(records))
 }
 
 fn batch(batched: &Batched) -> Result<Vec<Vec<u8>>, OTelSdkError> { batched.pipeline.exported(&batched.sequences, |&sequence| batched.spans.emit(sequence)) }

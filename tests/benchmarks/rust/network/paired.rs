@@ -1,4 +1,4 @@
-#![feature(integer_casts)]
+#![feature(integer_casts, iterator_try_collect)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

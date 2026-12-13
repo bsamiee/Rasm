@@ -90,7 +90,7 @@ async fn adapter(listener: TcpListener) -> Result<(), Box<dyn Error + Send + Syn
     requests
         .try_fold(write, async |mut write: OwnedWriteHalf, message| {
             let framed = match message {
-                Message::Request(request) => reply(request)?.iter().map(|sent| serde_json::to_string(sent).map(|encoded| format!("Content-Length: {}\r\n\r\n{encoded}", encoded.len()))).collect::<Result<String, _>>()?,
+                Message::Request(request) => reply(request)?.iter().map(|sent| serde_json::to_string(sent).map(|encoded| format!("Content-Length: {}\r\n\r\n{encoded}", encoded.len()))).try_collect::<String>()?,
                 Message::Event(_) | Message::Response(_) => String::new(),
             };
             write.write_all(framed.as_bytes()).await?;

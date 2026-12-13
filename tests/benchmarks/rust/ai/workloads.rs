@@ -50,10 +50,11 @@ pub(crate) fn tool_call(id: i64, name: &'static str, arguments: JsonObject) -> S
 
 pub(crate) fn client(method: &str, name: &str) -> Result<Client, Box<dyn Error>> {
     let accept = format!("{JSON_MIME_TYPE}, {EVENT_STREAM_MIME_TYPE}");
-    let headers = [(ACCEPT.as_str(), accept.as_str()), (CONTENT_TYPE.as_str(), JSON_MIME_TYPE), (HEADER_MCP_PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str()), (HEADER_MCP_METHOD, method), (HEADER_MCP_NAME, name)]
-        .into_iter()
-        .map(|(key, value)| Ok::<_, Box<dyn Error>>((HeaderName::try_from(key)?, HeaderValue::try_from(value)?)))
-        .collect::<Result<HeaderMap, _>>()?;
+    let headers = Iterator::try_collect::<HeaderMap>(
+        &mut [(ACCEPT.as_str(), accept.as_str()), (CONTENT_TYPE.as_str(), JSON_MIME_TYPE), (HEADER_MCP_PROTOCOL_VERSION, ProtocolVersion::LATEST.as_str()), (HEADER_MCP_METHOD, method), (HEADER_MCP_NAME, name)]
+            .into_iter()
+            .map(|(key, value)| Ok::<_, Box<dyn Error>>((HeaderName::try_from(key)?, HeaderValue::try_from(value)?))),
+    )?;
     Ok(Client::builder().no_proxy().http2_prior_knowledge().default_headers(headers).build()?)
 }
 

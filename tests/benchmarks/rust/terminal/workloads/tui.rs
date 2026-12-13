@@ -36,7 +36,7 @@ impl Bindings {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EVENTS: [u64; 2] = [10_000, 100_000];
+const EVENTS: [u64; 2] = [1_000, 100_000];
 const READY: &[u8] = b"keys-ready";
 const GLYPHS: u32 = 0x4E00;
 const UNBOUND: u16 = u16::MAX - 1;
@@ -181,5 +181,6 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 Refused::equal(resolved, peer.expected, "resolved actions in order").map(|()| digest([resolved.to_le_bytes()]))
             },
         )
+        .pooled()
     })
 }

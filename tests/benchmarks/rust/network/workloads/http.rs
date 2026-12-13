@@ -1,4 +1,5 @@
 use core::error::Error;
+use core::future::{pending, ready};
 use core::iter;
 use core::net::SocketAddr;
 use core::time::Duration;
@@ -6,7 +7,7 @@ use core::time::Duration;
 use axum::Router;
 use axum::routing::post;
 use bytes::Bytes;
-use futures::future::{pending, ready, try_join_all};
+use futures::future::join_all;
 use futures::stream;
 use http_body_util::{BodyExt as _, Full};
 use hyper::client::conn::http2::{self, SendRequest};
@@ -65,7 +66,7 @@ async fn served(streams: Streams, bytes: usize) -> Result<Echoes, Box<dyn Error>
     let listeners = bind(Authority::from_static("127.0.0.1"), 0).await?;
     let address = listeners.first().0;
     drop(tokio::spawn(serve(listeners, |_| Router::new().route("/", post(async |body: Bytes| body)), pending(), ready(()), stream::empty::<()>(), Duration::ZERO)));
-    let senders = try_join_all(iter::repeat_n(address, streams.connections()).map(connect)).await?;
+    let senders = join_all(iter::repeat_n(address, streams.connections()).map(connect)).await.into_iter().try_collect::<Vec<_>>()?;
     let payloads = (0..REQUESTS).map(|seed| ChaCha8Rng::seed_from_u64(seed.strict_cast()).sample_iter(StandardUniform).take(bytes).collect::<Bytes>());
     Ok(Echoes { uri: format!("http://{address}/").parse::<Uri>()?, requests: senders.into_iter().cycle().zip(payloads).collect() })
 }
@@ -76,7 +77,7 @@ async fn echo(mut sender: SendRequest<Full<Bytes>>, uri: Uri, payload: Bytes) ->
 }
 
 async fn exchange(echoes: &Echoes) -> Result<Vec<Response<Bytes>>, Box<dyn Error>> {
-    try_join_all(echoes.requests.iter().map(|(sender, payload)| echo(sender.clone(), echoes.uri.clone(), payload.clone()))).await
+    join_all(echoes.requests.iter().map(|(sender, payload)| echo(sender.clone(), echoes.uri.clone(), payload.clone()))).await.into_iter().try_collect()
 }
 
 fn echoed(echoes: &Echoes, exchanged: &Result<Vec<Response<Bytes>>, Box<dyn Error>>) -> Result<u64, Refused> {

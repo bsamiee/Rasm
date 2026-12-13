@@ -47,6 +47,7 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
+clap     = { workspace = true }
 rasm-mcp = { workspace = true, features = ["app", "http"] }
 rmcp     = { workspace = true, features = ["macros", "server", "transport-io"] }
 schemars = { workspace = true }

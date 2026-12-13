@@ -1,4 +1,4 @@
-#![feature(nonpoison_mutex, sync_nonpoison)]
+#![feature(iterator_try_collect, nonpoison_mutex, sync_nonpoison)]
 
 use std::alloc::System;
 

@@ -7,7 +7,7 @@ use std::net::TcpListener;
 use std::process::Stdio;
 
 use bytes::Bytes;
-use futures::future::try_join_all;
+use futures::future::join_all;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use itertools::iproduct;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
@@ -96,9 +96,9 @@ async fn relay(routing: Routing, count: usize) -> Result<Relay, Box<dyn Error>> 
             endpoint.path_segments_mut().map_err(|()| Refused::from("muxer origin takes path segments"))?.clear().push(env!("CARGO_BIN_EXE_upstream-peer")).push(&tag.to_string());
             Ok::<_, Box<dyn Error>>(endpoint)
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .try_collect::<Vec<_>>()?;
     let warm = endpoints.iter().enumerate().map(|(tag, endpoint)| call(tag, (tag, endpoint))).collect::<Vec<_>>();
-    let warmed = try_join_all(warm.iter().map(|(endpoint, body, _)| post(&http, endpoint, body))).await?;
+    let warmed = join_all(warm.iter().map(|(endpoint, body, _)| post(&http, endpoint, body))).await.into_iter().try_collect::<Vec<_>>()?;
     iter::zip(&warm, &warmed).zip(0..).try_for_each(|(((_, _, expected), answered), id)| echoed(answered, id, expected))?;
     let calls = (0..count).zip(endpoints.iter().enumerate().cycle()).map(|(id, tagged)| call(id, tagged)).collect();
     Ok(Relay { http, calls, _daemon: daemon, _folder: folder })
