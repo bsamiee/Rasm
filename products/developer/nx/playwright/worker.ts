@@ -60,6 +60,10 @@ const ReporterOptions = Schema.Struct({
     outputFolder: Schema.optionalKey(Schema.String),
 });
 
+const decodeLoader = Schema.decodeUnknownEffect(Loader);
+const decodeFull = Schema.decodeUnknownEffect(Full);
+const decodeReporter = Schema.decodeUnknownOption(ReporterOptions);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const recordUserEnv = (environment: Set<string | symbol>, keys: readonly (string | symbol)[]) => {
@@ -82,7 +86,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
         try: (): readonly unknown[] => ['playwright/lib/common', 'playwright/lib/util', 'playwright/lib/runner'].map((specifier) => pwRequire(specifier)),
         catch: (cause) => new Cause.UnknownError(cause, 'could not load Playwright internal modules'),
     });
-    const { configLoader, resolveReporterOutputPath, projectUtils } = yield* Schema.decodeUnknownEffect(Loader)(Object.assign({}, ...modules));
+    const { configLoader, resolveReporterOutputPath, projectUtils } = yield* decodeLoader(Object.assign({}, ...modules));
     const environment = new Set<string | symbol>();
     const trackRead = (key: string | symbol) => {
         recordUserEnv(environment, [key]);
@@ -117,7 +121,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
         try: () => configLoader.loadConfigFromFile(entry),
         catch: (cause) => new Cause.UnknownError(cause, 'could not be loaded as a Playwright config'),
     });
-    const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* Schema.decodeUnknownEffect(Full)(full);
+    const { configDir, globalSetups, globalTeardowns, webServers, config, projects } = yield* decodeFull(full);
     const walked = new Map<string, unknown>();
     const found = yield* Effect.forEach(projects, (project) =>
         Effect.tryPromise({
@@ -126,7 +130,7 @@ const handle = Effect.fnUntraced(function* ({ entry, outputPath }: { readonly en
         }),
     );
     const reports = config.reporter.map(([name, options]) => {
-        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(Schema.decodeUnknownOption(ReporterOptions)(options), () => ReporterOptions.make({}));
+        const { outputFile, outputFolder, outputDir = outputFolder } = Option.getOrElse(decodeReporter(options), () => ReporterOptions.make({}));
         const preset = Record.get(REPORTS, name);
         const routes = outputPath !== undefined && Option.isSome(preset);
         const folder = Option.map(Option.firstSomeOf([preset, Option.fromUndefinedOr(outputDir)]), (fallback) => resolveReporterOutputPath(fallback, configDir, outputDir));

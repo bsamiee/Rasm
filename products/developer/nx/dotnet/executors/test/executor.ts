@@ -25,6 +25,11 @@ const GlobalJson = Schema.fromJsonString(
     }),
 );
 
+const isRunner = Schema.is(Runner);
+const isIdentified = Schema.is(Identified);
+const decodeGlobalJson = Schema.decodeEffect(GlobalJson);
+const decodeCounters = Schema.decodeUnknownEffect(Counters);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const children = (parent: Xml.Element, name?: string) => parent.children.filter((child): child is Xml.Element => !Predicate.isString(child) && (name === undefined || (child.namespace === TRX && child.localName === name)));
@@ -54,14 +59,14 @@ const test = executor(
         const runner = yield* Config.String('DOTNET_TEST_RUNNER').pipe(
             Config.map(flow(String.trim, String.toLowerCase)),
             Config.option,
-            Effect.map(Option.filter(Schema.is(Runner))),
+            Effect.map(Option.filter(isRunner)),
             Effect.flatMap(
                 Option.match({
                     onSome: Effect.succeed,
                     onNone: () =>
                         Effect.findFirstFilter(NxWorkspace.ancestors(projectFile), (at) =>
                             fs.readFileString(join(at, 'global.json')).pipe(
-                                Effect.flatMap(Schema.decodeEffect(GlobalJson)),
+                                Effect.flatMap(decodeGlobalJson),
                                 Effect.map((decoded) => Result.succeed(decoded.test?.runner?.trim().toLowerCase())),
                                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Result.failVoid)),
                             ),
@@ -130,7 +135,7 @@ const test = executor(
                     );
                     const tests = rows(listing, false);
                     const { outcome } = summary.attributes;
-                    const { total, executed, passed } = yield* Schema.decodeUnknownEffect(Counters)(counts.attributes).pipe(Effect.mapError((cause) => refuse('invalid total, executed or passed counter', cause)));
+                    const { total, executed, passed } = yield* decodeCounters(counts.attributes).pipe(Effect.mapError((cause) => refuse('invalid total, executed or passed counter', cause)));
                     const extra = Array.findFirst(['failed', 'error', 'timeout', 'aborted', 'inconclusive', 'passedButRunAborted', 'notRunnable', 'notExecuted', 'disconnected', 'warning', 'completed', 'inProgress', 'pending'], (name) => counts.attributes[name] !== '0');
                     const dataDriven = tests.filter(({ attributes }) => attributes['resultType'] === 'DataDrivenTest');
                     const definitions = children(document, 'TestDefinitions');
@@ -160,7 +165,7 @@ const test = executor(
                         definitions.length !== 1 ||
                         entries.length !== 1 ||
                         new Set(tests.map(({ attributes }) => attributes['executionId'])).size !== tests.length ||
-                        tests.some(({ attributes, dataRow }) => !Schema.is(Identified)(attributes) || !defined.has(attributes.testId) || (!dataRow && listed.get(attributes.executionId) !== attributes.testId))
+                        tests.some(({ attributes, dataRow }) => !isIdentified(attributes) || !defined.has(attributes.testId) || (!dataRow && listed.get(attributes.executionId) !== attributes.testId))
                             ? Option.some('test results do not match the TRX definitions and entries')
                             : Option.none(),
                     ]).pipe(Option.map(refuse), Effect.transposeOption);

@@ -33,8 +33,7 @@ const bench = executor(
             const fs = yield* FileSystem.FileSystem;
             const batches = join(yield* fs.makeTempDirectoryScoped({ prefix: 'bench-batches-' }), 'batches.json');
             const id = `${project.name}:${targetName}`;
-            const round = (at: string) =>
-                Effect.gen(function* () {
+            const round = Effect.fnUntraced(function* (at: string) {
                     yield* artifactDirectory.pipe(Option.map(Artifacts.clear), Effect.transposeOption);
                     const outcome = yield* Request.fork(Request.make({ root: at, words, maxWorkers: 1, benchmarkArtifacts: Option.isSome(artifactDirectory), group: [{ id, options: { config, projects, benchmark: true, ...(attachmentsDir !== undefined && { attachmentsDir }) } }] }), {
                         BENCH_SMOKE: smoke ? '1' : '0',
@@ -53,7 +52,7 @@ const bench = executor(
                         onSome: (dir) => Artifacts.capture(dir, { ecosystem, suite: suiteName, measured: benchmarks }),
                     });
                     return yield* NxWorkspace.decode(Suite, config)({ ecosystem, suite: suiteName, ...captured });
-                });
+            });
             return yield* paired
                 ? Effect.gen(function* () {
                       const { tree } = yield* BenchGate.base({ root, ref: baseRef, install: ['pnpm', 'install', '--frozen-lockfile', '--offline'] });

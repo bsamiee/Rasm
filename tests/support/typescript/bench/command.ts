@@ -3,13 +3,11 @@ import { env, platform } from 'node:process';
 import { Hyperfine } from '@rasm/nx/benchmark/hyperfine';
 import { NxError } from '@rasm/nx/errors';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Option, Record } from 'effect';
+import { Array, Effect, FileSystem, Function, Record, Result } from 'effect';
 import { CommandLine } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Benchmark = Effect.Success<ReturnType<typeof Hyperfine.entries>>[number];
-type Expansion = { readonly values: Record.ReadonlyRecord<string, string>; readonly output: string };
 type Row = {
     readonly name: string;
     readonly argv: readonly [string, ...string[]];
@@ -20,7 +18,7 @@ type Row = {
     readonly input?: string;
     readonly variables?: Record.ReadonlyRecord<string, string>;
     readonly profile?: Record.ReadonlyRecord<string, string>;
-    readonly oracle: (expansions: Array.NonEmptyReadonlyArray<Expansion>, name: string) => Effect.Effect<void, NxError, FileSystem.FileSystem>;
+    readonly oracle: (expansions: Array.NonEmptyReadonlyArray<{ readonly values: Record.ReadonlyRecord<string, string>; readonly output: string }>, name: string) => Effect.Effect<void, NxError, FileSystem.FileSystem>;
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -40,25 +38,10 @@ const PLANS = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const slug = (name: string): string => name.replaceAll(/[^\w.=-]+/gu, '-');
-const flag = (name: string, value: string | undefined): ReadonlyArray<string> => Array.fromNullishOr(value).map((given) => `--${name}=${given}`);
+const flag = (name: string, value: string | undefined): readonly string[] => Array.fromNullishOr(value).map((given) => `--${name}=${given}`);
 const expanded = (parameters: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<string>>): Array.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string>> =>
     Record.toEntries(parameters).reduce<Array.NonEmptyReadonlyArray<Record.ReadonlyRecord<string, string>>>((rows, [key, values]) => Array.flatMap(rows, (row) => Array.map(values, (value) => ({ ...row, [key]: value }))), [{}]);
 const named = (name: string, values: Record.ReadonlyRecord<string, string>): string => Record.reduce(values, name, (held, value, key) => held.replaceAll(`{${key}}`, value));
-
-const pooled = (rounds: Array.NonEmptyReadonlyArray<ReadonlyArray<Benchmark>>, subject: string) =>
-    Effect.forEach(Array.headNonEmpty(rounds), ({ name, metrics }) => {
-        const later = Array.tailNonEmpty(rounds).map((round) => Array.findFirst(round, (entry) => entry.name === name));
-        const keys = Record.keys(metrics).toSorted().join(',');
-        return later.every((entry) => Option.exists(entry, (held) => Record.keys(held.metrics).toSorted().join(',') === keys))
-            ? Effect.succeed({
-                  name,
-                  metrics: Record.map(metrics, ({ samples, ...meta }, key) => {
-                      const series = Array.prepend(Array.getSomes(later.map((entry) => Option.flatMapNullishOr(entry, (held) => held.metrics[key]?.samples))), samples);
-                      return { ...meta, samples: Array.flatten(series), ...(series.length > 1 && { rounds: series }) };
-                  }),
-              })
-            : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `metrics of ${name}`, expected: keys, actual: 'a round with another metric set' }, subject));
-    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -68,7 +51,7 @@ const CommandSession = {
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-commands-' });
         const plan = PLANS[mode];
         const fixed = { ...Record.filter(env, (_, key) => KEPT.test(key)), LANG: 'C.UTF-8', TMPDIR: scratch };
-        const hyperfine = Effect.fnUntraced(function* (row: Row, words: ReadonlyArray<string>, added: Record.ReadonlyRecord<string, string> = {}) {
+        const hyperfine = Effect.fnUntraced(function* (row: Row, words: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) {
             const command = yield* Effect.fromResult(CommandLine.join(row.argv));
             return yield* run(
                 [
@@ -112,7 +95,21 @@ const CommandSession = {
                 const rounds = yield* Effect.forEach(Array.range(1, plan.rounds), (round) =>
                     Effect.forEach(round % 2 === 1 ? rows : rows.toReversed(), (row) => hyperfine(row, [`--runs=${plan.timed ? row.runs : 1}`, `--warmup=${plan.warmup}`, '--output=null']).pipe(Effect.flatMap(({ stdout }) => Hyperfine.entries(stdout, row.name)))).pipe(Effect.map(Array.flatten)),
                 );
-                return yield* pooled(rounds, subject);
+                const [first, ...remaining] = rounds;
+                const indexed = remaining.map((round) => Map.groupBy(round, ({ name }) => name));
+                return yield* Effect.forEach(first, ({ name, metrics }) => {
+                    const later = indexed.map((round) => round.get(name)?.[0]);
+                    const keys = Record.keys(metrics).toSorted().join(',');
+                    return later.every((held) => held !== undefined && Record.keys(held.metrics).toSorted().join(',') === keys)
+                        ? Effect.succeed({
+                              name,
+                              metrics: Record.map(metrics, ({ samples, ...meta }, key) => {
+                                  const series = Array.prepend(Array.filterMap(later, (held) => Result.fromNullishOr(held?.metrics[key]?.samples, Function.constVoid)), samples);
+                                  return { ...meta, samples: Array.flatten(series), ...(series.length > 1 && { rounds: series }) };
+                              }),
+                          })
+                        : Effect.fail(NxError.of({ _tag: 'Mismatch', field: `metrics of ${name}`, expected: keys, actual: 'a round with another metric set' }, subject));
+                });
             }),
         };
     }),

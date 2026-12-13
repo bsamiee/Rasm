@@ -15,6 +15,8 @@ const Outcomes = Schema.fromJsonString(
     }),
 );
 
+const decodeOutcomes = Schema.decodeEffect(Outcomes);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const build = executor.batch(
@@ -42,7 +44,7 @@ const build = executor.batch(
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Stream.unwrap(
-            Effect.map(Analyzer(root), (analyzer) =>
+            Analyzer(root).pipe(Effect.map((analyzer) =>
                 Stream.fromIterable(batches).pipe(
                     Stream.mapEffect(
                         Effect.fnUntraced(function* (group) {
@@ -84,7 +86,7 @@ const build = executor.batch(
                                 Effect.catchTag('ExitError', (error) => fs.access(log).pipe(Effect.as(Result.fail([error.stdout, error.stderr].filter(String.isNonEmpty).join('\n') || error.message)), Effect.mapError(Function.constant(error)))),
                             );
                             const { stdout } = yield* run(['dotnet', analyzer, 'results', root, log], { cwd: root });
-                            const outcomes = yield* Schema.decodeEffect(Outcomes)(stdout);
+                            const outcomes = yield* decodeOutcomes(stdout);
                             const output = Result.merge(built);
                             const failed = outcomes.batchErrors || (Result.isFailure(built) && projects.every((project) => outcomes.projects[project]?.success === true) ? output : '');
                             const results = Array.zipWith(
@@ -108,7 +110,7 @@ const build = executor.batch(
                     ),
                     Stream.flattenIterable,
                 ),
-            ),
+            )),
         );
     },
 );

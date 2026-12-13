@@ -31,7 +31,7 @@ const BenchCli = {
         readonly ecosystem: string;
         readonly project: string;
         readonly suites: readonly Name[];
-        readonly modes: { readonly [M in Mode | 'default']: keyof typeof ROLES };
+        readonly modes: Readonly<Record<Mode | 'default', keyof typeof ROLES>>;
         readonly measure: (context: { readonly workspace: string; readonly suite: Name; readonly mode: Mode | 'default' }) => Effect.Effect<(typeof Suite.Encoded)['benchmarks'], E, R>;
     }) => {
         const workspace = searchForWorkspaceRoot(project);

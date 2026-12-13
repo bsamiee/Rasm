@@ -22,7 +22,7 @@ const plugin = Plugin({
             const [text, { UxpPackage }] = yield* Effect.all([FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))), Effect.promise(() => import('@rasm/uxp/package.node'))]);
             const root = posix.dirname(file);
             const built = [targetName('build'), `^${targetName('build')}`];
-            const { id } = yield* Effect.andThen(Effect.fromOption(Marker(text)), locateManifests.decode(file)(text));
+            const { id } = yield* Marker(text).pipe(Effect.fromOption, Effect.andThen(locateManifests.decode(file)(text)));
             const name = readProjectName(root, id);
             return {
                 projects: {

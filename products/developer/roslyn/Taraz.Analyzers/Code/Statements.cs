@@ -17,7 +17,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> spans = types.Present(s_spans);
-        ImmutableArray<IMethodSymbol> allocate = [.. Members(types.Resolved(typeof(GC)), nameof(GC.AllocateUninitializedArray)),
+        ImmutableArray<ISymbol> allocate = [.. Declared(compilation, "M:System.GC.AllocateUninitializedArray``1(System.Int32,System.Boolean)"),
             .. spans.SelectMany(static span => Members(span, nameof(Span<int>.ToArray)))];
         ImmutableArray<IMethodSymbol> transfer = Members(types.Resolved(typeof(ImmutableCollectionsMarshal)), nameof(ImmutableCollectionsMarshal.AsImmutableArray));
         static bool Hosted(ISymbol owner) =>
@@ -41,7 +41,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 && destinations.OfType<IArrayElementReferenceOperation>().Select(static element => Variable(element.ArrayReference)).FirstOrDefault() is ILocalSymbol array
                 && steps.All(static step => step is IVariableDeclarationGroupOperation or IExpressionStatementOperation { Operation: IAssignmentOperation })
                 && destinations.All(target => target is ILocalReferenceOperation { Local.IsRef: false } or IDiscardOperation
-                    || target is IArrayElementReferenceOperation element && Same(Variable(element.ArrayReference), array))
+                    || (target is IArrayElementReferenceOperation element && Same(Variable(element.ArrayReference), array)))
                 && block.Operations.TakeWhile(step => step != loop).OfType<IVariableDeclarationGroupOperation>()
                     .SelectMany(static group => group.Declarations).SelectMany(static declaration => declaration.Declarators)
                     .Any(declared => Same(declared.Symbol, array) && declared.Initializer?.Value is { } value && Stripped(value) switch {
@@ -50,7 +50,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                         _ => false,
                     })
                 && block.Descendants().OfType<ILocalReferenceOperation>().Where(read => Same(read.Local, array)).ToImmutableArray() is var reads
-                && reads.Count(Published) == 1
+                && reads.Where(Published).Take(2).Count() is 1
                 && reads.All(read => Published(read) || Consumer(read) switch {
                     IPropertyReferenceOperation { Property: { Name: nameof(Array.Length), ContainingType.SpecialType: SpecialType.System_Array } } =>
                         Extent(read) == Extent(loop),
@@ -92,7 +92,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.Statement) {
                 is ILocalReferenceOperation { IsDeclaration: false, Local: { IsRef: false, IsConst: false } local } ? local : null;
         bool Exempt(IOperation operation, ISymbol owner) =>
             Hosted(owner)
-            || operation is IForLoopOperation counted && BuildsArray(counted)
+            || (operation is IForLoopOperation counted && BuildsArray(counted))
             || Chain(operation, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                 .OfType<ILoopOperation>().Any(loop => Kernel(loop, owner));
         return [new Rule.Operations<IOperation>([OperationKind.Loop, OperationKind.Conditional, OperationKind.Switch, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment,

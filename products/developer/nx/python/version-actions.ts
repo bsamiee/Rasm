@@ -19,7 +19,7 @@ const PRERELEASES: Record.ReadonlyRecord<string, string> = { a: 'alpha', b: 'bet
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Table = Schema.Record(Schema.String, Schema.Unknown);
-const Pylock = Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String })]) });
+const decodePylock = Schema.decodeUnknownEffect(Schema.Struct({ packages: Schema.Tuple([Schema.Struct({ version: Schema.String })]) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ const decodeManifest = (text: string, { file = MANIFEST, preserved = new Set(), 
             Schema.decode({
                 decode: SchemaGetter.transformEffect((row: string, options) => {
                     const { head, name, specifier, marker, bounded, pinned } = parseRequirement(row);
-                    return Option.filter(Option.fromUndefinedOr(floors.get(name)), () => bounded).pipe(
+                    return (bounded ? Option.fromUndefinedOr(floors.get(name)) : Option.none()).pipe(
                         Option.match({
                             onNone: () => Effect.succeed(row),
                             onSome: (version) => {
@@ -127,7 +127,7 @@ const PythonVersionActions: versionActions['Class'] = versionActions({
         const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
         const currentVersion = yield* run(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(name)) }).pipe(
             Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
-            Effect.flatMap(Schema.decodeUnknownEffect(Pylock)),
+            Effect.flatMap(decodePylock),
             Effect.flatMap(({ packages }) => toSemver(packages[0].version)),
             Effect.catchIf(
                 (error) => Predicate.isTagged(error, 'ExitError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }),

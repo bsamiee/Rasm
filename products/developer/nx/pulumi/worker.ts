@@ -23,7 +23,7 @@ const CODE_EXTENSIONS = new Set(['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), exports: Schema.optionalKey(Schema.Unknown) }));
+const decodeManifest = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({ name: Schema.optionalKey(Schema.NonEmptyString), exports: Schema.optionalKey(Schema.Unknown) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ const real = (at: string) => UndefinedOr.liftThrowable((path: string) => realpat
 
 const within = (folder: string | undefined) => (at: string) => folder !== undefined && NxWorkspace.isContained(relative(folder, at));
 
-const readManifest = (file: string | undefined) => Option.fromUndefinedOr(file).pipe(Option.flatMap((at) => Result.try(() => readFileSync(at, 'utf-8')).pipe(Result.flatMap(Schema.decodeResult(PackageManifest)), Option.getSuccess)));
+const readManifest = (file: string | undefined) => Option.fromUndefinedOr(file).pipe(Option.flatMap((at) => Result.try(() => readFileSync(at, 'utf-8')).pipe(Result.flatMap(decodeManifest), Option.getSuccess)));
 
 const packageName = (specifier: string) =>
     specifier

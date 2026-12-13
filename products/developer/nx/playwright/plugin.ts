@@ -15,7 +15,7 @@ const NX_COMMAND = /(?:^|\s)nx(?:@\S+)?\s/u;
 
 class Options extends Schema.Opaque<Options>()(Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) })) {}
 
-class Target extends Schema.Opaque<Target>()(Schema.Struct({ project: Schema.String, target: Schema.String })) {}
+const decodeTarget = Schema.decodeUnknownResult(Schema.Struct({ project: Schema.String, target: Schema.String }));
 
 class Suite extends Schema.Opaque<Suite>()(
     Schema.Struct({
@@ -62,7 +62,7 @@ const plugin = Plugin({
                       const scripts = resolved.scripts.map(relativize).filter(NxWorkspace.isContained);
                       const loadedWithScripts = Array.dedupe([...resolved.loaded, ...scripts]);
                       const { packages, installed } = NxWorkspace.findPackages({ workspaceRoot, file, specifiers: ['@playwright/test', ...declaredPackages], loaded: loadedWithScripts });
-                      const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(Schema.decodeUnknownResult(Target)(NX_RUN.exec(command)?.groups), () => command));
+                      const [tasks, unparsed] = Array.partition(resolved.commands, (command) => Result.mapError(decodeTarget(NX_RUN.exec(command)?.groups), () => command));
                       const suites = resolved.suites.map((suite) => ({
                           ...suite,
                           testDir: relativize(suite.testDir),
@@ -118,12 +118,12 @@ const plugin = Plugin({
                       ]
                           .filter(({ chosen }) => chosen.length > 0)
                           .map((row) => ({ ...row, files: new Set(reach(row.chosen).flatMap(Struct.get('files'))) }));
-                      const targets = rows.map(({ verb, merge, chosen, flags, options, inputs, outputs, description, files }) => ({
+                      const targets = rows.map(({ verb, merge, chosen, flags, options: configured, inputs, outputs, description, files }) => ({
                           verb,
                           merge,
                           target: {
                               executor: nxExecutor('run'),
-                              options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...options },
+                              options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...configured },
                               dependsOn,
                               cache: true,
                               inputs: ['default', ...outsideTestDirs, ...configInput.inputs, ...envInputs, ...inputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => `!${NxWorkspace.fileset(at)}`)],

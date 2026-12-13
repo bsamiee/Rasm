@@ -5,7 +5,8 @@ import type { TestCase } from 'vitest/node';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Entry = Suite.fields.benchmarks.value;
-const Meta = Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) });
+const decodeMeta = Schema.decodeUnknownResult(Schema.Struct({ benchmarks: Schema.optionalKey(Schema.Record(Schema.String, Entry.mapFields(Struct.pick(['metrics', 'digest'])))) }));
+const decodeEntry = Schema.decodeResult(Entry);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
         Match.when({ state: 'skipped' }, ({ note }) => [{ name: prefix, metrics: {}, skipped: true, ...(note !== undefined && { skipReason: note }) }]),
         Match.when({ state: 'pending' }, () => failed('benchmark did not finish')),
         Match.orElse(() =>
-            Result.match(Schema.decodeUnknownResult(Meta)(testCase.meta()), {
+            Result.match(decodeMeta(testCase.meta()), {
                 onFailure: (error) => failed(error.message),
                 onSuccess: (meta) =>
                     Array.match(
@@ -43,7 +44,7 @@ const decodeBenchmarks = (testCase: TestCase, artifactMode: boolean): Suite['ben
                             onEmpty: () => failed('benchmark returned no measured tasks'),
                             onNonEmpty: (entries) =>
                                 entries.map((entry) =>
-                                    Result.match(Schema.decodeResult(Entry)(entry), {
+                                    Result.match(decodeEntry(entry), {
                                         onFailure: (error) => ({ name: entry.name, metrics: {}, error: error.message }),
                                         onSuccess: Function.identity,
                                     }),

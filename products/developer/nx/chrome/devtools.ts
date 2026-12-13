@@ -27,21 +27,21 @@ class Control extends Schema.Opaque<Control>()(
     }),
 ) {}
 
-const Answer = Schema.fromJsonString(
+const decodeAnswer = Schema.decodeEffect(Schema.fromJsonString(
     Schema.Struct({
         extensions: Schema.Struct({ id: Schema.String, path: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
         pages: Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey),
         extensionPages: Schema.Struct({ id: Schema.Int, url: Schema.String }).pipe(Schema.Array, Schema.optionalKey),
         snapshot: Schema.optionalKey(Control),
     }),
-);
+));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly pattern = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/:item([a-p]{32})}?{/edit/:tab}?' });
     static readonly modal = '[aria-modal=true]';
-    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => Schema.decodeEffect(Answer)(stdout).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
+    static readonly invoke = (...words: readonly [string, ...string[]]) => Effect.flatMap(run(['chrome-devtools', ...words, '--output-format', 'json']), ({ stdout }) => decodeAnswer(stdout).pipe(Effect.mapError(NxError.from({ _tag: 'Undecodable' }, `chrome-devtools ${words.join(' ')}`))));
     static readonly connect = Effect.flatMap(run(['chrome-devtools', 'status']), ({ stdout }) => (stdout.includes('--auto-connect') ? Effect.void : run(['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'])));
     static readonly flatten = (control: Control): Array.NonEmptyReadonlyArray<Control> => [control, ...(control.children ?? []).flatMap(DevTools.flatten)];
     static readonly #header = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));

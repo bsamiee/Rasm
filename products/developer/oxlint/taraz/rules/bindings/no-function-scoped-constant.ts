@@ -5,6 +5,10 @@ import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Candidate = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly preceding?: readonly ESTree.Node[] };
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MATCHERS = { Match: ['fn', 'type', 'typeTags'] };
@@ -14,6 +18,7 @@ const COMPILED = {
     SqlSchema: ['findAll', 'findNonEmpty', 'findOne', 'findOneOption', 'void'],
 };
 const SCHEMA = { Schema: /./u };
+const TRANSFORMS = { Schema: ['decode', 'decodeTo', 'encode', 'encodeKeys', 'encodeTo', 'toTaggedUnion'] };
 const INIT = { Effect: ['gen'] };
 const LAYERS = { Layer: /./u };
 const LAZY = new Set(['memoize', 'suspend']);
@@ -36,17 +41,21 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) => {
-            const found = [
+            const found: readonly Candidate[] = [
                 ...Members.uses(sourceCode, COMPILED).flatMap((callee) => {
                     const call = Nodes.call(callee);
-                    return call === undefined ? [] : [{ node: Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, Nodes.call(call) ?? call) : call, callee }];
+                    const isTransform = Members.is(sourceCode, callee, TRANSFORMS);
+                    const applied = Nodes.call(call);
+                    const steps = isTransform ? Pipes.steps(sourceCode, call?.parent) : [];
+                    const position = call === undefined ? -1 : steps.indexOf(call);
+                    return call === undefined || (isTransform && applied === undefined && position < 1) ? [] : [{ node: Members.is(sourceCode, callee, MATCHERS) ? chained(sourceCode, applied ?? call) : isTransform ? (applied ?? call) : call, callee, preceding: steps.slice(0, position) }];
                 }),
                 ...Scopes.globals(sourceCode, PATTERNS).flatMap((callee) => {
                     const { parent } = callee;
                     return (parent?.type === 'NewExpression' || parent?.type === 'CallExpression') && parent.callee === callee ? [{ node: parent, callee }] : [];
                 }),
             ];
-            return found.flatMap(({ node, callee }) => {
+            return found.flatMap(({ node, callee, preceding = [] }) => {
                 const enclosing = Nodes.closest(node, Nodes.isCallable);
                 const isNested = found.some((other) => other.node !== node && Nodes.contains(other.node, node));
                 const opened = enclosing?.parent;
@@ -63,7 +72,7 @@ const noFunctionScopedConstant = Rule.make(import.meta.url, {
                         node,
                         (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && (LAZY.has(Nodes.key(ancestor.callee) ?? '') || (Nodes.contains(ancestor, enclosing) && (Nodes.key(ancestor.callee) === 'mapFields' || Members.is(sourceCode, Nodes.head(ancestor), SCHEMA)))),
                     ) !== undefined;
-                return isNested || isExempt || !Scopes.isClosed(sourceCode, node) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
+                return isNested || isExempt || !Scopes.isClosed(sourceCode, node) || preceding.some((step) => !Scopes.isClosed(sourceCode, step)) ? [] : [{ node, messageId: 'rebuilt', data: { name: sourceCode.getText(callee) } }];
             });
         },
     },

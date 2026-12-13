@@ -34,8 +34,10 @@ const profiled = (cycle: Parameters<typeof Sampler.repeat>[0], ops: number) =>
         ),
     );
 
-const measure = (subject: Parameters<Parameters<typeof Sampler.measure>[1]['probe']>[0]) =>
-    subject.phase(
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const HeapProfiler = {
+    measure: (subject: Parameters<Parameters<typeof Sampler.measure>[1]['probe']>[0]) => subject.phase(
         Effect.gen(function* () {
             const empty = Sampler.empty(subject.cycle.mode);
             const ops = subject.batch;
@@ -49,12 +51,7 @@ const measure = (subject: Parameters<Parameters<typeof Sampler.measure>[1]['prob
                 external_live_bytes: { samples: [Number.max((doubled.external - work.external) / ops, 0)], unit: 'bytes', polarity: 'lower', budget: 'ceiling' },
             } as const;
         }),
-    );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const HeapProfiler = {
-    measure,
+    ),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

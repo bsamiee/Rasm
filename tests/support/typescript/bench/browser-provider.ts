@@ -50,7 +50,7 @@ const provider: BenchmarkProvider = {
                         const metrics = yield* subject.phase(
                             Effect.gen(function* () {
                                 const before = yield* durations;
-                                yield* Effect.promise(async () => Sampler.repeat(subject.cycle, ops));
+                                yield* Effect.promise(() => Promise.resolve(Sampler.repeat(subject.cycle, ops)));
                                 const after = yield* durations;
                                 return Record.mapEntries(DURATIONS, (metric, name) => [metric, { samples: Array.of(Number.max(((after[name] ?? 0) - (before[name] ?? 0)) * 1e9, 0) / ops), unit: 'ns', polarity: 'lower' as const, budget: 'latency' as const }]);
                             }),

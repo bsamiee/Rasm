@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Each call compiles the value again and throws it away. Bound at module scope, or once during layer and service construction, it compiles once. Values reading a parameter or a type parameter stay inside their function.
+Bind reusable values at module scope or once during layer and service construction. Schema transformations read their input schema when applied. A transform stays inside its function when the input schema or a preceding pipeline step depends on local values.
 
 ## [02]-[REFUSED]
 

@@ -47,7 +47,7 @@ const Manifest = Schema.Struct({
     bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])),
 });
 const Routed = Schema.Struct({ plugin: Schema.String, options: Schema.Struct({ outputPath: Schema.String }) });
-const WorkingDirectory = Schema.Struct({ cwd: Schema.String });
+const decodeWorkingDirectory = Schema.decodeUnknownOption(Schema.Struct({ cwd: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -70,9 +70,9 @@ const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
 const optionCwds = (options: unknown, field: string) => {
     const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
     return Array.filterMap([{ field, entry: options }, ...nested], (row) =>
-        Result.fromOption(
-            Option.map(Schema.decodeUnknownOption(WorkingDirectory)(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })),
-            Function.constVoid,
+        decodeWorkingDirectory(row.entry).pipe(
+            Option.map(({ cwd: path }) => ({ field: `${row.field}.cwd`, path })),
+            Result.fromOption(Function.constVoid),
         ),
     );
 };

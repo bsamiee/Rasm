@@ -16,7 +16,7 @@ const Options = Schema.Struct({
 });
 
 const Manifest = Schema.fromJsonString(PulumiProject.Package);
-const Provider = Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]);
+const decodeProvider = Schema.decodeUnknownResult(Schema.Tuple([Schema.String.check(Schema.isPattern(/^(?:[^/]+\/)?[^/]+\/[^/]+$/u)), Schema.String]));
 const Discovery = Schema.Struct({ 'providers.v1': Schema.String });
 class Asset extends Schema.Opaque<Asset>()(Schema.Struct({ name: Schema.String, url: Schema.String, digest: Schema.String })) {}
 const Listing = Schema.Struct({
@@ -28,7 +28,7 @@ const Listing = Schema.Struct({
         }),
     ),
 });
-const Pages = Listing.pipe(Schema.fromJsonString, Schema.Array);
+const decodePages = Schema.decodeEffect(Listing.pipe(Schema.fromJsonString, Schema.Array));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -50,11 +50,11 @@ const upgrade = executor(Options, function* ({ dryRun }, { project, root }) {
         ...pin,
         listing: run(['gh', 'api', '--paginate', '--jq', query, `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
             Effect.map(Struct.get('stdout')),
-            Effect.flatMap((pages) => Schema.decodeEffect(Pages)(String.split(pages.trim(), '\n').filter(String.isNonEmpty))),
+            Effect.flatMap((pages) => decodePages(String.split(pages.trim(), '\n').filter(String.isNonEmpty))),
         ),
     }));
     const terraform = Record.collect(
-        Record.filterMap(packages, ({ parameters }) => Schema.decodeUnknownResult(Provider)(parameters)),
+        Record.filterMap(packages, ({ parameters }) => decodeProvider(parameters)),
         (name, [address, from]) => {
             const { host, pathname, href } = new URL(`https://${address.replace(/^[^/]+\/[^/]+$/u, 'registry.opentofu.org/$&')}`);
             const listing = http.get(new URL('/.well-known/terraform.json', href)).pipe(

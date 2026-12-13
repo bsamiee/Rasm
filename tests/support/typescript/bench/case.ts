@@ -29,7 +29,11 @@ const observation = <A>({ validate, fingerprint = identity, options }: Omit<Work
             afterAll: () => {
                 const { value } = slot;
                 slot.value = EMPTY;
-                return value === EMPTY ? Sink.clear() : (validate(value), Sink.consume(fingerprint(value)));
+                Sink.clear();
+                if (value !== EMPTY) {
+                    validate(value);
+                    Sink.consume(fingerprint(value));
+                }
             },
         },
     };

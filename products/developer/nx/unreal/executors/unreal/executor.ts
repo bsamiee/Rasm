@@ -17,7 +17,7 @@ import { Manifest } from '#/manifest';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Report = Schema.fromJsonString(Schema.Struct({ tests: Schema.NonEmptyArray(Schema.Struct({ fullTestPath: Schema.String, state: Schema.String })) }));
-const Filter = Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+const decodeFilter = Schema.decodeEffect(Schema.Struct({ FilterPlugin: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
 const Strings = Schema.Array(Schema.String);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -114,7 +114,7 @@ const unreal = executor(
                       (file) => Effect.map(fs.readFileString(join(dir, file)), (content) => !/^\/\/ Copyright (?!.*Epic Games)(?=.*\b\d{4}\b)/u.test(content)),
                       { concurrency: 'unbounded' },
                   );
-                  const { FilterPlugin } = yield* Schema.decodeEffect(Filter)(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
+                  const { FilterPlugin } = yield* decodeFilter(sources.includes('Config/FilterPlugin.ini') ? Ini.parse(yield* fs.readFileString(join(dir, 'Config', 'FilterPlugin.ini'))) : {});
                   const folders = Record.keys(manifest.nx.packages).map(normalizePath);
                   const place = (from: string, within = '') => Array.map((file: string) => [posix.join(name, normalizePath(within), normalizePath(file)), join(from, within, file)] as const);
                   const stated = [

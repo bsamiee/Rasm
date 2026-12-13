@@ -11,26 +11,21 @@ import { Sampler } from '#/bench/sampler';
 
 const COUNTED = platform === 'darwin';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0))));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const batchFile = Option.fromUndefinedOr(BenchEnvironment.batches());
+const decodeBatches = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.check(Schema.isGreaterThan(0)))));
 
 const readBatches = FileSystem.FileSystem.use((fs) =>
     Option.match(batchFile, {
         onNone: () => Effect.succeed({}),
         onSome: (file) =>
             fs.readFileString(file).pipe(
-                Effect.flatMap(Schema.decodeEffect(Batches)),
+                Effect.flatMap(decodeBatches),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({})),
             ),
     }),
 );
-
-const writeBatches = (batches: Record<string, number>) => FileSystem.FileSystem.use((fs) => Option.match(batchFile, { onNone: () => Effect.void, onSome: (file) => fs.writeFileString(file, Formatter.formatJson(batches)) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -44,7 +39,7 @@ const provider: BenchmarkProvider = {
                 batches: held,
                 probe: (subject) => (timing) => Effect.zipWith(COUNTED ? Counters.probe(subject)(timing) : Sampler.bare(timing), HeapProfiler.measure(subject), ([value, counted], metrics) => [value, { host: counted.host, metrics: { ...counted.metrics, ...metrics } }] as const),
             });
-            yield* smoke ? Effect.void : writeBatches({ ...held, ...measured.batches });
+            yield* FileSystem.FileSystem.use((fs) => Option.match(smoke ? Option.none() : batchFile, { onNone: () => Effect.void, onSome: (file) => fs.writeFileString(file, Formatter.formatJson({ ...held, ...measured.batches })) }));
             yield* Sampler.record(group, { ...measured, host: BenchEnvironment.host() });
             return measured.results;
         }).pipe(Effect.provide(layer), Effect.runPromise),

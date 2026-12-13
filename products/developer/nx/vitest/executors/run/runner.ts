@@ -13,7 +13,7 @@ import { Request } from '#/executors/run/request';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const HostMeta = Schema.Struct({ host: Suite.fields.host });
+const decodeHostMeta = Schema.decodeUnknownOption(Schema.Struct({ host: Suite.fields.host }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -117,7 +117,7 @@ const runGroup = Effect.fnUntraced(
                 .map((testCase) => UndefinedOr.map(testCase.diagnostic(), ({ startTime, duration }) => ({ startTime: Math.round(startTime), endTime: Math.round(startTime + duration) })));
             const measuredTests = benchmark ? [...own].flatMap((mod) => Array.fromIterable(mod.children.allTests())) : [];
             const benchmarks = measuredTests.flatMap((testCase) => decodeBenchmarks(testCase, benchmarkArtifacts));
-            const host = Option.getOrUndefined(Array.findFirst(measuredTests, (testCase) => Schema.decodeUnknownOption(HostMeta)(testCase.meta()).pipe(Option.flatMapNullishOr(Struct.get('host')))));
+            const host = Option.getOrUndefined(Array.findFirst(measuredTests, (testCase) => decodeHostMeta(testCase.meta()).pipe(Option.flatMapNullishOr(Struct.get('host')))));
             return {
                 task: task.id,
                 result: {

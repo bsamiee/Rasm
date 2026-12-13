@@ -21,6 +21,8 @@ const IMAGES = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isListingDatum = Schema.is(Listing.fields.data.value);
+
 const pixels = Effect.fnUntraced(function* <E, R>(bytes: Effect.Effect<ArrayBuffer | Uint8Array, E, R>, source: string) {
     const [{ default: sharp }, held] = yield* Effect.all([Effect.tryPromise({ try: () => import('sharp'), catch: (cause) => new Cause.UnknownError(cause, 'Failed to load sharp image decoder') }), bytes]);
     return yield* Effect.tryPromise({
@@ -93,7 +95,7 @@ const deploy = executor(
                     const settings = (controls: Effect.Success<DevTools['read']>) =>
                         controls.flatMap(({ role, name = '', value, checked = false }) =>
                             Match.value(role).pipe(
-                                Match.when('checkbox', () => (checked === (!Schema.is(Listing.fields.data.value)(name) || listing.data.includes(name)) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.press('checkbox', name) }])),
+                                Match.when('checkbox', () => (checked === (!isListingDatum(name) || listing.data.includes(name)) ? [] : [{ said: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.press('checkbox', name) }])),
                                 Match.when(Match.is('textbox', 'combobox'), (kind) =>
                                     Option.match(Record.get(fields, name), {
                                         onNone: Array.empty,

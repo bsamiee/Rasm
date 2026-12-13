@@ -52,6 +52,8 @@ const Report = Schema.fromJsonString(
     }),
 );
 
+const decodeReport = Schema.decodeEffect(Report);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatExternalName = ({ id, version }: Node['packages'][number]) => `nuget:${id}@${version}`;
@@ -115,7 +117,7 @@ const plugin = Plugin({
                         stdin: Stream.encodeText(Stream.make(context.configFiles.join('\n'))),
                         within: limit,
                     }).pipe(Effect.catchTag('TimeoutError', (error) => new Cause.UnknownError(error, `${CommandLine.display(argv)} ran past ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds`)));
-                    const report = yield* Schema.decodeEffect(Report)(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
+                    const report = yield* decodeReport(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
                     const probed = Array.dedupe(report.probed.map((at) => context.relativize(at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
                     const tracked = new Set((yield* context.glob(Array.dedupe([...report.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(report.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade]), ...probed]).map(escapeGlob))).flat());
                     const track = (files: readonly string[]) => files.filter((at) => tracked.has(at));

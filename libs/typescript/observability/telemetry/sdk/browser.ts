@@ -217,14 +217,10 @@ const browserTelemetryLayer = (
                             Option.getOrElse(() => {
                                 const run = manager.start().finally(() => {
                                     MutableRef.set(pending, Option.none());
-                                    state.pipe(
-                                        MutableRef.get,
-                                        Match.value,
-                                        Match.tag('Disabled', 'Closed', () => {
-                                            manager.shutdown();
-                                        }),
-                                        Match.orElse(Function.constVoid),
-                                    );
+                                    const { _tag } = MutableRef.get(state);
+                                    if (_tag === 'Disabled' || _tag === 'Closed') {
+                                        manager.shutdown();
+                                    }
                                 });
                                 MutableRef.set(pending, Option.some(run));
                                 return run;

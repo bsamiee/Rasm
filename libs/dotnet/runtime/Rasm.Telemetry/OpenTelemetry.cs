@@ -94,9 +94,9 @@ public static class ConfiguredExporterExtensions {
     private static bool Disabled(IServiceCollection services, IConfiguration configuration) {
         const string variable = "OTEL_SDK_DISABLED";
         Option<string> input = Optional(configuration[variable]).Filter(static text => !string.IsNullOrWhiteSpace(text));
-        Option<bool> disabled = input.Bind(static text => bool.TryParse(text, out bool parsed) ? Some(parsed) : None);
+        Option<bool> disabled = input.Bind(parseBool);
         input.Filter(_ => disabled.IsNone).Iter(text => services.AddSingleton(new SettingRejection(variable, text, "true, false")));
-        return disabled.IfNone(false);
+        return disabled.Exists(identity);
     }
 
     private static void ConfigurePropagators(IServiceCollection services, IConfiguration configuration) {

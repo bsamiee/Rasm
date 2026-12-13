@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { env } from 'node:process';
 import { getOutputsForTargetAndConfiguration, readCachedProjectGraph, readJsonFile, workspaceRoot } from '@nx/devkit';
 import { type BrowserContext, type CDPSession, chromium, type ConsoleMessage, expect, type Frame, type Page, test, type WebError, type Worker } from '@playwright/test';
-import { Array, Cause, Chunk, Deferred, Duration, Effect, Exit, FiberSet, Formatter, Function, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, Semaphore, UndefinedOr } from 'effect';
+import { Array, Cause, Chunk, Deferred, Duration, Effect, Exit, FiberSet, Formatter, Function, Match, MutableRef, Option, Predicate, Record, Result, Schedule, Schema, Scope, Semaphore, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -165,10 +165,7 @@ class Extension {
                                 Function.constVoid,
                             ),
                     );
-                    const built = yield* Array.head(builds).pipe(
-                        Option.filter(() => builds.length === 1),
-                        Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)),
-                    );
+                    const built = yield* (builds.length === 1 ? Array.head(builds) : Option.none()).pipe(Effect.fromOption(() => new Cause.UnknownError(builds, `${name} reads ${builds.length} unpacked Manifest V3 extensions from the outputs its dependencies declare, and a suite loads exactly one`)));
                     yield* Effect.promise(() => use(built));
                 }).pipe(Effect.runPromise),
             { scope: 'worker' },
@@ -396,16 +393,18 @@ class Extension {
                 );
                 const { sessionId } = yield* Effect.promise(() => this.#browser.send('Target.attachToTarget', { targetId: target.targetId, flatten: false }));
                 const onMessage = (event: { readonly sessionId: string; readonly message: string }) => {
-                    const failure = Option.liftPredicate(event, ({ sessionId: id }) => id === sessionId).pipe(
+                    Option.liftPredicate(event, ({ sessionId: id }) => id === sessionId).pipe(
                         Option.flatMap(({ message }) => decodeTargetMessage(message)),
                         Option.filter(({ method }) => method === 'Runtime.exceptionThrown'),
                         Option.flatMap(({ params }) => Option.fromUndefinedOr(params)),
                         Option.flatMap(decodeExceptionEvent),
+                        Option.match({
+                            onNone: Function.constVoid,
+                            onSome: ({ exceptionDetails }) => {
+                                MutableRef.update(this.#errors, Chunk.append(`service-worker exception: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`));
+                            },
+                        }),
                     );
-                    if (Option.isSome(failure)) {
-                        const { exceptionDetails } = failure.value;
-                        MutableRef.update(this.#errors, Chunk.append(`service-worker exception: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`));
-                    }
                 };
                 const detach = yield* Effect.cached(Effect.sync(() => this.#browser.off('Target.receivedMessageFromTarget', onMessage)).pipe(Effect.andThen(Effect.ignoreCause(Effect.promise(() => this.#browser.send('Target.detachFromTarget', { sessionId }))))));
                 MutableRef.set(this.#detachWorker, detach);
@@ -440,20 +439,23 @@ class Extension {
         return Effect.gen({ self: this }, function* () {
             yield* this.#trackWorker(this.worker);
             const onServiceWorker = (next: Worker) => {
-                const current = MutableRef.get(this.#worker);
-                const keepCurrent = Option.exists(current, (held) => held === next || (this.#liveWorkers().includes(held) && next !== held));
-                if (new URL(next.url()).host === this.#id && !keepCurrent) {
-                    MutableRef.set(this.#worker, Option.some(next));
-                    this.#runFork(
-                        this.#trackWorker(next).pipe(
-                            Effect.catchCause((cause) =>
-                                Effect.sync(() => {
-                                    MutableRef.update(this.#errors, Chunk.append(`service-worker attach failed: ${Cause.pretty(cause)}`));
-                                }),
-                            ),
-                        ),
-                    );
-                }
+                Option.liftPredicate(next, (worker) => new URL(worker.url()).host === this.#id && !Option.exists(MutableRef.get(this.#worker), (held) => held === worker || this.#liveWorkers().includes(held))).pipe(
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: (worker) => {
+                            MutableRef.set(this.#worker, Option.some(worker));
+                            this.#runFork(
+                                this.#trackWorker(worker).pipe(
+                                    Effect.catchCause((cause) =>
+                                        Effect.sync(() => {
+                                            MutableRef.update(this.#errors, Chunk.append(`service-worker attach failed: ${Cause.pretty(cause)}`));
+                                        }),
+                                    ),
+                                ),
+                            );
+                        },
+                    }),
+                );
             };
             this.#context.on('serviceworker', onServiceWorker);
             yield* Scope.addFinalizer(
@@ -550,22 +552,21 @@ class Extension {
             const owns = MutableRef.make(false);
             const settled = yield* Deferred.make<boolean>();
             const onMessage = (event: { readonly sessionId: string; readonly message: string }) => {
-                const parsed = Option.liftPredicate(event, ({ sessionId: id }) => id === sessionId).pipe(Option.flatMap(({ message }) => decodeTargetMessage(message)));
-                if (Option.isSome(parsed)) {
-                    const { id, method, params } = parsed.value;
-                    if (
-                        method === 'Target.attachedToTarget' &&
-                        Option.fromUndefinedOr(params).pipe(
-                            Option.flatMap(decodeAttachedTarget),
-                            Option.exists(({ targetInfo }) => targetInfo.targetId === pageTargetId),
-                        )
-                    ) {
-                        MutableRef.set(owns, true);
-                    }
-                    if (id === 1) {
-                        Deferred.doneUnsafe(settled, owns.pipe(MutableRef.get, Exit.succeed));
-                    }
-                }
+                Option.liftPredicate(event, ({ sessionId: id }) => id === sessionId).pipe(
+                    Option.flatMap(({ message }) => decodeTargetMessage(message)),
+                    Option.match({
+                        onNone: Function.constVoid,
+                        onSome: (message) => Match.value(message).pipe(
+                            Match.when({ method: 'Target.attachedToTarget' }, ({ params }) => {
+                                MutableRef.update(owns, (known) => known || Option.fromUndefinedOr(params).pipe(Option.flatMap(decodeAttachedTarget), Option.exists(({ targetInfo }) => targetInfo.targetId === pageTargetId)));
+                            }),
+                            Match.when({ id: 1 }, () => {
+                                Deferred.doneUnsafe(settled, owns.pipe(MutableRef.get, Exit.succeed));
+                            }),
+                            Match.orElse(Function.constVoid),
+                        ),
+                    }),
+                );
             };
             this.#browser.on('Target.receivedMessageFromTarget', onMessage);
             yield* Effect.addFinalizer(() => Effect.sync(() => this.#browser.off('Target.receivedMessageFromTarget', onMessage)));
@@ -580,8 +581,7 @@ class Extension {
             const allTabs = yield* this.#targets('tab');
             const sameContext = targetInfo.browserContextId === undefined ? allTabs : Array.filter(allTabs, ({ browserContextId }) => browserContextId === targetInfo.browserContextId);
             const byUrl = Array.filter(sameContext, ({ url }) => url === targetInfo.url);
-            return yield* Array.head(byUrl).pipe(
-                Option.filter(() => byUrl.length === 1),
+            return yield* (byUrl.length === 1 ? Array.head(byUrl) : Option.none()).pipe(
                 Option.match({
                     onSome: Effect.succeed,
                     onNone: () =>

@@ -16,8 +16,8 @@ const XCODE_SELECT_LINK = '/var/db/xcode_select_link';
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Launcher = Schema.fromJsonString(Schema.Struct({ InstallationList: Schema.Array(Schema.Struct({ AppName: Schema.String, InstallLocation: Schema.String })) }));
-const Registry = Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) });
-const BuildVersion = Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int }));
+const decodeRegistry = Schema.decodeUnknownEffect(Schema.Struct({ Installations: Schema.Record(Schema.String, Schema.String) }));
+const decodeBuildVersion = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ MajorVersion: Schema.Int, MinorVersion: Schema.Int })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,7 +92,7 @@ class Engine extends Data.Class<{
         const registry = Effect.all(
             [
                 NxWorkspace.decodeFile(Launcher, launcher).pipe(Effect.map(Struct.get('InstallationList')), Effect.orElseSucceed(Array.empty)),
-                fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(Schema.decodeUnknownEffect(Registry)), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
+                fs.readFileString(ini).pipe(Effect.map(Ini.parse), Effect.flatMap(decodeRegistry), Effect.map(Struct.get('Installations')), Effect.orElseSucceed(Record.empty<string, string>)),
             ],
             { concurrency: 'unbounded' },
         ).pipe(Effect.map(([launched, installed]) => ({ ...Record.fromIterableWith(launched, ({ AppName, InstallLocation }) => [AppName, InstallLocation]), ...installed })));
@@ -104,7 +104,7 @@ class Engine extends Data.Class<{
         const root = yield* Effect.fromOption(located, () => NxError.of({ _tag: 'Missing', searched }, project));
         const missing = NxError.from({ _tag: 'Missing', searched: Array.dedupe([...searched, versionFile(root)]) }, project);
         const [text, installed, identity] = yield* Effect.all([fs.readFileString(versionFile(root)).pipe(Effect.mapError(missing)), fs.exists(join(root, 'Engine', 'Build', 'InstalledBuild.txt')), host.compiler(root)], { concurrency: 'unbounded' });
-        const { MajorVersion, MinorVersion } = yield* Schema.decodeEffect(BuildVersion)(text).pipe(Effect.mapError(missing));
+        const { MajorVersion, MinorVersion } = yield* decodeBuildVersion(text).pipe(Effect.mapError(missing));
         const version = `${MajorVersion}.${MinorVersion}`;
         return new Engine({
             project,

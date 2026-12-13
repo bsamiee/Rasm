@@ -9,13 +9,15 @@ import type { resolveConfig, Vite } from 'vitest/node';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ProjectDir = Schema.Struct({ dir: Schema.NonEmptyString });
+const decodeProjectDir = Schema.decodeOption(Schema.Struct({ dir: Schema.NonEmptyString }));
 class ReporterOptions extends Schema.Opaque<ReporterOptions>()(
     Schema.Struct({
         outputFile: Schema.OptionFromOptionalKey(Schema.String),
         outputDir: Schema.OptionFromOptionalKey(Schema.String),
     }),
 ) {}
+
+const decodeReporter = Schema.decodeUnknownOption(ReporterOptions);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -64,7 +66,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                     reports: reporters
                         .map((reporter) => (Array.isArray(reporter) ? reporter : [reporter, {}]))
                         .flatMap(([named, options]) => {
-                            const decoded = Schema.decodeUnknownOption(ReporterOptions)(options);
+                            const decoded = decodeReporter(options);
                             return Array.getSomes([
                                 Option.firstSomeOf([Option.flatMap(decoded, Struct.get('outputFile')), Option.liftPredicate(outputFile, Predicate.isString), Option.flatMap(Option.liftPredicate(named, Predicate.isString), (key) => Option.filter(Record.get(keyed, key), Predicate.isString))]),
                                 Option.flatMap(decoded, Struct.get('outputDir')),
@@ -78,7 +80,7 @@ const handle = Effect.fnUntraced(function* ({ entry, pluginName }: { readonly en
                             const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
                             return {
                                 project: parents.get(viteConfig) ?? name,
-                                base: Option.match(Schema.decodeOption(ProjectDir)(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
+                                base: Option.match(decodeProjectDir(projectConfig), { onNone: () => projectConfig.root, onSome: ({ dir }) => resolve(projectConfig.root, dir) }),
                                 loaded: viteConfig.configFileDependencies,
                                 setup: [...setupFiles, ...Array.ensure(globalSetup)],
                                 written: browser.enabled ? Array.filter([browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir], Predicate.isNotNullish) : [],
