@@ -9,7 +9,9 @@
 #include <concepts>
 #include <expected>
 #include <map>
+#include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,11 +45,8 @@ struct Profile_row {
 
 class Mode_profile final : public CRhinoProfileContext {
 public:
-    Mode_profile()
-        : CRhinoProfileContext{cl_global_current_user} {}
-
-    explicit Mode_profile(std::vector<Profile_row> source)
-        : Mode_profile{} {
+    explicit Mode_profile(const ON_UUID& id, std::vector<Profile_row> source = {})
+        : CRhinoProfileContext{cl_global_current_user}, root_{root_of(id)} {
         std::ranges::for_each(source, [this](Profile_row& row) { rows_.insert_or_assign(std::move(row.key), std::move(row.value)); });
     }
 
@@ -59,15 +58,24 @@ public:
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const char* value) const -> bool override { return SaveProfileString(section, key, ON_wString{value}.Array()); }
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
-        rows_.insert_or_assign({.section = relative(section), .name = key}, ON_wString{value});
-        return true;
+        return relative(section)
+            .transform([&](std::wstring suffix) {
+                rows_.insert_or_assign({.section = std::move(suffix), .name = key}, ON_wString{value});
+                return true;
+            })
+            .value_or(false);
     }
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
-        const auto held = rows_.find({.section = relative(section), .name = key});
-        const bool found = held != rows_.end();
-        value = found ? held->second : value;
-        return found;
+        return relative(section)
+            .transform([&](std::wstring suffix) {
+                const auto held = rows_.find({.section = std::move(suffix), .name = key});
+                return held == rows_.end() ? false : [&] {
+                    value = held->second;
+                    return true;
+                }();
+            })
+            .value_or(false);
     }
 
     auto read(std::invocable<std::span<const rasm_rhino_mode_row>> auto receive) const -> void {
@@ -82,11 +90,18 @@ public:
     }
 
 private:
-    static auto relative(std::wstring_view section) -> std::wstring {
-        constexpr std::wstring_view root{section_root};
-        return section == root ? std::wstring{} : std::wstring{section.substr(std::min(section.size(), root.size() + 1U))};
+    static auto root_of(const ON_UUID& id) -> std::wstring {
+        ON_wString uuid;
+        return std::wstring{section_root} + L'\\' + ON_UuidToString(id, uuid);
     }
 
+    auto relative(std::wstring_view section) const -> std::optional<std::wstring> {
+        return section == root_                                               ? std::optional{std::wstring{}}
+               : section.starts_with(root_) && section[root_.size()] == L'\\' ? std::optional{std::wstring{section.substr(root_.size() + 1U)}}
+                                                                              : std::nullopt;
+    }
+
+    std::wstring root_;
     mutable std::map<Profile_key, ON_wString> rows_;
 };
 
@@ -104,13 +119,16 @@ auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, Refusa
 
 extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_read(
     const void* description, uint8_t factory, void* context, void (*receive)(void*, const rasm_rhino_mode_row* _Nullable, size_t)) noexcept {
+    const auto send = [context, receive](std::span<const rasm_rhino_mode_row> rows) { receive(context, rows.data(), rows.size()); };
     return boundary(
-        [=](const DisplayAttrsMgrListDesc& source) {
+        [factory, &send](const DisplayAttrsMgrListDesc& source) {
             DisplayAttrsMgrListDesc mode{source};
-            Mode_profile profile;
             return require(factory == 0U || mode.GetBuiltInDefaults(mode), Refusal::missing)
-                .and_then([&] { return require(mode.SaveProfile(section_root, profile), Refusal::declined); })
-                .transform([&] { profile.read([&](std::span<const rasm_rhino_mode_row> rows) { receive(context, rows.data(), rows.size()); }); });
+                .and_then([&] { return present(mode.m_pAttrs, Refusal::missing); })
+                .and_then([&](const CDisplayPipelineAttributes& attrs) {
+                    Mode_profile profile{attrs.Id()};
+                    return require(mode.SaveProfile(section_root, profile), Refusal::declined).transform([&] { profile.read(send); });
+                });
         },
         borrowed(static_cast<const DisplayAttrsMgrListDesc*>(description)));
 }
@@ -118,10 +136,12 @@ extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_read(
 extern "C" rasm_rhino_status rasm_rhino_document_display_mode_rows_write(void* description, const rasm_rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return boundary(
         [=](DisplayAttrsMgrListDesc& mode) {
-            return elements_of(rows, count).and_then([](std::span<const rasm_rhino_mode_row> taken) static { return decode_each(taken, row_of); }).transform([&mode](std::vector<Profile_row> decoded) {
-                const DisplayAttrsMgrListDesc defaults{mode};
-                Mode_profile profile{std::move(decoded)};
-                mode.LoadProfile(section_root, profile, defaults);
+            return present(mode.m_pAttrs, Refusal::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
+                return elements_of(rows, count).and_then([](std::span<const rasm_rhino_mode_row> taken) static { return decode_each(taken, row_of); }).transform([&](std::vector<Profile_row> decoded) {
+                    const DisplayAttrsMgrListDesc defaults{mode};
+                    Mode_profile profile{attrs.Id(), std::move(decoded)};
+                    mode.LoadProfile(section_root, profile, defaults);
+                });
             });
         },
         borrowed(static_cast<DisplayAttrsMgrListDesc*>(description)));

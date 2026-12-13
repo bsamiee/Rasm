@@ -64,9 +64,11 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Active account uses the active `CODEX_HOME`, every other account a private home under `Accounts/<id>/Codex`
 - Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
 - Switch refuses to run while the desktop app runs, otherwise stops each affected server and moves `auth.json`
-- Sign-in subscribes to `account/login/completed` before `account/login/start`, so the notification cannot arrive unheard
-- Usage reads prefer weekly limits. Plans with shorter windows show their reported durations. A response missing every window keeps the previous reading stale
-- A distinct second weekly-or-longer window appears as Secondary Weekly, while matching durations keep the more restrictive reading
+- Sign-in runs in a fresh home, subscribes before `account/login/start`, and cancels a pending login by its returned `loginId`
+- Reauthentication installs the result only for the intended user and workspace. A browser wait holds no provider turn
+- Usage reads prefer weekly limits. A partial response retains omitted meters as previous readings for the same user and workspace. A response missing every window leaves the whole reading stale
+- Each quota retains its reported duration. An exhausted shorter window stays visible beside a longer window in its bucket
+- A quota from a different workspace leaves existing meters stale and never marks the login invalid
 - Lines read with no length limit, since a `config/read` reply holds the whole effective configuration and outgrows the 128 KiB Subprocess default
 
 ## [04]-[ANTIGRAVITY]
@@ -106,11 +108,12 @@ Relay spawns one login shell at launch and drives each provider through its nati
 Menu bar extra uses a `StatusItemSession` popover with `OverlayCanvas` and a fitted `ScrollHost`:
 - Cards name their provider after the email, as one email can hold a Claude and an OpenAI account
 - Gauges dim after a failed usage read. A stored reading loads as current unless the account requires sign-in
-- Windows past their reset display Reset and an empty meter, and block nothing until the next read
+- Current windows past their reset display Reset and an empty meter. Previous readings keep their last value and never block a current window
 - Past sign-in expiry shows as the card note, a future one as the card date
 - Cards marked for sign-in state the cause: no login, a login the tool ended, or another account
 - Cards marked for sign-in or past sign-in expiry swap the provider glyph for an account symbol that starts browser sign-in
-- Status row appears only for pending, cancelling, or refused sign-in, or an Antigravity notice, with sign-in taking precedence
+- A populated menu keeps Add Account in the footer. Sign-in progress, cancellation, refusal or confirmation takes precedence over an Antigravity notice and the add action
+- The confirmation names the account added and disappears when dismissed or when the menu closes
 - Account removal uses a confirmation from `OverlayCanvas` and checks that removal is still available after confirmation
 - Card context menus place Move Up and Move Down above a divider, Remove Account above the next divider, then Add Account, a divider, and Quit Relay
 - Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
@@ -126,7 +129,7 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - Failed account operations log once per account, operation, and cause, and `account failure cleared` states repeats once a usage read succeeds
 - Account operations run in a span and an Instruments signpost interval named by the operation
 - MetricKit hang, CPU exception, disk write, and launch reports log pid, bundle id, and version
-- MetricKit crash and daily metric reports log those fields and the whole report under `report`
+- Daily MetricKit reports log those fields and the whole report under `report`
 - Crash reports of `app.rasm.relay` written since the last launch log one `FATAL` record each at launch
 - `codex app-server` standard error logs at `debug` under `Relay.CodexClient`, drained after the connection ends to keep a failing server's last lines
 - Account state sits in `Application Support/app.rasm.relay`, named by the bundle identifier

@@ -1,8 +1,11 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Formatter } from 'effect';
+import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -108,5 +111,37 @@ describe('release-publish executor', () => {
 
         expect(recorded('published.txt')).toStrictEqual([]);
         expect(log).toHaveBeenCalledWith(expect.stringContaining('already holds 1.0.0'));
+    });
+
+    test.for([
+        { version: '1.0.0', status: 200, published: [] },
+        { version: '2.0.0-beta.1', status: 200, published: [] },
+        { version: '0.9.0', status: 200, published: ['push|.artifacts/lib/lib-1.0.0.tgz|0.9.0|lib@0.9.0|latest'] },
+        { version: '1.0.0', status: 403, published: [] },
+    ])('uses exact npm membership for $version with registry response $status', async ({ version, status, published }, { workspace, released }) => {
+        const name = '@test/lib';
+        const versions = Record.fromIterableWith(['1.0.0', '2.0.0', '2.0.0-beta.1', '2.0.0-beta.2'], (entry) => [entry, { name, version: entry }]);
+        const called = vi.fn<(request: Pick<IncomingMessage, 'method' | 'url'>) => void>();
+        await using store = createServer((request, response) => {
+            called(request);
+            response.writeHead(status, { 'content-type': 'application/json' });
+            response.end(Formatter.formatJson(status === 200 ? { _id: name, name, versions, 'dist-tags': { latest: '2.0.0', beta: '2.0.0-beta.2' } } : { error: 'Forbidden' }));
+        }).listen(0, '127.0.0.1');
+        await once(store, 'listening');
+        const address = store.address();
+        assert.ok(address !== null && typeof address !== 'string');
+        workspace.install(import.meta.resolve('nx/package.json'), import.meta.resolve('@nx/js/package.json'));
+        const { recorded } = released({ ...registry, 'lib/package.json': Formatter.formatJson({ name, version }) }, [`lib@${version}`], {
+            projects: ['lib'],
+            projectsRelationship: 'independent',
+            releaseTag: { strictPreid: false },
+            version: { currentVersionResolverMetadata: { registry: `http://127.0.0.1:${address.port}/` } },
+        });
+        const graph = await workspace.graph({});
+        const result = await releasePublish({ commands: [COMMAND], credentials: ['LIB_SECRET'] }, workspace.context({ graph, project: 'lib', target: 'nx-release-publish' })).catch((error: unknown) => ({ error: Error.isError(error) ? error.message : error }));
+
+        expect(result).toStrictEqual(status === 200 ? { success: true } : { error: `${name}@${version}: npm registry lookup failed` });
+        expect(called).toHaveBeenCalledWith(expect.objectContaining({ method: 'GET', url: '/@test%2flib' }));
+        expect(recorded('published.txt')).toStrictEqual(published);
     });
 });

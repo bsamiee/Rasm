@@ -337,6 +337,8 @@ typedef struct rasm_rhino_edge_slider rasm_rhino_edge_slider;
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_modeling_brep_edit(const void* brep, rasm_rhino_brep_topology_edit edit, void* _Nullable* _Nonnull result);
 
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_modeling_brep_split_disjoint(const void* brep, void* pieces, void* face_origins);
+
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_modeling_brep_face_bend(
     const void* brep, int32_t face, const rasm_rhino_bend_constraint* _Nullable constraints, size_t count, double tolerance, double time_limit, void* _Nullable* _Nonnull result);
 

@@ -9,6 +9,13 @@ internal import Pointer
 public import SwiftUI
 internal import Algorithms
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum CanvasViewportPresentation: Sendable {
+    case live
+    case presented(CanvasViewport?)
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct CanvasNavigation: OptionSet, Sendable {
@@ -50,19 +57,87 @@ public struct CanvasGridPolicy: Equatable, Sendable {
 private struct CanvasDrag {
     let source: CanvasGesture.Source
     let origin: CanvasViewport
+    let base: CanvasViewport
     let preview: CanvasViewport
     let anchor: CGPoint?
 }
 
 private struct CanvasInertia {
-    let origin: CanvasViewport
-    let curve: CanvasCoast
-    let startedAt: TimeInterval
-    let applied: CanvasViewport
+    private struct Edge {
+        let boundary: CGFloat
+        let arrival: TimeInterval
+        let settle: ResidualScrollCurve?
 
-    static func starting(from viewport: CanvasViewport, at time: TimeInterval, velocity: CGVector) -> Self? {
-        let curve = CanvasCoast(initialVelocity: velocity)
-        return curve.duration > 0 ? Self(origin: viewport, curve: curve, startedAt: time, applied: viewport) : nil
+        var end: TimeInterval { arrival + (settle?.restDuration ?? 0) }
+
+        init?(start: CGFloat, velocity: CGFloat, limits: ClosedRange<CGFloat>?, dimension: CGFloat, axis: Axis, coast: CanvasCoast, rubberBand: RubberBand?, epsilon: CGFloat) {
+            switch limits {
+            case let limits?:
+                let nearest = min(limits.upperBound, max(limits.lowerBound, start))
+                let residual = start - nearest
+                switch (residual, rubberBand) {
+                case (0, _):
+                    let destination = velocity > 0 ? limits.upperBound : limits.lowerBound
+                    switch coast.arrival(at: destination - start, along: axis) {
+                    case let contact?:
+                        boundary = destination
+                        arrival = contact.time
+                        settle = rubberBand.map { _ in ResidualScrollCurve(delta: 0, restEpsilon: epsilon, initialVelocity: contact.velocity) }
+                    case nil: return nil
+                    }
+                case (_, let band?):
+                    let overscroll = band.inverseOffset(for: residual, dimension: dimension)
+                    boundary = nearest
+                    arrival = 0
+                    settle = ResidualScrollCurve(delta: residual, restEpsilon: epsilon, initialVelocity: band.derivative(at: overscroll, dimension: dimension) * velocity)
+                case (_, nil):
+                    boundary = nearest
+                    arrival = 0
+                    settle = nil
+                }
+            case nil: return nil
+            }
+        }
+
+        func position(at elapsed: TimeInterval, coasting: CGFloat) -> CGFloat { elapsed < arrival ? coasting : boundary + (settle?.residual(at: elapsed - arrival) ?? 0) }
+    }
+
+    private let origin: CanvasViewport
+    let startedAt: TimeInterval
+    var applied: CanvasViewport
+    private let coast: CanvasCoast
+    private let horizontal: Edge?
+    private let vertical: Edge?
+    let duration: TimeInterval
+
+    init?(from viewport: CanvasViewport, at time: TimeInterval, velocity: CGVector, contentBounds: CGRect?, rubberBand: RubberBand?) {
+        let speed = velocity.finiteOrZero
+        let coast = CanvasCoast(initialVelocity: speed)
+        let limits = viewport.offsetLimits(for: contentBounds)
+        let epsilon = 0.5 / viewport.backingScale
+        let horizontal = Edge(
+            start: viewport.offset.x, velocity: speed.dx, limits: limits?.x, dimension: viewport.viewportSize.width, axis: .horizontal, coast: coast, rubberBand: rubberBand, epsilon: epsilon)
+        let vertical = Edge(
+            start: viewport.offset.y, velocity: speed.dy, limits: limits?.y, dimension: viewport.viewportSize.height, axis: .vertical, coast: coast, rubberBand: rubberBand, epsilon: epsilon)
+        let duration = max(horizontal?.end ?? (speed.dx == 0 ? 0 : coast.duration), vertical?.end ?? (speed.dy == 0 ? 0 : coast.duration))
+        switch duration {
+        case 0... where duration.isFinite && duration > 0:
+            origin = viewport
+            startedAt = time
+            applied = viewport
+            self.coast = coast
+            self.horizontal = horizontal
+            self.vertical = vertical
+            self.duration = duration
+        default: return nil
+        }
+    }
+
+    func viewport(at elapsed: TimeInterval) -> CanvasViewport {
+        let delta = coast.displacement(at: elapsed)
+        let x = horizontal?.position(at: elapsed, coasting: origin.offset.x + delta.width)
+        let y = vertical?.position(at: elapsed, coasting: origin.offset.y + delta.height)
+        return origin.translated(by: CGSize(width: x.map { $0 - origin.offset.x } ?? delta.width, height: y.map { $0 - origin.offset.y } ?? delta.height))
     }
 }
 
@@ -85,7 +160,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Environment(\.motionPolicy) private var motionPolicy
 
     private let contentBounds: CGRect?
-    private let presentedViewport: CanvasViewport?
+    private let presentation: CanvasViewportPresentation
     private let fit: CanvasFit
     private let rubberBand: RubberBand?
     private let isNavigationEnabled: Bool
@@ -97,12 +172,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     private let content: (CanvasViewport) -> Content
 
     public init(
-        viewport: Binding<CanvasViewport>, presentedViewport: CanvasViewport? = nil, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
+        viewport: Binding<CanvasViewport>, presentation: CanvasViewportPresentation = .live, contentBounds: CGRect? = nil, fit: CanvasFit = .init(), rubberBand: RubberBand? = nil,
         isNavigationEnabled: Bool = true, navigation: CanvasNavigation = .standard, wheelPolicy: CanvasWheelPolicy = .init(), onNavigation: (() -> Void)? = nil,
         onSelection: ((CGPoint) -> Void)? = nil, @ContentBuilder background: @escaping (CanvasViewport) -> Background, @ContentBuilder content: @escaping (CanvasViewport) -> Content
     ) {
         _viewport = viewport
-        self.presentedViewport = presentedViewport
+        self.presentation = presentation
         self.contentBounds = contentBounds
         self.fit = fit
         self.rubberBand = rubberBand
@@ -123,13 +198,19 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var activeViewport: CanvasViewport { navigable && drag?.origin == viewport ? drag?.preview ?? viewport : viewport }
 
-    private var contentViewport: CanvasViewport { presentedViewport ?? activeViewport }
+    private var contentViewport: CanvasViewport? {
+        switch presentation {
+        case .live: activeViewport
+        case .presented(let viewport): viewport
+        }
+    }
 
     public var body: some View {
         TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: inertia == nil || !allowsInertia)) { timeline in
             let displayed = contentViewport
-            CanvasPlacementLayout(viewport: displayed) { content(displayed) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).background {
-                Color.clear.overlay { background(activeViewport) }.contentShape(.interaction, Rectangle()).pointerDrag(
+            let requested = activeViewport
+            CanvasPlacementLayout(viewport: displayed ?? requested) { displayed.map(content) }.environment(\.canvasPlacementViewport, displayed).environment(\.canvasFit, fit).background {
+                Color.clear.overlay { background(requested) }.contentShape(.interaction, Rectangle()).pointerDrag(
                     .init(minimumDistance: 10), coordinateSpace: .canvasViewport, isEnabled: navigable && navigation.contains(.pan), onTransition: receivePointerDrag
                 ).gesture(touchPanGesture, isEnabled: navigable && navigation.contains(.pan)).simultaneousGesture(selectionGesture, isEnabled: navigable && onSelection != nil)
             }.simultaneousGesture(transformGesture, isEnabled: navigable && !navigation.isDisjoint(with: [.magnify, .rotate])).onChange(of: timeline.date) { _, date in
@@ -139,9 +220,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             .focused($focused).onKeyPress { handleKey($0) }.onGeometryChange(for: CGSize.self, of: \.size) { size in resize(to: size, backingScale: displayScale) }.onChange(of: displayScale) {
                 _, scale in resize(to: viewport.viewportSize, backingScale: scale)
             }.onChange(of: contentBounds) { resize(to: viewport.viewportSize, backingScale: displayScale) }.onChange(of: fit) { resize(to: viewport.viewportSize, backingScale: displayScale) }
-            .onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) { _, allowed in inertia = allowed ? inertia : nil }.onChange(
-                of: navigable ? navigation : []
-            ) { cancelNavigation() }.onWindowEvent { event, state in
+            .onChange(of: touchOwner, endReleasedGesture).onChange(of: transformOwner, endReleasedGesture).onChange(of: allowsInertia) { _, allowed in
+                switch inertia {
+                case .some where !allowed: cancelInertia()
+                default: break
+                }
+            }.onChange(of: navigable ? navigation : []) { cancelNavigation() }.onWindowEvent { event, state in
                 switch event {
                 case .willResignActive, .resignedKey, .willClose, .willMiniaturize, .willBeginSheet: cancelNavigation()
                 case .changedOcclusion where state.isOccluded: cancelNavigation()
@@ -178,7 +262,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private var selectionGesture: some Gesture {
         SpatialTapGesture(coordinateSpace: .canvasViewport, inputKinds: [.pointer, .directTouch]).onEnded { value in
-            switch FinitePoint(value.location.applying(contentViewport.viewportToWorld)) {
+            switch contentViewport.flatMap({ FinitePoint(value.location.applying($0.viewportToWorld)) }) {
             case let point?:
                 focused = canNavigateWithKeyboard
                 onSelection?(point.cgPoint)
@@ -214,11 +298,12 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
         case (true, let current?) where current.source == input.source && current.origin == viewport: drag = tracking(input, from: current)
         case (true, _) where drag == nil || input.source == .transform && drag?.source != .transform:
             drag.map { _ = interruptedSources.insert($0.source) }
+            let base = viewport.removingRubberBand(rubberBand, within: contentBounds)
             inertia = nil
             wheel = nil
             focused = canNavigateWithKeyboard
             onNavigation?()
-            drag = tracking(input, from: CanvasDrag(source: input.source, origin: viewport, preview: viewport, anchor: input.anchor))
+            drag = tracking(input, from: CanvasDrag(source: input.source, origin: viewport, base: base, preview: viewport, anchor: input.anchor))
         default: break
         }
     }
@@ -229,13 +314,13 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
             drag = nil
             switch viewport {
             case current.origin where navigable:
-                let settled = input.projected(from: current.origin, anchor: current.anchor ?? input.anchor).constrained(to: contentBounds)
-                viewport = settled
-                inertia =
-                    switch input {
-                    case .pan(_, _, let velocity, let time) where allowsInertia: CanvasInertia.starting(from: settled, at: time, velocity: velocity)
-                    case .pan, .transform: nil
-                    }
+                switch input {
+                case .pan(_, _, let velocity, let time) where allowsInertia:
+                    let settled = CanvasInertia(from: current.preview, at: time, velocity: velocity, contentBounds: contentBounds, rubberBand: rubberBand)
+                    inertia = settled
+                    viewport = settled?.applied ?? current.preview.constrained(to: contentBounds)
+                case .pan, .transform: viewport = input.projected(from: current.base, anchor: current.anchor ?? input.anchor).constrained(to: contentBounds)
+                }
             default: break
             }
         default: break
@@ -243,15 +328,40 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     }
 
     private func cancelNavigation() {
-        drag.map { _ = interruptedSources.insert($0.source) }
+        switch drag {
+        case let active?:
+            _ = interruptedSources.insert(active.source)
+            constrainViewport(replacing: active.origin)
+        case nil: break
+        }
         drag = nil
-        inertia = nil
+        cancelInertia()
         wheel = nil
+    }
+
+    private func cancelInertia() {
+        switch inertia.take() {
+        case let active?: constrainViewport(replacing: active.applied)
+        default: break
+        }
+    }
+
+    private func constrainViewport(replacing previous: CanvasViewport) {
+        let constrained = previous.constrained(to: contentBounds)
+        switch viewport {
+        case previous where constrained != previous: viewport = constrained
+        default: break
+        }
     }
 
     private func endGesture(from source: CanvasGesture.Source) {
         interruptedSources.remove(source)
-        drag = drag.flatMap { $0.source == source ? nil : $0 }
+        switch drag {
+        case let active? where active.source == source:
+            drag = nil
+            constrainViewport(replacing: active.origin)
+        default: break
+        }
     }
 
     private func endReleasedGesture(_ previous: CanvasGesture.Source?, _ current: CanvasGesture.Source?) {
@@ -290,19 +400,18 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func tracking(_ input: CanvasGesture, from current: CanvasDrag) -> CanvasDrag {
         let anchor = current.anchor ?? input.anchor
-        let preview = input.projected(from: current.origin, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
-        return CanvasDrag(source: current.source, origin: current.origin, preview: preview, anchor: anchor)
+        let preview = input.projected(from: current.base, anchor: anchor).constrained(to: contentBounds, rubberBand: rubberBand)
+        return CanvasDrag(source: current.source, origin: current.origin, base: current.base, preview: preview, anchor: anchor)
     }
 
     private func advanceInertia(at timestamp: TimeInterval) {
         switch inertia {
-        case let active? where allowsInertia && active.applied == viewport:
-            let elapsed = timestamp - active.startedAt
-            let next = active.origin.translated(by: active.curve.displacement(at: elapsed)).constrained(to: contentBounds)
-            inertia =
-                elapsed >= active.curve.duration || next == viewport && elapsed > 0.1 ? nil : CanvasInertia(origin: active.origin, curve: active.curve, startedAt: active.startedAt, applied: next)
-            viewport = next
-        default: inertia = nil
+        case var active? where allowsInertia && active.applied == viewport:
+            let elapsed = max(0, timestamp - active.startedAt)
+            active.applied = active.viewport(at: elapsed)
+            inertia = elapsed >= active.duration ? nil : active
+            viewport = active.applied
+        default: cancelInertia()
         }
     }
 

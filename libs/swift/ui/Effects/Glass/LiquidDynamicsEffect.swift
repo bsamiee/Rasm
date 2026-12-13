@@ -11,6 +11,15 @@ public enum LiquidDynamicsEffect: InlineSurfaceEffect {
     case volumetricJelly(thickness: CGFloat = 16, squash: CGFloat = 0.08, absorptionDensity: CGFloat = 0.08, tint: Color? = nil, tintOpacity: CGFloat = 0.25, specularColor: Color? = nil)
     case waterCaustics(scale: CGFloat = 6, amplitude: CGFloat = 6, causticGain: CGFloat = 0.35, speed: CGFloat = 0.8, tint: Color? = nil)
 
+    public var authoredColors: Set<Color> {
+        let colors: [Color?] =
+            switch self {
+            case .organicLiquidGlass(_, _, _, _, let tint, _), .orbitingDrops(_, _, _, _, let tint), .waterCaustics(_, _, _, _, let tint): [tint]
+            case .volumetricJelly(_, _, _, let tint, _, let specular): [tint, specular]
+            }
+        return Set(colors.compactMap(\.self))
+    }
+
     public var drivers: EffectDriver {
         switch self {
         case .organicLiquidGlass: [.clock, .hover]

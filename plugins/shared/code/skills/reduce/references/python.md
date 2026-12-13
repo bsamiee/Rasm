@@ -193,5 +193,6 @@ Rebuilds skip code matching each condition:
 ## [06]-[TOOLS]
 
 Tool behavior passes meet:
-- Environments: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package unless `UV_PROJECT_ENVIRONMENT` names an environment of its own, and `uv sync --locked --all-packages` in the root restores it
+- Environments: `uv run --exact --package <member>` syncs root `.venv` to one member and uninstalls every other package
+- Isolation: `UV_PROJECT_ENVIRONMENT` naming another environment spares root `.venv`, and root `uv sync --locked --all-packages` restores it
 - Blender: `blender --command extension validate <folder>` is Blender's own extension validator

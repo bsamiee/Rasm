@@ -97,6 +97,7 @@ struct MultitouchStateMachine: Sendable {
     }
 
     private struct Track: Sendable {
+        let session: TrackpadGestureEvent.Session
         let identities: [Identity]
         let anchor: (centroid: CGPoint, span: Double, angle: Double?)
         var last: (centroid: CGPoint, timestamp: Duration)
@@ -104,9 +105,10 @@ struct MultitouchStateMachine: Sendable {
         var pinchRing = 0
         var axis: LayoutAxis?
 
-        static func begin(_ contacts: [MultitouchContact], at timestamp: Duration) -> Self {
+        static func begin(_ contacts: [MultitouchContact], at frame: MultitouchFrame) -> Self {
             let shape = Self.shape(of: contacts)
-            return Self(identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, timestamp))
+            return Self(
+                session: .init(id: UUID(), senderID: frame.senderID, startedAt: frame.timestamp), identities: contacts.map(Identity.init), anchor: shape, last: (shape.centroid, frame.timestamp))
         }
 
         private static func shape(of contacts: [MultitouchContact]) -> (centroid: CGPoint, span: Double, angle: Double?) {
@@ -162,15 +164,16 @@ struct MultitouchStateMachine: Sendable {
             let event: TrackpadGestureEvent? = kind.map { kind in
                 TrackpadGestureEvent(
                     deviceID: frame.deviceID, kind: kind, phase: gesture == nil ? .began : .changed, velocity: velocity, centroid: shape.centroid, timestamp: frame.timestamp,
-                    pinchSteps: ring - pinchRing)
+                    pinchSteps: ring - pinchRing, session: session)
             }
             let next = Self(
-                identities: identities, anchor: anchor, last: (shape.centroid, frame.timestamp), frames: stable ? policy.requiredStabilityFrames : frames + 1, pinchRing: ring, axis: locked)
+                session: session, identities: identities, anchor: anchor, last: (shape.centroid, frame.timestamp), frames: stable ? policy.requiredStabilityFrames : frames + 1, pinchRing: ring,
+                axis: locked)
             return (.tracking(next, gesture: kind ?? gesture), event)
         }
 
         func terminal(_ phase: InputTriggerPhase, deviceID: UInt64, kind: TrackpadGestureEvent.Kind, timestamp: Duration) -> TrackpadGestureEvent {
-            TrackpadGestureEvent(deviceID: deviceID, kind: kind, phase: phase, centroid: last.centroid, timestamp: timestamp)
+            TrackpadGestureEvent(deviceID: deviceID, kind: kind, phase: phase, centroid: last.centroid, timestamp: timestamp, session: session)
         }
     }
 
@@ -186,6 +189,13 @@ struct MultitouchStateMachine: Sendable {
     private var phase = Phase.idle
     private var excludedContacts: Set<Identity> = []
     private var lastFrame: (timestamp: Duration, sequence: UInt64?)?
+
+    func recognizes(_ sessionID: UUID) -> Bool {
+        switch phase {
+        case .tracking(let track, .some): track.session.id == sessionID
+        case .idle, .tracking, .rejected, .lockedOut: false
+        }
+    }
 
     // --- [PROCESSING]
 
@@ -207,7 +217,7 @@ struct MultitouchStateMachine: Sendable {
         }
         let accepted = policy.supportedFingerCounts.contains(contacts.count)
         func begin() -> Phase {
-            let track = Track.begin(contacts, at: frame.timestamp)
+            let track = Track.begin(contacts, at: frame)
             return switch (policy.activationRegion, contacts.count) {
             case (.titlebar(let height), 2):
                 (frame.cursorDistanceFromWindowTop ?? titlebarDistance()).map { (0...max(0, height)).contains($0) } == true ? .tracking(track, gesture: nil) : .rejected(track.identities)
@@ -243,15 +253,15 @@ struct MultitouchStateMachine: Sendable {
 
 struct MultitouchClient: Sendable {
     var attachedDevices: @Sendable (_ builtInOnly: Bool) -> [MultitouchDevice.Attachment]? = { _ in nil }
-    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void = { _, _ in {} }
+    var startDevice: @Sendable (MultitouchDevice.Attachment, @escaping @Sendable (MultitouchFrame) -> Void) throws(DesktopInputError) -> @Sendable () -> Void = { _, _ in {} }
     var actuateHaptic: @Sendable (HapticActuation, UInt64) -> Void = { _, _ in }
     var windowDistanceAtCursor: @Sendable () -> Double? = { nil }
 
     static func live(connection: ServerConnection) -> Self {
         Self(
             attachedDevices: MultitouchDevice.attachedDevices,
-            startDevice: { attachment, handler throws(DomainError<DesktopInputReason>) in
-                try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.windowServer) { () throws(DomainError<WindowServerReason>) in
+            startDevice: { attachment, handler throws(DesktopInputError) in
+                try DesktopInputError.catching(as: DesktopInputError.Reason.windowServer) { () throws(WindowServerError) in
                     try MultitouchDevice.startStream(for: attachment) { contacts, timestamp, frameNumber in
                         handler(MultitouchFrame(deviceID: attachment.id, contacts: contacts, timestamp: timestamp, frameNumber: frameNumber))
                     }
@@ -308,6 +318,8 @@ final class MultitouchRecognizer: Sendable {
             }
         }
 
+        func recognizes(_ sessionID: UUID) -> Bool { active.withLock { $0?.machine.recognizes(sessionID) == true } }
+
         @discardableResult func process(_ frame: consuming MultitouchFrame) -> TrackpadGestureEvent? {
             var frame = frame
             frame.senderID = frame.senderID ?? attachment.senderID
@@ -335,6 +347,7 @@ final class MultitouchRecognizer: Sendable {
     private struct State {
         var policy: MultitouchPolicy
         var streams: [MultitouchDevice.Attachment: Stream] = [:]
+        var gestureSenders: [UInt64: UInt64] = [:]
     }
 
     private let client: MultitouchClient
@@ -344,9 +357,20 @@ final class MultitouchRecognizer: Sendable {
     private let latest = Mutex<MultitouchFrame?>(nil)
 
     var latestFrame: MultitouchFrame? { latest.withLock { $0 } }
+    var activeDeviceCount: Int { state.withLock { $0.streams.count } }
     var senderIDs: [UInt64: UInt64] { state.withLock { state in Dictionary(uniqueKeysWithValues: state.streams.keys.compactMap { attachment in attachment.senderID.map { (attachment.id, $0) } }) } }
 
     func takeLatestFrame() -> MultitouchFrame? { latest.withLock { $0.take() } }
+
+    func canClaimSystemGesture(_ gesture: TrackpadGestureEvent) -> Bool {
+        switch (gesture.session, gesture.session?.senderID) {
+        case let (session?, sender?):
+            state.withLock { state in
+                state.gestureSenders[gesture.deviceID] == sender && state.streams.first { $0.key.id == gesture.deviceID && $0.key.senderID == sender }?.value.session.recognizes(session.id) == true
+            }
+        default: false
+        }
+    }
 
     convenience init(
         connection: ServerConnection, policy: MultitouchPolicy = .default, broadcast: Broadcast<InputEvent> = Broadcast(), admitting: @escaping @Sendable (TrackpadGestureEvent.Kind) -> Bool
@@ -368,9 +392,9 @@ final class MultitouchRecognizer: Sendable {
 
     // --- [LIFECYCLE]
 
-    func start() throws(DomainError<DesktopInputReason>) { try refresh() }
+    func start() throws(DesktopInputError) { try refresh() }
 
-    func configure(_ policy: MultitouchPolicy) throws(DomainError<DesktopInputReason>) {
+    func configure(_ policy: MultitouchPolicy) throws(DesktopInputError) {
         var policy = policy
         policy.clamp()
         try refresh(with: policy)
@@ -378,13 +402,24 @@ final class MultitouchRecognizer: Sendable {
 
     func stop() { state.withLock { state in retire(Set(state.streams.keys), from: &state) } }
 
-    private func refresh(with configured: MultitouchPolicy? = nil) throws(DomainError<DesktopInputReason>) {
-        try state.withLock { state throws(DomainError<DesktopInputReason>) in
+    private func refresh(with configured: MultitouchPolicy? = nil) throws(DesktopInputError) {
+        try state.withLock { state throws(DesktopInputError) in
             let previous = state.policy
             state.policy = configured ?? previous
             let builtInOnly = state.policy.builtInTrackpadOnly
+            let available = client.attachedDevices(builtInOnly)
+            let all = builtInOnly ? client.attachedDevices(false) : available
+            let byDevice = Dictionary(grouping: all ?? [], by: \.id)
+            let bySender = Dictionary(grouping: all ?? [], by: \.senderID)
+            state.gestureSenders = Dictionary(
+                uniqueKeysWithValues: bySender.compactMap { sender, devices in
+                    switch (sender, devices.first) {
+                    case (let sender?, let device?) where sender != 0 && devices.count == 1 && byDevice[device.id]?.count == 1: (device.id, sender)
+                    default: nil
+                    }
+                })
             let devices: Set<MultitouchDevice.Attachment>
-            switch client.attachedDevices(builtInOnly) {
+            switch available {
             case let current?:
                 let ordered = current.sorted { lhs, rhs in (lhs.registryID == nil ? 1 : 0, lhs.registryID ?? 0) < (rhs.registryID == nil ? 1 : 0, rhs.registryID ?? 0) }
                 devices = Set(ordered.uniqued(on: \.id))
@@ -400,11 +435,11 @@ final class MultitouchRecognizer: Sendable {
             case let policy? where policy != previous: state.streams.values.forEach { $0.session.update(policy) }
             case .some, nil: break
             }
-            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> DomainError<DesktopInputReason>? in
+            let failures = devices.subtracting(state.streams.keys).sorted(using: KeyPathComparator(\.id)).compactMap { attachment -> DesktopInputError? in
                 let session = DeviceSession(attachment: attachment, policy: state.policy, client: client, broadcast: broadcast, admitting: admitting) { [weak self] frame in
                     self?.latest.withLock { $0 = frame }
                 }
-                do throws(DomainError<DesktopInputReason>) {
+                do throws(DesktopInputError) {
                     let close = try client.startDevice(attachment) { frame in session.process(frame) }
                     state.streams[attachment] = Stream(session: session, close: close)
                     return nil
@@ -413,7 +448,7 @@ final class MultitouchRecognizer: Sendable {
                     return error
                 }
             }
-            try failures.first.map(Result<Void, DomainError<DesktopInputReason>>.failure)?.get()
+            try failures.first.map(Result<Void, DesktopInputError>.failure)?.get()
         }
     }
 

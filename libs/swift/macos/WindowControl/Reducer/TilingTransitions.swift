@@ -1,6 +1,7 @@
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Foundation
+internal import OrderedCollections
 internal import SwiftUI
 internal import Tagged
 internal import Desktop
@@ -12,6 +13,7 @@ struct TileDropPlan: Equatable, Sendable {
     let workspace: LogicalWorkspaceKey
     let windowID: WindowSnapshot.ID
     let targetID: WindowSnapshot.ID
+    let targetCreationRank: Int
     let zone: DropZone
     let display: DisplayFrame
     let targetFrame: CGRect
@@ -21,12 +23,57 @@ struct TileDropPlan: Equatable, Sendable {
     let nextStripColumn: UInt64
 }
 
+private struct WindowObservation {
+    let window: WindowSnapshot
+    let previous: WindowSnapshot?
+    let reportedMembership: Bool
+    let retiredSurface: ZoneSurfaceKey?
+    let retirement: [DesktopEffect]
+}
+
 struct SplitResizePlan: Equatable, Sendable {
+    // --- [INPUT]
+
+    enum Position: Equatable, Sendable {
+        case pointer(CGPoint)
+        case native(CGRect)
+    }
+
+    // --- [LAYOUT]
+
     let workspace: LogicalWorkspaceKey
     let windowID: WindowSnapshot.ID
     let original: TilingWorkspace<WindowSnapshot.ID>
     let dividers: [TilingNode<WindowSnapshot.ID>.Divider]
-    let initialCursor: CGPoint
+    let origin: Position
+    let projectedAnchor: CGRect
+
+    var nativeAnchor: WindowSnapshot.ID? {
+        switch origin {
+        case .pointer: nil
+        case .native: windowID
+        }
+    }
+
+    func resizing(_ tiling: TilingWorkspace<WindowSnapshot.ID>, to position: Position) -> TilingWorkspace<WindowSnapshot.ID> {
+        dividers.reduce(tiling) { current, divider in
+            switch (origin, position) {
+            case let (.pointer(start), .pointer(end)): current.resizing(divider, to: end, from: start)
+            case let (.native(start), .native(end)) where start.isFiniteNonEmpty && end.isFiniteNonEmpty:
+                divider.edge(for: windowID).map { edge in
+                    let axis = divider.axis.lanes
+                    let before = start.divided(atDistance: 0, from: edge.rectEdge).slice
+                    let after = end.divided(atDistance: 0, from: edge.rectEdge).slice
+                    let moved = start.size[keyPath: axis.length] != end.size[keyPath: axis.length] && before[keyPath: axis.center] != after[keyPath: axis.center]
+                    let projected = projectedAnchor.divided(atDistance: 0, from: edge.rectEdge).slice
+                    return moved ? current.resizing(divider, to: after.origin, from: projected.origin) : current.restoring(divider, from: original)
+                } ?? current
+            case (.native, .native), (.pointer, .native), (.native, .pointer): current
+            }
+        }
+    }
+
+    func restoring(_ tiling: TilingWorkspace<WindowSnapshot.ID>) -> TilingWorkspace<WindowSnapshot.ID> { dividers.reduce(tiling) { current, divider in current.restoring(divider, from: original) } }
 }
 
 struct StripMotion: Equatable, Sendable {
@@ -47,7 +94,6 @@ struct StripMotion: Equatable, Sendable {
 }
 
 struct StripSwipeState: Equatable, Sendable {
-    let deviceID: UInt64
     let workspace: LogicalWorkspaceKey
     let initialViewport: ViewportState
     let originCentroid: CGPoint
@@ -77,13 +123,10 @@ extension DesktopState {
                 return shown.strip?.adjacent(to: id, direction: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.moving(id, past: neighbor, direction: direction) } } ?? []
             case let (.tileSwap(direction), id?, .strip):
                 return shown.strip?.adjacent(to: id, direction: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
-            case let (.tileMove(direction), id?, _):
+            case let (.tileMove(direction), id?, _), let (.tileSwap(direction), id?, _):
+                let drop: DropZone = command == .tileMove(direction: direction) ? .split(edge: direction) : .centerSwap
                 return shown.tree?.neighbor(of: id, direction: direction, includingTabs: false).map { neighbor in
-                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.moving(id, past: neighbor, direction: direction) }
-                } ?? []
-            case let (.tileSwap(direction), id?, _):
-                return shown.tree?.neighbor(of: id, direction: direction, includingTabs: false).map { neighbor in
-                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.applyingDrop(.centerSwap, dragged: id, onto: neighbor) }
+                    editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.applyingDrop(drop, dragged: id, onto: neighbor) }
                 } ?? []
             case let (.tilePromote, id?, .strip): return shown.frames[id] == nil ? [] : editStrip(in: key, over: shown) { strip in strip.focusing(id).movingActiveColumn(by: -strip.columns.count) }
             case let (.tilePromote, id?, _): return editLayout(in: key) { workspace in workspace.tiling = workspace.tiling.promoting(id) }
@@ -156,21 +199,27 @@ extension DesktopState {
 
     // --- [DRAG_PLANS]
 
-    func tileDrop(_ zone: DropZone, dragging windowID: WindowSnapshot.ID, at cursor: CGPoint) -> TileDropPlan? {
-        windows[windowID].flatMap { window in isProjectedVisible(window) && !window.isFullscreen && stash.entries[windowID] == nil ? window : nil }.flatMap { window in
-            workspaceKey(for: window).flatMap { key in
+    func tileDrop(_ target: DragDropTarget, dragging windowID: WindowSnapshot.ID) -> TileDropPlan? {
+        switch (windows[windowID], windows[target.id]) {
+        case let (source?, destination?)
+        where source.id != destination.id && !source.isFullscreen && stash.entries[source.id] == nil && !layoutParkedWindows.contains(source.id) && destination.pid == target.ownerPID
+            && destination.nativeMembershipConfirmed && !layoutParkedWindows.contains(destination.id):
+            return workspaceKey(for: source).flatMap { key in
                 let shown = isWorkspaceVisible(key) ? projection(for: key) : nil
-                return shown.flatMap { shown in
-                    let hit = orderedWindows.first { other in other.id != windowID && shown.frames[other.id]?.contains(cursor) == true }
-                    return hit.flatMap { target in layoutWorkspaces[key].flatMap { workspace in tileDrop(zone, dragging: windowID, onto: target.id, on: shown, in: key, from: workspace) } }
+                return switch (layoutWorkspaces[key], shown) {
+                case let (workspace?, shown?) where isProjectedVisible(source, in: key, using: shown) && shown.frames[destination.id] != nil:
+                    tileDrop(target.zone, dragging: source.id, onto: destination, on: shown, in: key, from: workspace)
+                default: nil
                 }
             }
+        default: return nil
         }
     }
 
     private func tileDrop(
-        _ zone: DropZone, dragging windowID: WindowSnapshot.ID, onto targetID: WindowSnapshot.ID, on shown: WorkspaceProjection, in key: LogicalWorkspaceKey, from workspace: LogicalWorkspace
+        _ zone: DropZone, dragging windowID: WindowSnapshot.ID, onto target: WindowSnapshot, on shown: WorkspaceProjection, in key: LogicalWorkspaceKey, from workspace: LogicalWorkspace
     ) -> TileDropPlan? {
+        let targetID = target.id
         let gap = policy.padding.windowGap
         var next = workspace
         let destination: CGRect?
@@ -198,8 +247,8 @@ extension DesktopState {
         return destination.flatMap { frame in
             shown.frames[targetID].map { targetFrame in
                 TileDropPlan(
-                    workspace: key, windowID: windowID, targetID: targetID, zone: zone, display: shown.display, targetFrame: targetFrame, previewFrame: frame, previous: workspace.layout,
-                    next: next.layout, nextStripColumn: next.nextStripColumn)
+                    workspace: key, windowID: windowID, targetID: targetID, targetCreationRank: target.creationRank, zone: zone, display: shown.display, targetFrame: targetFrame, previewFrame: frame,
+                    previous: workspace.layout, next: next.layout, nextStripColumn: next.nextStripColumn)
             }
         }
     }
@@ -208,7 +257,8 @@ extension DesktopState {
         let shown = projection(for: plan.workspace)
         let source = windows[plan.windowID].flatMap { window in isProjectedVisible(window) && !window.isFullscreen && stash.entries[window.id] == nil ? workspaceKey(for: window) : nil }
         let current = layoutWorkspaces[plan.workspace]
-        return shown?.display == plan.display && shown?.frames[plan.targetID] == plan.targetFrame && source == plan.workspace && current?.layout == plan.previous && isWorkspaceVisible(plan.workspace)
+        return windows[plan.targetID]?.creationRank == plan.targetCreationRank && shown?.display == plan.display && shown?.frames[plan.targetID] == plan.targetFrame && source == plan.workspace
+            && current?.layout == plan.previous && isWorkspaceVisible(plan.workspace)
             ? editLayout(in: plan.workspace, focusing: plan.windowID) { workspace in
                 workspace.layout = plan.next
                 workspace.nextStripColumn = plan.nextStripColumn
@@ -216,47 +266,48 @@ extension DesktopState {
             } : []
     }
 
-    func splitResize(at cursor: CGPoint, for windowID: WindowSnapshot.ID, touching edges: Set<DisplayDirection> = []) -> SplitResizePlan? {
+    func splitResize(at cursor: CGPoint, for windowID: WindowSnapshot.ID, touching edges: Set<DisplayDirection>, from origin: SplitResizePlan.Position) -> SplitResizePlan? {
         windows[windowID].flatMap { window in
             workspaceKey(for: window).flatMap { key in isWorkspaceVisible(key) ? key : nil }.flatMap { key in
                 let gap = policy.padding.windowGap
                 let minimum = policy.minimumWindowSize
-                switch (layoutWorkspaces[key], projection(for: key)) {
-                case let (workspace?, shown?) where shown.frames[windowID] != nil:
+                let projected = projection(for: key)
+                switch (layoutWorkspaces[key], projected, projected?.frames[windowID]) {
+                case let (workspace?, shown?, frame?):
                     let dividers = DisplayDirection.allCases.filter { edge in edges.isEmpty || edges.contains(edge) }.compactMap { edge in
                         shown.tree?.divider(at: cursor, in: shown.bounds, gap: gap, minimumSize: minimum, for: windowID, touching: edge)
                     }
-                    return dividers.isEmpty ? nil : SplitResizePlan(workspace: key, windowID: windowID, original: workspace.tiling, dividers: dividers, initialCursor: cursor)
-                case (_, _): return nil
+                    return dividers.isEmpty ? nil : SplitResizePlan(workspace: key, windowID: windowID, original: workspace.tiling, dividers: dividers, origin: origin, projectedAnchor: frame)
+                case (_, _, _): return nil
                 }
             }
         }
     }
 
-    mutating func resizeSplit(_ plan: SplitResizePlan, to cursor: CGPoint) -> [DesktopEffect] {
+    mutating func resizeSplit(_ plan: SplitResizePlan, to position: SplitResizePlan.Position) -> [DesktopEffect] {
         let current = windows[plan.windowID].flatMap { window in workspaceKey(for: window) == plan.workspace && !window.isFullscreen ? window : nil }
         let mode = layoutWorkspaces[plan.workspace]?.mode ?? policy.defaultLayoutMode
         switch (current, mode) {
         case (let window?, .bsp), (let window?, .dwindle), (let window?, .containers):
             return window.isVisible && isWorkspaceVisible(plan.workspace) && stash.entries[window.id] == nil && layoutWorkspaces[plan.workspace]?.tiling.isFloating(window.id) != true
-                ? editLayout(in: plan.workspace, includingDragged: true, recordingHistory: false) { workspace in
-                    workspace.tiling = plan.dividers.reduce(workspace.tiling) { tiling, divider in tiling.resizing(divider, to: cursor, from: plan.initialCursor) }
+                ? editLayout(in: plan.workspace, includingDragged: plan.nativeAnchor == nil, retainingFrameOf: plan.nativeAnchor, recordingHistory: false) { workspace in
+                    workspace.tiling = plan.resizing(workspace.tiling, to: position)
                 } : []
         case (_, _): return []
         }
     }
 
     mutating func cancelSplitResize(_ plan: SplitResizePlan) -> [DesktopEffect] {
-        editLayout(in: plan.workspace, includingDragged: true, recordingHistory: false) { workspace in
-            workspace.tiling = plan.dividers.reduce(workspace.tiling) { tiling, divider in tiling.restoring(divider, from: plan.original) }
+        editLayout(in: plan.workspace, includingDragged: plan.nativeAnchor == nil, retainingFrameOf: plan.nativeAnchor, recordingHistory: false) { workspace in
+            workspace.tiling = plan.restoring(workspace.tiling)
         }
     }
 
-    mutating func finishSplitResize(_ plan: SplitResizePlan, at cursor: CGPoint) -> [DesktopEffect] {
-        let effects = resizeSplit(plan, to: cursor)
+    mutating func finishSplitResize(_ plan: SplitResizePlan, at position: SplitResizePlan.Position) -> [DesktopEffect] {
+        let effects = resizeSplit(plan, to: position)
         let depth = ledger.undoDepth
         layoutWorkspaces[plan.workspace] = layoutWorkspaces[plan.workspace].map { current in
-            let before = plan.dividers.reduce(current.tiling) { tiling, divider in tiling.restoring(divider, from: plan.original) }
+            let before = plan.restoring(current.tiling)
             return current.recording(before: .init(mode: current.mode, tiling: before, strip: current.strip), depth: depth)
         }
         return effects
@@ -264,20 +315,29 @@ extension DesktopState {
 
     // --- [LAYOUT]
 
-    mutating func setLayoutMode(_ mode: LayoutMode, for spaceID: Tagged<Space, UInt64>) -> [DesktopEffect] {
-        workspaceKey(for: spaceID).map { key in
-            var workspace = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)
+    mutating func setLayoutMode(_ mode: LayoutMode, for key: LogicalWorkspaceKey) -> [DesktopEffect] {
+        switch layoutWorkspaces[key] {
+        case _ where key.slot < 1 || key.surface.spaceID == 0 || display(uuid: key.surface.displayUUID)?.isUsable != true: return []
+        case let current? where current.mode == mode: return []
+        case let existing:
+            let members = workspaceMembers(key)
+            let focused = focusedWindowID.flatMap { id in members.contains { window in window.id == id } ? id : nil }
+            var workspace = existing ?? LogicalWorkspace(policy: policy)
             let before = workspace.layout
             workspace.mode = mode
             workspace.stripMotion = nil
             layoutWorkspaces[key] = workspace.recording(before: before, depth: ledger.undoDepth)
-            seed(workspaceMembers(key), in: key)
-            let selected = mode == .strip ? projection(for: key)?.strip?.activeMember : nil
+            seed(members, in: key)
             let current = layoutWorkspaces[key] ?? workspace
-            let focused = selected.map { id in rememberingLayoutFocus(id, in: current, on: key) } ?? current
-            layoutWorkspaces[key] = focused
-            return focused != current || before != focused.layout ? reconcile(key, focusing: selected) : []
-        } ?? []
+            let preferred = focused ?? current.focused ?? (mode == .strip ? projection(for: key)?.strip?.activeMember : nil)
+            layoutWorkspaces[key] = preferred.map { id in rememberingLayoutFocus(id, in: current, on: key) } ?? current
+            let visible = workspaceKey(on: key.surface)
+            return switch visible {
+            case key: reconcile(key) + (focused.flatMap { id in windows[id] }.map { isProjectedVisible($0) } == false ? observeFocus(nil) : [])
+            case _ where isWorkspaceVisible(visible): [.refreshWorkspaceNavigation(visible)]
+            default: []
+            }
+        }
     }
 
     mutating func rewindWorkspaceLayout(_ direction: LayoutHistoryDirection) -> [DesktopEffect] {
@@ -292,11 +352,14 @@ extension DesktopState {
 
     mutating func reconcile(_ spaceID: Tagged<Space, UInt64>?) -> [DesktopEffect] { workspaceKey(for: spaceID).map { key in reconcile(key) } ?? [] }
 
-    mutating func reconcileVisibleWorkspaces() -> [DesktopEffect] {
-        displays.compactMap { display in activeSpaceByDisplay[display.uuid].map { _ in workspaceKey(on: surfaceKey(for: display)) } }.flatMap { key in reconcile(key) }
+    mutating func reconcileVisibleWorkspaces(excluding surface: ZoneSurfaceKey? = nil) -> [DesktopEffect] {
+        displays.filter { display in activeSpaceByDisplay[display.uuid] != nil }.map(surfaceKey(for:)).filter { key in key != surface }.flatMap { key in reconcile(workspaceKey(on: key)) }
     }
 
-    mutating func reconcile(_ key: LogicalWorkspaceKey, focusing member: WindowSnapshot.ID? = nil, includingDragged: Bool = false, using projected: WorkspaceProjection? = nil) -> [DesktopEffect] {
+    mutating func reconcile(
+        _ key: LogicalWorkspaceKey, focusing member: WindowSnapshot.ID? = nil, explicitly: Bool = false, includingDragged: Bool = false, retainingFramesOf restoring: Set<WindowSnapshot.ID> = [],
+        using projected: WorkspaceProjection? = nil, afterParking plannedParking: Set<WindowSnapshot.ID> = [], relocating moved: Set<WindowSnapshot.ID> = []
+    ) -> [DesktopEffect] {
         switch projected ?? projection(for: key) {
         case let shown? where isWorkspaceVisible(key):
             let scratch = Set(scratchpads.values)
@@ -305,21 +368,24 @@ extension DesktopState {
                 return home?.surface == key.surface && home != key && !window.isSticky && !scratch.contains(window.id) && window.isVisible && !window.isFullscreen
             }.map(\.id)
             let shouldPark = shown.temporarilyParked.union(background)
-            let parkedHere = layoutParkedWindows.filter { id in windowMembership[id]?.surface == key.surface && !scratch.contains(id) }
-            let unparked: [DesktopEffect] = parkedHere.subtracting(shouldPark).sorted().map { id in .unparkWindow(windowID: id, targetSpaceID: key.surface.spaceID) }
+            let parkedHere = layoutParkedWindows.union(plannedParking).filter { id in windowMembership[id]?.surface == key.surface && !scratch.contains(id) }
+            let revealing = parkedHere.subtracting(shouldPark)
+            let unparked: [DesktopEffect] = revealing.sorted().map { id in .unparkWindow(windowID: id, targetSpaceID: key.surface.spaceID) }
             let parked = shouldPark.subtracting(parkedHere).sorted().compactMap { id in windows[id] }.map(parking)
             let dragging = includingDragged ? nil : interactionMode[case: \.dragging]?.windowID
-            let frames = shown.frames.filter { id, _ in id != dragging }
-            let writes = commitFrames(frames, on: shown.display, history: .skip)
-            let selection = member.flatMap { id in shown.frames[id] != nil || shown.floatingFrames[id] != nil ? id : nil }
-            let focused = selection == nil || selection == focusedWindowID ? [] : focus(selection)
+            let transferred = revealing.union(moved)
+            let frames = shown.frames.merging(shown.floatingFrames.filter { id, _ in transferred.contains(id) }) { tiled, _ in tiled }
+            let writes = commitFrames(frames.filter { id, _ in id != dragging && !restoring.contains(id) }, on: shown.display, history: .skip, reasserting: transferred)
+            let selection = member.flatMap { id in explicitly || shown.frames[id] != nil || shown.floatingFrames[id] != nil ? id : nil }
+            let focused = explicitly || selection != focusedWindowID ? focus(selection) : []
             return unparked + writes + focused + parked + [.refreshWorkspaceNavigation(key)]
         case .some, nil: return []
         }
     }
 
     private mutating func editLayout(
-        in key: LogicalWorkspaceKey, focusing member: WindowSnapshot.ID? = nil, includingDragged: Bool = false, recordingHistory: Bool = true, _ edit: (inout LogicalWorkspace) -> Void
+        in key: LogicalWorkspaceKey, focusing member: WindowSnapshot.ID? = nil, includingDragged: Bool = false, retainingFrameOf retained: WindowSnapshot.ID? = nil, recordingHistory: Bool = true,
+        _ edit: (inout LogicalWorkspace) -> Void
     ) -> [DesktopEffect] {
         let previous = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)
         var next = previous
@@ -329,7 +395,8 @@ extension DesktopState {
         let focused = member.map { id in rememberingLayoutFocus(id, in: next, on: key) } ?? next
         let changed = focused != previous
         layoutWorkspaces[key] = changed ? (recordingHistory ? focused.recording(before: previous.layout, depth: ledger.undoDepth) : focused) : layoutWorkspaces[key]
-        return changed || member.map({ id in focusedWindowID != id }) == true ? reconcile(key, focusing: member, includingDragged: includingDragged) : []
+        let retainedFrames = Set([retained].compactMap(\.self))
+        return changed || member.map({ id in focusedWindowID != id }) == true ? reconcile(key, focusing: member, includingDragged: includingDragged, retainingFramesOf: retainedFrames) : []
     }
 
     private mutating func editStrip(in key: LogicalWorkspaceKey, over shown: WorkspaceProjection, _ edit: (StripWorkspace<WindowSnapshot.ID>) -> StripWorkspace<WindowSnapshot.ID>) -> [DesktopEffect] {
@@ -354,7 +421,7 @@ extension DesktopState {
         arrivals.filter { window in windowMembership[window.id] == nil }.forEach { window in windowMembership[window.id] = key }
         let scratch = Set(scratchpads.values)
         let candidates = arrivals.filter { window in
-            windowMembership[window.id] == key && !windowsWithoutNativeMembership.contains(window.id) && window.isVisible && !window.isFullscreen && !window.isSticky && !scratch.contains(window.id)
+            windowMembership[window.id] == key && window.nativeMembershipConfirmed && window.isVisible && !window.isFullscreen && !window.isSticky && !scratch.contains(window.id)
         }
         switch mode {
         case .float: break
@@ -406,7 +473,7 @@ extension DesktopState {
             layoutWorkspaces[key]?.stripMotion = nil
             interactionMode = .swiping(
                 StripSwipeState(
-                    deviceID: gesture.deviceID, workspace: key, initialViewport: camera.viewport, originCentroid: gesture.centroid, geometry: geometry,
+                    workspace: key, initialViewport: camera.viewport, originCentroid: gesture.centroid, geometry: geometry,
                     tracker: SwipeVelocityTracker(policy: policy.stripDynamics).recording(position: 0, at: gesture.timestamp / .seconds(1)),
                     initialVelocity: sign * gesture.velocity * shown.viewportLength))
         case (_, _, _, _, _): break
@@ -415,7 +482,7 @@ extension DesktopState {
     }
 
     mutating func steerStrip(_ swipe: StripSwipeState, with gesture: TrackpadGestureEvent) -> [DesktopEffect] {
-        let projected = isWorkspaceVisible(swipe.workspace) && gesture.deviceID == swipe.deviceID ? projection(for: swipe.workspace) : nil
+        let projected = isWorkspaceVisible(swipe.workspace) ? projection(for: swipe.workspace) : nil
         switch (gesture.kind, projected, projected?.strip, projected?.stripGeometry, layoutWorkspaces[swipe.workspace]?.strip.viewport) {
         case let (.swipe(direction, _), shown?, strip?, geometry?, retained?) where direction.axis == strip.axis && strip.activeMember != nil:
             let gap = policy.padding.windowGap
@@ -431,7 +498,7 @@ extension DesktopState {
             case .changed:
                 interactionMode = .swiping(
                     StripSwipeState(
-                        deviceID: swipe.deviceID, workspace: swipe.workspace, initialViewport: swipe.initialViewport, originCentroid: swipe.originCentroid, geometry: geometry,
+                        workspace: swipe.workspace, initialViewport: swipe.initialViewport, originCentroid: swipe.originCentroid, geometry: geometry,
                         tracker: swipe.tracker.recording(position: travel, at: time), initialVelocity: swipe.initialVelocity))
                 return editLayout(in: swipe.workspace, recordingHistory: false) { workspace in
                     workspace.strip = workspace.strip.scrolling(to: ViewportState(activeColumnIndex: retained.activeColumnIndex, viewOffset: offset + shift))
@@ -446,7 +513,7 @@ extension DesktopState {
             case .began: return []
             case .cancelled: return cancelStripSwipe()
             }
-        case (_, _, _, _, _): return gesture.deviceID == swipe.deviceID ? cancelStripSwipe() : []
+        case (_, _, _, _, _): return cancelStripSwipe()
         }
     }
 
@@ -521,11 +588,86 @@ extension DesktopState {
 
     // --- [WINDOW_LIFECYCLE]
 
-    mutating func observe(_ snapshot: WindowSnapshot, nativeMembershipConfirmed: Bool = true) -> [DesktopEffect] {
+    mutating func observe(_ snapshot: WindowSnapshot) -> [DesktopEffect] { observe([snapshot]) }
+
+    mutating func observe(_ snapshots: [WindowSnapshot]) -> [DesktopEffect] {
+        let observations = snapshots.map { ingest($0) }
+        let updates = observations.map { observation in
+            let window = observation.window
+            let previous = observation.previous
+            let home = windowMembership[window.id]
+            let destination = observation.reportedMembership ? workspaceKey(for: window) : home
+            let oldHome = destination.flatMap { key in rehome(window.id, to: key) }
+            let ruled = applyRules(to: window, since: previous?.ruleTarget)
+            let currentHome = windowMembership[window.id]
+            let changed =
+                previous.map { prior in
+                    prior.isHidden != window.isHidden || prior.isMinimized != window.isMinimized || prior.isFullscreen != window.isFullscreen || prior.tabGroupID != window.tabGroupID
+                        || prior.isSticky != window.isSticky
+                } ?? true
+            let needsLayout = previous == nil || home != currentHome || changed || previous?.ruleTarget != window.ruleTarget || previous?.nativeMembershipConfirmed != window.nativeMembershipConfirmed
+            let outlined = previous.map { prior in prior.frame != window.frame || prior.cornerRadii != window.cornerRadii || changed } == true
+            let resizing: [DesktopEffect] =
+                switch interactionMode {
+                case .dragging(let drag)
+                where drag.followsNativeResize && drag.windowID == window.id && !needsLayout && observation.reportedMembership
+                    && (drag.split == nil ? previous?.frame.size != window.frame.size : previous?.frame != window.frame):
+                    cooperativeResize(window.id, to: window.frame)
+                default: []
+                }
+            let departed = oldHome.flatMap { key in key.surface == currentHome?.surface ? nil : key.surface }
+            let arrival = needsLayout ? currentHome : nil
+            return (id: window.id, arrival: arrival, obsolete: [observation.retiredSurface, departed].compactMap(\.self), outlined: outlined, effects: ruled + resizing)
+        }
+        let priorPlacements = pendingWorkspacePlacement?.usedWindows ?? [:]
+        let placement = reconcileWorkspacePlacement()
+        let restoring = Set(pendingWorkspacePlacement?.usedWindows.compactMap { id, rank in priorPlacements[id] == rank ? nil : id } ?? [])
+        let inserted = observations.filter { observation in observation.previous == nil }
+        let newIDs = Set(inserted.map(\.window.id))
+        let defaults = inserted.flatMap { observation -> [DesktopEffect] in
+            let id = observation.window.id
+            let opening =
+                windows[id].map { current in
+                    let attached =
+                        current.tabGroupID.map { group in
+                            windows.values.contains { peer in peer.pid == current.pid && peer.tabGroupID == group && !newIDs.contains(peer.id) }
+                                || workspaceKey(for: current).flatMap { key in projection(for: key)?.nativeTabs.contains(id) } == true
+                        } ?? false
+                    return current.isVisible && !current.isFullscreen && !attached
+                } == true
+            return !restoring.contains(id) && opening ? placeNewWindow(id) : []
+        }
+        var affected = OrderedSet(updates.flatMap(\.obsolete))
+        updates.forEach { update in
+            _ = update.arrival.flatMap { key in
+                windows[update.id].map { current in
+                    seed([current], in: key)
+                    _ = workspaceKey(for: current) == key || restoring.contains(update.id) ? affected.append(key.surface) : nil
+                }
+            }
+        }
+        let layout = affected.flatMap { surface in reconcile(workspaceKey(on: surface), retainingFramesOf: restoring) }
+        let notifications: [DesktopEffect] = inserted.isEmpty ? [] : [.syncWindowNotifications(windows.keys.sorted())]
+        let outline = focusBorder(affecting: Set(updates.filter(\.outlined).map(\.id)))
+        let effects = updates.flatMap(\.effects).compactMap { effect -> DesktopEffect? in
+            switch effect {
+            case .writeFrames(let requests) where !restoring.isEmpty:
+                let remaining = requests.filter { request in !restoring.contains(.init(rawValue: request.windowID)) }
+                return remaining.isEmpty ? nil : .writeFrames(remaining)
+            default: return effect
+            }
+        }
+        return observations.flatMap(\.retirement) + effects + notifications + placement + defaults + layout + outline
+    }
+
+    private mutating func ingest(_ snapshot: WindowSnapshot) -> WindowObservation {
+        let nativeMembershipConfirmed = snapshot.nativeMembershipConfirmed
+        let replaced = windows[snapshot.id].map { window in window.pid != snapshot.pid || (window.process != nil && snapshot.process != nil && window.process != snapshot.process) } == true
+        let retiredSurface = replaced ? windowMembership[snapshot.id]?.surface : nil
+        let retired = replaced ? forget(snapshot.id, reconciling: false) : []
         let previous = windows[snapshot.id]
         let home = windowMembership[snapshot.id]
         let protected = layoutParkedWindows.contains(snapshot.id)
-        let missing = windowsWithoutNativeMembership.contains(snapshot.id)
         let window = snapshot.with { next in
             next.creationRank = previous?.creationRank ?? nextCreationRank
             switch (protected, nativeMembershipConfirmed, home, previous) {
@@ -533,6 +675,7 @@ extension DesktopState {
                 next.spaceID = home.surface.spaceID
                 next.displayID = display(uuid: home.surface.displayUUID)?.id ?? prior.displayID
                 next.frame = prior.frame
+                next.nativeMembershipConfirmed = prior.nativeMembershipConfirmed
                 next.isHidden = prior.isHidden
             case let (false, false, _, prior?):
                 next.spaceID = prior.spaceID
@@ -542,34 +685,7 @@ extension DesktopState {
         }
         windows[window.id] = window
         nextCreationRank = max(nextCreationRank, window.creationRank + 1)
-        switch (nativeMembershipConfirmed, protected, home) {
-        case (true, false, _): windowsWithoutNativeMembership.remove(window.id)
-        case (false, false, nil): windowsWithoutNativeMembership.insert(window.id)
-        case (_, _, _): break
-        }
-        let destination = nativeMembershipConfirmed ? workspaceKey(for: window) : home
-        let oldHome = destination.flatMap { key in rehome(window.id, to: key) }
-        let ruled = applyRules(to: window, since: previous?.ruleTarget)
-        let changed =
-            previous.map { prior in
-                prior.isHidden != window.isHidden || prior.isMinimized != window.isMinimized || prior.isFullscreen != window.isFullscreen || prior.tabGroupID != window.tabGroupID
-                    || prior.isSticky != window.isSticky
-            } ?? true
-        let outlined = previous.map { prior in prior.frame != window.frame || prior.cornerRadii != window.cornerRadii || changed } == true ? focusBorder(affecting: [window.id]) : []
-        let opening = windows[window.id].map { current in current.isVisible && !current.isFullscreen } == true
-        let inserted: [DesktopEffect] = previous == nil ? [.syncWindowNotifications(windows.keys.sorted())] + (opening ? placeNewWindow(window.id) : []) : []
-        let currentHome = windowMembership[window.id]
-        let needsLayout = previous == nil || home != currentHome || changed || previous?.ruleTarget != window.ruleTarget || (missing && !windowsWithoutNativeMembership.contains(window.id))
-        let layout: [DesktopEffect] =
-            needsLayout
-            ? windows[window.id].flatMap { current in
-                currentHome.map { key in
-                    seed([current], in: key)
-                    return workspaceKey(for: current) == key ? reconcile(workspaceKey(on: key.surface)) : []
-                }
-            } ?? [] : []
-        let departed = oldHome.flatMap { key in key.surface == currentHome?.surface ? nil : key }.map { key in reconcile(workspaceKey(on: key.surface)) } ?? []
-        return [ruled, inserted, departed, layout, outlined].flatMap(\.self)
+        return WindowObservation(window: window, previous: previous, reportedMembership: nativeMembershipConfirmed, retiredSurface: retiredSurface, retirement: retired)
     }
 
     mutating func observe(_ event: WindowServerEvent) -> [DesktopEffect] {
@@ -578,19 +694,25 @@ extension DesktopState {
         case .windowHidden(let number): conceal(.init(rawValue: number))
         case .windowShown(let number): admit(.init(rawValue: number)) { window in window.isHidden = false } + focusBorder(affecting: [.init(rawValue: number)])
         case .windowAddedToSpace(let space, let number):
-            (windows[.init(rawValue: number)].map { current in observe(current.with { window in window.spaceID = .init(rawValue: space) }) } ?? []) + restoreDeferredStash()
+            (windows[.init(rawValue: number)].map { current in
+                observe(
+                    current.with { window in
+                        window.spaceID = .init(rawValue: space)
+                        window.nativeMembershipConfirmed = true
+                    })
+            } ?? []) + restoreDeferredStash()
         case .windowRemovedFromSpace(let space, let number): loseNativeMembership(of: .init(rawValue: number), in: .init(rawValue: space))
         case .windowCreated(let number): [.syncWindowNotifications(windows.keys.sorted())] + admit(.init(rawValue: number))
         case .windowMoved(let number), .windowResized(let number), .windowTitleChanged(let number): focusBorder(affecting: [.init(rawValue: number)])
         case .windowReordered: []
         case .activeSpaceChanged: cancelStripSwipe() + restoreDeferredStash() + reconcileVisibleWorkspaces()
-        case .frontmostApplicationChanged(let pid, _): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
+        case .frontmostApplicationChanged(let pid): revealStash(of: pid, bundleID: windows.values.first { window in window.pid == pid }?.bundleID)
         case .missionControlChanged(active: true): exitInteractionMode() + [.hideFocusBorder, .hideWorkspaceNavigation]
         case .missionControlChanged(active: false): [focusBorder] + reconcileVisibleWorkspaces()
         case .secureInputChanged(enabled: true): exitInteractionMode()
         case .secureInputChanged(enabled: false): []
-        case .applicationUnresponsive(let pid, _): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [.hideFocusBorder] : []
-        case .applicationResponsive(let pid, _): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [focusBorder] : []
+        case .applicationUnresponsive(let pid): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [.hideFocusBorder] : []
+        case .applicationResponsive(let pid): focusedWindowID.flatMap { id in windows[id]?.pid } == pid ? [focusBorder] : []
         }
     }
 
@@ -619,7 +741,7 @@ extension DesktopState {
         } ?? []
     }
 
-    @discardableResult private mutating func rehome(_ windowID: WindowSnapshot.ID, to destination: LogicalWorkspaceKey) -> LogicalWorkspaceKey? {
+    @discardableResult mutating func rehome(_ windowID: WindowSnapshot.ID, to destination: LogicalWorkspaceKey) -> LogicalWorkspaceKey? {
         switch windowMembership[windowID] {
         case let key? where key != destination:
             let mark: TilingWorkspace<WindowSnapshot.ID>.MemberState? = layoutWorkspaces[key]?.tiling.isFloating(windowID) == true ? .floating : nil
@@ -642,9 +764,10 @@ extension DesktopState {
 
     private mutating func loseNativeMembership(of id: WindowSnapshot.ID, in space: Tagged<Space, UInt64>) -> [DesktopEffect] {
         switch windowMembership[id] {
-        case let key? where key.surface.spaceID == space && !layoutParkedWindows.contains(id) && stash.entries[id] == nil && windowsWithoutNativeMembership.insert(id).inserted:
+        case let key? where key.surface.spaceID == space && !layoutParkedWindows.contains(id) && stash.entries[id] == nil && windows[id]?.nativeMembershipConfirmed == true:
+            windows[id]?.nativeMembershipConfirmed = false
             evict(id, from: key, retainingFloating: true)
-            let focus = focusedWindowID == id ? observeFocus(frontmostWindow?.id) : []
+            let focus = focusedWindowID == id ? observeFocus(nil) : []
             return focus + reconcile(workspaceKey(on: key.surface))
         case .some, nil: return []
         }
@@ -672,35 +795,59 @@ extension DesktopState {
         case let window? where (!window.isHidden || focusedWindowID == windowID) && !layoutParkedWindows.contains(windowID):
             windows[windowID] = window.with { hidden in hidden.isHidden = true }
             let key = windowMembership[windowID]
-            return (focusedWindowID == windowID ? observeFocus(frontmostWindow?.id) : []) + (key.map { key in reconcile(key) } ?? [])
+            return (focusedWindowID == windowID ? observeFocus(nil) : []) + (key.map { key in reconcile(key) } ?? [])
         case .some, nil: return []
         }
     }
 
-    private mutating func forget(_ windowID: WindowSnapshot.ID) -> [DesktopEffect] {
+    private mutating func forget(_ windowID: WindowSnapshot.ID, reconciling: Bool = true) -> [DesktopEffect] {
         let released = forgetStash([windowID])
         let removed = windows.removeValue(forKey: windowID)
         ledger = ledger.removing(windowID)
         zoneTabs = zoneTabs.compactMapValues { group in group.retaining { id in id != windowID } }
         let home = windowMembership.removeValue(forKey: windowID)
         layoutParkedWindows.remove(windowID)
-        windowsWithoutNativeMembership.remove(windowID)
         scratchpads = scratchpads.filter { _, id in id != windowID }
         let layout: [DesktopEffect] =
             home.map { key in
                 evict(windowID, from: key)
-                return reconcile(workspaceKey(on: key.surface))
+                return reconciling ? reconcile(workspaceKey(on: key.surface)) : []
             } ?? []
-        let focus = focusedWindowID == windowID ? observeFocus(frontmostWindow?.id) : []
-        let notifications: [DesktopEffect] = removed == nil ? [] : [.syncWindowNotifications(windows.keys.sorted())]
+        let focus = focusedWindowID == windowID ? observeFocus(nil) : []
+        let notifications: [DesktopEffect] = removed == nil || !reconciling ? [] : [.syncWindowNotifications(windows.keys.sorted())]
         return released + focus + notifications + layout
+    }
+
+    mutating func rejectFocus(_ id: WindowSnapshot.ID, restoring previous: Self) -> LogicalWorkspaceKey? {
+        switch (windows[id], previous.windows[id]) {
+        case let (window?, prior?) where window.pid == prior.pid:
+            windows[id]?.isHidden = prior.isHidden
+            windows[id]?.isMinimized = prior.isMinimized
+            zoneTabs = Dictionary(
+                uniqueKeysWithValues: zoneTabs.map { slot, group in
+                    let prior = previous.zoneTabs[slot]
+                    return (slot, group.activeWindowID == id && prior?.windowIDs == group.windowIDs ? prior ?? group : group)
+                })
+            return workspaceKey(for: window).flatMap { key in
+                switch layoutWorkspaces[key] {
+                case let current? where current.focused == id:
+                    let remembered = previous.layoutWorkspaces[key]?.focused ?? previous.focusedWindowID
+                    let member = remembered.flatMap { windows[$0] }.flatMap { candidate in workspaceKey(for: candidate) == key ? candidate.id : nil }
+                    layoutWorkspaces[key] = member.map { selected in rememberingLayoutFocus(selected, in: current, on: key) } ?? current
+                    layoutWorkspaces[key]?.focused = member
+                    return key
+                default: return nil
+                }
+            }
+        default: return nil
+        }
     }
 
     mutating func observeFocus(_ candidate: WindowSnapshot.ID?) -> [DesktopEffect] {
         let selected = candidate.flatMap { id in
             windows[id].flatMap { window in
-                window.isVisible && !layoutParkedWindows.contains(id) && !windowsWithoutNativeMembership.contains(id) && (window.isSticky || workspaceKey(for: window).map(isWorkspaceVisible) != false)
-                    ? window.id : nil
+                window.isVisible && (frontmostPID == nil || window.pid == frontmostPID) && !layoutParkedWindows.contains(id) && window.nativeMembershipConfirmed
+                    && (window.isSticky || workspaceKey(for: window).map(isWorkspaceVisible) != false) ? window.id : nil
             }
         }
         let previous = exchange(&focusedWindowID, with: selected)
@@ -725,7 +872,7 @@ extension DesktopState {
         return (previous == selected ? [] : (previous.map { id in revealStash([(id, .hidden)]) } ?? []) + [focusBorder]) + layout
     }
 
-    private func rememberingLayoutFocus(_ id: WindowSnapshot.ID, in current: LogicalWorkspace, on key: LogicalWorkspaceKey) -> LogicalWorkspace {
+    func rememberingLayoutFocus(_ id: WindowSnapshot.ID, in current: LogicalWorkspace, on key: LogicalWorkspaceKey) -> LogicalWorkspace {
         var next = current
         next.focused = id
         next.tiling = current.tiling.focusingMember(id)

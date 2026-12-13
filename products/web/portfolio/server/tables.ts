@@ -30,7 +30,7 @@ const Tables = {
     assets,
     catalog: Catalog.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] }),
     documents,
-    generatedPaths: Statement.csv(assets.jsonPaths.map((path) => Statement.fragment([Statement.parameter(path)]))),
+    generatedPaths: Statement.csv(assets.jsonPaths().map((path) => Statement.fragment([Statement.parameter(path)]))),
     guardStorage: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.catchIf(
             effect,

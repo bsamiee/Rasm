@@ -62,23 +62,17 @@ internal import Testing
     #expect(snappedToMinimum)
 
     let dismissByVelocity = stops.resolveDragEnd(outwardOffset: 140, outwardVelocity: 500, canDismiss: true, canResize: true)
-    if case .dismiss(let departure, let velocity) = dismissByVelocity {
-        let matchesDeparture = departure == 184
-        let matchesVelocity = velocity == 500.0 / 184.0
-        #expect(matchesDeparture)
-        #expect(matchesVelocity)
-    } else {
-        Issue.record("Expected dismiss resolution under high outward velocity")
-    }
+    let dismissed = dismissByVelocity == .dismiss(departureExtent: 184, velocity: 500.0 / 184.0)
+    #expect(dismissed)
 
     let refusedDismiss = stops.resolveDragEnd(outwardOffset: 260, outwardVelocity: 500, canDismiss: false, canResize: true)
-    if case .snap(let detent, let velocity) = refusedDismiss {
+    switch refusedDismiss {
+    case .snap(let detent, let velocity):
         let matchesMinimumDetent = detent == .points(150)
         let movingBack = velocity < 0
         #expect(matchesMinimumDetent)
         #expect(movingBack)
-    } else {
-        Issue.record("Expected snap when dismissal is unavailable")
+    case .dismiss: Issue.record("Expected snap when dismissal is unavailable")
     }
 }
 

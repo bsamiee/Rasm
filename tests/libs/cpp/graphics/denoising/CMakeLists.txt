@@ -1,10 +1,4 @@
-if(NOT TARGET rasm-denoising)
-    return()
-endif()
-
-add_subdirectory(package)
-
-if(NOT TARGET rasm-test-metal)
+if(NOT TARGET rasm-denoising OR NOT TARGET rasm-test-metal)
     return()
 endif()
 

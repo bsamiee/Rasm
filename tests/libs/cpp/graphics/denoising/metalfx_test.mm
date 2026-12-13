@@ -18,14 +18,6 @@
 #include "graphics/denoising/denoiser.h"
 #include "graphics/denoising/error.hpp"
 
-namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Owned_error = std::unique_ptr<rasm_metal_error, decltype([](rasm_metal_error* error) static noexcept { rasm_metal_error_destroy(error); })>;
-
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to the caller", "[abi][metal][interop]") {
@@ -42,7 +34,7 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
         @autoreleasepool {
             raw = create(&error);
         }
-        const Owned_error returned{error == &previous ? nullptr : error};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
         NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)raw;
         REQUIRE(error == nullptr);
         REQUIRE(descriptor != nil);
@@ -62,7 +54,7 @@ TEST_CASE("Metal boundary clears a dirty error slot before invoking successful w
     rasm_metal_error* error = &previous;
     const auto status =
         boundary(borrowed(&error), [&] -> std::expected<void, Failure> { return error == nullptr ? std::expected<void, Failure>{} : std::unexpected{Failure{.status = rasm_metal_status_invalid}}; });
-    const Owned_error returned{error == &previous ? nullptr : error};
+    const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
 
     REQUIRE(status == rasm_metal_status_done);
     CHECK(error == nullptr);
@@ -86,7 +78,7 @@ TEST_CASE("Metal pointer boundary contains Objective-C exceptions and returns no
                 [[NSException exceptionWithName:@"RasmInteropException" reason:reason userInfo:nil] raise];
                 std::unreachable();
             });
-        const Owned_error returned{error == &previous ? nullptr : error};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> returned{error == &previous ? nullptr : error, rasm_metal_error_destroy};
 
         REQUIRE(descriptor == nullptr);
         REQUIRE(returned != nullptr);

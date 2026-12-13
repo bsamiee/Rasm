@@ -79,6 +79,21 @@ public abstract partial record StepOutcome {
         save.Bind(static written => IO.lift(() => written.Match<StepOutcome>(Some: static path => new Written(path, ContentHash.CreateFromFile(path)), None: static () => new Unchanged())));
 }
 
+// --- [ERRORS] --------------------------------------------------------------------------
+
+public sealed record WriteRefused(string Path, Option<DocumentSave> Facts) : Expected("", 0) {
+    public override string Message =>
+        string.Join(' ', [
+            Path,
+            RhinoReason.Unwritable.Message,
+            .. Facts.Bind(static facts => facts.State).Map(static state => $"(Rhino write state {state})").ToSeq(),
+            .. Facts.Bind(static facts => facts.Failure).Map(static failure =>
+                $"(Rhino write reason {failure.Code}{(failure.Description.Length is 0 ? "" : $" {failure.Description}")})").ToSeq(),
+            .. Facts.Bind(static facts => facts.Destination is SaveDestination.Export format ? format.Format : None).Map(static format =>
+                $"(exporter {format.PlugInId}, format {format.Index})").ToSeq(),
+        ]);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Exchange {
@@ -120,14 +135,14 @@ public static class Exchange {
             WriteFileResult.Failure => Fault.Of(RhinoReason.Declined, (member, line)),
         }));
 
-    public static IO<Unit> WriteFile(RhinoDoc doc, OutputPath path, Action<FileWriteOptions> options) =>
-        Written(doc, path, fileOptions => IO.lift(() => options(fileOptions)) >> Products.Accepted(() => doc.WriteFile(path, fileOptions)));
+    public static IO<Option<DocumentSave>> WriteFile(RhinoDoc doc, OutputPath path, Action<FileWriteOptions> options) =>
+        Written(doc, path, fileOptions => IO.lift(() => options(fileOptions)) >> ObservedWrite(doc, path, () => doc.WriteFile(path, fileOptions)));
 
     public static IO<Option<string>> Save(RhinoDoc doc) =>
         IO.lift(() => doc.Modified || doc.IsHeadless).Bind(pending => pending
             ? from titled in IO.lift(() => Conversions.Required(Conversions.Present(doc.Path)))
               from writable in IO.lift(Writable(doc, titled))
-              from saved in Products.Accepted(doc.Save)
+              from saved in ObservedWrite(doc, titled, doc.Save)
               select Some(titled)
             : IO.pure(Option<string>.None));
 
@@ -136,8 +151,23 @@ public static class Exchange {
     private static IO<Committed<Unit>> Recorded(RhinoDoc doc, InputPath path, RedrawPolicy redraw, IO<Unit> read) =>
         Commits.Commit(doc, Path.GetFileName(path), redraw, read);
 
-    private static IO<Unit> Written(RhinoDoc doc, OutputPath path, Func<FileWriteOptions, IO<Unit>> write) =>
+    private static IO<T> Written<T>(RhinoDoc doc, OutputPath path, Func<FileWriteOptions, IO<T>> write) =>
         IO.lift(() => Writable(doc, path)) >> use(static () => new FileWriteOptions { SuppressAllInput = true, SuppressDialogBoxes = true }).Bind(write).Bracket();
+
+    private static IO<Option<DocumentSave>> ObservedWrite(RhinoDoc doc, string path, Func<bool> write) =>
+        (from destination in IO.lift(() => Path.GetFullPath(path))
+         from captured in atomIO(Option<DocumentSave>.None)
+         from attached in Documents.Saved.Choose(save => Conversions.Present(
+                 save.Document.RuntimeSerialNumber == doc.RuntimeSerialNumber && !save.Automatic
+                 && save.Destination.FilePath.Exists(file => Path.IsPathFullyQualified(file)
+                     && string.Equals(Path.GetFullPath(file), destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)), save))
+             .Attach(save => IO.lift(() => captured.Swap(_ => Some(save))).Map(unit))
+         from accepted in IO.lift(write)
+         let facts = captured.Value
+         from status in accepted && !facts.Exists(static save => save.State == Some(WriteState.Failed))
+             ? IO.pure(facts)
+             : IO.fail<Option<DocumentSave>>(new WriteRefused(path, facts))
+         select status).Bracket().OnUiThread();
 
     private static Fin<Unit> Writable(RhinoDoc doc, string target) =>
         Fault.Unless(!doc.IsReadOnly || !string.Equals(target, doc.Path, StringComparison.OrdinalIgnoreCase), RhinoReason.Unwritable, target);

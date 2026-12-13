@@ -1,7 +1,6 @@
 import CustomDump
 import Darwin
 import DarwinC.IOMessage
-import Encoding
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
@@ -52,7 +51,7 @@ import Processes
         expectNoDifference(calls.load(ordering: .relaxed), 2)
 
         let failing = SystemSleep.PowerChange(message: .canSleep) { kIOReturnNotPrivileged }
-        let thrown = #expect(throws: DomainError<HostReason>.self) { try failing.allow() }
+        let thrown = #expect(throws: HostError.self) { try failing.allow() }
         expectNoDifference(thrown?.reason, .mach(MachStatus(kIOReturnNotPrivileged)))
     }
 }

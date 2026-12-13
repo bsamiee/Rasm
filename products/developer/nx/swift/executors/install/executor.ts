@@ -1,32 +1,29 @@
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import { env } from 'node:process';
+import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Console, Context, Effect, FileSystem, Layer, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Cause, Console, Context, Effect, Equal, FileSystem, Layer, Option, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SILENCED_DATE = '4000-01-01T00:00:00Z';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Archive = Schema.Struct({ ApplicationProperties: Schema.optionalKey(Schema.Struct({ ApplicationPath: Schema.NonEmptyString })) });
 const Settings = Schema.Struct({
     action: Schema.String,
     buildSettings: Schema.Struct({
-        PRODUCT_TYPE: Schema.String,
+        PRODUCT_TYPE: Schema.optionalKey(Schema.String),
         SKIP_INSTALL: Schema.optionalKey(Schema.String),
         TARGET_BUILD_DIR: Schema.String,
         FULL_PRODUCT_NAME: Schema.String,
         INSTALL_PATH: Schema.String,
-        HOME: Schema.String,
-        PRODUCT_BUNDLE_IDENTIFIER: Schema.optionalKey(Schema.String),
+        DEBUG_INFORMATION_FORMAT: Schema.optionalKey(Schema.String),
+        DWARF_DSYM_FOLDER_PATH: Schema.optionalKey(Schema.String),
+        DWARF_DSYM_FILE_NAME: Schema.optionalKey(Schema.String),
     }),
 }).pipe(Schema.Array, Schema.fromJsonString);
-const Agent = Schema.Struct({ Label: Schema.String, BundleProgram: Schema.String });
+const Agent = Schema.Struct({ Label: Schema.NonEmptyString, BundleProgram: Schema.NonEmptyString });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,110 +43,97 @@ const install = executor(
             .annotate({ description: 'SwiftPM executable products built, signed under Apple Development, and atomically installed into ~/.local/bin/<product>', default: [] })
             .pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
         dryRun: executor.dryRun,
-    }).annotate({
-        description:
-            "Installs SwiftPM executables into ~/.local/bin and Xcode applications into INSTALL_PATH atomically, approving screen capture in replayd's ScreenCaptureApprovals.plist, copying archived dSYMs, relaunching SMAppService LaunchAgents bundles, proving each LaunchAgents job runs its installed program, and reporting stale running processes",
-    }),
+    }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
     function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {
-        yield* dryRun
-            ? Effect.forEach([...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)], (line) => Console.log(line), { discard: true })
-            : (Array.isReadonlyArrayNonEmpty(runs)
-                  ? Effect.gen(function* () {
-                        const [{ CoreFoundation }, { Processes }, delivery] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes'), import('@rasm/nx/delivery/install')]));
-                        const darwin = yield* Layer.build(Layer.mergeAll(CoreFoundation.layer, Processes.layer));
-                        const fs = yield* FileSystem.FileSystem;
-                        const coreFoundation = Context.get(darwin, CoreFoundation);
-                        const processes = Context.get(darwin, Processes);
-                        const stage = yield* fs.makeTempDirectoryScoped();
-                        const listed = yield* Effect.forEach(
-                            runs,
-                            Effect.fnUntraced(function* (argv, index) {
-                                const archive = join(stage, `${index}.xcarchive`);
-                                yield* runSanitized([...argv, '-archivePath', archive, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-                                const { stdout } = yield* runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root });
-                                const rows = yield* Schema.decodeEffect(Settings)(stdout);
-                                return rows.map(({ action, buildSettings }) => ({ ...buildSettings, archive, folder: action === 'archive' ? join(archive, 'Products', buildSettings.INSTALL_PATH) : buildSettings.TARGET_BUILD_DIR }));
-                            }),
-                        );
-                        const applications = listed.flat().filter(({ PRODUCT_TYPE, SKIP_INSTALL }) => PRODUCT_TYPE === 'com.apple.product-type.application' && SKIP_INSTALL !== 'YES');
-                        const approvals = applications.flatMap(({ HOME, PRODUCT_BUNDLE_IDENTIFIER }) =>
-                            Array.cartesianWith(Array.fromNullishOr(PRODUCT_BUNDLE_IDENTIFIER), ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'], (identifier, field) => ({
-                                home: HOME,
-                                ledger: join(HOME, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist'),
-                                row: identifier.replaceAll('.', String.raw`\.`),
-                                field,
-                            })),
-                        );
-                        const stale = yield* Effect.filter(approvals, ({ ledger, row, field }) => run(['plutil', '-extract', `${row}.${field}`, 'raw', '-n', '-o', '-', ledger], { cwd: root }).pipe(Effect.map(Struct.get('stdout')), Effect.option, Effect.map(Predicate.not(Option.contains(SILENCED_DATE)))), {
-                            concurrency: 'unbounded',
-                        });
-                        yield* Effect.forEach(
-                            stale,
-                            Effect.fnUntraced(function* ({ ledger, row, field }) {
-                                yield* fs.makeDirectory(dirname(ledger), { recursive: true });
-                                yield* Effect.when(
-                                    run(['plutil', '-create', 'xml1', ledger], { cwd: root }),
-                                    Effect.map(fs.exists(ledger), (present) => !present),
-                                );
-                                yield* run(['plutil', '-insert', row, '-dictionary', ledger], { cwd: root }).pipe(Effect.ignore);
-                                yield* run(['plutil', '-replace', `${row}.${field}`, '-date', SILENCED_DATE, ledger], { cwd: root });
-                            }),
-                            { discard: true },
-                        );
-                        if (stale.some(({ home }) => home === env['HOME'])) {
-                            yield* run(['killall', '-HUP', 'replayd'], { cwd: root }).pipe(Effect.ignore);
-                        }
-                        const kept = Array.cartesianWith(Array.fromNullishOr(symbols), applications, (folder, { archive, FULL_PRODUCT_NAME }) => [join(archive, 'dSYMs', `${FULL_PRODUCT_NAME}.dSYM`), resolve(root, folder, `${FULL_PRODUCT_NAME}.dSYM`)] as const);
-                        yield* Effect.forEach(kept, ([from, to]) => fs.remove(to, { recursive: true, force: true }).pipe(Effect.andThen(fs.makeDirectory(dirname(to), { recursive: true })), Effect.andThen(fs.copy(from, to)), Effect.when(fs.exists(from))), { concurrency: 'unbounded', discard: true });
-                        const pairs = applications.map(({ folder, FULL_PRODUCT_NAME, INSTALL_PATH }) => [join(folder, FULL_PRODUCT_NAME), join(INSTALL_PATH, FULL_PRODUCT_NAME)] as const);
-                        const running = new Set((yield* processes.list).flatMap(({ executable }) => Option.toArray(executable).flatMap(NxWorkspace.ancestors)));
-                        yield* delivery.install(pairs);
-                        const bundles = yield* Effect.forEach(pairs, ([, to]) =>
-                            NxWorkspace.list(join(to, 'Contents', 'Library', 'LaunchAgents')).pipe(
-                                Effect.flatMap(Effect.forEach((name) => fs.readFile(join(to, 'Contents', 'Library', 'LaunchAgents', name)).pipe(Effect.flatMap(coreFoundation.decodePropertyList), Effect.flatMap(Schema.decodeUnknownEffect(Agent))))),
-                                Effect.map((agents) => ({ to, agents })),
-                            ),
-                        );
-                        yield* Effect.forEach(
-                            bundles.filter(({ agents }) => Array.isReadonlyArrayNonEmpty(agents)),
-                            ({ to }) => run(['open', '-n', '-g', '-j', '-W', to], { cwd: root }),
-                            { discard: true },
-                        );
-                        yield* Effect.forEach(
-                            bundles.flatMap(({ to, agents }) => agents.map((agent) => ({ ...agent, to }))),
-                            Effect.fnUntraced(function* ({ Label, BundleProgram, to }) {
-                                const { stdout } = yield* run(['launchctl', 'kickstart', '-p', `gui/${userInfo().uid}/${Label}`], { cwd: root });
-                                const pid = yield* Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()))(stdout.trim());
-                                const [{ executable }, installed] = yield* Effect.all([processes.instance(pid), fs.realPath(join(to, BundleProgram))]);
-                                if (!Option.contains(executable, installed)) {
-                                    return yield* new Cause.UnknownError(executable, `${Label} runs ${Option.getOrElse(executable, () => 'no executable')} as pid ${pid}, not ${installed}`);
-                                }
-                                yield* Console.log(`${Label}: pid ${pid} runs ${installed}`);
-                            }),
-                            { discard: true },
-                        );
-                        const replaced = pairs.filter(([, to]) => running.has(join(to, 'Contents', 'MacOS'))).map(([, to]) => basename(to, '.app'));
-                        if (Array.isReadonlyArrayNonEmpty(replaced)) {
-                            yield* Console.log(`stale until relaunch: ${replaced.join(', ')}`);
-                        }
-                    })
-                  : Effect.void
-              ).pipe(
-                  Effect.andThen(
-                      Effect.forEach(
-                          products,
-                          Effect.fnUntraced(function* ({ run: build, sign, product }) {
-                              const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
-                              const at = join(homedir(), '.local', 'bin', product);
-                              yield* runSanitized([...build, ...words], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
-                              const { stdout } = yield* runSanitized([...build, ...words, '--show-bin-path'], { cwd: root });
-                              yield* delivery.install([[join(stdout.trim(), product), at]], (staged) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }));
-                              yield* Console.log(`installed: ${at}`);
-                          }),
-                          { discard: true },
-                      ),
-                  ),
-              );
+        if (dryRun) {
+            return yield* Effect.forEach(
+                [...runs.map((argv) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)],
+                (line) => Console.log(line),
+                { discard: true },
+            );
+        }
+        const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
+        const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
+        const commands = yield* Effect.forEach(products, Effect.fnUntraced(function* ({ run: build, product, sign }) {
+            yield* runSanitized([...build, ...words], shell);
+            const { stdout } = yield* runSanitized([...build, ...words, '--show-bin-path'], { cwd: root });
+            return { source: join(stdout.trim(), product), destination: join(homedir(), '.local', 'bin', product), sign };
+        }));
+        const executables = commands.map(({ source, destination }) => [source, destination] as const);
+        const signers = new Map(commands.map(({ sign, destination }) => [destination, sign]));
+        const signProduct = (staged: string, destination: string) =>
+            Option.match(Option.fromUndefinedOr(signers.get(destination)), { onNone: () => Effect.void, onSome: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
+        if (Array.isReadonlyArrayNonEmpty(runs)) {
+            const [{ CoreFoundation }, { Processes }] = yield* Effect.promise(() => Promise.all([import('@rasm/darwin/frameworks/core-foundation'), import('@rasm/darwin/processes')]));
+            const darwin = yield* Layer.build(Layer.mergeAll(CoreFoundation.layer, Processes.layer));
+            const fs = yield* FileSystem.FileSystem;
+            const plist = (file: string) => fs.readFile(file).pipe(Effect.flatMap(Context.get(darwin, CoreFoundation).decodePropertyList));
+            const processes = Context.get(darwin, Processes);
+            const stage = yield* fs.makeTempDirectoryScoped();
+            const builds = yield* Effect.forEach(runs, Effect.fnUntraced(function* (argv, index) {
+                const archive = join(stage, `${index}.xcarchive`);
+                yield* runSanitized([...argv, '-archivePath', archive, ...words], shell);
+                const manifest = yield* plist(join(archive, 'Info.plist')).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Archive)), Effect.catchReason('PlatformError', 'NotFound', () => Effect.undefined));
+                const path = manifest?.ApplicationProperties?.ApplicationPath;
+                if (path !== undefined) {
+                    if (!NxWorkspace.isContained(normalize(path)) || !path.endsWith('.app')) {
+                        return yield* new Cause.UnknownError(path, `Invalid archive application path in ${archive}`);
+                    }
+                    return [{ source: join(archive, 'Products', path), destination: join('/', path), debug: join(archive, 'dSYMs', `${basename(path)}.dSYM`) }];
+                }
+                const { stdout } = yield* runSanitized([...argv, ...words, '-showBuildSettings', '-json'], { cwd: root });
+                const rows = yield* Schema.decodeEffect(Settings)(stdout);
+                const apps = rows.filter(({ buildSettings }) => buildSettings.PRODUCT_TYPE === 'com.apple.product-type.application' && buildSettings.SKIP_INSTALL !== 'YES');
+                if (Array.isReadonlyArrayEmpty(apps)) {
+                    return yield* new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`);
+                }
+                return apps.map(({ action, buildSettings: settings }) => ({
+                    source: join(action === 'archive' ? join(archive, 'Products', settings.INSTALL_PATH) : settings.TARGET_BUILD_DIR, settings.FULL_PRODUCT_NAME),
+                    destination: join(settings.INSTALL_PATH, settings.FULL_PRODUCT_NAME),
+                    debug: action === 'archive' ? join(archive, 'dSYMs', `${settings.FULL_PRODUCT_NAME}.dSYM`) : settings.DEBUG_INFORMATION_FORMAT === 'dwarf-with-dsym' && settings.DWARF_DSYM_FOLDER_PATH && settings.DWARF_DSYM_FILE_NAME ? join(settings.DWARF_DSYM_FOLDER_PATH, settings.DWARF_DSYM_FILE_NAME) : undefined,
+                }));
+            }));
+            const bundles = yield* Effect.forEach(builds.flat(), Effect.fnUntraced(function* ({ source, destination, debug }) {
+                const directory = join(source, 'Contents', 'Library', 'LaunchAgents');
+                const agents = yield* Effect.forEach((yield* NxWorkspace.list(directory)).filter((name) => name.endsWith('.plist')), Effect.fnUntraced(function* (name) {
+                    const { Label, BundleProgram } = yield* plist(join(directory, name)).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Agent)));
+                    if (!NxWorkspace.isContained(normalize(BundleProgram))) {
+                        return yield* new Cause.UnknownError(BundleProgram, `Invalid program path for ${Label}`);
+                    }
+                    yield* fs.access(join(source, BundleProgram));
+                    return { label: Label, program: join(destination, BundleProgram) };
+                }));
+                const artifacts = symbols === undefined ? [] : [[debug !== undefined && (yield* fs.exists(debug)) ? debug : undefined, resolve(root, symbols, `${basename(destination)}.dSYM`)] as const];
+                return { destination, agents, pairs: [[source, destination] as const, ...artifacts] };
+            }));
+            const running = yield* processes.list;
+            const prior = new Map(running.map(({ pid, started }) => [pid, started]));
+            const folders = new Set(running.flatMap(({ executable }) => Option.toArray(executable).map(dirname)));
+            yield* delivery.install([...bundles.flatMap(({ pairs }) => pairs), ...executables], signProduct);
+            yield* Effect.forEach(bundles.filter(({ agents }) => agents.length > 0), Effect.fnUntraced(function* ({ destination, agents }) {
+                yield* run(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
+                yield* Effect.forEach(agents, Effect.fnUntraced(function* ({ label, program }) {
+                    const activate = Effect.fnUntraced(function* (...flags: readonly string[]) {
+                        const { stdout } = yield* run(['launchctl', 'kickstart', ...flags, '-p', `gui/${userInfo().uid}/${label}`], { cwd: root });
+                        return yield* processes.instance(yield* Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt()))(stdout.trim()));
+                    });
+                    const current = yield* activate();
+                    const { pid, executable, started } = Equal.equals(prior.get(current.pid), current.started) ? yield* activate('-k') : current;
+                    const installed = yield* fs.realPath(program);
+                    if (Equal.equals(prior.get(pid), started) || !Option.contains(executable, installed)) {
+                        return yield* new Cause.UnknownError(executable, `${label} did not start the installed ${installed} (pid ${pid})`);
+                    }
+                    yield* Console.log(`${label}: pid ${pid} runs ${installed}`);
+                }), { discard: true });
+            }), { discard: true });
+            const stale = bundles.filter(({ agents, destination }) => agents.length === 0 && folders.has(join(destination, 'Contents', 'MacOS'))).map(({ destination }) => basename(destination, '.app'));
+            if (Array.isReadonlyArrayNonEmpty(stale)) {
+                yield* Console.log(`stale until relaunch: ${stale.join(', ')}`);
+            }
+        } else {
+            yield* delivery.install(executables, signProduct);
+        }
+        yield* Effect.forEach(commands, ({ destination }) => Console.log(`installed: ${destination}`), { discard: true });
     },
 );
 

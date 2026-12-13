@@ -1,4 +1,5 @@
 internal import AppKit
+internal import AsyncAlgorithms
 internal import Clocks
 internal import Foundation
 internal import Observation
@@ -69,12 +70,13 @@ internal import Testing
 }
 
 @Test func overlayGestureEvaluatesDragAndWheelDismissWithAbandonedGestureReset() throws {
-    guard case .dragDismiss(let bottomDrag) = OverlayGesture.dragDismiss(edge: .bottom, threshold: 40), case .dragDismiss(let leadingDrag) = OverlayGesture.dragDismiss(edge: .leading, threshold: 30),
-        case .wheelDismiss(let verticalWheel) = OverlayGesture.wheelDismiss(axis: .vertical, threshold: 44)
-    else {
-        Issue.record("Expected drag and wheel dismiss gestures")
-        return
-    }
+    let gestures = (OverlayGesture.dragDismiss(edge: .bottom, threshold: 40), OverlayGesture.dragDismiss(edge: .leading, threshold: 30), OverlayGesture.wheelDismiss(axis: .vertical, threshold: 44))
+    let dismissals: (OverlayGesture.DragDismiss, OverlayGesture.DragDismiss, OverlayGesture.WheelDismiss)? =
+        switch gestures {
+        case (.dragDismiss(let bottom), .dragDismiss(let leading), .wheelDismiss(let vertical)): (bottom, leading, vertical)
+        default: nil
+        }
+    let (bottomDrag, leadingDrag, verticalWheel) = try #require(dismissals, "Expected drag and wheel dismiss gestures")
 
     #expect(bottomDrag.shouldDismiss(for: CGSize(width: 0, height: 40)))
     #expect(!bottomDrag.shouldDismiss(for: CGSize(width: 0, height: 39)))
@@ -99,7 +101,7 @@ internal import Testing
     #expect(resetAfterDismiss)
 }
 
-@MainActor @Test func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async {
+@MainActor @Test func twoStageEscapeArmsFirstThenEvaluatesCloseVeto() async throws {
     let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
@@ -116,10 +118,7 @@ internal import Testing
             }
         })
     let handle = controller.present(descriptor) { Text("Vetoed") }
-    guard let entry = controller.entry(for: handle.id) else {
-        Issue.record("Missing active entry")
-        return
-    }
+    let entry = try #require(controller.entry(for: handle.id), "Missing active entry")
     controller.install(entry, mountID: mountID)
     controller.didPresent(entry, mountID: mountID)
 
@@ -293,7 +292,7 @@ internal import Testing
     #expect(highPresenting)
 }
 
-@MainActor @Test func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async {
+@MainActor @Test func delayAndDebounceRespectTestClockAndSuspendTimeoutOnHoverAndSleep() async throws {
     let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
     let mountID = UUID()
@@ -318,10 +317,7 @@ internal import Testing
     let promotedAfterDebounce = secondDebounced.state == .presenting
     #expect(promotedAfterDebounce)
 
-    guard let entry = controller.entry(for: secondDebounced.id) else {
-        Issue.record("Missing debounced entry")
-        return
-    }
+    let entry = try #require(controller.entry(for: secondDebounced.id), "Missing debounced entry")
     controller.install(entry, mountID: mountID)
     controller.didPresent(entry, mountID: mountID)
     let isPresented = secondDebounced.state == .presented
@@ -474,10 +470,7 @@ internal import Testing
 @MainActor @Test func controllerEventsTracksVetoAndSuppressesPostInvalidateLeaseRelease() async throws {
     let clock = TestClock()
     let controller = OverlayController(clock: OverlayClock(clock), panelHost: .headless())
-    let collected = Mutex<[OverlayControllerEvent]>([])
     let stream = controller.events()
-    let collector = Task { @MainActor in for await event in stream { collected.withLock { events in events.append(event) } } }
-    await Task.yield()
 
     let mountID = UUID()
     controller.attach(mountID, active: true)
@@ -499,19 +492,19 @@ internal import Testing
     controller.detach(mountID)
     controller.invalidate()
     lease.take()?.release()
-    await collector.value
-
-    let events = collected.withLock { list in list }
+    let events = await Array(stream)
     let hasAttached = events.contains(.attached(mountID: mountID))
     let hasDetached = events.contains(.detached(mountID: mountID))
     let hasPresented = events.contains(.presented(id: handle.id, lane: .dialog))
     let hasRefusedVeto = events.contains(.vetoEvaluated(id: handle.id, reason: .programmatic, decision: .refuse))
     let hasAllowedVeto = events.contains(.vetoEvaluated(id: handle.id, reason: .programmatic, decision: .allow))
     let hasInvalidated = events.contains(.invalidated)
-    let hasLeaseReleased = events.contains(where: { event in
-        if case .leaseReleased = event { return true }
-        return false
-    })
+    let hasLeaseReleased = events.contains { event in
+        switch event {
+        case .leaseReleased: true
+        default: false
+        }
+    }
     #expect(hasAttached)
     #expect(hasDetached)
     #expect(hasPresented)

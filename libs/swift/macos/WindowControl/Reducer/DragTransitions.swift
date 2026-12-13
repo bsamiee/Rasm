@@ -12,7 +12,7 @@ struct DragSession: Equatable, Sendable {
 
     @CasePathable @dynamicMemberLookup enum Target: Equatable, Sendable {
         case stash(WindowSnapshot.ID)
-        case tile(TileDropPlan)
+        case tile(TileDropPlan, guide: DragDropTarget)
         case zone(ZonePreview, on: DisplayFrame)
         case place(WindowPlacement, across: [CGRect], zones: [Int], on: DisplayFrame)
     }
@@ -24,6 +24,7 @@ struct DragSession: Equatable, Sendable {
     let split: SplitResizePlan?
     var origins: [WindowSnapshot.ID: CGRect]
     let sourceDisplay: DisplayFrame?
+    let followsNativeResize: Bool
     let originCursor: CGPoint
     let originalOpacity: Float?
     var cursor: CGPoint
@@ -55,16 +56,12 @@ struct DragSession: Equatable, Sendable {
                 }
             }
         }
-        let tile: Target? =
-            switch (kind, event.phase, target?.tile) {
-            case let (.move, .ended, plan?) where event.dropZone == plan.zone && plan.targetFrame.contains(event.cursor): .tile(plan)
-            case (.move, _, _): event.dropZone.flatMap { state.tileDrop($0, dragging: windowID, at: event.cursor) }.map(Target.tile)
-            case (.resize, _, _): nil
-            }
+        let tile = event.dropTarget.flatMap { target in state.tileDrop(target, dragging: windowID).map { plan in Target.tile(plan, guide: target) } }
         let drop = event.multiZoneSpanningRequested ? zone ?? tile : tile ?? zone
+        let resolved = kind == .move ? stashed.map(Target.stash) ?? drop ?? snap : nil
         var session = self
         session.cursor = event.cursor
-        session.target = split == nil ? stashed.map(Target.stash) ?? drop ?? snap : nil
+        session.target = event.phase == .ended && !event.isModifierDrag && resolved != target ? nil : resolved
         return session
     }
 
@@ -87,9 +84,9 @@ struct DragSession: Equatable, Sendable {
                 ZonePreviewSnapshot(
                     displayID: display.id, canvasBounds: display.bounds.union(placement.frame), zoneRects: slices, activeIndices: Set(slices.indices),
                     spannedIndices: zones.count > 1 ? Set(slices.indices) : [], windowFrame: frame, windowCornerRadii: radii, displays: state.displays, isSnapping: true)
-            case .tile(let plan):
+            case .tile(let plan, let guide):
                 ZonePreviewSnapshot(
-                    displayID: plan.display.id, canvasBounds: plan.display.bounds, zoneRects: [plan.previewFrame], activeIndices: [0], guide: .init(bounds: plan.targetFrame, zone: plan.zone),
+                    displayID: plan.display.id, canvasBounds: plan.display.bounds, zoneRects: [plan.previewFrame], activeIndices: [0], guide: .init(bounds: guide.bounds, zone: guide.zone),
                     windowFrame: frame, windowCornerRadii: radii, displays: state.displays, isSnapping: true)
             case .stash, nil: nil
             }
@@ -98,7 +95,7 @@ struct DragSession: Equatable, Sendable {
 
     // --- [GEOMETRY]
 
-    func frames(to cursor: CGPoint, in state: DesktopState) -> (frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, bounds: CGRect)? {
+    func frames(to cursor: CGPoint, in state: DesktopState, observed: CGRect? = nil) -> (frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, bounds: CGRect)? {
         let delta = CGVector(dx: cursor.x - originCursor.x, dy: cursor.y - originCursor.y)
         let home = state.windows[windowID].flatMap { window in state.display(for: window) }
         let solved: (frames: [WindowSnapshot.ID: CGRect], display: DisplayFrame, bounds: CGRect)? =
@@ -117,13 +114,17 @@ struct DragSession: Equatable, Sendable {
                     }
                     let maxima = constraints.mapValues { axes in CGSize(width: axes[.horizontal]?.upperBound ?? .infinity, height: axes[.vertical]?.upperBound ?? .infinity) }
                     let bounds = display.paddedBounds(using: state.policy.padding)
-                    let proposed = origins[windowID].flatMap { origin in
-                        WindowPlacement.resolve(.resize(edges: edges, delta: delta, pinThreshold: 0), inWorkArea: bounds, currentFrame: origin, minimumSize: minima[windowID] ?? base)
-                    }
+                    let proposed =
+                        observed
+                        ?? origins[windowID].flatMap { origin in
+                            WindowPlacement.resolve(.resize(edges: edges, delta: delta, pinThreshold: 0), inWorkArea: bounds, currentFrame: origin, minimumSize: minima[windowID] ?? base)?.frame
+                        }
                     let frames =
-                        proposed.map { placement in
+                        observed != nil && observed == origins[windowID]
+                        ? origins
+                        : proposed.map { frame in
                             origins.resizingCooperatively(
-                                windowID, to: placement.frame, in: bounds, tolerance: state.policy.cooperativeResizeTolerance, minSize: base, minimumSizes: minima, maximumSizes: maxima, moving: edges)
+                                windowID, to: frame, in: bounds, tolerance: state.policy.cooperativeResizeTolerance, minSize: base, minimumSizes: minima, maximumSizes: maxima, moving: edges)
                         } ?? [:]
                     return (frames, display, bounds)
                 }
@@ -179,9 +180,10 @@ extension DesktopState {
     mutating func cancelDrag(_ session: DragSession) -> [DesktopEffect] {
         interactionMode = .idle
         let released = session.release + revealStash(from: session.target?.stash, to: nil)
-        switch session.split {
-        case let split?: return released + cancelSplitResize(split)
-        case nil:
+        switch (session.split, session.followsNativeResize) {
+        case (let split?, true): return released + (windows[session.windowID].map { window in finishSplitResize(split, at: .native(window.frame)) } ?? [])
+        case (let split?, false): return released + cancelSplitResize(split)
+        case (nil, _):
             session.resized.union([session.windowID]).sorted().forEach { id in
                 _ = windows[id].map { window in saveFrameHistory(window.frame, after: session.origins[id], for: window, on: session.sourceDisplay) }
             }
@@ -190,7 +192,10 @@ extension DesktopState {
     }
 
     private mutating func beginDrag(_ event: DragHoverEvent) -> [DesktopEffect] {
-        (event.windowID ?? focusedWindowID).flatMap { id in windows[id] }.map { (window: WindowSnapshot) -> [DesktopEffect] in
+        (event.windowID ?? focusedWindowID).flatMap { id in windows[id] }.flatMap { window in
+            let sameWindow = event.nativeResize.map { native in native.id == window.id.rawValue && native.ownerPID == window.pid && native.bounds.isFiniteNonEmpty } ?? true
+            return isProjectedVisible(window) && !layoutParkedWindows.contains(window.id) && sameWindow ? window : nil
+        }.map { (window: WindowSnapshot) -> [DesktopEffect] in
             let teardown = exitInteractionMode()
             let source = display(for: window)
             let restored: WindowPlacement? =
@@ -205,29 +210,35 @@ extension DesktopState {
                 case (.move, _), (.resize, _): nil
                 }
             let restoring = source.flatMap { display in restored.map { placement in place(window.id, at: placement, on: display, history: .skip) } } ?? []
+            let nativeOrigin: CGRect? =
+                switch (event.dragKind, event.isModifierDrag) {
+                case (.resize, false): event.nativeResize?.bounds ?? window.frame
+                case (.resize, true), (.move, _): nil
+                }
             let split: SplitResizePlan? =
                 switch event.dragKind {
                 case .move: nil
-                case .resize(let edges): splitResize(at: event.cursor, for: window.id, touching: edges)
+                case .resize(let edges): splitResize(at: event.cursor, for: window.id, touching: edges, from: nativeOrigin.map(SplitResizePlan.Position.native) ?? .pointer(event.cursor))
                 }
             let origins: [WindowSnapshot.ID: CGRect] =
                 switch event.dragKind {
                 case .move where event.isModifierDrag: [window.id: restored?.frame ?? window.frame]
                 case .move: [:]
-                case .resize: split == nil ? cooperativeFrames(around: window) : [:]
+                case .resize: split == nil ? cooperativeFrames(around: window, origin: nativeOrigin) : [:]
                 }
             let session = DragSession(
-                windowID: window.id, kind: event.dragKind, split: split, origins: origins, sourceDisplay: source, originCursor: event.cursor,
+                windowID: window.id, kind: event.dragKind, split: split, origins: origins, sourceDisplay: source, followsNativeResize: nativeOrigin != nil, originCursor: event.cursor,
                 originalOpacity: policy.makeDraggedWindowTransparent ? window.opacity : nil, cursor: event.cursor, target: nil
             ).retargeted(to: event, in: self)
             let fading: [DesktopEffect] = session.originalOpacity.map { _ in [.setWindowAlpha(windowID: window.id, alpha: policy.dragOpacity)] } ?? []
             interactionMode = .dragging(session)
-            return teardown + restoring + fading + revealStash(from: nil, to: session.target?.stash) + [session.preview(in: self)]
+            let initial = nativeOrigin.map { $0.size != window.frame.size } == true ? cooperativeResize(window.id, to: window.frame) : []
+            return teardown + restoring + fading + initial + revealStash(from: nil, to: session.target?.stash) + [session.preview(in: self)]
         } ?? []
     }
 
     private mutating func updateDrag(_ current: DragSession, to event: DragHoverEvent) -> [DesktopEffect] {
-        let moving = current.split.map { resizeSplit($0, to: event.cursor) } ?? follow(current, to: event.cursor, history: .skip)
+        let moving = current.followsNativeResize ? [] : current.split.map { resizeSplit($0, to: .pointer(event.cursor)) } ?? follow(current, to: event.cursor, history: .skip)
         let session = current.retargeted(to: event, in: self)
         interactionMode = .dragging(session)
         return moving + revealStash(from: current.target?.stash, to: session.target?.stash) + [session.preview(in: self)]
@@ -237,22 +248,39 @@ extension DesktopState {
         let session = current.retargeted(to: event, in: self)
         interactionMode = .idle
         let releasing = session.release + revealStash(from: current.target?.stash, to: session.target?.stash)
+        let observed: [DesktopEffect]
+        switch (current.followsNativeResize, event.nativeResize, windows[session.windowID]) {
+        case let (true, native?, window?) where native.id == window.id.rawValue && native.ownerPID == window.pid && native.bounds.isFiniteNonEmpty && native.bounds != window.frame:
+            windows[window.id]?.frame = native.bounds
+            observed = focusBorder(affecting: [window.id])
+        default: observed = []
+        }
         let dropped: [DesktopEffect] =
             windows[session.windowID].map { (window: WindowSnapshot) -> [DesktopEffect] in
                 switch session.target {
-                case .stash(let stashed): dropOnStash(stashed)
-                case .tile(let drop): self.drop(drop)
-                case .zone(let zone, let display): snap(window, into: (zone.zoneIndices, zone.frame), on: display)
-                case .place(let placement, _, _, let display): place(window.id, at: placement, on: display)
-                case nil: current.split.map { finishSplitResize($0, at: event.cursor) } ?? follow(current, to: event.cursor, history: .recordFrom(current.origins, on: current.sourceDisplay))
+                case .stash(let stashed): return dropOnStash(stashed)
+                case .tile(let drop, _): return self.drop(drop)
+                case .zone(let zone, let display): return snap(window, into: (zone.zoneIndices, zone.frame), on: display)
+                case .place(let placement, _, _, let display): return place(window.id, at: placement, on: display)
+                case nil where current.followsNativeResize:
+                    switch current.split {
+                    case let split?: return finishSplitResize(split, at: .native(window.frame))
+                    case nil:
+                        saveFrameHistory(window.frame, after: current.origins[window.id], for: window, on: current.sourceDisplay)
+                        return follow(current, to: event.cursor, history: .recordFrom(current.origins, on: current.sourceDisplay), observed: window.frame)
+                    }
+                case nil:
+                    return current.split.map { finishSplitResize($0, at: .pointer(event.cursor)) }
+                        ?? follow(current, to: event.cursor, history: .recordFrom(current.origins, on: current.sourceDisplay))
                 }
             } ?? []
-        return releasing + dropped
+        return releasing + dropped + observed
     }
 
-    private mutating func follow(_ session: DragSession, to cursor: CGPoint, history: FrameHistoryPolicy) -> [DesktopEffect] {
-        session.frames(to: cursor, in: self).map { frames, display, bounds in
-            commitFrames(frames, on: display, history: history) { id, frame in
+    private mutating func follow(_ session: DragSession, to cursor: CGPoint, history: FrameHistoryPolicy, observed: CGRect? = nil) -> [DesktopEffect] {
+        session.frames(to: cursor, in: self, observed: observed).map { frames, display, bounds in
+            let accepted = session.followsNativeResize ? frames.filter { id, _ in id != session.windowID } : frames
+            return commitFrames(accepted, on: display, history: history) { id, frame in
                 switch session.kind {
                 case .move: WindowPlacement(frame: frame, bounds: bounds)
                 case .resize: session.origins[id].map { original in WindowPlacement(frame: frame, bounds: bounds, preservingEdgesOf: original) }
@@ -268,7 +296,12 @@ extension DesktopState {
     // --- [COOPERATIVE_RESIZE]
 
     mutating func cooperativeResize(_ windowID: WindowSnapshot.ID, to proposedFrame: CGRect) -> [DesktopEffect] {
-        locate(.window(id: windowID)).map { anchor, display in
+        switch interactionMode {
+        case .dragging(let session) where session.followsNativeResize && session.windowID == windowID:
+            return session.split.map { resizeSplit($0, to: .native(proposedFrame)) } ?? follow(session, to: session.cursor, history: .skip, observed: proposedFrame)
+        default: break
+        }
+        return locate(.window(id: windowID)).map { anchor, display in
             let origins = cooperativeFrames(around: anchor)
             let bounds = display.paddedBounds(using: policy.padding)
             let frames = origins.resizingCooperatively(windowID, to: proposedFrame, in: bounds, tolerance: policy.cooperativeResizeTolerance, minSize: policy.minimumWindowSize)
@@ -278,8 +311,16 @@ extension DesktopState {
         } ?? []
     }
 
-    private func cooperativeFrames(around anchor: WindowSnapshot) -> [WindowSnapshot.ID: CGRect] {
-        windows.filter { id, window in (window.spaceID, window.displayID) == (anchor.spaceID, anchor.displayID) && window.isVisible && !window.isFullscreen && stash.entries[id] == nil }.mapValues(
-            \.frame)
+    private func cooperativeFrames(around anchor: WindowSnapshot, origin: CGRect? = nil) -> [WindowSnapshot.ID: CGRect] {
+        let home = workspaceKey(for: anchor)
+        let shown = home.flatMap { projection(for: $0) }
+        let hidden = layoutParkedWindows.union(shown?.temporarilyParked ?? []).union(shown?.nativeTabs ?? [])
+        return Dictionary(
+            uniqueKeysWithValues: windows.values.compactMap { window in
+                let eligible =
+                    window.spaceID == anchor.spaceID && window.displayID == anchor.displayID && window.isVisible && !window.isFullscreen && stash.entries[window.id] == nil
+                    && !hidden.contains(window.id) && window.nativeMembershipConfirmed && (window.isSticky || workspaceKey(for: window) == home)
+                return eligible ? (window.id, window.id == anchor.id ? origin ?? window.frame : window.frame) : nil
+            })
     }
 }

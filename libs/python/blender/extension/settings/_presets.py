@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from functools import partial
-import importlib.resources
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, overload
@@ -133,7 +132,7 @@ def _named(name: str) -> Outcome[str]:
 
 def _registered(identity: Identity) -> AbstractContextManager[Outcome[None]]:
     """Holds the extension package folder as a host preset path, its `presets/<extension id>/<key>` folders holding stock files."""
-    folder = str(importlib.resources.files(identity.package))
+    folder = str(identity.installed)
     return scoped(folder, partial(bpy.utils.register_preset_path, folder), lambda _: bpy.utils.unregister_preset_path(folder))
 
 

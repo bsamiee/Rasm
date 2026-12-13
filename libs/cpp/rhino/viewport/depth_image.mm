@@ -2,6 +2,7 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
+#include <boost/scope/scope_exit.hpp>
 #include <opennurbs_plus_idimage.h>
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <expected>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -24,7 +26,7 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct rasm_rhino_depth_scene {
-    struct Geometry : std::variant<std::unique_ptr<const ON_Mesh>, std::unique_ptr<const ON_NurbsCurve>, ON_3dPoint, std::vector<ON_3dPoint>> {
+    struct Geometry : std::variant<std::unique_ptr<const ON_Mesh>, std::vector<std::unique_ptr<const ON_Mesh>>, std::unique_ptr<const ON_NurbsCurve>, ON_3dPoint, std::vector<ON_3dPoint>> {
         using variant::variant;
     };
 
@@ -34,8 +36,10 @@ struct rasm_rhino_depth_scene {
 
         auto draw(ON_DepthImage& image, ON_DepthImageTriangleMesh& scratch) const -> bool {
             const auto point = [&](const ON_3dPoint& value) { return image.Draw3dPoint(value, id, nullptr); };
+            const auto mesh = [&](const std::unique_ptr<const ON_Mesh>& value) { return image.DrawMesh(*value, &scratch, id, nullptr); };
             return geometry.visit(rasm::rhino::Overloaded{
-                [&](const std::unique_ptr<const ON_Mesh>& mesh) { return image.DrawMesh(*mesh, &scratch, id, nullptr); },
+                mesh,
+                [&](const std::vector<std::unique_ptr<const ON_Mesh>>& meshes) { return std::ranges::all_of(meshes, mesh); },
                 [&](const std::unique_ptr<const ON_NurbsCurve>& curve) { return image.DrawNurbsCurve(*curve, id, nullptr); },
                 point,
                 [&](const std::vector<ON_3dPoint>& points) { return std::ranges::all_of(points, point); },
@@ -54,15 +58,62 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+auto prepare_mesh(std::unique_ptr<ON_Mesh> mesh) -> std::unique_ptr<const ON_Mesh> {
+    const auto& snapshot = std::as_const(*mesh);
+    snapshot.TriangleCount();
+    std::ranges::for_each(snapshot.HasDoublePrecisionVertices() ? std::optional<const ON_Mesh&>{snapshot} : std::nullopt, [](const ON_Mesh& held) static { held.DoublePrecisionVertices(); });
+    return mesh;
+}
+
+auto usable_mesh(std::optional<const ON_Mesh&> mesh) -> bool { return mesh && !mesh->IsEmpty(); }
+
+auto tessellate_brep(const ON_Brep& brep) -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {
+    ON_SimpleArray<ON_Mesh*> meshes;
+    const auto cleanup = boost::scope::make_scope_exit([&meshes] noexcept { std::ranges::for_each(meshes, [](ON_Mesh* const mesh) static noexcept { const std::unique_ptr<ON_Mesh> owned{mesh}; }); });
+    const int created = ON_Brep{brep}.CreateMesh(ON_MeshParameters::DefaultMesh, meshes);
+    return require(created == brep.m_F.Count() && meshes.Count() == created && std::ranges::all_of(meshes, usable_mesh, borrowed<const ON_Mesh>), Refusal::declined)
+        .transform([&meshes] -> rasm_rhino_depth_scene::Geometry {
+            std::vector<std::unique_ptr<const ON_Mesh>> snapshots;
+            snapshots.reserve(meshes.UnsignedCount());
+            std::ranges::for_each(meshes, [&snapshots](ON_Mesh*& mesh) { snapshots.push_back(prepare_mesh(std::unique_ptr<ON_Mesh>{std::exchange(mesh, nullptr)})); });
+            return snapshots;
+        });
+}
+
+auto capture_brep(const ON_Brep& brep) -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {
+    return require(brep.m_F.Count() > 0, Refusal::declined).and_then([&] -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {
+        const auto cached = brep.m_F | std::views::transform([](const ON_BrepFace& face) static { return borrowed(face.Mesh(ON::render_mesh)); });
+        const auto copy = std::views::transform([](std::optional<const ON_Mesh&> mesh) static { return prepare_mesh(std::make_unique<ON_Mesh>(*mesh)); });
+        return std::ranges::all_of(cached, usable_mesh) ? std::expected<rasm_rhino_depth_scene::Geometry, Refusal>{cached | copy | std::ranges::to<std::vector>()} : tessellate_brep(brep);
+    });
+}
+
+auto capture_shaded(const ON_Geometry& source) -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {
+    const auto capture = [](std::unique_ptr<ON_Mesh> mesh) static {
+        return require(usable_mesh(borrowed<const ON_Mesh>(mesh.get())), Refusal::declined).transform([&] -> rasm_rhino_depth_scene::Geometry { return prepare_mesh(std::move(mesh)); });
+    };
+    return borrowed(ON_Brep::Cast(&source))
+        .transform(capture_brep)
+        .or_else([&] {
+            return borrowed(ON_Extrusion::Cast(&source)).transform([&](const ON_Extrusion& extrusion) {
+                const auto mesh = borrowed(extrusion.Mesh(ON::render_mesh));
+                return capture(usable_mesh(mesh) ? std::make_unique<ON_Mesh>(*mesh) : std::unique_ptr<ON_Mesh>{ON_Extrusion{extrusion}.CreateMesh(ON_MeshParameters::DefaultMesh)});
+            });
+        })
+        .or_else([&] {
+            return borrowed(ON_SubD::Cast(&source)).transform([&](const ON_SubD& subd) {
+                return capture(std::unique_ptr<ON_Mesh>{ON_SubD{subd}.GetSurfaceMesh(ON_SubDDisplayParameters::Default, nullptr)});
+            });
+        })
+        .or_else([&] {
+            return borrowed(ON_Surface::Cast(&source)).transform([&](const ON_Surface& surface) { return capture(std::unique_ptr<ON_Mesh>{surface.CreateMesh(ON_MeshParameters::DefaultMesh)}); });
+        })
+        .value_or(std::unexpected{Refusal::unsupported});
+}
+
 auto capture_geometry(const ON_Geometry& source) -> std::expected<rasm_rhino_depth_scene::Geometry, Refusal> {
     return present(ON_Mesh::Cast(&source), Refusal::unsupported)
-        .transform([](const ON_Mesh& mesh) static -> rasm_rhino_depth_scene::Geometry {
-            auto copy = std::make_unique<ON_Mesh>(mesh);
-            const auto& snapshot = std::as_const(*copy);
-            const auto _ = snapshot.TriangleCount();
-            const auto _ = snapshot.HasDoublePrecisionVertices() ? snapshot.DoublePrecisionVertices().Count() : 0;
-            return copy;
-        })
+        .transform([](const ON_Mesh& mesh) static -> rasm_rhino_depth_scene::Geometry { return prepare_mesh(std::make_unique<ON_Mesh>(mesh)); })
         .or_else(
             [&](Refusal) { return present(ON_Point::Cast(&source), Refusal::unsupported).transform([](const ON_Point& point) static -> rasm_rhino_depth_scene::Geometry { return point.point; }); })
         .or_else([&](Refusal) {
@@ -77,7 +128,8 @@ auto capture_geometry(const ON_Geometry& source) -> std::expected<rasm_rhino_dep
                 auto copy = std::make_unique<ON_NurbsCurve>();
                 return require(curve.GetNurbForm(*copy) > 0, Refusal::declined).transform([&] -> rasm_rhino_depth_scene::Geometry { return std::move(copy); });
             });
-        });
+        })
+        .or_else([&](Refusal reason) { return reason == Refusal::unsupported ? capture_shaded(source) : std::expected<rasm_rhino_depth_scene::Geometry, Refusal>{std::unexpect, reason}; });
 }
 
 auto capture_object(const rasm_rhino_depth_object& entry) -> std::expected<rasm_rhino_depth_scene::Object, Refusal> {

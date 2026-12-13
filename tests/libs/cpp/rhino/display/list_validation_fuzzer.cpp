@@ -60,8 +60,7 @@ auto validate(const rasm_rhino_display_list& list) -> std::expected<Rows, Refusa
 }
 
 auto spans(FuzzedDataProvider& input) -> std::optional<std::string_view> {
-    const auto pools = magic_enum::enum_values<rasm_rhino_display_pool>();
-    const auto pool = pools[input.ConsumeIntegralInRange<std::size_t>(0U, pools.size() - 1U)];
+    const auto pool = input.PickValueInArray(magic_enum::enum_values<rasm_rhino_display_pool>());
     const auto absent = input.ConsumeBool();
     rasm_rhino_display_list list{};
     list.scale = 3.25;
@@ -110,9 +109,7 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
 };
 
 auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
-    const auto tokens = input.ConsumeBytes<std::uint8_t>(std::min(input.remaining_bytes(), std::size_t{64}))
-                        | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % 3U); })
-                        | std::ranges::to<std::vector>();
+    const auto tokens = input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % 3U); }) | std::ranges::to<std::vector>();
     const auto operations = tokens | std::views::transform([](Token token) {
         const auto kind = token == Token::literal ? rasm_rhino_operation_kind_constant : token == Token::add ? rasm_rhino_operation_kind_add : std::bit_cast<rasm_rhino_operation_kind>(99U);
         return rasm_rhino_operation{.constant = 7.0, .component = 0U, .axis = 0U, .kind = kind, .reserved = 0U};
@@ -152,8 +149,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t len
     FuzzedDataProvider input{bytes, length};
     @autoreleasepool {
         ON::Begin();
-        constexpr auto scenarios = magic_enum::enum_values<Scenario>();
-        const auto scenario = scenarios[input.ConsumeIntegralInRange<std::size_t>(0U, scenarios.size() - 1U)];
+        const auto scenario = input.PickValueInArray(magic_enum::enum_values<Scenario>());
         std::ranges::for_each(verify(input, scenario), [](std::string_view failure) static {
             std::println(stderr, "Display list oracle failed: {}", failure);
             std::abort();

@@ -1,5 +1,5 @@
 package import AppKit
-package import Encoding
+internal import Encoding
 package import Foundation
 package import Processes
 internal import System
@@ -20,17 +20,24 @@ extension NSRunningApplication { package var displayName: String { localizedName
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RunningApplication {
-    package init(_ application: NSRunningApplication) throws(DomainError<ApplicationReason>) {
+    package init(_ application: NSRunningApplication) throws(ApplicationError) {
         let live: pid_t? = application.isTerminated || application.processIdentifier < 1 ? nil : application.processIdentifier
         let process: ProcessInstance =
             switch live {
-            case let pid?: try DomainError<ApplicationReason>.catching(subject: application.displayName) { try ProcessInstance(of: pid) }
+            case let pid?:
+                try ApplicationError.catching(subject: application.displayName) {
+                    let observed = try ProcessInstance(of: pid)
+                    return switch NSRunningApplication(processIdentifier: pid) {
+                    case let current? where current.isEqual(application) && !current.isTerminated && !observed.hasExited: observed
+                    default: throw ApplicationError(subject: application.displayName, reason: .notRunning)
+                    }
+                }
             case nil: throw .init(subject: application.displayName, reason: .notRunning)
             }
         self.init(application: application, process: process)
     }
 
-    package init(_ process: ProcessInstance) throws(DomainError<ApplicationReason>) {
+    package init(_ process: ProcessInstance) throws(ApplicationError) {
         let running: Self? = try NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:))
         self =
             switch running {
@@ -39,9 +46,9 @@ extension RunningApplication {
             }
     }
 
-    package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(DomainError<ApplicationReason>) -> [Self] {
-        try NSWorkspace.shared.runningApplications.filter(filter).map { application throws(DomainError<ApplicationReason>) -> Self? in
-            switch Result(catching: { () throws(DomainError<ApplicationReason>) in try Self(application) }) {
+    package static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(ApplicationError) -> [Self] {
+        try NSWorkspace.shared.runningApplications.filter(filter).map { application throws(ApplicationError) -> Self? in
+            switch Result(catching: { () throws(ApplicationError) in try Self(application) }) {
             case .success(let running): running
             case .failure(let failure) where [.notRunning, .system(.noSuchProcess)].contains(failure.reason): nil
             case .failure(let failure): throw failure
@@ -52,12 +59,13 @@ extension RunningApplication {
     package func wait<Value: Equatable & Sendable>(for property: KeyPath<NSRunningApplication, Value>, equals target: Value) async -> Bool {
         let (outcomes, outcome) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let observations = [
-            application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } },
             application.observe(\.isTerminated, options: [.initial, .new]) { _, change in
                 _ = change.newValue.flatMap { terminated in terminated ? false : nil }.map { matched in outcome.yield(matched) }
-            }
+            },
+            application.observe(property, options: [.initial, .new]) { _, change in _ = change.newValue.flatMap { value in value == target ? true : nil }.map { matched in outcome.yield(matched) } }
         ]
         defer { observations.forEach { observation in observation.invalidate() } }
-        return await outcomes.first { _ in true } ?? false
+        let matched = await outcomes.first { _ in true } ?? false
+        return matched && !application.isTerminated && !process.hasExited
     }
 }

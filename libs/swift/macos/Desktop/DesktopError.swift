@@ -1,13 +1,10 @@
 public import CoreGraphics
 public import Encoding
+internal import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct GraphicsStatus: StatusCode {
-    public let code: CGError
-
-    public init(_ code: CGError) { self.code = code }
-
+@ErrorStorage(CGError.self, value: \.rawValue) public struct GraphicsStatus: StatusCode {
     public var name: String {
         switch code {
         case .success: "kCGErrorSuccess"
@@ -26,7 +23,9 @@ public struct GraphicsStatus: StatusCode {
     }
 }
 
-@ErrorReason public enum DesktopReason {
-    case graphics(GraphicsStatus)
-    case size(expected: Int, read: Int)
+@ErrorStorage public struct DesktopError: DomainError {
+    @ErrorReason public enum Reason {
+        case graphics(GraphicsStatus)
+        case size(expected: Int, read: Int)
+    }
 }

@@ -23,7 +23,7 @@ const rhino = {
     }),
 };
 
-const releaseJson = (tag: string, pages: readonly (readonly { readonly name: string; readonly digest: string | null }[])[] = [[]]) => Formatter.formatJson(pages.map((nodes) => ({ data: { repository: { release: { tagName: tag, releaseAssets: { nodes } } } } })));
+const releaseJson = (tag: string, pages: readonly (readonly { readonly name: string; readonly digest: string | null }[])[] = [[]], isDraft = true) => Formatter.formatJson(pages.map((nodes) => ({ data: { repository: { release: { tagName: tag, isDraft, releaseAssets: { nodes } } } } })));
 
 const noReleaseJson = Formatter.formatJson([{ data: { repository: { release: null } } }]);
 
@@ -84,8 +84,10 @@ describe('attach executor', () => {
     test('skips an asset whose remote digest matches while uploading only absent assets in the same release', async ({ workspace, released, log }) => {
         const { graph, recorded } = released({ ...rhino, 'rhino/marker-1.2.4-rh9-any.yak': 'second' }, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${releaseJson('marker@1.2.4', [[{ name: 'marker-1.2.4-rh8-any.yak', digest: ARCHIVE_DIGEST }]])}'` });
 
+        vi.stubEnv('RELEASE_CHECKSUMS', join(workspace.root, 'checksums.txt'));
         await attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
+        expect(recorded('checksums.txt').toSorted()).toStrictEqual([`${hash('sha256', ARCHIVE_CONTENT)}  marker@1.2.4/marker-1.2.4-rh8-any.yak`, `${hash('sha256', 'second')}  marker@1.2.4/marker-1.2.4-rh9-any.yak`].toSorted());
         expect(recorded('gh.txt')).toStrictEqual(['release', 'upload', 'marker@1.2.4', 'rhino/marker-1.2.4-rh9-any.yak']);
         expect(log).toHaveBeenCalledWith(expect.stringContaining('digest matches'));
     });
@@ -115,6 +117,14 @@ describe('attach executor', () => {
         await attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }));
 
         expect(recorded('gh.txt')).toStrictEqual(['release', 'create', 'marker@1.2.4', '--verify-tag', 'rhino/marker-1.2.4-rh8-any.yak']);
+    });
+
+    test.for([noReleaseJson, releaseJson('marker@1.2.4', [[]], false)])('requires a draft before recording a release inventory', async (response, { workspace, released }) => {
+        vi.stubEnv('RELEASE_CHECKSUMS', join(workspace.root, 'checksums.txt'));
+        const { graph, recorded } = released(rhino, ['marker@1.2.4'], { lookup: `printf '%s\\n' '${response}'` });
+
+        await expect(attach({}, workspace.context({ graph, project: 'marker', target: 'attach' }))).rejects.toThrow('Expected a draft release for marker@1.2.4');
+        expect(recorded('gh.txt')).toStrictEqual([]);
     });
 
     test('fails where gh cannot read the release of the tag, and creates and uploads nothing', async ({ workspace, released }) => {

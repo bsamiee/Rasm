@@ -20,10 +20,12 @@ public struct BufferBindingContract: Equatable, Sendable {
         self.memberOffsets = memberOffsets
     }
 
-    public init(in bindings: [any MTLBinding], index: Int) throws(DomainError<MetalOracleReason>) {
-        guard let binding = bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding else {
-            throw .init(subject: "buffer \(index)", reason: .reflectionUnavailable)
-        }
+    public init(in bindings: [any MTLBinding], index: Int) throws(MetalOracleError) {
+        let binding: any MTLBufferBinding =
+            switch bindings.first(where: { binding in binding.type == .buffer && binding.index == index }) as? any MTLBufferBinding {
+            case let binding?: binding
+            case nil: throw MetalOracleError(subject: "buffer \(index)", reason: .reflectionUnavailable)
+            }
         let structType = binding.bufferStructType ?? binding.bufferPointerType?.elementStructType()
         self.init(
             name: binding.name, index: binding.index, dataSize: binding.bufferPointerType?.dataSize ?? binding.bufferDataSize,
@@ -41,13 +43,15 @@ public struct TexelParityResult: Equatable, Sendable {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorReason public enum MetalOracleReason {
-    case deviceUnavailable(String)
-    case resourceCreationFailed(NSError?)
-    case functionNotFound
-    case compilationFailed(NSError)
-    case reflectionUnavailable
-    case layoutMismatch(String)
+@ErrorStorage public struct MetalOracleError: DomainError {
+    @ErrorReason public enum Reason {
+        case deviceUnavailable(String)
+        case resourceCreationFailed(NSError?)
+        case functionNotFound
+        case compilationFailed(NSError)
+        case reflectionUnavailable
+        case layoutMismatch(String)
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -60,68 +64,76 @@ public final class MetalOracleHarness: Sendable {
     public let sharedEvent: any MTLSharedEvent
     private let nextSignalValue = Mutex<UInt64>(0)
 
-    public init() throws(DomainError<MetalOracleReason>) {
-        guard let device = MTLCreateSystemDefaultDevice() else { throw .init(subject: "Metal", reason: .deviceUnavailable("no system Metal device")) }
-        guard device.supportsFamily(.metal4) else { throw .init(subject: device.name, reason: .deviceUnavailable("Metal 4 family unsupported")) }
-        guard let commandQueue = device.makeMTL4CommandQueue() else { throw .init(subject: "MTL4CommandQueue", reason: .resourceCreationFailed(nil)) }
-        guard let sharedEvent = device.makeSharedEvent() else { throw .init(subject: "MTLSharedEvent", reason: .resourceCreationFailed(nil)) }
+    public init() throws(MetalOracleError) {
+        let device: any MTLDevice =
+            switch MTLCreateSystemDefaultDevice() {
+            case let device? where device.supportsFamily(.metal4): device
+            case let device?: throw MetalOracleError(subject: device.name, reason: .deviceUnavailable("Metal 4 family unsupported"))
+            case nil: throw MetalOracleError(subject: "Metal", reason: .deviceUnavailable("no system Metal device"))
+            }
         self.device = device
-        self.commandQueue = commandQueue
-        self.sharedEvent = sharedEvent
+        commandQueue = try Self.requiredResource(device.makeMTL4CommandQueue(), subject: "MTL4CommandQueue")
+        sharedEvent = try Self.requiredResource(device.makeSharedEvent(), subject: "MTLSharedEvent")
     }
 
     // --- [CONTRACTS]
 
-    public func loadLibrary(url: URL) throws(DomainError<MetalOracleReason>) -> any MTLLibrary {
-        try DomainError<MetalOracleReason>.catching(subject: url.lastPathComponent, as: { (error: any Error) in .compilationFailed(error as NSError) }) { try device.makeLibrary(URL: url) }
+    public func loadLibrary(url: URL) throws(MetalOracleError) -> any MTLLibrary {
+        try MetalOracleError.catching(subject: url.lastPathComponent, as: { (error: any Error) in .compilationFailed(error as NSError) }) { try device.makeLibrary(URL: url) }
     }
 
-    public func verifySwiftUIShader(_ shader: Shader, usage: Shader.UsageType) async throws(DomainError<MetalOracleReason>) {
-        try await DomainError<MetalOracleReason>.catching(subject: "SwiftUI shader", as: { (error: any Error) in .compilationFailed(error as NSError) }) { try await shader.compile(as: usage) }
+    public func verifySwiftUIShader(_ shader: Shader, usage: Shader.UsageType) async throws(MetalOracleError) {
+        try await MetalOracleError.catching(subject: "SwiftUI shader", as: { (error: any Error) in .compilationFailed(error as NSError) }) { try await shader.compile(as: usage) }
     }
 
-    public func reflectComputeBindings(in library: any MTLLibrary, functionName: String) throws(DomainError<MetalOracleReason>) -> [any MTLBinding] {
-        guard library.functionNames.contains(functionName) else { throw .init(subject: functionName, reason: .functionNotFound) }
-        let compiler: any MTL4Compiler = try makeCompiler()
-        let pipeline: any MTLComputePipelineState = try DomainError<MetalOracleReason>.catching(subject: functionName, as: { (error: any Error) in .compilationFailed(error as NSError) }) {
-            try compiler.makeComputePipelineState(
-                descriptor: Self.computePipelineDescriptor(in: library, functionName: functionName, reflection: [.bindingInfo, .bufferTypeInfo]), compilerTaskOptions: nil)
+    public func reflectComputeBindings(in library: any MTLLibrary, functionName: String) async throws(MetalOracleError) -> [any MTLBinding] {
+        let pipeline = try await computePipeline(in: library, functionName: functionName, reflection: [.bindingInfo, .bufferTypeInfo])
+        switch pipeline.reflection?.bindings {
+        case let bindings?: return bindings
+        case nil: throw .init(subject: functionName, reason: .reflectionUnavailable)
         }
-        guard let bindings = pipeline.reflection?.bindings else { throw .init(subject: functionName, reason: .reflectionUnavailable) }
-        return bindings
     }
 
-    public static func verifyStructLayout<T>(_: T.Type, against contract: BufferBindingContract, expectedOffsets: [String: Int]) throws(DomainError<MetalOracleReason>) {
+    public static func verifyStructLayout<T>(_: T.Type, against contract: BufferBindingContract, expectedOffsets: [String: Int]) throws(MetalOracleError) {
         let swiftStride: Int = MemoryLayout<T>.stride
-        guard contract.dataSize == swiftStride else { throw .init(subject: contract.name, reason: .layoutMismatch("Metal size \(contract.dataSize) != Swift stride \(swiftStride)")) }
-        for (memberName, expectedOffset) in expectedOffsets {
-            guard let actualOffset = contract.memberOffsets[memberName] else { throw .init(subject: contract.name, reason: .layoutMismatch("missing Metal member \(memberName)")) }
-            guard actualOffset == expectedOffset else { throw .init(subject: "\(contract.name).\(memberName)", reason: .layoutMismatch("Metal offset \(actualOffset) != expected \(expectedOffset)")) }
+        switch contract.dataSize {
+        case swiftStride:
+            let mismatch = expectedOffsets.lazy.compactMap { memberName, expectedOffset -> MetalOracleError? in
+                switch contract.memberOffsets[memberName] {
+                case let actualOffset? where actualOffset == expectedOffset: nil
+                case let actualOffset?: .init(subject: "\(contract.name).\(memberName)", reason: .layoutMismatch("Metal offset \(actualOffset) != expected \(expectedOffset)"))
+                case nil: .init(subject: contract.name, reason: .layoutMismatch("missing Metal member \(memberName)"))
+                }
+            }.first
+            switch mismatch {
+            case let mismatch?: throw mismatch
+            case nil: return
+            }
+        default: throw .init(subject: contract.name, reason: .layoutMismatch("Metal size \(contract.dataSize) != Swift stride \(swiftStride)"))
         }
     }
 
     // --- [EXECUTION]
 
-    public func makeBuffer<T: BitwiseCopyable>(copying value: T) throws(DomainError<MetalOracleReason>) -> any MTLBuffer {
+    public func makeBuffer<T: BitwiseCopyable>(copying value: T) throws(MetalOracleError) -> any MTLBuffer {
         let length: Int = MemoryLayout<T>.stride
-        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else { throw .init(subject: "MTLBuffer (\(length) bytes)", reason: .resourceCreationFailed(nil)) }
-        withUnsafeBytes(of: value) { source in if let base = source.baseAddress { unsafe buffer.contents().copyMemory(from: base, byteCount: source.count) } }
+        let buffer = try Self.requiredResource(device.makeBuffer(length: length, options: .storageModeShared), subject: "MTLBuffer (\(length) bytes)")
+        withUnsafeBytes(of: value) { source in _ = unsafe source.baseAddress.map { base in unsafe buffer.contents().copyMemory(from: base, byteCount: source.count) } }
         return buffer
     }
 
     public func makeTexture(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget]
-    ) throws(DomainError<MetalOracleReason>) -> any MTLTexture {
+    ) throws(MetalOracleError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
         descriptor.storageMode = .shared
         descriptor.usage = usage
-        guard let texture = device.makeTexture(descriptor: descriptor) else { throw .init(subject: "MTLTexture (\(width)x\(height))", reason: .resourceCreationFailed(nil)) }
-        return texture
+        return try Self.requiredResource(device.makeTexture(descriptor: descriptor), subject: "MTLTexture (\(width)x\(height))")
     }
 
     public func makeTexture<Texel: BitwiseCopyable>(
         width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], texel: (_ x: Int, _ y: Int) -> Texel
-    ) throws(DomainError<MetalOracleReason>) -> any MTLTexture {
+    ) throws(MetalOracleError) -> any MTLTexture {
         let texture = try makeTexture(width: width, height: height, pixelFormat: pixelFormat, usage: usage)
         Self.upload((0..<(width * height)).map { index in texel(index % width, index / width) }, to: texture, region: MTLRegionMake2D(0, 0, width, height))
         return texture
@@ -130,41 +142,36 @@ public final class MetalOracleHarness: Sendable {
     public static func upload<Texel: BitwiseCopyable>(_ texels: [Texel], to texture: any MTLTexture, region: MTLRegion, mipmapLevel: Int = 0) {
         precondition(texels.count >= region.size.width * region.size.height, "\(texels.count) texels leave part of a \(region.size.width)x\(region.size.height) region unwritten")
         texels.withUnsafeBytes { source in
-            if let base = source.baseAddress { unsafe texture.replace(region: region, mipmapLevel: mipmapLevel, withBytes: base, bytesPerRow: region.size.width * MemoryLayout<Texel>.stride) }
+            _ = unsafe source.baseAddress.map { base in unsafe texture.replace(region: region, mipmapLevel: mipmapLevel, withBytes: base, bytesPerRow: region.size.width * MemoryLayout<Texel>.stride) }
         }
     }
 
     public func runCompute(
         library: any MTLLibrary, functionName: String, gridSize: MTLSize, threadgroupSize: MTLSize, residentAllocations: [any MTLAllocation] = [], maxBufferBindings: Int = 8,
         maxTextureBindings: Int = 4, configure: (any MTL4ArgumentTable) -> Void
-    ) async throws(DomainError<MetalOracleReason>) {
-        guard library.functionNames.contains(functionName) else { throw .init(subject: functionName, reason: .functionNotFound) }
-        let compiler: any MTL4Compiler = try makeCompiler()
-        let pipeline: any MTLComputePipelineState = try await DomainError<MetalOracleReason>.catching(subject: functionName, as: { (error: any Error) in .compilationFailed(error as NSError) }) {
-            try await compiler.makeComputePipelineState(descriptor: Self.computePipelineDescriptor(in: library, functionName: functionName), compilerTaskOptions: nil)
-        }
-
+    ) async throws(MetalOracleError) {
+        let pipeline = try await computePipeline(in: library, functionName: functionName)
         let tableDescriptor = MTL4ArgumentTableDescriptor()
         tableDescriptor.maxBufferBindCount = maxBufferBindings
         tableDescriptor.maxTextureBindCount = maxTextureBindings
-        let argumentTable: any MTL4ArgumentTable = try DomainError<MetalOracleReason>.catching(subject: "MTL4ArgumentTable", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
+        let argumentTable: any MTL4ArgumentTable = try MetalOracleError.catching(subject: "MTL4ArgumentTable", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
             try device.makeArgumentTable(descriptor: tableDescriptor)
         }
         configure(argumentTable)
 
         let residencyDescriptor = MTLResidencySetDescriptor()
         residencyDescriptor.initialCapacity = residentAllocations.count
-        let residencySet: any MTLResidencySet = try DomainError<MetalOracleReason>.catching(subject: "MTLResidencySet", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
+        let residencySet: any MTLResidencySet = try MetalOracleError.catching(subject: "MTLResidencySet", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
             try device.makeResidencySet(descriptor: residencyDescriptor)
         }
-        if !residentAllocations.isEmpty { residencySet.addAllocations(residentAllocations) }
+        residencySet.addAllocations(residentAllocations)
         residencySet.commit()
 
-        guard let allocator = device.makeCommandAllocator() else { throw .init(subject: "MTL4CommandAllocator", reason: .resourceCreationFailed(nil)) }
-        guard let commandBuffer = device.makeCommandBuffer() else { throw .init(subject: "MTL4CommandBuffer", reason: .resourceCreationFailed(nil)) }
+        let allocator = try Self.requiredResource(device.makeCommandAllocator(), subject: "MTL4CommandAllocator")
+        let commandBuffer = try Self.requiredResource(device.makeCommandBuffer(), subject: "MTL4CommandBuffer")
         commandBuffer.beginCommandBuffer(allocator: allocator)
         commandBuffer.useResidencySets([residencySet])
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { throw .init(subject: "MTL4ComputeCommandEncoder", reason: .resourceCreationFailed(nil)) }
+        let encoder = try Self.requiredResource(commandBuffer.makeComputeCommandEncoder(), subject: "MTL4ComputeCommandEncoder")
         encoder.setComputePipelineState(pipeline)
         encoder.setArgumentTable(argumentTable)
         encoder.dispatchThreads(threadsPerGrid: gridSize, threadsPerThreadgroup: threadgroupSize)
@@ -173,14 +180,14 @@ public final class MetalOracleHarness: Sendable {
 
         let signalTarget: UInt64 = nextSignalValue.withLock { value in
             value += 1
+            commandQueue.commit([commandBuffer])
+            commandQueue.signalEvent(sharedEvent, value: value)
             return value
         }
-        commandQueue.commit([commandBuffer])
-        commandQueue.signalEvent(sharedEvent, value: signalTarget)
 
         let listener = MTLSharedEventListener()
         await withCheckedContinuation { continuation in sharedEvent.notify(listener, atValue: signalTarget) { _, _ in continuation.resume() } }
-        _ = residencySet
+        withExtendedLifetime((listener, residencySet, residentAllocations, argumentTable, pipeline, commandBuffer, allocator)) {}
     }
 
     // --- [PARITY]
@@ -190,7 +197,7 @@ public final class MetalOracleHarness: Sendable {
         let componentsPerRow: Int = region.size.width * 4
         var output = [Component](repeating: 0, count: componentsPerRow * region.size.height)
         output.withUnsafeMutableBytes { destination in
-            if let base = destination.baseAddress { unsafe texture.getBytes(base, bytesPerRow: componentsPerRow * MemoryLayout<Component>.stride, from: region, mipmapLevel: 0) }
+            _ = unsafe destination.baseAddress.map { base in unsafe texture.getBytes(base, bytesPerRow: componentsPerRow * MemoryLayout<Component>.stride, from: region, mipmapLevel: 0) }
         }
         return output
     }
@@ -214,26 +221,37 @@ public final class MetalOracleHarness: Sendable {
 
     // --- [PIPELINE]
 
-    private func makeCompiler() throws(DomainError<MetalOracleReason>) -> any MTL4Compiler {
-        try DomainError<MetalOracleReason>.catching(subject: "MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
+    private static func requiredResource<Resource>(_ resource: Resource?, subject: String) throws(MetalOracleError) -> Resource {
+        switch resource {
+        case let resource?: resource
+        case nil: throw .init(subject: subject, reason: .resourceCreationFailed(nil))
+        }
+    }
+
+    private func makeCompiler() throws(MetalOracleError) -> any MTL4Compiler {
+        try MetalOracleError.catching(subject: "MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error as NSError) }) {
             try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
         }
     }
 
-    private static func computePipelineDescriptor(in library: any MTLLibrary, functionName: String, reflection: MTL4ShaderReflection = []) -> sending MTL4ComputePipelineDescriptor {
+    private func computePipeline(in library: any MTLLibrary, functionName: String, reflection: MTL4ShaderReflection = []) async throws(MetalOracleError) -> any MTLComputePipelineState {
         let baseDescriptor = MTL4LibraryFunctionDescriptor()
         baseDescriptor.library = library
-        baseDescriptor.name = functionName
+        baseDescriptor.name =
+            switch library.functionNames.first(where: { name in name == functionName }) {
+            case let name?: name
+            case nil: throw MetalOracleError(subject: functionName, reason: .functionNotFound)
+            }
 
-        let functionDescriptor: MTL4FunctionDescriptor
-        if library.makeFunction(name: functionName)?.functionConstantsDictionary.isEmpty == false {
-            let specialized = MTL4SpecializedFunctionDescriptor()
-            specialized.functionDescriptor = baseDescriptor
-            specialized.constantValues = MTLFunctionConstantValues()
-            functionDescriptor = specialized
-        } else {
-            functionDescriptor = baseDescriptor
-        }
+        let constants = library.makeFunction(name: functionName)?.functionConstantsDictionary
+        let functionDescriptor: MTL4FunctionDescriptor =
+            constants?.isEmpty == false
+            ? {
+                let specialized = MTL4SpecializedFunctionDescriptor()
+                specialized.functionDescriptor = baseDescriptor
+                specialized.constantValues = MTLFunctionConstantValues()
+                return specialized
+            }() : baseDescriptor
 
         let options = MTL4PipelineOptions()
         options.shaderReflection = reflection
@@ -241,6 +259,9 @@ public final class MetalOracleHarness: Sendable {
         let pipelineDescriptor = MTL4ComputePipelineDescriptor()
         pipelineDescriptor.computeFunctionDescriptor = functionDescriptor
         pipelineDescriptor.options = options
-        return pipelineDescriptor
+        let compiler = try makeCompiler()
+        do { return try await compiler.makeComputePipelineState(descriptor: pipelineDescriptor, compilerTaskOptions: nil) } catch {
+            throw .init(subject: functionName, reason: .compilationFailed(error as NSError))
+        }
     }
 }

@@ -11833,6 +11833,7 @@ dependencies = [
  "color",
  "derive-where",
  "derive_more",
+ "enum-map",
  "fast_image_resize",
  "fontdb 0.23.0",
  "hayro 0.9.0",
@@ -11951,6 +11952,7 @@ name = "rasm-process"
 version = "0.1.0"
 dependencies = [
  "derive_more",
+ "futures",
  "nix 0.32.0",
  "opentelemetry-semantic-conventions",
  "process-wrap",

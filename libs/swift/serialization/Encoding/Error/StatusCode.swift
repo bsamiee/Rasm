@@ -11,14 +11,10 @@ public protocol StatusCode: CustomNSError, Hashable, LocalizedError, Sendable {
     init(_ code: Code)
 }
 
-extension StatusCode {
-    public static var errorDomain: String { String(reflecting: Code.self) }
+@attached(member, names: named(code), named(init), named(errorDomain), named(errorCode), named(errorDescription), named(errorUserInfo)) public macro ErrorStorage<Code: FixedWidthInteger>(
+    _ type: Code.Type, domain: String
+) = #externalMacro(module: "CodingMacros", type: "ErrorStorageMacro") where Code.Magnitude == UInt32
 
-    public var errorDescription: String? { name }
-
-    public var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: name] }
-}
-
-extension StatusCode where Code: BinaryInteger { public var errorCode: Int { Int(code) } }
-
-extension StatusCode where Code: RawRepresentable, Code.RawValue: BinaryInteger { public var errorCode: Int { Int(code.rawValue) } }
+@attached(member, names: named(code), named(init), named(errorDomain), named(errorCode), named(errorDescription), named(errorUserInfo)) public macro ErrorStorage<Code, Value: FixedWidthInteger>(
+    _ type: Code.Type, value: KeyPath<Code, Value>, domain: String = String(reflecting: Code.self)
+) = #externalMacro(module: "CodingMacros", type: "ErrorStorageMacro") where Value.Magnitude == UInt32

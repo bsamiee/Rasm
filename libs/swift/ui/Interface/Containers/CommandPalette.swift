@@ -130,9 +130,9 @@ struct CommandPaletteView: View {
             case nil: ContentUnavailableView.search(text: query)
             case .some:
                 SelectableList(
-                    matches, selection: .activation(selected: Set(highlightedID.map { [$0] } ?? [])), isSelectable: { center.canSubmit($0.id) }, maxFittedHeight: fittedHeight,
+                    matches, selection: .activation(selected: Set(highlightedID.map { [$0] } ?? [])), selectionKey: \.id, isSelectable: { center.canSubmit($0.id) }, maxFittedHeight: fittedHeight,
                     highlightedID: $highlightedID, onActivate: { command in onSelect(command.id) }
-                ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.radii.concentricShape(tier: .panel))
+                ) { command, isSelected, isHighlighted in commandRow(command, isSelected: isSelected, isHighlighted: isHighlighted) }.surface(.panel, in: theme.surfaceShape(.panel))
             }
         }.onExitCommand(perform: dismissOrClear).onChange(of: query) { highlightedID = eligibleIDs.first }.onChange(of: eligibleIDs, initial: true) {
             highlightedID = highlightedID.flatMap { eligibleIDs.contains($0) ? $0 : nil } ?? eligibleIDs.first
@@ -142,15 +142,14 @@ struct CommandPaletteView: View {
     private func commandRow(_ command: Command, isSelected: Bool, isHighlighted: Bool) -> some View {
         let presentation = command.presentation
         let badge = presentation.shortcutLabel
-        return CollectionRow(Text(presentation.title), subtitle: presentation.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted, isEnabled: center.canSubmit(command.id))
-        {
+        return CollectionRow(Text(presentation.title), subtitle: presentation.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
             presentation.systemImage.map { symbol in
                 Image(systemName: symbol).foregroundStyle(isSelected ? theme.colors.accent : theme.colors.secondary).frame(minWidth: theme.spacing.lg).accessibilityHidden(true)
             }
         } trailing: {
             badge.map { shortcut in
                 Text(shortcut).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.xs).padding(.vertical, theme.spacing.xxs)
-                    .background(theme.colors[.disabledSurface], in: theme.radii.concentricShape(tier: .control))
+                    .background(theme.colors[.disabledSurface], in: theme.surfaceShape(.control))
             }
         }
     }

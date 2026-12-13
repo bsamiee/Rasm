@@ -81,9 +81,9 @@ describe('@rasm/nx-uxp platforms and installation', () => {
         const oldExternal = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_1.0.0');
         const oldCep = join(adobe, 'CEP', 'extensions', 'com.example.suite');
         mkdirSync(oldExternal, { recursive: true });
-        mkdirSync(oldCep, { recursive: true });
+        mkdirSync(join(oldCep, 'CSXS'), { recursive: true });
         writeFileSync(join(oldExternal, 'stale.txt'), 'old');
-        writeFileSync(join(oldCep, 'stale.txt'), 'cep');
+        writeFileSync(join(oldCep, 'CSXS', 'manifest.xml'), '<ExtensionManifest ExtensionBundleId="com.example.suite"/>');
 
         const graph = await workspace.write(MULTI_HOST_FILES).graph(uxp);
 

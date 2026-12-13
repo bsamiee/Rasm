@@ -69,7 +69,7 @@ package struct CursorController: Sendable {
 
     package let cursorLocation: @Sendable () -> CGPoint?
     let current: @Sendable (CGRect?) async -> DesktopCursor?
-    let warp: @Sendable (CGPoint) throws(DomainError<WindowServerReason>) -> Void
+    let warp: @Sendable (CGPoint) throws(WindowServerError) -> Void
 
     package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
         await current(windows.first { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds)
@@ -77,7 +77,7 @@ package struct CursorController: Sendable {
 
     // --- [WRITES]
 
-    package func warp(to location: CGPoint) throws(DomainError<WindowServerReason>) { try warp(location) }
+    package func warp(to location: CGPoint) throws(WindowServerError) { try warp(location) }
 }
 
 extension CursorController {
@@ -85,8 +85,8 @@ extension CursorController {
         self.init(
             cursorLocation: { connection.withQueryConnection(readCursorLocation) },
             current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) },
-            warp: { location throws(DomainError<WindowServerReason>) in
-                try DomainError<WindowServerReason>.check(SLSWarpCursorPosition?(connection.sharedConnectionID, location) ?? .notImplemented, subject: "SLSWarpCursorPosition")
+            warp: { location throws(WindowServerError) in
+                try WindowServerError.check(SLSWarpCursorPosition?(connection.sharedConnectionID, location) ?? .notImplemented, subject: "SLSWarpCursorPosition")
             })
     }
 }

@@ -94,7 +94,7 @@ inline constexpr auto session_key_of = [](const rasm_rhino_session* _Nullable se
 auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, Refusal>;
 
 template <typename Work>
-auto with_session(std::optional<Session_key> session, Work&& work) noexcept {
+auto with_session(std::optional<Session_key> session, Work&& work [[clang::lifetimebound]]) noexcept {
     return [session, &work](
                auto&... inputs) { return pin_session(session).and_then([&](const std::shared_ptr<rasm_rhino_session>& held) { return std::invoke(std::forward<Work>(work), *held, inputs...); }); };
 }

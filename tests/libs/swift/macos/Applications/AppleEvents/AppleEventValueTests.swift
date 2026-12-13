@@ -1,7 +1,7 @@
 import Carbon.OpenScripting
 import CoreServices.AE
 import CustomDump
-import Encoding
+internal import Encoding
 import Foundation
 import PropertyBased
 import Testing

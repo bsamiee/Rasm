@@ -345,9 +345,10 @@ def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members:
             content = line[stamp.end() :] if stamp else line
             depth += content.startswith("##[start-action") - content.startswith("##[end-action")
             if depth == 0 and (content.startswith("##[group]Run ") or content == "Post job cleanup."):
-                later = tuple(b for b in bounds if b[0] > opened[-1][0])
-                fitting = tuple(b for b in later if ts is None or b[2] <= ts < b[3])
-                opened.append(next((b for b in fitting if b[1] == content.removeprefix("##[group]")), next(iter((*fitting, *later, opened[-1])))))
+                name = content.removeprefix("##[group]")
+                successor = min((b for b in bounds if b[0] > opened[-1][0]), key=lambda b: 2 if ts is not None and not b[2] <= ts < b[3] else int(b[1] != name), default=None)
+                if successor is not None:
+                    opened.append(successor)
             step_num = next((b[0] for b in reversed(opened) if ts is None or b[2] <= ts < b[3]), opened[-1][0])
             if step_num == first_num and not image_done:
                 image_lines.append(content)
@@ -373,7 +374,7 @@ def _trace(archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], members:
         )
         sig = re.sub(r"([(\[]) ", r"\1", " ".join(_VARYING.sub("#", next(candidates, "")).split()))[:120]
         failures.append(_Failure(step.number, sig, tuple(head[-60:]), len(head)))
-    return _Trace(job.id, tuple(e for n in sorted(events_by_step) for e in events_by_step[n]), tuple(failures), facts.get("Image"), facts.get("Version"))
+    return _Trace(job.id, tuple(*events_by_step[number] for number in sorted(events_by_step)), tuple(failures), facts.get("Image"), facts.get("Version"))
 
 
 def _logs(raw: bytes, jobs: Iterable[_Job], /) -> _Logs:
@@ -489,7 +490,7 @@ async def _history(gh: _GitHub, repo: str, workflow: str, count: int, logs: int,
         later = await anyio.amap(lambda n: _tried(page(n)), range(2, (min(count, total, _LISTED) + 99) // 100 + 1))
         if refusal := next((h for h in later if isinstance(h, _ApiError)), None):
             raise refusal
-        return tuple(chain(first_runs, *(h[0] for h in later if not isinstance(h, _ApiError))))[:count], total
+        return (*first_runs, *(*entry[0] for entry in later if not isinstance(entry, _ApiError)))[:count], total
 
     found, caches, usage, limit = await anyio.gather(
         _tried(listed()),

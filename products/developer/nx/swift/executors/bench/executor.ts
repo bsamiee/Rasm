@@ -53,6 +53,7 @@ const benchmarkArgv = ({ subcommand, thresholdsPath, target, words }: { readonly
     'package',
     '--disable-sandbox',
     '--force-resolved-versions',
+    '--no-color-diagnostics',
     ...SUBCOMMAND_FLAGS[subcommand](thresholdsPath),
     ...(target === undefined ? [] : ['--target', target]),
     ...words,
@@ -176,7 +177,7 @@ const bench = Object.assign(
             const cwd = join(root, packagePath);
             if (mode === 'executable') {
                 const companion = yield* Effect.fromNullishOr(executable).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'executable option when mode is executable' }, packagePath)));
-                const argv = ['swift', 'run', '--force-resolved-versions', '-c', 'release', companion, ...words] as const;
+                const argv = ['swift', 'run', '--force-resolved-versions', '--no-color-diagnostics', '-c', 'release', companion, ...words] as const;
                 return yield* dryRun ? Console.log(`would run: ${CommandLine.display(argv)}`) : runSanitized(argv, { cwd, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
             }
             const directory = join(cwd, thresholdsPath);

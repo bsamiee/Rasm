@@ -1,5 +1,4 @@
 public import AppIntents
-internal import Encoding
 internal import Foundation
 internal import Tagged
 internal import Desktop
@@ -83,10 +82,10 @@ public struct PlaceWindowIntent: AppIntent {
 
     public func perform() async throws -> some IntentResult {
         let target: WindowTarget =
-            try windowID.map { identifier throws(DomainError<ControlReason>) in
+            try windowID.map { identifier throws(ControlError) in
                 switch WindowSnapshot.ID(exactly: identifier) {
                 case let id?: .window(id: id)
-                case nil: throw DomainError<ControlReason>(subject: "window target", reason: .unknownTarget("window:\(identifier)"))
+                case nil: throw ControlError(subject: "window target", reason: .unknownTarget("window:\(identifier)"))
                 }
             } ?? .focused
         _ = try await controller.execute(command.command, target: target)

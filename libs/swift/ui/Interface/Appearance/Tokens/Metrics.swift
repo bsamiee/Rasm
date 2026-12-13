@@ -33,6 +33,31 @@ public enum SurfaceRadiusTier: String, CaseIterable, Codable, Hashable, Sendable
     case pill
 }
 
+public enum SurfaceCornerPolicy: Equatable, Sendable {
+    case themed(SurfaceRadiusTier)
+    case concentric
+    case concentricMinimum(CGFloat)
+    case fixed(CGFloat)
+    case capsule(maximumRadius: CGFloat?)
+
+    func resolved(in theme: Theme) -> Self {
+        switch self {
+        case .themed(let tier): theme.cornerPolicy(for: tier)
+        default: self
+        }
+    }
+
+    var cornerStyle: Edge.Corner.Style {
+        switch self {
+        case .themed: resolved(in: .system).cornerStyle
+        case .concentric: .concentric
+        case .concentricMinimum(let minimum): .concentric(minimum: .fixed(max(0, minimum)))
+        case .fixed(let radius): .fixed(max(0, radius))
+        case .capsule(let maximum): .fixed(max(0, maximum ?? .infinity))
+        }
+    }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct SpacingScale: Codable, Hashable, Sendable {
@@ -69,7 +94,10 @@ public struct SpacingScale: Codable, Hashable, Sendable {
     }
 
     public func with(item: CGFloat? = nil, contentPadding: CGFloat? = nil) -> Self {
-        Self(xxs: xxs, xs: xs, sm: sm, md: md, lg: lg, xl: xl, xxl: xxl, item: item ?? self.item, section: section, contentPadding: contentPadding ?? self.contentPadding)
+        switch (item, contentPadding) {
+        case (nil, nil): self
+        default: Self(xxs: xxs, xs: xs, sm: sm, md: md, lg: lg, xl: xl, xxl: xxl, item: item ?? self.item, section: section, contentPadding: contentPadding ?? self.contentPadding)
+        }
     }
 }
 
@@ -105,8 +133,6 @@ public struct CornerRadii: Codable, Hashable, Sendable {
         case .pill: pill
         }
     }
-
-    public func concentricShape(tier: SurfaceRadiusTier? = nil) -> ConcentricRectangle { ConcentricRectangle(corners: tier.map { selected in .fixed(value(for: selected)) } ?? .concentric) }
 
     public func with(fixedRadius: CGFloat?) -> Self {
         switch fixedRadius {
@@ -145,8 +171,8 @@ public struct Elevation: Codable, Hashable, Sendable {
         self.shadowScale = sanitizedMetric(shadowScale, fallback: 1.0)
     }
 
-    public func metrics(for level: Level) -> (radius: CGFloat, yOffset: CGFloat, opacity: Double) {
-        let base = level.spec
+    public func metrics(for level: Level? = nil) -> (radius: CGFloat, yOffset: CGFloat, opacity: Double) {
+        let base = (level ?? baseLevel).spec
         return (base.radius * shadowScale, base.yOffset * shadowScale, base.opacity)
     }
 }
@@ -159,10 +185,10 @@ public struct MetricsOverride: Codable, Hashable, Sendable {
         case cornerRadius
     }
 
-    public let density: Density?
-    public let itemSpacing: CGFloat?
-    public let contentPadding: CGFloat?
-    public let cornerRadius: CGFloat?
+    public internal(set) var density: Density?
+    public internal(set) var itemSpacing: CGFloat? { didSet { itemSpacing = itemSpacing.map(isValidMetric) == false ? oldValue : itemSpacing } }
+    public internal(set) var contentPadding: CGFloat? { didSet { contentPadding = contentPadding.map(isValidMetric) == false ? oldValue : contentPadding } }
+    public internal(set) var cornerRadius: CGFloat? { didSet { cornerRadius = cornerRadius.map(isValidMetric) == false ? oldValue : cornerRadius } }
 
     public init(density: Density? = nil, itemSpacing: CGFloat? = nil, contentPadding: CGFloat? = nil, cornerRadius: CGFloat? = nil) {
         self.density = density

@@ -110,12 +110,23 @@ extern "C" rasm_rhino_status rasm_rhino_document_overrides_read(
     return boundary([=] { return build_from(overrides_of, document_of(document), elements_of(ids, count)).transform([=](const auto& values) { receive(context, values.data(), values.size()); }); });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_override_clear(void* staged, rasm_rhino_uuid viewport) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_document_override_write(void* staged, rasm_rhino_uuid viewport, rasm_rhino_uuid mode) noexcept {
     return boundary([=] {
-        return with_attributes(staged).transform([id = std::bit_cast<ON_UUID>(viewport)](ON_3dmObjectAttributes& attributes) {
+        return with_attributes(staged).and_then([id = std::bit_cast<ON_UUID>(viewport), value = std::bit_cast<ON_UUID>(mode)](ON_3dmObjectAttributes& attributes) {
             auto& refs = attributes.m_dmref;
-            auto* const retained = std::ranges::remove(refs, id, &ON_DisplayMaterialRef::m_viewport_id).begin();
-            refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), retained)));
+            return ON_UuidIsNil(value) ? [&] {
+                auto* const retained = std::ranges::remove(refs, id, &ON_DisplayMaterialRef::m_viewport_id).begin();
+                refs.SetCount(static_cast<int>(std::ranges::distance(refs.begin(), retained)));
+                return std::expected<void, Refusal>{};
+            }() : [&] {
+                ON_DisplayMaterialRef override;
+                override.m_viewport_id = id;
+                override.m_display_material_id = value;
+                static_cast<void>(attributes.AddDisplayMaterialRef(override));
+                return require(std::ranges::any_of(refs, [&](const ON_DisplayMaterialRef& row) {
+                    return row.m_viewport_id == id && row.m_display_material_id == value;
+                }), Refusal::declined);
+            }();
         });
     });
 }

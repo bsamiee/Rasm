@@ -9,9 +9,9 @@ param(
 # --- [OPERATIONS] ------------------------------------------------------------------------
 
 function Save-SdkArchive {
-    param([uri] $Uri, [string] $Sha256, [string] $Directory)
+    param([uri] $Uri, [ValidatePattern('^[0-9a-f]{64}\z')][string] $Sha256)
 
-    $file = Join-Path $Directory ([IO.Path]::GetFileName($Uri.LocalPath))
+    $file = Join-Path $staging ([IO.Path]::GetFileName($Uri.LocalPath))
     Invoke-WebRequest @requestOptions -Uri $Uri -OutFile $file
     $hash = (Get-FileHash -LiteralPath $file).Hash
     if ($hash -ne $Sha256) { throw "SHA-256 mismatch for ${Uri}: expected $Sha256, got $hash" }
@@ -30,35 +30,33 @@ try {
     $staging = [IO.Directory]::CreateDirectory((Join-Path $root 'downloads')).FullName
     $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
 
-    $cmakeRelease = @{
-        Uri = 'https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip'
-        Sha256 = 'bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c'
-    }
-    $cmakeArchive = Save-SdkArchive @cmakeRelease -Directory $staging
+    $cmakeVersion = '4.5.1'
+    $cmakeAsset = "cmake-$cmakeVersion-windows-x86_64"
+    $cmakeArchive = Save-SdkArchive -Uri "https://github.com/Kitware/CMake/releases/download/v$cmakeVersion/$cmakeAsset.zip" -Sha256 'bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c'
     & $tar -xf $cmakeArchive -C $root
-    $cmakeBin = Join-Path $root "$([IO.Path]::GetFileNameWithoutExtension($cmakeArchive))/bin"
+    $cmakeBin = Join-Path $root $cmakeAsset 'bin'
 
     $flake = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'flake.lock') -Raw | ConvertFrom-Json -AsHashtable
     $platform = $flake.nodes[$flake.nodes[$flake.root].inputs.platform].locked
     $pins = Invoke-RestMethod @requestOptions -Uri "https://raw.githubusercontent.com/$($platform.owner)/$($platform.repo)/$($platform.rev)/modules/packages/pins.json"
     $uvUri = "https://github.com/astral-sh/uv/releases/download/$($pins.uv.version)/uv-x86_64-pc-windows-msvc.zip"
-    $uvChecksum = Invoke-WebRequest @requestOptions -Uri "$uvUri.sha256"
-    $uvHash = ([Text.Encoding]::ASCII.GetString($uvChecksum.RawContentStream.ToArray()) -split '\s+', 2)[0]
-    $uvArchive = Save-SdkArchive -Uri $uvUri -Sha256 $uvHash -Directory $staging
+    $uvChecksum = Invoke-RestMethod @requestOptions -Uri "$uvUri.sha256"
+    $uvHash = ($uvChecksum.Trim() -split '\s+', 2)[0]
+    $uvArchive = Save-SdkArchive -Uri $uvUri -Sha256 $uvHash
     $uvBin = [IO.Directory]::CreateDirectory((Join-Path $root 'uv')).FullName
     & $tar -xf $uvArchive -C $uvBin uv.exe
 
     $llvm = [IO.Directory]::CreateDirectory((Join-Path $root 'llvm')).FullName
     $llvmBin = Join-Path $llvm 'bin'
-    $llvmRelease = @{
-        Uri = 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst'
-        Sha256 = '525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322'
-    }
-    $llvmArchive = Save-SdkArchive @llvmRelease -Directory $staging
-    $llvmTree = [IO.Path]::GetFileName($llvmArchive) -replace '\.tar\.zst$'
+    $llvmVersion = '23.1.7'
+    $llvmTree = "clang+llvm-$llvmVersion-x86_64-pc-windows-msvc"
+    $llvmAsset = [uri]::EscapeDataString("$llvmTree.tar.zst")
+    $llvmArchive = Save-SdkArchive -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvmVersion/$llvmAsset" -Sha256 '525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322'
     # Use the driver, compiler runtime and resource directory without the unused LLVM SDK libraries.
     $llvmMembers = @('bin/clang.exe', 'bin/clang++.exe', 'bin/clang-cl.exe', 'bin/libclang.dll', 'lib/clang').ForEach({ "$llvmTree/$_" })
     zstd.exe --memory=1024MB -dc $llvmArchive | & $tar -xf - -C $llvm --strip-components=1 @llvmMembers
+    Remove-Item -LiteralPath $llvmArchive
+    $env:PATH = "$llvmBin;$env:PATH"
 
     if ($Sdk -eq 'ci-rust') {
         # Linking through Conda relocates sqlite3.pc and installs the pkg-config entrypoint.
@@ -69,7 +67,7 @@ try {
             'libpkgconf-3.0.11-h7a3f0e1_1.conda' = 'c047fe6153d63abace3779524dab87a47d81b7efdb533733c5c282cfc13a01b1'
         }
         $packages = $archives.GetEnumerator() | ForEach-Object {
-            Save-SdkArchive -Uri "https://conda.anaconda.org/conda-forge/win-64/$($_.Key)" -Sha256 $_.Value -Directory $staging
+            Save-SdkArchive -Uri "https://conda.anaconda.org/conda-forge/win-64/$($_.Key)" -Sha256 $_.Value
         }
         $prefix = Join-Path $root 'conda'
         & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --offline --no-default-packages --prefix $prefix @packages
@@ -87,19 +85,20 @@ try {
             "SQLITE3_INCLUDE_DIR=$(Join-Path $library 'include')"
             "SQLITE3_LIB_DIR=$lib"
         )
-        $paths = @($bin, $llvmBin)
+        $paths = @($bin)
     } else {
         $source = [IO.Directory]::CreateDirectory((Join-Path $staging 'clangsharp')).FullName
         $bin = [IO.Directory]::CreateDirectory((Join-Path $root 'bin')).FullName
-        $archives = @(
-            @{ Uri = 'https://github.com/dotnet/ClangSharp/archive/refs/tags/v23.1.5.tar.gz'; Sha256 = '4eab996e033a8cf9e45d1dcc23c89dafda33d5b701986560c621b745d201e5d0'; Directory = $source; Strip = 1 }
-            @{ Uri = 'https://github.com/linebender/resvg/releases/download/v0.51.0/resvg-win-x86_64.zip'; Sha256 = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'; Directory = $bin; Strip = 0 }
-            @{ Uri = 'https://github.com/linebender/resvg/releases/download/v0.51.0/usvg-win-x86_64.zip'; Sha256 = '36ab5b8df538d606002cb753f43f20012237601188e9cbd5505a5b7e136bbdea'; Directory = $bin; Strip = 0 }
-            @{ Uri = 'https://github.com/Ortham/svg_to_ico/releases/download/1.3.1/svg_to_ico.7z'; Sha256 = '64ae1c12c6c739600ef1cc16d44afea86f4d4edc62b7dfee705d65cfea74145d'; Directory = $bin; Strip = 0 }
-        )
-        foreach ($archive in $archives) {
-            $file = Save-SdkArchive -Uri $archive.Uri -Sha256 $archive.Sha256 -Directory $staging
-            & $tar -xf $file -C $archive.Directory "--strip-components=$($archive.Strip)"
+        $clangSharp = Save-SdkArchive -Uri 'https://github.com/dotnet/ClangSharp/archive/refs/tags/v23.1.5.tar.gz' -Sha256 '4eab996e033a8cf9e45d1dcc23c89dafda33d5b701986560c621b745d201e5d0'
+        & $tar -xf $clangSharp -C $source --strip-components=1
+        $resvgRelease = 'https://github.com/linebender/resvg/releases/download/v0.51.0'
+        $archives = [ordered]@{
+            "$resvgRelease/resvg-win-x86_64.zip" = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
+            "$resvgRelease/usvg-win-x86_64.zip" = '36ab5b8df538d606002cb753f43f20012237601188e9cbd5505a5b7e136bbdea'
+            'https://github.com/Ortham/svg_to_ico/releases/download/1.3.1/svg_to_ico.7z' = '64ae1c12c6c739600ef1cc16d44afea86f4d4edc62b7dfee705d65cfea74145d'
+        }
+        foreach ($archive in $archives.GetEnumerator()) {
+            & $tar -xf (Save-SdkArchive -Uri $archive.Key -Sha256 $archive.Value) -C $bin
         }
         $generator = Join-Path $root 'clangsharp'
         Push-Location -LiteralPath $source
@@ -113,12 +112,12 @@ try {
         & (Join-Path $generator 'ClangSharpPInvokeGenerator.exe') --version
         $dump = Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp'
         $variables = @("DOTNET_DbgMiniDumpName=$dump")
-        $paths = @($bin, $generator, $llvmBin)
+        $paths = @($bin, $generator)
     }
     Remove-Item -LiteralPath $staging -Recurse -Force
     Add-Content -LiteralPath $env:GITHUB_ENV -Value $variables
-    Add-Content -LiteralPath $env:GITHUB_PATH -Value ($paths + $cmakeBin + $uvBin)
+    Add-Content -LiteralPath $env:GITHUB_PATH -Value ($paths + $llvmBin + $cmakeBin + $uvBin)
 } catch {
-    Remove-Item -LiteralPath $root -Recurse -Force
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Continue
     throw
 }

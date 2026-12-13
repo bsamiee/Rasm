@@ -1,7 +1,6 @@
 import Interface
 import CoreGraphics
 @testable import Effects
-import Encoding
 import Foundation
 @unsafe @preconcurrency import Metal
 import Rendering
@@ -135,25 +134,25 @@ import Testing
 
     @Test("Tight algebraic maxSampleOffset bounds across optics, caustics, emboss, and ripple") func sampleOffsetContracts() {
         let size = CGSize(width: 240, height: 160)
-        if case .layer(_, let fringeOffset) = OpticsEffect.chromaticFringe(separation: 10).inlinePass(in: size, context: .idle, budget: .full) {
+        switch OpticsEffect.chromaticFringe(separation: 10).inlinePass(in: size, context: .idle, budget: .full) {
+        case .layer(_, let fringeOffset):
             let valid = fringeOffset == CGSize(width: 10, height: 10)
             #expect(valid)
-        } else {
-            Issue.record("Expected layer pass for chromaticFringe")
+        case .color, .distortion: Issue.record("Expected layer pass for chromaticFringe")
         }
 
-        if case .layer(_, let embossOffset) = WarpEffect.embossRelief(strength: 2.0).inlinePass(in: size, context: .idle, budget: .full) {
+        switch WarpEffect.embossRelief(strength: 2.0).inlinePass(in: size, context: .idle, budget: .full) {
+        case .layer(_, let embossOffset):
             let valid = embossOffset == CGSize(width: 1, height: 1)
             #expect(valid)
-        } else {
-            Issue.record("Expected layer pass for embossRelief")
+        case .color, .distortion: Issue.record("Expected layer pass for embossRelief")
         }
 
-        if case .layer(_, let causticOffset) = LiquidDynamicsEffect.waterCaustics(scale: 5, amplitude: 8).inlinePass(in: size, context: .idle, budget: .full) {
+        switch LiquidDynamicsEffect.waterCaustics(scale: 5, amplitude: 8).inlinePass(in: size, context: .idle, budget: .full) {
+        case .layer(_, let causticOffset):
             let valid = abs(causticOffset.width - 323.2) < 0.1
             #expect(valid)
-        } else {
-            Issue.record("Expected layer pass for waterCaustics")
+        case .color, .distortion: Issue.record("Expected layer pass for waterCaustics")
         }
 
         let waveIndices = Array(0..<12)
@@ -161,11 +160,11 @@ import Testing
             let amp = CGFloat(index + 1)
             return WarpEffect.RippleWave(amplitude: amp)
         }
-        if case .layer(_, let rippleOffset) = WarpEffect.ripple(waves: manyWaves).inlinePass(in: size, context: .idle, budget: .full) {
+        switch WarpEffect.ripple(waves: manyWaves).inlinePass(in: size, context: .idle, budget: .full) {
+        case .layer(_, let rippleOffset):
             let valid = rippleOffset == CGSize(width: 36, height: 36)
             #expect(valid)
-        } else {
-            Issue.record("Expected layer pass for ripple")
+        case .color, .distortion: Issue.record("Expected layer pass for ripple")
         }
     }
 
@@ -225,7 +224,7 @@ import Testing
         let rowsPerUpload = 64
         let bright = SIMD4<Float16>(4, 4, 4, 1)
         let rows = Array(repeating: bright, count: width * rowsPerUpload)
-        for y in stride(from: 0, to: height, by: rowsPerUpload) { MetalOracleHarness.upload(rows, to: frame, region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y))) }
+        stride(from: 0, to: height, by: rowsPerUpload).forEach { y in MetalOracleHarness.upload(rows, to: frame, region: MTLRegionMake2D(0, y, width, min(rowsPerUpload, height - y))) }
         let edr = try #require(try await sensor.measureLuminance(of: frame))
         let edrMatches = abs(edr - 4) < 1e-4
         #expect(edrMatches)
@@ -238,7 +237,7 @@ import Testing
         let src = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float) { _, _ in SIMD4<Float16>(SIMD4<Float>(180, 120, 60, 255) / 255) }
         let dst = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba16Float)
 
-        let submissionID = try await ring.submit(label: "EffectsOracleTests.ComputeSuite") { graph throws(DomainError<MetalPipelineReason>) in
+        let submissionID = try await ring.submit(label: "EffectsOracleTests.ComputeSuite") { graph throws(MetalPipelineError) in
             try BlurEffect.dualKawase(radius: 8, passes: 2).encode(source: src, destination: dst, session: session, budget: .full, into: &graph)
             try BlurEffect.gaussian(radius: 4).encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)
             try LightingEffect.layerStylesSDF().encode(source: src, destination: dst, context: .idle, budget: .full, into: &graph)

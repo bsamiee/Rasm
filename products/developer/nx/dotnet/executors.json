@@ -20,7 +20,7 @@
         "yak-install": {
             "implementation": "./dist/executors/install-yak/executor#installYak",
             "schema": "./executors/install-yak/schema.json",
-            "description": "Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version"
+            "description": "Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager"
         },
         "bench": {
             "implementation": "./dist/executors/bench/executor#bench",

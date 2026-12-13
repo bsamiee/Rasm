@@ -25,7 +25,7 @@ private struct ServerClaim: Codable, Hashable, Sendable {
 
     var predicate: NSPredicate { NSCompoundPredicate(orPredicateWithSubpredicates: prefixes.map { prefix in NSPredicate(format: "%K BEGINSWITH %@", NSMetadataItemCFBundleIdentifierKey, prefix) }) }
 
-    static func declared(by installation: Installation) throws(DomainError<ApplicationReason>) -> Self? { try installation.infoPlistValue(Self.self, forKey: "AutomationServerClaim") }
+    static func declared(by installation: Installation) throws(ApplicationError) -> Self? { try installation.infoPlistValue(Self.self, forKey: "AutomationServerClaim") }
 
     func matches(_ application: NSRunningApplication) -> Bool { application.bundleIdentifier.map { identifier in prefixes.contains(where: identifier.hasPrefix) } ?? false }
 }
@@ -36,7 +36,7 @@ private struct ClaimedInstallation: Encodable, Sendable {
     let installation: Installation
     let claim: ServerClaim?
 
-    init(_ installation: Installation) throws(DomainError<ApplicationReason>) { (self.installation, claim) = try (installation, ServerClaim.declared(by: installation)) }
+    init(_ installation: Installation) throws(ApplicationError) { (self.installation, claim) = try (installation, ServerClaim.declared(by: installation)) }
 
     func encode(to encoder: any Encoder) throws {
         try installation.encode(to: encoder)
@@ -47,10 +47,10 @@ private struct ClaimedInstallation: Encodable, Sendable {
 
 private struct ClaimedListing: Encodable, Sendable {
     let installations: [ClaimedInstallation]
-    let unreadable: [DomainError<ApplicationReason>]
+    let unreadable: [ApplicationError]
 
     init(_ listing: Installation.Listing) {
-        let reads = listing.installations.map { installation in Result { () throws(DomainError<ApplicationReason>) in try ClaimedInstallation(installation) } }
+        let reads = listing.installations.map { installation in Result { () throws(ApplicationError) in try ClaimedInstallation(installation) } }
         (installations, unreadable) = (reads.compactMap { read in read[case: \.success] }, listing.unreadable + reads.compactMap { read in read[case: \.failure] })
     }
 }
@@ -95,30 +95,30 @@ enum AutomationRequest: Decodable, Sendable {
 private struct ExecuteResult: Encodable, Sendable {
     let reply: AppleEventValue
     let written: EncodedResult<[URL]>
-    let released: DomainError<AutomationReason>?
+    let released: AutomationError?
 
-    init(_ executed: (reply: AppleEventValue, written: Result<[URL], DomainError<AutomationReason>>, released: DomainError<AutomationReason>?)) {
+    init(_ executed: (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?)) {
         (reply, written, released) = (executed.reply, EncodedResult(executed.written), executed.released)
     }
 }
 
 private struct QuitResult: Encodable, Sendable {
     let state: InstanceState
-    let released: DomainError<AutomationReason>?
+    let released: AutomationError?
 
-    init(_ quit: (state: InstanceState, released: DomainError<AutomationReason>?)) { (state, released) = quit }
+    init(_ quit: (state: InstanceState, released: AutomationError?)) { (state, released) = quit }
 }
 
 private struct CaptureResult<Frame: Encodable & Sendable>: Encodable, Sendable {
     let frames: [Frame]
-    let restored: DomainError<AutomationReason>?
+    let restored: AutomationError?
 
-    init(_ captured: (frames: [Result<Capture, DomainError<AutomationReason>>], activation: ApplicationSession.ActivationState?, restored: DomainError<AutomationReason>?))
-    where Frame == EncodedResult<Capture> { (frames, restored) = (captured.frames.map(EncodedResult.init), captured.restored) }
+    init(_ captured: (frames: [Result<Capture, AutomationError>], activation: ApplicationSession.ActivationState?, restored: AutomationError?)) where Frame == EncodedResult<Capture> {
+        (frames, restored) = (captured.frames.map(EncodedResult.init), captured.restored)
+    }
 
-    init(
-        _ recorded: (value: Result<Void, DomainError<AutomationReason>>, frames: Result<[Recording.KeyFrame], DomainError<AutomationReason>>, restored: DomainError<AutomationReason>?)
-    ) throws(DomainError<AutomationReason>) where Frame == Recording.KeyFrame { (frames, restored) = try (recorded.value.flatMap { _ in recorded.frames }.get(), recorded.restored) }
+    init(_ recorded: (value: Result<Void, AutomationError>, frames: Result<[Recording.KeyFrame], AutomationError>, restored: AutomationError?)) throws(AutomationError)
+    where Frame == Recording.KeyFrame { (frames, restored) = try (recorded.value.flatMap { _ in recorded.frames }.get(), recorded.restored) }
 }
 
 private struct Scaled: Encodable, Sendable {
@@ -126,7 +126,7 @@ private struct Scaled: Encodable, Sendable {
     let width: Int
     let height: Int
 
-    init(_ image: CGImage) throws(DomainError<AutomationReason>) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
+    init(_ image: CGImage) throws(AutomationError) { (png, width, height) = try (Capture.png(of: image), image.width, image.height) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -158,23 +158,23 @@ extension AutomationRequest {
                 ]), in: []
             ).first(where: { _ in true }) {
             case let found?: .value(ClaimedListing(found))
-            case nil: throw DomainError<ApplicationReason>(subject: name, reason: .refused)
+            case nil: throw ApplicationError(subject: name, reason: .refused)
             }
         case .installation(let url): try .value(ClaimedInstallation(Installation(at: url, matching: predicate)))
         case .pasteboard(let content): try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
             try await .value(
                 watchTurns.perform(for: process, cancellation: .shield) {
-                    let absent = DomainError<AutomationReason>(subject: process.rawValue, reason: .absent)
+                    let absent = AutomationError(subject: process.rawValue, reason: .absent)
                     let session = try await sessions.resolve(process, matching: matching)
                     let (state, language) = await (session.state, session.language)
-                    let snapshot = try process.read(exited: absent) { () throws(DomainError<AutomationReason>) in
+                    let snapshot = try process.read(exited: absent) { () throws(AutomationError) in
                         try RunningApplication.Snapshot(
                             session.instance, state: state, language: language, usage: Result { () throws(Errno) in try ResourceUsage(of: process) },
-                            powerAssertions: Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) })
+                            powerAssertions: Result { () throws(HostError) in try SystemSleep.assertions(of: process) })
                     }
                     await session.watch(mode)
-                    return try process.read(exited: absent) { () throws(DomainError<AutomationReason>) in snapshot }
+                    return try process.read(exited: absent) { () throws(AutomationError) in snapshot }
                 })
         case .release(let process):
             .value(
@@ -190,7 +190,7 @@ extension AutomationRequest {
         case .launch(let url, let documents, let arguments, let environment, let new, let opening):
             try .stream(sessions.launch(Installation(at: url, matching: predicate), opening: documents, with: opening, arguments: arguments, environment: environment, newInstance: new).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
-            try await { () async throws(DomainError<AutomationReason>) -> RPCServer.Response in
+            try await { () async throws(AutomationError) -> RPCServer.Response in
                 var policy = ActionPolicy()
                 policy.observations = observe ?? policy.observations
                 policy.through = through
@@ -207,8 +207,8 @@ extension AutomationRequest {
             try await .value(
                 CaptureResult(
                     sessions.resolve(process, matching: matching).record(Recording.Options(source: source, keyFrameLimit: keyFrameLimit, longestSide: longestSide, movie: movie)) {
-                        (_: @escaping @Sendable (Int) -> Void) async throws(DomainError<AutomationReason>) in
-                        try await DomainError<AutomationReason>.catching(subject: "recording") { try await clock.sleep(for: duration.duration) }
+                        (_: @escaping @Sendable (Int) -> Void) async throws(AutomationError) in
+                        try await AutomationError.catching(subject: "recording") { try await clock.sleep(for: duration.duration) }
                     }))
         case .screen(let longestSide): try await .value(CaptureResult((frames: Capture.screen(longestSide: longestSide), activation: nil, restored: nil)))
         case .scale(let image, let longestSide): try await .value(Scaled(Capture.scale(image, longestSide: longestSide)))
@@ -247,12 +247,12 @@ extension AutomationRequest {
                 .instances(
                     read: EncodedResult(
                         listed.flatMap { entries in
-                            Result { () throws(DomainError<AutomationReason>) in
+                            Result { () throws(AutomationError) in
                                 try entries.map { entry in
-                                    Result { () throws(DomainError<AutomationReason>) in
+                                    Result { () throws(AutomationError) in
                                         try RunningApplication.Snapshot(entry.instance, state: entry.tracked.state, language: entry.tracked.language, listeningPorts: entry.ports?.read)
                                     }
-                                }.filter { snapshot in snapshot[case: \.failure]?.reason != .absent }.map { snapshot throws(DomainError<AutomationReason>) in try snapshot.get() }
+                                }.filter { snapshot in snapshot[case: \.failure]?.reason != .absent }.map { snapshot throws(AutomationError) in try snapshot.get() }
                             }
                         }))
             ]
@@ -277,8 +277,8 @@ public enum AutomationServer: Sendable {
             let claim = try ServerClaim.declared(by: Installation(at: Bundle.main.bundleURL))
             let watchTurns = TurnQueue<ProcessInstance>()
             let logger = Logger(label: String(reflecting: AutomationRequest.self))
-            do throws(DomainError<RPCReason>) {
-                try await SessionRegistry.withSessions(policy: policy) { sessions throws(DomainError<RPCReason>) in
+            do throws(RPCError) {
+                try await SessionRegistry.withSessions(policy: policy) { sessions throws(RPCError) in
                     try await RPCServer(on: .standardStreams, onDrop: { failure in logger.debug("dropped", error: failure) }) { (request: AutomationRequest) in
                         try await request.perform(claim: claim, sessions: sessions, watchTurns: watchTurns, listeningPortLifetime: listeningPortLifetime)
                     }.run()

@@ -15,7 +15,8 @@ const SUITES = {
         verb: 'test-host',
         mode: 'headless',
         runs: 'tests',
-        configurations: { ui: { mode: 'ui' } },
+        configurations: {},
+        ui: { ui: { mode: 'ui' } },
     },
     bench: {
         verb: 'bench',
@@ -24,9 +25,9 @@ const SUITES = {
         configurations: {
             update: { mode: 'bench', updateBaseline: true },
             gpu: { mode: 'bench', gpuBackend: 'auto', debugCycles: true },
-            viewport: { mode: 'viewport', gpuBackend: 'auto' },
             smoke: { mode: 'bench', smoke: true },
         },
+        ui: { viewport: { mode: 'viewport', gpuBackend: 'auto' } },
     },
 } as const;
 const PATTERNS = `{${Record.keys(SUITES).join(',')}}_*.py`;
@@ -38,7 +39,7 @@ class Options extends Schema.Opaque<Options>()(
         ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         storeUrl: Manifest.store,
-        suites: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        suites: Schema.Record(Schema.NonEmptyString, Schema.Struct({ manifest: Schema.NonEmptyString, ui: Schema.optionalKey(Schema.Literal(true)) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 ) {}
 
@@ -68,10 +69,12 @@ const plugin = Plugin({
                       runtime: ['node', '-e', "const {createHash}=require('node:crypto'); const {readFileSync}=require('node:fs'); for (const file of process.argv.slice(1)) console.log(createHash('sha256').update(readFileSync(file)).digest('hex'));", ...vendorFiles].map(quoteShellArg).join(' '),
                   },
               ];
+        const configuredSuites = Record.mapEntries(options.suites, (suite, dir) => [NxWorkspace.normalizeRoot(dir), { ...suite, manifest: NxWorkspace.normalizeRoot(suite.manifest) }]);
         const suiteDirs = new Map(
             missed.map((file) => {
                 const root = NxWorkspace.normalizeRoot(posix.dirname(file));
-                const explicit = Record.keys(Record.filter(options.suites, (manifest) => NxWorkspace.normalizeRoot(manifest) === NxWorkspace.normalizeRoot(file)));
+                const manifest = NxWorkspace.normalizeRoot(file);
+                const explicit = Record.keys(Record.filter(configuredSuites, (suite) => suite.manifest === manifest));
                 return [file, Array.dedupe([posix.join(testsRoot, root), ...explicit].map(NxWorkspace.normalizeRoot)).filter((dir) => dir !== root && options.testSupport !== undefined)] as const;
             }),
         );
@@ -118,6 +121,7 @@ const plugin = Plugin({
         const packTarget = targetName('pack');
         return Effect.fnUntraced(function* (file: string) {
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
+            const manifest = NxWorkspace.normalizeRoot(file);
             const declared = yield* Manifest.parse(yield* fs.readFileString(join(workspaceRoot, file)), file);
             const isProbe = root === testsRoot || root.startsWith(`${testsRoot}/`) || Array.isReadonlyArrayNonEmpty(found.get(located(root, PATTERNS)) ?? []);
             const projectName = names.get(root) ?? declared.id;
@@ -133,6 +137,7 @@ const plugin = Plugin({
                         .filter((prefix) => (found.get(located(dir, PATTERNS)) ?? []).some((each) => posix.basename(each).startsWith(`${prefix}_`)))
                         .map((prefix) => {
                             const spec = SUITES[prefix];
+                            const configured = configuredSuites[dir];
                             const suitePackage = members.get(dir) === workspace ? names.get(dir) : undefined;
                             return {
                                 verb: spec.verb,
@@ -153,7 +158,7 @@ const plugin = Plugin({
                                         ...(suitePackage !== undefined && { suitePackage }),
                                         mode: spec.mode,
                                     },
-                                    configurations: spec.configurations,
+                                    configurations: { ...spec.configurations, ...(configured?.manifest === manifest && configured.ui === true && spec.ui) },
                                     metadata: { description: `Runs Blender host ${spec.runs} against ${file} built by ${packTarget}` },
                                 } satisfies TargetConfiguration,
                             };

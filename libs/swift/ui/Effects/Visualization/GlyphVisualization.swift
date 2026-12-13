@@ -1,6 +1,7 @@
+internal import Algorithms
 public import CoreGraphics
 public import CoreText
-public import Encoding
+internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -85,12 +86,14 @@ public struct GlyphOutline: Sendable {
         bounds = renderCurves.isEmpty ? .zero : SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
     }
 
-    public init(font: CTFont, glyph: CGGlyph, cubicTolerance: Float = 0.001) {
+    public init(font: CTFont, glyph: CGGlyph, cubicTolerance: Float = 0.001) { self.init(path: CTFontCreatePathForGlyph(font, glyph, nil), cubicTolerance: cubicTolerance) }
+
+    fileprivate init(path: CGPath?, cubicTolerance: Float = 0.001) {
         var contours: [[VectorSegment]] = []
         var contour: [VectorSegment] = []
         var previous = SIMD2<Float>.zero
         var start = SIMD2<Float>.zero
-        unsafe CTFontCreatePathForGlyph(font, glyph, nil)?.applyWithBlock { pointer in
+        unsafe path?.applyWithBlock { pointer in
             let element = unsafe pointer.pointee
             let point: (Int) -> SIMD2<Float> = { index in
                 let p = unsafe element.points[index]
@@ -166,21 +169,20 @@ public struct GlyphAtlas: Sendable {
         self.distanceRange = distanceRange
     }
 
-    public static func build(
-        _ outlines: [GlyphOutline], tile: SIMD2<UInt16>, columns: UInt16, distanceRange: Float, on device: any MTLDevice
-    ) throws(DomainError<MetalPipelineReason>) -> (atlas: Self, pass: Pass) {
+    public static func build(_ outlines: [GlyphOutline], tile: SIMD2<UInt16>, columns: UInt16, distanceRange: Float, on device: any MTLDevice) throws(MetalPipelineError) -> (atlas: Self, pass: Pass) {
         let pad = ceil(distanceRange) + 1
-        try VisualizationStorage.require(
-            !outlines.isEmpty && columns > 0 && distanceRange.isFinite && distanceRange > 0 && Float(min(tile.x, tile.y)) > 2 * pad, "Glyph atlas cells need positive interior and distance padding")
+        try PassGraph.require(
+            !outlines.isEmpty && columns > 0 && distanceRange.isFinite && distanceRange > 0 && Float(min(tile.x, tile.y)) > 2 * pad,
+            message: "Glyph atlas cells need positive interior and distance padding")
         let wide = min(Int(columns), outlines.count)
         let high = (outlines.count - 1) / wide + 1
-        try VisualizationStorage.require(high <= Int(Int32.max) / Int(tile.y), "Glyph atlas extent exceeds the GPU texture range")
+        try PassGraph.require(high <= Int(Int32.max) / Int(tile.y), message: "Glyph atlas extent exceeds the GPU texture range")
         let bounds = SIMD2(Int(tile.x), Int(tile.y))
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: wide * bounds.x, height: high * bounds.y, mipmapped: false)
         descriptor.storageMode = .private
         descriptor.usage = [.shaderRead, .shaderWrite]
         let texture = try VisualizationStorage.texture(descriptor, on: device, label: "GlyphAtlas")
-        let payload = try GlyphVisualization.geometry(outlines)
+        let payload = try GlyphVisualization.geometry(outlines.map(\.curves), uniforms: \.uniforms)
         let maps = outlines.map { outline -> SIMD4<Float> in
             let extent = simd_max(outline.bounds.highHalf, SIMD2<Float>(repeating: 1e-6))
             let interior = SIMD2(Float(tile.x), Float(tile.y)) - 2 * pad
@@ -200,13 +202,13 @@ public struct GlyphAtlas: Sendable {
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
-    public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public func render(glyph index: Int, into target: any MTLTexture, style: GlyphFieldStyle) throws(MetalPipelineError) -> Pass {
         try VisualizationStorage.check(target, reading: [texture])
-        try VisualizationStorage.require((0..<glyphCount).contains(index), "The selected glyph is outside the atlas")
+        try PassGraph.require((0..<glyphCount).contains(index), message: "The selected glyph is outside the atlas")
         let crop = SIMD4(Float((index % columns) * tile.x), Float((index / columns) * tile.y), Float(tile.x), Float(tile.y))
         let (kind, seed, controls) = style.uniforms(reach: distanceRange)
         let cuts = style.cuts
-        try VisualizationStorage.require(cuts.count <= Int(UInt32.max), "The neon stop table exceeds the GPU index range")
+        try PassGraph.require(cuts.count <= Int(UInt32.max), message: "The neon stop table exceeds the GPU index range")
         return Pass(
             "glyph_shade",
             [
@@ -280,6 +282,29 @@ public enum GlyphFieldStyle: Sendable {
 }
 
 public struct DryMedium: Sendable {
+    public struct Substrate: Sendable {
+        public let height: any MTLTexture
+        public let pageBounds: CGRect
+        public let heightRange: ClosedRange<Float>
+
+        public init(height: any MTLTexture, heightRange: ClosedRange<Float>, pageBounds: CGRect? = nil) {
+            let bounds = pageBounds ?? CGRect(x: 0, y: 0, width: height.width, height: height.height)
+            let range = heightRange.upperBound - heightRange.lowerBound
+            precondition([bounds.minX, bounds.minY, bounds.width, bounds.height].allSatisfy { Float($0).isFinite } && bounds.width > 0 && bounds.height > 0)
+            precondition(heightRange.lowerBound.isFinite && range.isFinite && range > 0 && !height.pixelFormat.appliesSRGBTransfer)
+            self.height = height
+            self.heightRange = heightRange
+            self.pageBounds = bounds
+        }
+
+        internal var arguments: [String: Pass.Argument] {
+            [
+                "substrate": .texture(height), "substrate_bounds": .value(SIMD4(Float(pageBounds.minX), Float(pageBounds.minY), Float(pageBounds.width), Float(pageBounds.height))),
+                "substrate_height": .value(SIMD2(heightRange.lowerBound, heightRange.upperBound - heightRange.lowerBound))
+            ]
+        }
+    }
+
     public let color: SIMD4<Float>
     public let grainSize: Float
     public let pressureCurve: Float
@@ -309,15 +334,53 @@ public struct DryMedium: Sendable {
 }
 
 public enum GlyphVisualization: Sendable {
+    fileprivate struct Bitmap: Sendable {
+        let bounds: SIMD4<Float>
+        let size: SIMD2<UInt32>
+        let pixels: [UInt32]
+    }
+
+    fileprivate enum Shape: Sendable {
+        case outline(GlyphOutline)
+        case bitmap(Bitmap)
+
+        var bounds: SIMD4<Float> {
+            switch self {
+            case .outline(let outline): outline.bounds
+            case .bitmap(let bitmap): bitmap.bounds
+            }
+        }
+    }
+
     public struct Instance: Sendable {
-        public let outline: GlyphOutline
+        fileprivate let shape: Shape
         public let transform: simd_float4x4
         public let color: SIMD4<Float>
+        public let sourceIndex: Int?
 
-        public init(_ outline: GlyphOutline, clipTransform: simd_float4x4, color: SIMD4<Float>) {
-            self.outline = outline
+        public var outline: GlyphOutline? {
+            switch shape {
+            case .outline(let outline): outline
+            case .bitmap: nil
+            }
+        }
+
+        public init(_ outline: GlyphOutline, clipTransform: simd_float4x4, color: SIMD4<Float>, sourceIndex: Int = 0) {
+            self.init(.outline(outline), clipTransform: clipTransform, color: color, sourceIndex: sourceIndex)
+        }
+
+        fileprivate init(_ shape: Shape, clipTransform: simd_float4x4, color: SIMD4<Float>, sourceIndex: Int?) {
+            self.shape = shape
             transform = clipTransform
             self.color = color
+            self.sourceIndex = sourceIndex
+        }
+
+        fileprivate var bitmap: Bitmap? {
+            switch shape {
+            case .outline: nil
+            case .bitmap(let bitmap): bitmap
+            }
         }
     }
 
@@ -326,32 +389,176 @@ public enum GlyphVisualization: Sendable {
         case eight = 8
     }
 
+    private struct DrawInstance: BitwiseCopyable {
+        let extent: SIMD4<Float>
+        let transform: simd_float4x4
+        let bitmapBounds: SIMD4<Float>
+        let bitmap: SIMD4<UInt32>
+    }
+
+    // --- [SHAPING]
+
+    public static func instances(
+        in lines: [(line: CTLine, clipTransform: simd_float4x4)], source: String, color: SIMD4<Float>, rasterScale: CGFloat = 1, rasterColorSpace: CGColorSpace? = nil
+    ) throws(MetalPipelineError) -> [Instance] {
+        try PassGraph.require(rasterScale.isFinite && rasterScale > 0, message: "Glyph raster scale must be positive and finite")
+        let characters = source as NSString
+        try PassGraph.require(
+            lines.allSatisfy { entry in
+                let range = CTLineGetStringRange(entry.line)
+                return range.length == 0 || (range.location >= 0 && range.location <= characters.length && range.length <= characters.length - range.location)
+            }, message: "Core Text lines must be shaped from the supplied source")
+        let key = unsafe Unmanaged.passUnretained(kCTFontAttributeName).toOpaque()
+        let placed = lines.map { line, transform in
+            let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+            let glyphs = runs.map { ($0, CTRunGetGlyphCount($0)) }.filter { $0.1 > 0 }.flatMap { run, count -> [(run: CTRun, range: CFRange, path: CGPath?, index: Int?)] in
+                let font = unsafe CFDictionaryGetValue(CTRunGetAttributes(run), key).map { unsafe Unmanaged<CTFont>.fromOpaque($0).takeUnretainedValue() }
+                let outlineFont = font.flatMap { CTFontGetSymbolicTraits($0).contains(.traitColorGlyphs) ? nil : $0 }
+                let range = CFRange(location: 0, length: count)
+                var glyphs = Array<CGGlyph>(repeating: 0, count: count)
+                var positions = Array(repeating: CGPoint.zero, count: count)
+                var indices = Array(repeating: kCFNotFound, count: count)
+                unsafe CTRunGetGlyphs(run, range, &glyphs)
+                unsafe CTRunGetPositions(run, range, &positions)
+                unsafe CTRunGetStringIndices(run, range, &indices)
+                let matrix = CTRunGetTextMatrix(run)
+                return indices.indices.compactMap { offset in
+                    let index = indices[offset]
+                    let character = (0..<characters.length).contains(index) ? characters.rangeOfComposedCharacterSequence(at: index) : nil
+                    switch character {
+                    case let character? where characters.substring(with: character).allSatisfy(\.isNewline): return nil
+                    default:
+                        let position = positions[offset]
+                        var placement = CGAffineTransform(a: matrix.a, b: matrix.b, c: matrix.c, d: matrix.d, tx: position.x, ty: position.y)
+                        let path = outlineFont.flatMap { unsafe CTFontCreatePathForGlyph($0, glyphs[offset], &placement) }.flatMap { $0.isEmpty ? nil : $0 }
+                        return (run, CFRange(location: offset, length: 1), path, character?.location)
+                    }
+                }
+            }
+            return (glyphs: glyphs, transform: transform)
+        }
+        let ranks = GlyphRevealEffect.ranks(placed.lazy.flatMap { $0.glyphs.lazy.compactMap(\.index).map { $0...$0 } })
+        let workingSpace = rasterColorSpace ?? CGColorSpace(name: CGColorSpace.linearSRGB)
+        return try placed.map { entry throws(MetalPipelineError) in
+            try entry.glyphs.chunked(on: \.index).map { index, glyphs throws(MetalPipelineError) -> Instance? in
+                let paths = glyphs.compactMap(\.path)
+                let raster = glyphs.filter { $0.path == nil }.map { glyph in (run: glyph.run, range: glyph.range, bounds: CTRunGetImageBounds(glyph.run, nil, glyph.range)) }.filter { glyph in
+                    !glyph.bounds.isEmpty
+                }
+                let rank = index.flatMap { ranks[$0] }
+                switch (raster.isEmpty, paths.first) {
+                case (true, nil): return nil
+                case (true, let first?):
+                    let path = paths.dropFirst().reduce(first) { partial, next in partial.union(next) }
+                    return Instance(.outline(GlyphOutline(path: path)), clipTransform: entry.transform, color: color, sourceIndex: rank)
+                default:
+                    let bounds = (paths.map(\.boundingBoxOfPath) + raster.map(\.bounds)).reduce(CGRect.null) { partial, next in partial.union(next) }
+                    let bitmap = try Self.bitmap(in: bounds, scale: rasterScale, space: workingSpace) { context in
+                        context.setFillColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1)
+                        paths.forEach { path in
+                            context.addPath(path)
+                            context.fillPath()
+                        }
+                        raster.forEach { run, range, _ in
+                            context.textPosition = .zero
+                            CTRunDraw(run, context, range)
+                        }
+                    }
+                    return Instance(.bitmap(bitmap), clipTransform: entry.transform, color: color, sourceIndex: rank)
+                }
+            }.compactMap(\.self)
+        }.flatMap(\.self)
+    }
+
+    private static func bitmap(in bounds: CGRect, scale: CGFloat, space: CGColorSpace?, draw: (CGContext) -> Void) throws(MetalPipelineError) -> Bitmap {
+        let area = bounds.applying(CGAffineTransform(scaleX: scale, y: scale)).integral.insetBy(dx: -1, dy: -1)
+        let stride = MemoryLayout<UInt32>.stride
+        switch (UInt32(exactly: area.width), UInt32(exactly: area.height), space) {
+        case (let width?, let height?, let space?) where width > 0 && height > 0 && width <= UInt32.max / height:
+            let format = CGBitmapInfo(alpha: .premultipliedLast, byteOrder: .order32Big)
+            switch unsafe CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: UInt8.bitWidth, bytesPerRow: Int(width) * stride, space: space, bitmapInfo: format) {
+            case let context?:
+                context.clear(CGRect(x: 0, y: 0, width: Int(width), height: Int(height)))
+                context.translateBy(x: -area.minX, y: -area.minY)
+                context.scaleBy(x: scale, y: scale)
+                draw(context)
+                switch unsafe context.data {
+                case let data?:
+                    let pixels = unsafe Array(UnsafeBufferPointer(start: data.assumingMemoryBound(to: UInt32.self), count: Int(width) * Int(height)))
+                    let local = SIMD4(Float(area.minX / scale), Float(area.minY / scale), Float(area.width / scale), Float(area.height / scale))
+                    return Bitmap(bounds: local, size: SIMD2(width, height), pixels: pixels)
+                case nil: throw .init(subject: "GlyphBitmap", reason: .resourceCreationFailed("Core Graphics bitmap data"))
+                }
+            case nil: throw .init(subject: "GlyphBitmap", reason: .resourceCreationFailed("Core Graphics bitmap context"))
+            }
+        default: throw .init(subject: "GlyphBitmap", reason: .resourceCreationFailed("Core Graphics bitmap extent or color space"))
+        }
+    }
+
     // --- [CURVES]
 
     public static func draw(
-        _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, load: MTLLoadAction = .load
-    ) throws(DomainError<MetalPipelineReason>) -> Pass {
+        _ instances: [Instance], into target: any MTLTexture, bands: UInt8 = 16, antialiasing: Antialiasing = .eight, embolden: Float = 0, padding: Float = 1, reveal: GlyphRevealEffect? = nil,
+        load: MTLLoadAction = .load
+    ) throws(MetalPipelineError) -> Pass {
         try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
-        let active = instances.filter { instance in !instance.outline.renderCurves.isEmpty }
-        let packed = try geometry(active.map(\.outline), direct: true)
+        let active = instances.compactMap { instance -> (Instance, Float)? in
+            let phase = instance.sourceIndex.flatMap { reveal?.progress(at: $0) } ?? 1
+            return phase > 0 && instance.outline?.renderCurves.isEmpty != true ? (instance, phase) : nil
+        }
+        let packed = try geometry(active.map { $0.0.outline?.renderCurves ?? [] }, uniforms: \.uniforms)
+        let bitmapOffsets = active.map { UInt64($0.0.bitmap?.pixels.count ?? 0) }.reductions(UInt64(0), +)
+        try PassGraph.require(
+            (bitmapOffsets.last ?? 0) <= min(UInt64(UInt32.max), UInt64(target.device.maxBufferLength / MemoryLayout<UInt32>.stride)), message: "Glyph bitmap pixels exceed the GPU buffer range")
         let count = max(1, Int(bands))
         let offset = max(1e-6, padding)
-        let extents = active.map { instance in instance.outline.bounds + SIMD4(-offset, -offset, 2 * offset, 2 * offset) }
-        let placement = zip(active, extents).flatMap { instance, extent in [extent, instance.transform[0], instance.transform[1], instance.transform[2], instance.transform[3]] }
-        try VisualizationStorage.require(
-            extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, "Glyph bounds must be finite and have an area")
+        let (rise, blur, grain) = (reveal?.profile ?? .fade).controls
+        let direction: SIMD2<Float> = reveal?.axis == .vertical ? SIMD2(1, 0) : SIMD2(0, -1)
+        let clipStep = 2 * direction / VisualizationStorage.extent(target)
+        let extents = active.map { instance, phase in
+            let bounds = instance.shape.bounds + SIMD4(-offset, -offset, 2 * offset, 2 * offset)
+            let spread = blur * (1 - phase)
+            switch spread {
+            case _ where spread > 0:
+                let transform = instance.transform
+                let project = simd_float3x3(
+                    SIMD3(transform[0].x, transform[0].y, transform[0].w), SIMD3(transform[1].x, transform[1].y, transform[1].w), SIMD3(transform[3].x, transform[3].y, transform[3].w))
+                let unproject = project.inverse
+                let vector = SIMD3(clipStep.x, clipStep.y, 0) * spread
+                let displaced = [SIMD2<Float>(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)].flatMap { corner -> [SIMD2<Float>] in
+                    let point = bounds.lowHalf + bounds.highHalf * corner
+                    let clip = project * SIMD3(point.x, point.y, 1)
+                    return [-vector, vector].map { shift in
+                        let local = unproject * (clip + clip.z * shift)
+                        return SIMD2(local.x, local.y) / local.z
+                    }
+                }
+                let lower = displaced.reduce(bounds.lowHalf, simd_min)
+                let upper = displaced.reduce(bounds.lowHalf + bounds.highHalf, simd_max)
+                return SIMD4(lower.x, lower.y, upper.x - lower.x, upper.y - lower.y)
+            default: return bounds
+            }
+        }
+        let placement = zip(zip(active, extents), bitmapOffsets).map { placed, offset in
+            let (entry, extent) = placed
+            let bitmap = entry.0.bitmap
+            return DrawInstance(extent: extent, transform: entry.0.transform, bitmapBounds: bitmap?.bounds ?? .zero, bitmap: SIMD4(UInt32(offset), bitmap?.size.x ?? 0, bitmap?.size.y ?? 0, 0))
+        }
+        try PassGraph.require(
+            extents.allSatisfy { extent in extent.indices.allSatisfy { extent[$0].isFinite } && extent.z > 0 && extent.w > 0 }, message: "Glyph bounds must be finite and have an area")
         let indices = zip(zip(active, extents), packed.spans).flatMap { instance, span -> [[UInt32]] in
-            let (glyph, extent) = instance
+            let (entry, extent) = instance
+            let curves = entry.0.outline?.renderCurves ?? []
             return [1, 0].flatMap { axis in
                 (0..<count).map { band in
                     let step = extent[axis + 2] / Float(count)
                     let low = extent[axis] + Float(band) * step
                     let high = low + step
-                    return glyph.outline.renderCurves.enumerated().compactMap { local, curve in curve.maximum[axis] >= low && curve.minimum[axis] <= high ? span.x + UInt32(local) : nil }
+                    return curves.enumerated().compactMap { local, curve in curve.maximum[axis] >= low && curve.minimum[axis] <= high ? span.x + UInt32(local) : nil }
                 }
             }
         }
-        try VisualizationStorage.require(indices.reduce(UInt64(0)) { total, band in total + UInt64(band.count) } <= UInt64(UInt32.max), "Glyph band references exceed GPU range")
+        try PassGraph.require(indices.reduce(UInt64(0)) { total, band in total + UInt64(band.count) } <= UInt64(UInt32.max), message: "Glyph band references exceed GPU range")
         let table = indices.reduce(into: (spans: [SIMD2<UInt32>](), items: [UInt32]())) { result, band in
             let begin = UInt32(result.items.count)
             result.items.append(contentsOf: band)
@@ -362,36 +569,41 @@ public enum GlyphVisualization: Sendable {
             "curves": try VisualizationStorage.shared(packed.curves, on: target.device, label: "GlyphCurves"),
             "bands": try VisualizationStorage.shared(table.spans, on: target.device, label: "GlyphBands"),
             "indices": try VisualizationStorage.shared(table.items, on: target.device, label: "GlyphBandIndices"),
-            "colors": try VisualizationStorage.shared(active.map(\.color), on: target.device, label: "GlyphColors")
+            "pixels": try VisualizationStorage.shared(active.flatMap { $0.0.bitmap?.pixels ?? [] }, on: target.device, label: "GlyphBitmapPixels"),
+            "colors": try VisualizationStorage.shared(
+                active.flatMap { instance, phase in [instance.color, SIMD4(phase, (1 - phase) * rise, (1 - phase) * blur, grain > 0 ? max(1, grain) : 0)] }, on: target.device, label: "GlyphAppearance"
+            )
         ]
         let arguments = entries.mapValues { Pass.Argument.buffer($0) }.merging(
-            ["config": .value(SIMD2(UInt32(count), antialiasing.rawValue)), "embolden": .value(VisualizationStorage.unit(embolden))], uniquingKeysWith: { first, _ in first })
+            ["config": .value(SIMD2(UInt32(count), antialiasing.rawValue)), "embolden": .value(VisualizationStorage.unit(embolden)), "clip_step": .value(clipStep)],
+            uniquingKeysWith: { first, _ in first })
         return Pass(
             vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
             arguments)
     }
 
-    fileprivate static func geometry(_ outlines: [GlyphOutline], direct: Bool = false) throws(DomainError<MetalPipelineReason>) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
-        let counts = outlines.map { outline in direct ? outline.renderCurves.count : outline.curves.count }
+    fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(MetalPipelineError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
+        let counts = outlines.map(\.count)
         let ends = counts.map(UInt64.init).reduce(UInt64(0), +)
-        try VisualizationStorage.require(ends <= UInt64(UInt32.max) / 2, "Glyph curves exceed GPU index range")
+        try PassGraph.require(ends <= UInt64(UInt32.max) / 2, message: "Glyph curves exceed GPU index range")
         let ranges = counts.reduce(into: (offset: UInt32(0), spans: [SIMD2<UInt32>]())) { result, count in
             let end = result.offset + UInt32(count)
             result.spans.append(SIMD2(result.offset, end))
             result.offset = end
         }
-        return (ranges.spans, outlines.flatMap { outline in direct ? outline.renderCurves.flatMap(\.uniforms) : outline.curves.flatMap(\.uniforms) })
+        return (ranges.spans, outlines.flatMap { $0.flatMap(uniforms) })
     }
 
     // --- [PIGMENT]
 
-    public static func dryMedia(_ pressureAndTilt: any MTLTexture, into target: any MTLTexture, medium: DryMedium) throws(DomainError<MetalPipelineReason>) -> Pass {
-        try VisualizationStorage.check(target, reading: [pressureAndTilt])
+    public static func dryMedia(_ stroke: any MTLTexture, into target: any MTLTexture, medium: DryMedium, substrate: DryMedium.Substrate? = nil) throws(MetalPipelineError) -> Pass {
+        try VisualizationStorage.check(target, reading: [stroke, substrate?.height].compactMap(\.self))
+        let arguments: [String: Pass.Argument] = [
+            "output": .texture(target), "stroke": .texture(stroke), "uniforms": .buffer(try VisualizationStorage.shared(medium.uniforms + [medium.color], on: target.device, label: "DryMedia")),
+            "seed": .value(medium.seed)
+        ]
         return Pass(
-            "dry_media",
-            [
-                "output": .texture(target), "stroke": .texture(pressureAndTilt),
-                "uniforms": .buffer(try VisualizationStorage.shared(medium.uniforms + [medium.color], on: target.device, label: "DryMedia")), "seed": .value(medium.seed)
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            "dry_media", arguments.merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }), constants: [0: .bool(substrate != nil)],
+            grid: .threads(VisualizationStorage.grid(target)))
     }
 }

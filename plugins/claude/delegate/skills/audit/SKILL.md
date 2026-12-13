@@ -65,6 +65,6 @@ jq -n '[inputs | (.structured_output // .).unread[]] | unique' <run>/answer-*.js
 
 - Unread paths form the next share, and an audit with unread paths is unfinished
 - Findings sharing a path and line are one finding
-- Fixes go by reach: one file here, one project to one fresh writer (a subagent, a `delegate:codex` Task, a `delegate:antigravity` Build) briefed with its findings
+- Fixes go by reach: one file here, one project to a fresh writer (subagent, `delegate:codex` Task, `delegate:antigravity` Build) with its findings
 - Writers run in place, each file assigned to one of them
 - Use `delegate:antigravity` and `delegate:codex` for each harness's run options

@@ -11,19 +11,28 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         fileprivate let origin: SIMD2<Float>
         fileprivate let start: Double
         fileprivate let shape: SIMD4<Float>
+        fileprivate let damping: Double
+        fileprivate let crest: Float?
+        let lifetime: Range<Double>?
 
-        public init(origin: CGPoint = .zero, startTime: TimeInterval = 0, amplitude: CGFloat = 8, frequency: CGFloat = 0.08, speed: CGFloat = 240, decay: CGFloat = 0.015) {
+        /// Speed and spatial decay are measured in points per second and inverse points. Damping is per second.
+        public init(
+            origin: CGPoint = .zero, startTime: TimeInterval = 0, amplitude: CGFloat = 8, frequency: CGFloat = 0.08, speed: CGFloat = 240, decay: CGFloat = 0.015, damping: Double = 0.9,
+            crest: CGFloat? = nil, minimumDisplacement: CGFloat = 1 / 256
+        ) {
             self.origin = SIMD2(Float(origin.x), Float(origin.y))
-            self.start = startTime
+            start = startTime
             shape = SIMD4(SIMD4<Double>(amplitude, max(0.001, frequency), max(1, speed), max(0, decay)))
-        }
-
-        fileprivate var lifetime: Range<Double>? {
-            let seconds = log(max(1, Double(abs(shape.x)) * 256)) / 0.9
-            return start.isFinite && seconds.isFinite && start + seconds > start && shape.x.isFinite && shape.y.isFinite && shape.z.isFinite && shape.w.isFinite && origin.x.isFinite
-                && origin.y.isFinite ? start..<(start + seconds) : nil
+            self.damping = damping
+            self.crest = crest.map { min(1, max(0, Float($0))) }
+            let end = startTime + log(Double(abs(shape.x)) / minimumDisplacement) / damping
+            lifetime =
+                startTime.isFinite && end.isFinite && end > startTime && damping > 0 && self.origin.x.isFinite && self.origin.y.isFinite && shape.y.isFinite && shape.z.isFinite && shape.w.isFinite
+                ? startTime..<end : nil
         }
     }
+
+    static let rippleCapacity = MemoryLayout.size(ofValue: RippleUniforms().waves) / MemoryLayout<ShaderLayout::RippleWave>.stride
 
     public enum SortAxis: UInt32, CaseIterable, Sendable { case horizontal, vertical }
 
@@ -128,15 +137,16 @@ public enum WarpEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
 extension RippleUniforms {
     fileprivate init(_ waves: [WarpEffect.RippleWave], scale: Float, time: Double) {
         self.init()
-        let active = waves.filter { $0.lifetime?.contains(time) == true }.sorted { lhs, rhs in lhs.start > rhs.start }
-        count = UInt32(
-            withUnsafeMutableBytes(of: &self.waves) { slots in
-                unsafe slots.bindMemory(to: ShaderLayout::RippleWave.self).update(
-                    from: active.lazy.map { wave in
-                        ShaderLayout::RippleWave(originTime: SIMD4(wave.origin.x, wave.origin.y, Float(time - wave.start), 0), ampFreqSpeedDecay: wave.shape * SIMD4(scale, 1, 1, 1))
-                    }
-                ).index
-            })
-        peakOffset = active.prefix(Int(count)).reduce(0) { total, wave in total + abs(wave.shape.x) * scale }
+        let live = waves.filter { $0.lifetime?.contains(time) == true }
+        let capacity = WarpEffect.rippleCapacity
+        let active = (live.count > capacity ? live.sorted { lhs, rhs in lhs.start > rhs.start } : live).prefix(capacity).map { wave in
+            let elapsed = time - wave.start
+            let attenuation = Float(exp(-elapsed * wave.damping))
+            let crest = wave.crest ?? min(1, abs(wave.shape.x) * scale / 32)
+            return ShaderLayout::RippleWave(
+                originTimeCrest: SIMD4(wave.origin.x, wave.origin.y, Float(elapsed), crest * attenuation), ampFreqSpeedDecay: wave.shape * SIMD4(scale * attenuation, 1, 1, 1))
+        }
+        count = UInt32(withUnsafeMutableBytes(of: &self.waves) { slots in unsafe slots.bindMemory(to: ShaderLayout::RippleWave.self).update(from: active).index })
+        peakOffset = active.reduce(0) { total, wave in total + abs(wave.ampFreqSpeedDecay.x) }
     }
 }

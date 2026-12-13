@@ -4,7 +4,7 @@ import { hashFile, hashObject } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Effect, FileSystem, Option, Result, Schema, Struct } from 'effect';
-import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
+import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -16,6 +16,27 @@ const Setting = Schema.Struct({
     condition: Schema.optionalKey(Schema.Struct({ config: Schema.optionalKey(Schema.String), platformNames: Strings })),
     kind: Schema.Struct({ define: Payload(Schema.String), headerSearchPath: Payload(Schema.String), unsafeFlags: Payload(Strings) }),
 });
+const Dumped = Schema.Struct({
+    ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
+    dependencies: Schema.Array(
+        Schema.Struct({
+            fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
+        }),
+    ),
+    targets: Schema.Array(
+        Schema.Struct({
+            name: Schema.String,
+            path: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
+            exclude: Strings,
+            publicHeadersPath: Schema.optionalKey(Schema.String),
+            settings: Schema.Array(Setting),
+            dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
+            pluginUsages: Schema.Struct({
+                plugin: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])),
+            }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
+        }),
+    ),
+}).pipe(Schema.fromJsonString);
 
 class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
     Schema.Struct({
@@ -42,26 +63,7 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
             ),
             products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Record(Schema.String, Schema.Unknown) })),
         }).pipe(Schema.fromJsonString),
-        dumped: Schema.Struct({
-            ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
-            dependencies: Schema.Array(
-                Schema.Struct({
-                    fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-                }),
-            ),
-            targets: Schema.Array(
-                Schema.Struct({
-                    name: Schema.String,
-                    exclude: Strings,
-                    publicHeadersPath: Schema.optionalKey(Schema.String),
-                    settings: Schema.Array(Setting),
-                    dependencies: Schema.Array(Schema.Struct({ product: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])) })),
-                    pluginUsages: Schema.Struct({
-                        plugin: Schema.optionalKey(Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown])),
-                    }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
-                }),
-            ),
-        }).pipe(Schema.fromJsonString),
+        dumped: Dumped,
         debug: Schema.String,
         release: Schema.String,
     }),
@@ -94,22 +96,34 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
         const sourceHashes = new Map(Array.zip(manifests, sources));
         const stampOf = (file: string) => hashObject([sourceHashes.get(file) ?? '', installedStamp]);
         const cache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-packages', schema: SwiftPackage });
+        const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
         const invoke = (file: string, command: string, ...argv: readonly string[]) => Effect.map(run(['swift', command, '--package-path', dirname(file), '--experimental-skip-acquiring-lock', ...argv], { cwd: workspaceRoot }), Struct.get('stdout'));
-        const dump = (file: string) => invoke(file, 'package', 'dump-package');
+        const dump = (file: string) => dumps.read({ file }, stampOf(file), invoke(file, 'package', 'dump-package'));
         const bin = (file: string, ...argv: readonly string[]) => Effect.map(invoke(file, 'build', ...argv, '--show-bin-path'), (at) => relative(workspaceRoot, at.trim()));
         return {
             developer,
             installed,
-            read: (file: string) =>
-                cache.read(
+            read: Effect.fnUntraced(function* (file: string) {
+                const dumped = yield* dump(file);
+                const { targets } = yield* Schema.decodeEffect(Dumped)(dumped);
+                const folder = dirname(file);
+                const roots = Array.dedupe(targets.map(({ path }) => join(folder, path ?? '.')));
+                const listings = roots.map((at) => join(escapeGlob(at), '**/*'));
+                const inventory = yield* Effect.tryPromise({
+                    try: () => multiGlobWithWorkspaceContext(workspaceRoot, listings),
+                    catch: (cause) => new Cause.UnknownError(cause, 'Failed to list Swift package members'),
+                });
+                const decoded = yield* cache.read(
                     { file },
-                    stampOf(file),
+                    hashObject([stampOf(file), Array.dedupe(inventory.flat()).toSorted()]),
                     Effect.gen(function* () {
-                        const { debug, ...texts } = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: invoke(file, 'package', 'describe', '--type', 'json'), dumped: dump(file), debug: bin(file) }, { concurrency: 'unbounded', mode: 'result' })));
-                        return { ...texts, debug, release: debug.endsWith('/debug') ? `${debug.slice(0, -'/debug'.length)}/release` : yield* bin(file, '--configuration', 'release') };
+                        const { debug, described } = yield* Effect.fromResult(Result.all(yield* Effect.all({ described: invoke(file, 'package', 'describe', '--type', 'json'), debug: bin(file) }, { concurrency: 'unbounded', mode: 'result' })));
+                        return { described, dumped, debug, release: debug.endsWith('/debug') ? `${debug.slice(0, -'/debug'.length)}/release` : yield* bin(file, '--configuration', 'release') };
                     }),
-                ),
-            dump: (file: string) => Option.match(cache.find({ file }, stampOf(file)), { onNone: () => dump(file), onSome: ({ encoded }) => Effect.succeed(encoded.dumped) }),
+                );
+                return { decoded, listings };
+            }),
+            dump,
         };
     });
 }

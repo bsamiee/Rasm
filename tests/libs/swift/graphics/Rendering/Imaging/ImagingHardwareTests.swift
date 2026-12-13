@@ -2,7 +2,6 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CoreVideo
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Rendering
 @unsafe @preconcurrency internal import IOSurface
@@ -31,8 +30,8 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let scene = topBand.composited(over: bottomBand)
 
         try await queue.render(scene, to: privateTarget, bounds: CGRect(x: 0, y: 0, width: 16, height: 16), role: .working)
-        _ = try await queue.submitMetal4(label: "CopyPrivateToShared") { graph throws(DomainError<MetalPipelineReason>) in
-            try graph.computePass(label: "BlitCopy") { pass throws(DomainError<MetalPipelineReason>) in pass.copy(from: privateTarget, to: sharedReadback) }
+        _ = try await queue.submitMetal4(label: "CopyPrivateToShared") { graph throws(MetalPipelineError) in
+            try graph.computePass(label: "BlitCopy") { pass throws(MetalPipelineError) in pass.copy(from: privateTarget, to: sharedReadback) }
         }
 
         let readbackPixels = MetalOracleHarness.readTexels(from: sharedReadback, as: Float16.self)
@@ -90,13 +89,9 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         expectNoDifference(readback[2], 0xEE)
         expectNoDifference(readback[3], 0xFF)
 
-        await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(1, 0, 16, 16), to: rgba8Target)
-        }
+        await #expect(throws: ImagingError.self) { _ = try await queue.stageTile(bytes: stagingPixels.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(1, 0, 16, 16), to: rgba8Target) }
         let shortBytes = [UInt8](repeating: 0, count: 8)
-        await #expect(throws: DomainError<ImagingReason>.self) {
-            _ = try await queue.stageTile(bytes: shortBytes.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target)
-        }
+        await #expect(throws: ImagingError.self) { _ = try await queue.stageTile(bytes: shortBytes.span.bytes, bytesPerRow: 16 * 4, region: MTLRegionMake2D(0, 0, 16, 16), to: rgba8Target) }
     }
 
     @Test func createsCVPixelBufferMetalTexturesAndFlushesUnderMemoryPressure() async throws {
@@ -107,7 +102,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         expectNoDifference(mapped.texture.width, 16)
         expectNoDifference(mapped.texture.height, 16)
 
-        await #expect(throws: DomainError<ImagingReason>.self) {
+        await #expect(throws: ImagingError.self) {
             let buffer = try makeTestPixelBuffer()
             _ = try await queue.makeMetalTexture(from: buffer, pixelFormat: .bgra8Unorm, planeIndex: 1)
         }
@@ -139,7 +134,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         expectNoDifference(baked.width, RasterCache.maxEditBakeDimension)
         expectNoDifference(baked.height, 1_280)
 
-        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await cache.bakeEdit(RasterRevision(CIImage(color: CIColor.red)), using: queue) }
+        await #expect(throws: ImagingError.self) { _ = try await cache.bakeEdit(RasterRevision(CIImage(color: CIColor.red)), using: queue) }
     }
 
     @Test func validatesProcessorLibrariesBeforeApplyAndCreatesIOSurfaceTextures() throws {
@@ -148,7 +143,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
 
         try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["blur_karis_downsample", "clear_glass_effect"])
-        #expect(throws: DomainError<ImagingReason>.self) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"]) }
+        #expect(throws: ImagingError.self) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"]) }
 
         let properties: [CFString: Int] = [kIOSurfaceWidth: 8, kIOSurfaceHeight: 8, kIOSurfaceBytesPerElement: 8, kIOSurfacePixelFormat: Int(kCVPixelFormatType_64RGBAHalf)]
         let createdSurface = IOSurfaceCreate(properties as CFDictionary)

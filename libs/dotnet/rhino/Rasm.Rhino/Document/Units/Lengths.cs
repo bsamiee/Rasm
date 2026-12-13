@@ -3,6 +3,7 @@ using Rhino;
 using Rhino.Geometry.Intersect;
 using Rhino.UI;
 using UnitsNet;
+using static Rhino.DocObjects.DimensionStyle;
 
 namespace Rasm.Rhino.Document.Units;
 
@@ -38,6 +39,9 @@ public sealed partial class Resolution {
             DistanceDisplayMode.Decimal => Quantities.From(QuantityValue.FromPowerOfTen(1, -precision), spaceUnit),
             DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => Length.FromInches(QuantityValue.Pow(QuantityValue.FromTerms(1, 2), precision)),
         });
+
+    public int Precision(LengthDisplay display, LengthUnit spaceUnit) =>
+        Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
 
     public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit) =>
         Enumerable.InfiniteSequence(0, 1).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();

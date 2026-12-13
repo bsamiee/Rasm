@@ -79,20 +79,30 @@ public sealed partial class MetalTests {
     }
 
     [TestMethod]
-    public void DisposingEncodedCommandBufferWithoutCommitDoesNotFailHeapValidation() {
+    public void DisposingUncommittedFramesPreservesCallerPixelsAndReleasesHeaps() {
         IMTLDevice? device = MTLDevice.SystemDefault;
         Assert.IsNotNull(device);
         PixelExtent extent = PixelExtent.Validated(256, 256).ThrowIfFail();
         Vector4[] source = Samples(extent, 1f);
-        PixelPass pass = new PixelPass.Filtered(Data(source, extent).Opaque, new ImageFilter.Gaussian(8d, WrapMode.Clamp));
+        PixelPass[] passes = [
+            new PixelPass.Filtered(Data(source, extent).Opaque, new ImageFilter.Gaussian(8d, WrapMode.Clamp)),
+            new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false)),
+        ];
+        Vector4[] sentinel = [.. Enumerable.Repeat(-Vector4.One, source.Length)];
 
         for (int round = 0; round < 10; ++round) {
             using PassEncoder encoder = PassEncoder.For(device).Run();
             using IMTLTexture input = Texture(device, extent, source);
-            using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);
+            using IMTLTexture output = Texture(device, extent, sentinel);
             FrameTextures frame = new(input, output, []);
 
-            using MPSCommandBuffer command = encoder.Encode(pass, frame).Run();
+            foreach (PixelPass pass in passes) {
+                using (MPSCommandBuffer command = encoder.Encode(pass, frame).Run()) {
+                    Assert.AreEqual(MTLCommandBufferStatus.NotEnqueued, command.Status);
+                    Assert.AreSequenceEqual(sentinel, Read(output, extent));
+                }
+                Assert.AreSequenceEqual(sentinel, Read(output, extent));
+            }
         }
         GC.Collect();
         GC.WaitForPendingFinalizers();

@@ -138,7 +138,7 @@ internal static partial class Dispatch {
             select step);
 
     private static IO<Unit> Shown(QueueState state) =>
-        IO.lift(() => state.Entries.Iter(static (index, entry) => RhinoApp.WriteLine(LocalText.Of(entry.Renders ? "{0}: {1}" : "{0}: {1} (off)", index + 1, entry.Label).Local)));
+        IO.lift(() => LanguageExt.List.iter(state.Entries, static (index, entry) => RhinoApp.WriteLine(LocalText.Of(entry.Renders ? "{0}: {1}" : "{0}: {1} (off)", index + 1, entry.Label).Local)));
 
     // --- [SENDING]
 

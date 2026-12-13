@@ -3,7 +3,6 @@ internal import Clocks
 internal import CoreGraphics
 internal import CustomDump
 internal import Darwin
-internal import Encoding
 internal import Foundation
 internal import RPC
 internal import Synchronization
@@ -64,16 +63,16 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test func urlRouterRejectsWrongSchemeAndInvalidParameters() {
         let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "custom-wm") }
 
-        let wrongScheme = #expect(throws: DomainError<ControlReason>.self) { try router("other://maximize") }
+        let wrongScheme = #expect(throws: ControlError.self) { try router("other://maximize") }
         expectNoDifference(wrongScheme?.reason, .unsupportedScheme(expected: "custom-wm", actual: "other"))
 
-        let missingParam = #expect(throws: DomainError<ControlReason>.self) { try router("custom-wm://zone") }
+        let missingParam = #expect(throws: ControlError.self) { try router("custom-wm://zone") }
         expectNoDifference(missingParam?.reason, .missingQueryParameter("index"))
 
-        let badTarget = #expect(throws: DomainError<ControlReason>.self) { try router("custom-wm://maximize?target=window:abc") }
+        let badTarget = #expect(throws: ControlError.self) { try router("custom-wm://maximize?target=window:abc") }
         expectNoDifference(badTarget?.reason, .unknownTarget("window:abc"))
 
-        let unknownCmd = #expect(throws: DomainError<ControlReason>.self) { try router("custom-wm://warp-drive") }
+        let unknownCmd = #expect(throws: ControlError.self) { try router("custom-wm://warp-drive") }
         expectNoDifference(unknownCmd?.reason, .unknownCommand("warp-drive"))
     }
 
@@ -115,8 +114,13 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
         let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
         expectNoDifference(summary.focusedWindowID, 77)
+        expectNoDifference(summary.resolvedWindowID, 77)
         let written = recordedFrames.withLock { log in log }
-        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: DesktopFixtures.primaryDisplay.usableBounds, lane: .ordinary, placement: WindowPlacement.resolve(.region(rect: WindowPlacement.maximize), in: DesktopFixtures.primaryDisplay.usableBounds))])
+        let usableBounds = DesktopFixtures.primaryDisplay.usableBounds
+        let placement = WindowPlacement.resolve(.region(rect: WindowPlacement.maximize), in: usableBounds)
+        let before = try #require(initialState.windows[77])
+        expectNoDifference(summary.frames, [WindowFrameChange(windowID: 77, previous: before.frame, requested: usableBounds, achieved: usableBounds)])
+        expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, lane: .ordinary, placement: placement)])
 
         _ = await controller.dispatch(.execute(command: .stash(edge: .left)))
         _ = await controller.dispatch(.input(.pointerMoved(location: CGPoint(x: 4, y: 200), timestamp: .milliseconds(100))))
@@ -133,7 +137,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(saved.map(\.name), ["Daily"])
         #expect(recordedToasts.withLock { log in log.contains("Daily") })
 
-        let missingLayout = await #expect(throws: DomainError<ControlReason>.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
+        let missingLayout = await #expect(throws: ControlError.self) { try await controller.execute(.workspace(action: .applyNamed(name: "Nonexistent"))) }
         expectNoDifference(missingLayout?.reason, .layoutNotFound("Nonexistent"))
 
         _ = await controller.shutdown()
@@ -143,45 +147,42 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test(.socketDirectory) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "denied.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        let failures = Mutex<[DomainError<ControlReason>]>([])
-        let serving = Task.immediate {
-            try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1, onDrop: { error in failures.withLock { errors in errors.append(error) } })
+        let (failures, drop) = AsyncStream<ControlError>.makeStream()
+        defer { drop.finish() }
+        try await UnixSocket.withClient(
+            at: socketPath, receiveTimeout: .seconds(2),
+            serving: { ready in try await controller.serve(at: socketPath, requestTimeout: .seconds(2), allowedUID: Darwin.geteuid() &+ 1, onReady: ready, onDrop: { error in drop.yield(error) }) }
+        ) { peer in
+            let failure = try #require(await failures.first { _ in true })
+            let error = try #require(failure.reason[case: \.rpc]?.reason[case: \.transport])
+            expectNoDifference(error.domain, NSPOSIXErrorDomain)
+            expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
+            expectNoDifference(try peer.readLine(), Data())
         }
-        defer { serving.cancel() }
-        let peer = try UnixSocket.connect(to: socketPath, receiveTimeout: .seconds(2))
-        defer { _ = Darwin.close(peer.rawValue) }
-        var byte: UInt8 = 0
-        expectNoDifference(unsafe Darwin.read(peer.rawValue, &byte, 1), 0)
-        let failure = try #require(failures.withLock { errors in errors.first })
-        let error = try #require(failure.reason[case: \.rpc]?.reason[case: \.transport])
-        expectNoDifference(error.domain, NSPOSIXErrorDomain)
-        expectNoDifference(error.code, Int(Errno.permissionDenied.rawValue))
-        serving.cancel()
-        try await serving.value
     }
 
     @Test(.socketDirectory) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
         let socketPath = FilePath(try #require(TemporaryDirectory.current).appending(component: "allowed.sock").path(percentEncoded: false))
         let controller = WindowController(effects: { _ in })
-        let serving = Task.immediate { try await controller.serve(at: socketPath, requestTimeout: .zero, onDrop: { Issue.record($0) }) }
-        defer { serving.cancel() }
-        let peer = try UnixSocket.connect(to: socketPath, receiveTimeout: .seconds(2))
-        defer { _ = Darwin.close(peer.rawValue) }
-        _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
-        let executed = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
-        expectNoDifference(executed.id, 1)
-        expectNoDifference(executed.result, .executed(summary: CommandExecutionSummary(command: .tileBalance, effectCount: 0, focusedWindowID: nil)))
-        _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"query"}"# + "\n").utf8))
-        let queried = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
-        let snapshot = await controller.snapshot
-        expectNoDifference(queried.id, 2)
-        expectNoDifference(queried.result, .desktop(snapshot: snapshot))
-        _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"# + "\n").utf8))
-        let selected = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
-        expectNoDifference(selected.id, 3)
-        expectNoDifference(selected.result, .windows(items: snapshot.windows))
-        serving.cancel()
-        try await serving.value
+        try await UnixSocket.withClient(
+            at: socketPath, receiveTimeout: .seconds(2), serving: { ready in try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: ready, onDrop: { Issue.record($0) }) }
+        ) { peer in
+            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"command":{"_tag":"tileBalance"}}}"# + "\n").utf8))
+            let executed = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+            expectNoDifference(executed.id, 1)
+            expectNoDifference(
+                executed.result,
+                .executed(summary: CommandExecutionSummary(command: .tileBalance, target: .focused, modifiers: [], resolvedWindowID: nil, frames: [], spaceSwitch: nil, focusedWindowID: nil)))
+            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":2,"method":"query"}"# + "\n").utf8))
+            let queried = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+            let snapshot = await controller.snapshot
+            expectNoDifference(queried.id, 2)
+            expectNoDifference(queried.result, .desktop(snapshot: snapshot))
+            _ = try peer.writeAll(Data((#"{"jsonrpc":"2.0","id":3,"method":"query","params":{"kind":"windows"}}"# + "\n").utf8))
+            let selected = try JSONDecoder().decode(SocketReply<WindowControlReply>.self, from: peer.readLine())
+            expectNoDifference(selected.id, 3)
+            expectNoDifference(selected.result, .windows(items: snapshot.windows, projected: snapshot.projectedWindowIDs))
+        }
     }
 
     @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {

@@ -56,9 +56,11 @@ jobs:
             id-token: write # exchanges for the niks3 OIDC token
         env:
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
+            NX_SWIFT_REQUIRE_PROJECT_GRAPH: 'true'
         outputs:
             commit: ${{ steps.release.outputs.commit }}
             plan: ${{ steps.release.outputs.plan }}
+            attempt: ${{ github.run_attempt }}
         steps:
             - name: Check out repository history
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,35 +69,25 @@ jobs:
                   ref: ${{ github.sha }}
                   fetch-depth: 0
                   persist-credentials: false
-            - name: Resume the sealed release for this dispatch
-              if: ${{ !inputs.dry-run }}
-              env:
-                  GH_TOKEN: ${{ github.token }}
+            - name: Recover the release commit on retry
+              if: ${{ !inputs.dry-run && github.run_attempt > 1 }}
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
-                  if [[ -n "${commit}" ]]; then
-                      git checkout --detach "${commit}"
-                  else
-                      current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/${GITHUB_REF#refs/}" --jq .object.sha)"
-                      [[ "${current}" == "${GITHUB_SHA}" ]] || { echo '::error::Main advanced before release versioning'; exit 1; }
-                  fi
+                  git checkout --detach "${commit:-$GITHUB_SHA}"
             - name: Report the selected Apple SDK
               uses: $/.github/actions/apple-toolchain
               with:
                   select: 'true'
             - &setup-release
               name: Set up the release environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-release
             - &prepare-release
               name: Prepare the release workspace and native analyzers
-              run: nix run .#ci-release-setup -- pnpm msbuild-analyzer vcpkg
-            - &swift-analyzer
-              name: Prepare the Xcode project graph analyzer
-              run: node products/developer/nx/swift/analyzer/build.mjs
+              run: dev-setup vcpkg analyzers
             - name: Configure Xcode CMake presets
               run: pnpm exec nx run-many --targets=configure --configuration=xcode
             - id: release
@@ -153,19 +145,29 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
             - name: Setup Nix environment ci-browser
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-browser
             - name: Prepare browser release dependencies
-              run: nix run .#ci-browser-setup -- playwright
+              run: dev-setup playwright
             - &attach
               name: Attach release files to GitHub releases
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
+                  RELEASE_CHECKSUMS: &checksums ${{ runner.temp }}/sha256
               run: &attach-target pnpm exec nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
+            - &receipts
+              name: Record hashes of built release files
+              if: ${{ env.ATTACH != '' || env.RETAINED_ATTACH != '' }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: release-files-${{ needs.version.outputs.attempt }}-${{ github.job }}-${{ strategy.job-index || 0 }}
+                  path: *checksums
+                  if-no-files-found: error
+                  overwrite: true
             - id: google
               name: Exchange OIDC token for Chrome Web Store access
               if: ${{ env.PUBLISH != '' }}
@@ -211,6 +213,7 @@ jobs:
             RETAINED_PUBLISH: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.publish }}
             RELEASE_PAYLOAD: release-payload-${{ needs.version.outputs.commit }}.tar
             NX_DOTNET_REQUIRE_PROJECT_GRAPH: 'true'
+            NX_SWIFT_REQUIRE_PROJECT_GRAPH: 'true'
         steps:
             - *checkout
             - name: Verify the selected Apple SDK and Metal
@@ -220,7 +223,6 @@ jobs:
                   metal: ${{ fromJSON(needs.version.outputs.plan).deliver.cmake || fromJSON(needs.version.outputs.plan).deliver.codesign }}
             - *setup-release
             - *prepare-release
-            - *swift-analyzer
             - name: Configure Xcode CMake presets
               if: ${{ fromJSON(needs.version.outputs.plan).deliver.cmake }}
               run: pnpm exec nx run-many --targets=configure --configuration=xcode
@@ -284,6 +286,7 @@ jobs:
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
+                  RELEASE_CHECKSUMS: *checksums
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
@@ -292,9 +295,11 @@ jobs:
               if: ${{ env.RETAINED_ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
+                  RELEASE_CHECKSUMS: *checksums
               run: |
                   tar -xf "${RUNNER_TEMP}/${RELEASE_PAYLOAD}"
                   pnpm exec nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
+            - *receipts
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
@@ -356,7 +361,13 @@ jobs:
             credentials:
                 username: ${{ github.repository_owner }}
                 password: ${{ secrets.EPIC_GHCR_TOKEN }}
-            options: --memory=20g -v /nix:/nix:ro -v /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
+            options: --memory=20g
+            env:
+                NIX_JOB_TEMP: ${{ vars.UNREAL_RUNNER_TEMP }}
+            volumes:
+                - /nix:/nix:ro
+                - /nix/var/nix/daemon-socket:/nix/var/nix/daemon-socket
+                - ${{ vars.UNREAL_RUNNER_TEMP }}:${{ vars.UNREAL_RUNNER_TEMP }}
         env:
             ATTACH: ${{ matrix.projects }}
             HOME: /home/ue4
@@ -367,15 +378,16 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Setup Nix environment ci-unreal
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   install: skip
                   dev-shell: ci-unreal
             - name: Prepare Unreal release dependencies
-              run: nix run .#ci-unreal-setup -- pnpm
+              run: dev-setup pnpm
             - *attach
+            - *receipts
             - name: Upload Unreal failure reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -397,6 +409,7 @@ jobs:
         timeout-minutes: 10
         environment: *release
         permissions:
+            actions: read # retrieves checksums from delivery jobs
             contents: write # publishes drafts after delivery and attestation
             id-token: write # signs attestations through Sigstore
             attestations: write # stores attestations
@@ -407,41 +420,52 @@ jobs:
             ASSET_TAGS: ${{ toJSON(fromJSON(needs.version.outputs.plan).assetTags) }}
             RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
         steps:
-            - name: Verify annotated release tags
+            - name: Download checksums from this release plan
+              if: ${{ fromJSON(needs.version.outputs.plan).assetTags[0] != null }}
+              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: release-files-${{ needs.version.outputs.attempt }}-*
+                  path: ${{ runner.temp }}/receipts
+            - name: Verify annotated release tags and enumerate uploads
               env:
                   QUERY: >-
-                      query($owner: String!, $name: String!, $ref: String!, $tag: String!) {
+                      query($owner: String!, $name: String!, $ref: String!, $tag: String!, $endCursor: String) {
                         repository(owner: $owner, name: $name) {
                           ref(qualifiedName: $ref) { prefix name target { ... on Tag { target { ... on Commit { oid } } } } }
-                          release(tagName: $tag) { databaseId tagName isDraft url }
+                          release(tagName: $tag) {
+                            databaseId tagName isDraft url
+                            releaseAssets(first: 100, after: $endCursor) { nodes { name digest } pageInfo { hasNextPage endCursor } }
+                          }
                         }
                       }
               run: |-
-                  jq -r '.[]' <<< "$TAGS" | while IFS= read -r tag; do
-                      gh api graphql -F owner='{owner}' -F name='{repo}' -f "tag=$tag" -f "ref=refs/tags/$tag" -f "query=$QUERY" |
-                          jq -er --arg tag "$tag" --arg commit "$RELEASE_COMMIT" '
-                              .data.repository |
-                              (select(.ref.prefix == "refs/tags/" and .ref.name == $tag and .ref.target.target.oid == $commit)
-                                // error("Annotated tag \($tag) does not identify the built commit")) |
-                              .release | (select(.tagName == $tag and (.databaseId | type == "number" and . > 0) and
-                                  (.isDraft | type == "boolean") and (.url | type == "string" and length > 0))
-                                // error("Missing release for \($tag)")) |
-                              [.databaseId, .tagName, .isDraft, .url] | @tsv'
-                  done > "$RUNNER_TEMP/release-ids"
+                  cd "$RUNNER_TEMP"
+                  jq -j '.[] | ., "\u0000"' <<< "$TAGS" |
+                      xargs -0 -r -I{} gh api graphql --paginate --slurp -F owner='{owner}' -F name='{repo}' \
+                          -f 'tag={}' -f 'ref=refs/tags/{}' -f "query=$QUERY" |
+                      jq -es --argjson tags "$TAGS" --argjson expected "$ASSET_TAGS" '
+                          def require(valid; reason): select(valid) // error(reason);
+                          map(map(.data.repository) | .[0].release as $r |
+                              require(all(.[]; .ref.prefix == "refs/tags/" and .ref.name == $r.tagName and .ref.target.target.oid == env.RELEASE_COMMIT and .release.databaseId == $r.databaseId);
+                                  "Annotated tag does not identify the built commit: \($r.tagName)") |
+                              require(($r.databaseId | type == "number" and . > 0) and ($r.isDraft | type == "boolean") and ($r.url | length > 0); "Missing release for \($r.tagName)") |
+                              [.[].release.releaseAssets.nodes[] |
+                                  require((.name | test("\\A[^\r\n/]+\\z")) and (.digest // "" | test("\\Asha256:[0-9a-f]{64}\\z")); "Incomplete asset for \($r.tagName): \(.name)") |
+                                  "\(.digest | ltrimstr("sha256:"))  \($r.tagName)/\(.name)"] as $files |
+                              {id: $r.databaseId, tag: $r.tagName, draft: $r.isDraft, url: $r.url, files: $files}) |
+                          require(map(.tag) == $tags; "Incomplete release set") |
+                          require((map(select(.files | length > 0).tag) | sort) == ($expected | sort); "Attachment tags differ from the release plan")' > releases.json
             - id: assets
-              name: Resolve release asset digests
+              name: Match uploaded files to build checksums
               run: |-
-                  endpoint="repos/${GITHUB_REPOSITORY}/releases"
-                  while IFS=$'\t' read -r id tag _; do
-                      gh api --paginate --slurp "${endpoint}/${id}/assets?per_page=100" |
-                          jq -jes --arg tag "$tag" --argjson expected "$ASSET_TAGS" '
-                              def require(valid; reason): select(valid) // error(reason);
-                              require(length == 1 and (.[0] | type == "array" and length > 0 and all(.[]; type == "array")); "Missing release asset pages for \($tag)") |
-                              .[0] | add | require(length > 0 or (IN($tag; $expected[]) | not); "No uploaded assets for \($tag)") |
-                              map(require(.state == "uploaded" and (.name // "" | test("\\A[^\r\n]+\\z")) and (.digest // "" | test("\\Asha256:[0-9a-f]{64}\\z"));
-                                  "Incomplete uploaded asset for \($tag): \(.name)") | "\(.digest | ltrimstr("sha256:"))  \($tag)/\(.name)\n") | join("")'
-                  done < "${RUNNER_TEMP}/release-ids" > "${RUNNER_TEMP}/checksums.txt"
-                  [[ ! -s "$RUNNER_TEMP/checksums.txt" ]] || printf 'present=true\n' >> "${GITHUB_OUTPUT}"
+                  cd "$RUNNER_TEMP"
+                  shopt -s globstar nullglob
+                  export LC_ALL=C
+                  sort receipts/**/sha256 </dev/null > built
+                  jq -r '.[].files[]' releases.json | sort > uploaded
+                  diff -u built uploaded
+                  sed "s|  |  $RELEASE_COMMIT/|" built > checksums.txt
+                  [[ ! -s checksums.txt ]] || printf 'present=true\n' >> "$GITHUB_OUTPUT"
             - name: Attest release assets
               if: ${{ steps.assets.outputs.present == 'true' }}
               uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -449,10 +473,9 @@ jobs:
                   subject-checksums: ${{ runner.temp }}/checksums.txt
             - name: Publish verified releases
               run: |-
-                  printf '### Releases at %s\n\n' "${RELEASE_COMMIT}" >> "${GITHUB_STEP_SUMMARY}"
-                  while IFS=$'\t' read -r id tag draft url; do
-                      if [[ "${draft}" == 'true' ]]; then
-                          url="$(gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${id}" -F draft=false --jq .html_url)"
-                      fi
-                      printf -- '- [%s](%s)\n' "${tag}" "${url}" >> "${GITHUB_STEP_SUMMARY}"
-                  done < "${RUNNER_TEMP}/release-ids"
+                  cd "$RUNNER_TEMP"
+                  {
+                      jq -r '"### Releases at \(env.RELEASE_COMMIT)\n", (.[] | select(.draft | not) | "- [\(.tag)](\(.url))")' releases.json
+                      jq -r '.[] | select(.draft) | .id' releases.json |
+                          xargs -r -I{} gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/{}" -F draft=false --jq '"- [\(.tag_name)](\(.html_url))"'
+                  } >> "$GITHUB_STEP_SUMMARY"

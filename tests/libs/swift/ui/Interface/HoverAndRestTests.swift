@@ -114,7 +114,8 @@ internal import Testing
         defer { window.contentView = nil }
 
         let enter = unsafe NSEvent.enterExitEvent(
-            with: .mouseEntered, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil)
+            with: .mouseEntered, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0,
+            userData: nil)
         let enterEvent = try #require(enter)
         let move = NSEvent.mouseEvent(
             with: .mouseMoved, location: NSPoint(x: 12, y: 24), modifierFlags: [.option], timestamp: 1.0, windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 0, pressure: 0)

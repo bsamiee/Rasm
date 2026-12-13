@@ -259,6 +259,19 @@ auto lettering_of(const Reader& reader, const Candidate& candidate, Clock::time_
     unreachable_enumerator();
 }
 
+auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipeline& pipeline, unsigned int serial) -> void {
+    const bool settled = held.labeled_frame == serial && held.labeled_revision == held.revision;
+    const auto pending = held.frame && !settled ? std::optional<const Frame&>{*held.frame} : std::nullopt;
+    std::ranges::for_each(pending, [&](const Frame& frame) {
+        const View_canvas canvas{.prefix = ON_Xform::IdentityTransformation, .device = frame.view.device, .view = frame.view};
+        held.candidates.clear();
+        const auto readers = indices_of(list.rows->parts) | std::views::transform([&](std::uint32_t part) { return Reader{list, held, part}; });
+        collect(readers | std::views::filter(in_model), pipeline, canvas, frame.view.port, frame.at);
+        held.labeled_frame = serial;
+        held.labeled_revision = held.revision;
+    });
+}
+
 }
 
 // --- [BOUNDS]
@@ -320,36 +333,25 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> v
 }
 
 auto declutter(const State& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
-    const auto* const viewport = pipeline.GetRhinoVP();
-    if (!evaluation.frame || viewport == nullptr || (evaluation.labeled_frame == evaluation.frame->serial && evaluation.labeled_revision == evaluation.revision)) {
-        return;
-    }
-    const unsigned int serial = evaluation.frame->serial;
-    const auto settled = [serial](const Evaluation& held) { return held.labeled_frame == serial && held.labeled_revision == held.revision; };
-    const auto at = evaluation.frame->at;
-    const auto shown = [&](const List& list) {
-        return &list != &drawing && !magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden) && hosted(state, list.handle, *viewport, &Host::shows);
-    };
-    std::vector<std::reference_wrapper<Candidate>> board;
-    const auto insert = [&](const List& list, Evaluation& held) {
-        if (held.frame && !settled(held)) {
-            const Frame& frame = *held.frame;
-            const View_canvas canvas{.prefix = ON_Xform::IdentityTransformation, .device = frame.view.device, .view = frame.view};
-            held.candidates.clear();
-            collect(indices_of(list.rows->parts) | std::views::transform([&](std::uint32_t part) { return Reader{list, held, part}; }) | std::views::filter(in_model),
-                pipeline,
-                canvas,
-                frame.view.port,
-                frame.at);
-            held.labeled_frame = serial;
-            held.labeled_revision = held.revision;
-        }
-        board.append_range(held.candidates | std::views::filter([&](const Candidate& candidate) { return in_model(Reader{list, held, candidate.part}); }));
-    };
-    auto neighbors = state.lists.entries() | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }) | std::views::filter(shown);
-    insert(drawing, evaluation);
-    std::ranges::for_each(neighbors, [&](List& list) { std::ranges::for_each(prepare_frame(list, pipeline, {}, at), std::bind_front(insert, std::cref(list))); });
-    resolve_candidates(board);
+    const auto viewport = borrowed(pipeline.GetRhinoVP());
+    const bool stale = evaluation.frame && (evaluation.labeled_frame != evaluation.frame->serial || evaluation.labeled_revision != evaluation.revision);
+    const auto pending = stale ? viewport : std::nullopt;
+    std::ranges::for_each(pending, [&](const CRhinoViewport& view) {
+        const unsigned int serial = evaluation.frame->serial;
+        const auto at = evaluation.frame->at;
+        const auto shown = [&](const List& list) {
+            return &list != &drawing && !magic_enum::enum_flags_test(list.rows->presence, rasm_rhino_presence_flags_hidden) && hosted(state, list.handle, view, &Host::shows);
+        };
+        std::vector<std::reference_wrapper<Candidate>> board;
+        const auto insert = [&](const List& list, Evaluation& held) {
+            refresh_candidates(list, held, pipeline, serial);
+            board.append_range(held.candidates | std::views::filter([&](const Candidate& candidate) { return in_model(Reader{list, held, candidate.part}); }));
+        };
+        auto neighbors = state.lists.entries() | std::views::transform([](const auto entry) -> List& { return *entry.value.get(); }) | std::views::filter(shown);
+        insert(drawing, evaluation);
+        std::ranges::for_each(neighbors, [&](List& list) { std::ranges::for_each(prepare_frame(list, pipeline, {}, at), std::bind_front(insert, std::cref(list))); });
+        resolve_candidates(board);
+    });
 }
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> void {

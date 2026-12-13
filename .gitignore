@@ -16,7 +16,6 @@ node_modules/
 .nx/workspace-data
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
-/.cargo/rustc-source
 __pycache__/
 
 # --- [OUTPUTS]

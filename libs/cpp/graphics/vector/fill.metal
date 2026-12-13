@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/vector/vector.h"
 
@@ -11,25 +9,6 @@ struct Vector_tile_attachment {
     half4 color [[color(0)]];
     float4 winding [[color(1)]];
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
-
-static inline auto composite_primitive(const rasm_vector_primitive primitive, const float pixel_width, const float2 draws, const float clip_mask = 1.0F) {
-    const auto layer = [pixel_width, clip_mask, mode = uint(primitive.blend_mode)](const half4 backdrop, const float4 color, const float signed_distance, const float draw) {
-        const float coverage = sdf_aa_fill(signed_distance, pixel_width) * clip_mask;
-        const float alpha = color.a * coverage;
-        const half4 source = mode == blending_mode_code_dissolve ? premultiply(half4(half3(color.rgb), half(draw < alpha))) : premultiply(half4(color), half(coverage));
-        return blend_premultiplied(backdrop, source, mode);
-    };
-    return [=](const half4 backdrop, const float2 field) {
-        const half4 filled = layer(backdrop, primitive.fill_color, vector_signed_distance(field, primitive.fill_rule), draws.x);
-        return primitive.stroke_width > 0.0F ? layer(filled, primitive.stroke_color, field.y - 0.5F * primitive.stroke_width, draws.y) : filled;
-    };
-}
-
-}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -43,7 +22,7 @@ static inline auto composite_primitive(const rasm_vector_primitive primitive, co
     const rasm_vector_primitive primitive = primitives[in.primitive_index];
     const float2 draws = primitive.blend_mode == blending_mode_code_dissolve ? unit_draws(pcg(uint3(uint2(in.position.xy), in.primitive_index))).xy : float2(0.0F);
     const float clip = vector_clip_mask(clip_spans[in.primitive_index], clips, molecules, in.sample_point, pixel_width);
-    return Vector_tile_attachment{composite_primitive(primitive, pixel_width, draws, clip)(tile.color, tile.winding.rg), float4(0.0F)};
+    return Vector_tile_attachment{vector_composite(primitive, pixel_width, draws, clip)(tile.color, tile.winding.rg), float4(0.0F)};
 }
 
 [[kernel]] void vector_resolve_compute(metal::texture2d<half, metal::access::write> output [[texture(0)]],
@@ -63,7 +42,7 @@ static inline auto composite_primitive(const rasm_vector_primitive primitive, co
         const auto covered = [&] {
             const float clip = vector_clip_mask(clip_spans[index], clips, molecules, pixel, 1.0F);
             const float2 draws = clip > 0.0F && primitive.blend_mode == blending_mode_code_dissolve ? unit_draws(pcg(uint3(gid, index))).xy : float2(0.0F);
-            return clip > 0.0F ? composite_primitive(primitive, 1.0F, draws, clip)(backdrop, vector_field(primitive, molecules, pixel)) : backdrop;
+            return clip > 0.0F ? vector_composite(primitive, 1.0F, draws, clip)(backdrop, vector_field(primitive, molecules, pixel)) : backdrop;
         };
         return vector_reaches(primitive, pixel, pixel) ? covered() : backdrop;
     };

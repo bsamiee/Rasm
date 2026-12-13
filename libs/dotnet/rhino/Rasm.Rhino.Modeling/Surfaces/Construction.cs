@@ -1,5 +1,6 @@
 using Rasm.Rhino.Modeling.Curves;
 using Rhino.Geometry.Collections;
+using SuperLinq;
 
 namespace Rasm.Rhino.Modeling.Surfaces;
 
@@ -76,20 +77,20 @@ public static class SurfaceConstruction {
     // --- [HERMITE]
 
     public static IO<NurbsSurface> Hermite(HermiteGrid grid) =>
-        from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
-        from filled in IO.lift(() => {
-            grid.U.Values.Iter(hermite.SetUParameterAt);
-            grid.V.Values.Iter(hermite.SetVParameterAt);
-            grid.Stations.Iter((index, station) => {
-                (int u, int v) = int.DivRem(index, grid.V.Values.Count);
-                hermite.SetPointAt(u, v, station.Point);
-                hermite.SetUTangentAt(u, v, station.UTangent);
-                hermite.SetVTangentAt(u, v, station.VTangent);
-                hermite.SetTwistAt(u, v, station.Twist);
-            });
-        })
-        from surface in Products.Of(hermite.ToNurbsSurface)
-        select surface;
+        (from hermite in use(() => new HermiteSurface(grid.U.Values.Count, grid.V.Values.Count))
+         from filled in IO.lift(() => {
+             grid.U.Values.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter));
+             grid.V.Values.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter));
+             grid.Stations.ForEach((station, index) => {
+                 (int u, int v) = int.DivRem(index, grid.V.Values.Count);
+                 hermite.SetPointAt(u, v, station.Point);
+                 hermite.SetUTangentAt(u, v, station.UTangent);
+                 hermite.SetVTangentAt(u, v, station.VTangent);
+                 hermite.SetTwistAt(u, v, station.Twist);
+             });
+         })
+         from surface in Products.Of(hermite.ToNurbsSurface)
+         select surface).Bracket();
 
     // --- [REFITTING]
 

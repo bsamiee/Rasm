@@ -193,7 +193,13 @@ internal enum EffectShaderID: String, CaseIterable, Sendable {
     }
 
     private func built(from uniforms: Data, colors: [Color] = [], arguments: [Shader.Argument] = []) -> Shader {
-        var shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: rawValue), arguments: [.boundingRect, .data(uniforms)] + colors.map(Shader.Argument.color) + arguments)
+        let colorProbes: [Shader.Argument] =
+            switch self {
+            case .gaussianBlur, .dualKawaseBlur, .variableMaskBlur, .backdropBlur, .directionalRadialBlur, .spectralRainbowBlur: VisualShaderParameters.destinationColorArguments
+            default: []
+            }
+        var shader = Shader(
+            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: rawValue), arguments: [.boundingRect, .data(uniforms)] + colors.map(Shader.Argument.color) + colorProbes + arguments)
         shader.dithersColor = traits.dithersColor
         return shader
     }

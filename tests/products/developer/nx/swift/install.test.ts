@@ -20,7 +20,7 @@ const archiving = (INSTALL_PATH: string) => [
     'sh',
     '-c',
     'if [ "$2" = -showBuildSettings ]; then printf %s "$0"; else bundle="$3/Products$1/Viewer.app/Contents/MacOS"; mkdir -p "$bundle" && printf new > "$bundle/Viewer"; fi',
-    Formatter.formatJson([{ action: 'archive', buildSettings: { PRODUCT_TYPE: 'com.apple.product-type.application', TARGET_BUILD_DIR: 'build', FULL_PRODUCT_NAME: 'Viewer.app', INSTALL_PATH, HOME: INSTALL_PATH } }]),
+    Formatter.formatJson([{ action: 'archive', buildSettings: { PRODUCT_TYPE: 'com.apple.product-type.application', TARGET_BUILD_DIR: 'build', FULL_PRODUCT_NAME: 'Viewer.app', INSTALL_PATH } }]),
     INSTALL_PATH,
 ];
 

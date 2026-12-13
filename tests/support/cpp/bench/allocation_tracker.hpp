@@ -5,7 +5,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 
 namespace rasm::bench {
@@ -24,7 +23,7 @@ public:
     auto Start() -> void override;
     auto Stop(Result& result) -> void override;
 
-    static auto current() noexcept -> std::optional<std::reference_wrapper<Allocation_tracker>>;
+    static auto current() noexcept -> std::optional<Allocation_tracker&>;
 
     auto begin_timed_window() noexcept -> void;
     auto pause_timed_window() noexcept -> void;

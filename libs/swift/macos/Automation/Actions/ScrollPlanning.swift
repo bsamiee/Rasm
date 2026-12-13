@@ -14,25 +14,25 @@ extension ActionStep {
     // --- [ANCESTRY]
 
     static func nearest<Found>(
-        along chain: some Sequence<Result<AXUIElement, DomainError<WindowServerReason>>>, _ select: @escaping (AXUIElement) throws(DomainError<AutomationReason>) -> Found?
-    ) throws(DomainError<AutomationReason>) -> Found? {
-        try chain.lazy.map { link in Result { () throws(DomainError<AutomationReason>) in try select(DomainError<AutomationReason>.catching { try link.get() }) } }.first { found in
+        along chain: some Sequence<Result<AXUIElement, WindowServerError>>, _ select: @escaping (AXUIElement) throws(AutomationError) -> Found?
+    ) throws(AutomationError) -> Found? {
+        try chain.lazy.map { link in Result { () throws(AutomationError) in try select(AutomationError.catching { try link.get() }) } }.first { found in
             switch found {
             case .success(.none): false
             case .success(.some), .failure: true
             }
-        }.flatMap { found throws(DomainError<AutomationReason>) in try found.get() }
+        }.flatMap { found throws(AutomationError) in try found.get() }
     }
 
     // --- [HIT_TESTING]
 
     static func window(
         holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
-    ) throws(DomainError<AutomationReason>) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
+    ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let first = try hit(at: sample, in: process)
-        let start = try first.map { first throws(DomainError<AutomationReason>) in try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess) ?? first }
-        let under = try start.map { start throws(DomainError<AutomationReason>) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
+        let start = try first.map { first throws(AutomationError) in try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess) ?? first }
+        let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
         let drawing = under?.drawingWindow(using: windowRecords)
         let presenting = first?.drawingWindowID
         let frame = under?.frame
@@ -47,14 +47,14 @@ extension ActionStep {
         return switch shown {
         case let shown?: shown
         case nil:
-            try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && bar.frame.contains(point) }.filter { bar throws(DomainError<AutomationReason>) in
+            try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && bar.frame.contains(point) }.filter { bar throws(AutomationError) in
                 try hit(at: sample, in: bar.owner)?.actualProcess == process
             }.map { bar in (bar.number, bar.owner, nil, nil, nil) }.first
         }
     }
 
-    private static func hit(at sample: ActionStep.Sample, in process: pid_t?) throws(DomainError<AutomationReason>) -> AXUIElement? {
-        try process.map(AXUIElementCreateApplication).flatMap { root throws(DomainError<AutomationReason>) -> AXUIElement? in
+    private static func hit(at sample: ActionStep.Sample, in process: pid_t?) throws(AutomationError) -> AXUIElement? {
+        try process.map(AXUIElementCreateApplication).flatMap { root throws(AutomationError) -> AXUIElement? in
             var found: AXUIElement?
             return switch unsafe AXUIElementCopyElementAtPosition(root, Float(sample.at.x), Float(sample.at.y), &found) {
             case .success: found
@@ -64,10 +64,10 @@ extension ActionStep {
         }
     }
 
-    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>) throws(DomainError<AutomationReason>) -> AXUIElement {
+    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>) throws(AutomationError) -> AXUIElement {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let served = try (depth > 0 ? host.elements(.children) : []).first { child in child.actualProcess != host.actualProcess && child.frame?.contains(point) == true }
-        let deeper = try served.flatMap { child throws(DomainError<AutomationReason>) in try hit(at: sample, in: child.actualProcess) }
+        let deeper = try served.flatMap { child throws(AutomationError) in try hit(at: sample, in: child.actualProcess) }
         return switch deeper {
         case let deeper? where deeper.actualProcess != host.actualProcess && !seen.contains(deeper): try descend(from: deeper, at: sample, depth: depth - 1, seen: seen.union([deeper]))
         case let deeper?: deeper
@@ -81,31 +81,30 @@ extension ActionStep {
 
     func scrolled(
         _ mode: Scrolling, on session: ApplicationSession, windowRecords: [WindowRecord], policy: ActionPolicy
-    ) async throws(DomainError<AutomationReason>) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
+    ) async throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?)? {
         let process = session.instance.process.pid
         return switch action {
         case .input(.wheel(let distance, let unit), let path, .none, _, _, _, _, _):
             try await session.perform(on: path.first?[case: \.element]) {
-                aimed throws(DomainError<AutomationReason>) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?) in
+                aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?) in
                 let scrolling = unit == .line && mode == .writing ? .reading : mode
-                let reached = try path.first?[case: \.point].flatMap { sample throws(DomainError<AutomationReason>) in
+                let reached = try path.first?[case: \.point].flatMap { sample throws(AutomationError) in
                     try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, connection: session.connection, policy: policy)
                 }
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
                 let asked = Self.bars.indices.filter { axis in distance[axis] != 0 }
-                let area = try under.flatMap { under throws(DomainError<AutomationReason>) in
-                    try Self.nearest(along: under.parentChain) { ancestor throws(DomainError<AutomationReason>) in
+                let area = try under.flatMap { under throws(AutomationError) in
+                    try Self.nearest(along: under.parentChain) { ancestor throws(AutomationError) in
                         try Self.geometry(of: ancestor).flatMap { shape in
                             (shape.span.map { span in asked.contains { axis in span[axis] > 0 } } ?? true) ? (element: ancestor, frame: shape.frame, span: shape.span) : nil
                         }
                     }
                 }
-                return try area.map { area throws(DomainError<AutomationReason>) in
+                return try area.map { area throws(AutomationError) in
                     let moving = asked.filter { axis in area.span.map { span in span[axis] > 0 } ?? true }
-                    let scrollers = try moving.map { axis throws(DomainError<AutomationReason>) in
-                        try area.element.elements(Self.bars[axis]).first.flatMap { bar throws(DomainError<AutomationReason>) in
-                            try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
+                    let scrollers = try moving.map { axis throws(AutomationError) in
+                        try area.element.elements(Self.bars[axis]).first.flatMap { bar throws(AutomationError) in try bar.value(.value)?.number.map { before in (axis: axis, bar: bar, before: before) }
                         }
                     }.compactMap(\.self)
                     let pending = (scrollers.count == moving.count ? area.span : nil).map { span in
@@ -116,9 +115,8 @@ extension ActionStep {
                     let moved: Int? =
                         switch (scrolling, pending) {
                         case (.writing, let pending?):
-                            try pending.map { scroller throws(DomainError<AutomationReason>) in try scroller.bar.settable(.value) }.allSatisfy(\.self)
-                                ? pending.count { scroller throws(DomainError<AutomationReason>) in try scroller.bar.scroll(to: scroller.goal).map { after in after != scroller.before } ?? false }
-                                : nil
+                            try pending.map { scroller throws(AutomationError) in try scroller.bar.settable(.value) }.allSatisfy(\.self)
+                                ? pending.count { scroller throws(AutomationError) in try scroller.bar.scroll(to: scroller.goal).map { after in after != scroller.before } ?? false } : nil
                         case (.reading, _), (.reporting, _), (.writing, nil): nil
                         }
                     let proof: StepOutcome.Proof? =
@@ -147,21 +145,21 @@ extension ActionStep {
 
     static func reach(
         _ element: AXUIElement?, at ref: Int, by contact: Input.Contact
-    ) throws(DomainError<AutomationReason>) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
+    ) throws(AutomationError) -> (sample: ActionStep.Sample, window: CGWindowID?, tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) {
         let element =
             switch element {
             case let element?: element
-            case nil: throw DomainError<AutomationReason>(subject: "ref \(ref)", reason: .notOpen(nearest: []))
+            case nil: throw AutomationError(subject: "ref \(ref)", reason: .notOpen(nearest: []))
             }
         let refusal = { (answer: AXError, subject: String, refusing: AXUIElement) -> StepOutcome.Attempt in
-            StepOutcome.Attempt(route: .accessibility, failure: DomainError<AutomationReason>(answer, subject: subject, process: refusing.process, call: .action))
+            StepOutcome.Attempt(route: .accessibility, failure: AutomationError(answer, subject: subject, process: refusing.process, call: .action))
         }
-        let revealed = try element.frame.flatMap { aimed throws(DomainError<AutomationReason>) in
-            try nearest(along: element.parentChain.dropFirst()) { ancestor throws(DomainError<AutomationReason>) in
+        let revealed = try element.frame.flatMap { aimed throws(AutomationError) in
+            try nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) in
                 try geometry(of: ancestor).flatMap { shape in
                     shape.frame.flatMap { frame in shape.span.flatMap { span in frame.contains(CGPoint(x: aimed.midX, y: aimed.midY)) ? nil : (element: ancestor, frame: frame, span: span) } }
                 }
-            }.map { area throws(DomainError<AutomationReason>) -> (tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) in
+            }.map { area throws(AutomationError) -> (tried: [StepOutcome.Attempt], scrolled: StepOutcome.Scrolled?) in
                 let shown: AXError = area.element.parameterized(.scrollToShowDescendant, element).answer
                 let offset = SIMD2<Double>(aimed.midX - area.frame.midX, aimed.midY - area.frame.midY)
                 let tried: [StepOutcome.Attempt] =
@@ -171,9 +169,9 @@ extension ActionStep {
                         [refusal(shown, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element)]
                     case let answer: throw refusal(answer, "\(NSAccessibility.ParameterizedAttribute.scrollToShowDescendant.rawValue) of \(area.element.diagnosticName)", area.element).failure
                     }
-                let moved = try bars.indices.map { axis throws(DomainError<AutomationReason>) in
-                    try area.element.elements(bars[axis]).first.flatMap { bar throws(DomainError<AutomationReason>) in
-                        try bar.value(.value)?.number.flatMap { value throws(DomainError<AutomationReason>) -> Double? in
+                let moved = try bars.indices.map { axis throws(AutomationError) in
+                    try area.element.elements(bars[axis]).first.flatMap { bar throws(AutomationError) in
+                        try bar.value(.value)?.number.flatMap { value throws(AutomationError) -> Double? in
                             switch shown {
                             case .success: value
                             case _: try area.span[axis] > 0 ? bar.scroll(to: min(max(value + offset[axis] / area.span[axis], 0), 1)) : nil
@@ -192,7 +190,7 @@ extension ActionStep {
         let point =
             switch values[.activationPoint]?.point ?? values.frame.map({ frame in CGPoint(x: frame.midX, y: frame.midY) }) {
             case let point?: point
-            case nil: throw DomainError<AutomationReason>(subject: "position of \(element.diagnosticName)", reason: .absent)
+            case nil: throw AutomationError(subject: "position of \(element.diagnosticName)", reason: .absent)
             }
         let alternate: AXError? =
             switch contact {
@@ -203,7 +201,7 @@ extension ActionStep {
         return (Self.Sample(at: SIMD2(point.x, point.y)), element.drawingWindowID, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
     }
 
-    private static func geometry(of element: AXUIElement) throws(DomainError<AutomationReason>) -> (frame: CGRect?, span: SIMD2<Double>?)? {
+    private static func geometry(of element: AXUIElement) throws(AutomationError) -> (frame: CGRect?, span: SIMD2<Double>?)? {
         switch element.role == .scrollArea ? element.attributes([.position, .size, .contentSize]) : nil {
         case .none: nil
         case .some((.success, let values)):
@@ -212,33 +210,31 @@ extension ActionStep {
         }
     }
 
-    private static func report(of area: AXUIElement, clipping clip: CGRect?, within budget: Int) throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled {
-        let values = try bars.map { attribute throws(DomainError<AutomationReason>) in try area.elements(attribute).first?.value(.value)?.number }
-        let list = try area.elements(.contents).map { document throws(DomainError<AutomationReason>) in (document: document, rows: try document.elements(.visibleRows)) }.first { listed in
-            !listed.rows.isEmpty
-        }
+    private static func report(of area: AXUIElement, clipping clip: CGRect?, within budget: Int) throws(AutomationError) -> StepOutcome.Scrolled {
+        let values = try bars.map { attribute throws(AutomationError) in try area.elements(attribute).first?.value(.value)?.number }
+        let list = try area.elements(.contents).map { document throws(AutomationError) in (document: document, rows: try document.elements(.visibleRows)) }.first { listed in !listed.rows.isEmpty }
         let total: Int? =
             switch list?.document.valueCount(.rows) {
             case .some((.success, let count)): count
             case .some, nil: nil
             }
-        let rows = try (list?.rows ?? []).map { row throws(DomainError<AutomationReason>) -> StepOutcome.Scrolled.Row? in
+        let rows = try (list?.rows ?? []).map { row throws(AutomationError) -> StepOutcome.Scrolled.Row? in
             let placed = try row.element().element
             let visible = placed.frame.map { frame in clip?.intersects(frame) ?? true } ?? true
-            return try (visible ? placed.values[.index]?.number : nil).map { index throws(DomainError<AutomationReason>) in
+            return try (visible ? placed.values[.index]?.number : nil).map { index throws(AutomationError) in
                 StepOutcome.Scrolled.Row(index: Int(index), label: try label(of: row, read: placed, within: budget)?.text)
             }
         }.compactMap(\.self)
         return StepOutcome.Scrolled(horizontal: values[0], vertical: values[1], rows: total, showing: rows)
     }
 
-    private static func label(of row: AXUIElement, read placed: AccessibilityElement, within budget: Int) throws(DomainError<AutomationReason>) -> Control.Label? {
+    private static func label(of row: AXUIElement, read placed: AccessibilityElement, within budget: Int) throws(AutomationError) -> Control.Label? {
         switch placed.label(recognized: nil) {
         case let label?: label
         case nil:
-            try sequence(state: (pending: Array(row.elements(.children).reversed()), seen: Set([row]))) { state -> Result<Control.Label?, DomainError<AutomationReason>>? in
+            try sequence(state: (pending: Array(row.elements(.children).reversed()), seen: Set([row]))) { state -> Result<Control.Label?, AutomationError>? in
                 state.pending.popLast().map { next in
-                    Result { () throws(DomainError<AutomationReason>) in
+                    Result { () throws(AutomationError) in
                         state.seen.insert(next)
                         let cell = try next.element().element
                         let label = cell.cellLabel()
@@ -247,7 +243,7 @@ extension ActionStep {
                         return label
                     }
                 }
-            }.prefix(max(budget - 1, 0)).first { found in found != .success(nil) }.flatMap { found throws(DomainError<AutomationReason>) in try found.get() }
+            }.prefix(max(budget - 1, 0)).first { found in found != .success(nil) }.flatMap { found throws(AutomationError) in try found.get() }
         }
     }
 }

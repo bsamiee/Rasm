@@ -35,7 +35,7 @@ public struct CardGroupBoxStyle: GroupBoxStyle {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             configuration.label.font(theme.typography.headline).foregroundStyle(theme.colors.primary)
             configuration.content.frame(maxWidth: .infinity, alignment: .leading)
-        }.padding(theme.spacing.contentPadding).surface(tier, in: theme.radii.concentricShape(tier: .card))
+        }.padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card))
     }
 }
 
@@ -49,7 +49,7 @@ public struct ReadableFormStyle: FormStyle {
             ForEach(sections: configuration.content) { section in
                 VStack(alignment: .leading, spacing: theme.spacing.xs) {
                     section.header.font(theme.typography.headline).foregroundStyle(theme.colors.primary)
-                    DividedStack { section.content }.padding(theme.spacing.contentPadding).surface(.opaque(.raisedSurface), in: theme.radii.concentricShape(tier: .card))
+                    DividedStack { section.content }.padding(theme.spacing.contentPadding).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.card))
                     section.footer.font(theme.typography.footnote).foregroundStyle(theme.colors.secondary)
                 }
             }
@@ -141,7 +141,7 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
         let layout = AnyLayout(along: axis, spacing: gap)
         let outline =
             switch shape {
-            case .automatic, .rounded: AnyShape(theme.radii.concentricShape(tier: .control))
+            case .automatic, .rounded: AnyShape(theme.surfaceShape(.control))
             case .capsule: AnyShape(Capsule())
             case .circle: AnyShape(Circle())
             }

@@ -29,7 +29,7 @@ internal import Testing
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store) }
         let timedOut = NSError(domain: "Export", code: 7, userInfo: [NSUnderlyingErrorKey: URLError(.timedOut)])
         let unresolved = NSError(domain: "Export", code: 7, userInfo: [NSUnderlyingErrorKey: URLError(.cannotFindHost)])
-        for error in [timedOut, unresolved, timedOut] { logger.error("export failed", error: error) }
+        [timedOut, unresolved, timedOut].forEach { error in logger.error("export failed", error: error) }
         expectNoDifference(store.entries.map { entry in entry.metadata["occurrences"]?.description }, [nil, nil, "2"])
     }
 
@@ -78,7 +78,7 @@ internal import Testing
         let store = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in ThrottledLogHandler(store, capacity: 16) }
         let shared = NSError(domain: "Concurrent", code: 42)
-        await withDiscardingTaskGroup { group in for _ in 0..<8 { group.addTask { for _ in 0..<8 { logger.error("shared failure", error: shared) } } } }
+        await withDiscardingTaskGroup { group in (0..<8).forEach { _ in group.addTask { (0..<8).forEach { _ in logger.error("shared failure", error: shared) } } } }
         let counts: [Int] = store.entries.compactMap { entry in Int(entry.metadata["occurrences"]?.description ?? "1") }.sorted()
         expectNoDifference(counts, [1, 2, 4, 8, 16, 32, 64])
     }

@@ -1,5 +1,4 @@
 internal import Algorithms
-public import Encoding
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,7 +21,7 @@ private struct ScratchSlab: Sendable {
     let gpuAddress: MTLGPUAddress
     var lastUsedFrame: UInt64
 
-    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(DomainError<MetalPipelineReason>) {
+    init(device: any MTLDevice, length: Int, index: Int, frame: UInt64) throws(MetalPipelineError) {
         let buffer =
             switch device.makeBuffer(length: length, options: .storageModeShared) {
             case let allocated?: allocated
@@ -71,7 +70,7 @@ public struct ScratchArena: ~Copyable, Sendable {
 
     public var buffers: [any MTLBuffer] { slabs.map(\.buffer) }
 
-    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(DomainError<MetalPipelineReason>) -> any MTLHeap {
+    mutating func intermediatesHeap(for pipeline: any MTL4MachineLearningPipelineState) throws(MetalPipelineError) -> any MTLHeap {
         let requested = max(pipeline.intermediatesHeapSize, 1)
         switch modelHeap {
         case let heap? where heap.size >= requested: return heap
@@ -94,17 +93,17 @@ public struct ScratchArena: ~Copyable, Sendable {
         return slabs[registered...].map(\.buffer)[...]
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ value: borrowing T, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
         let slice = try reserve(byteCount: MemoryLayout<T>.stride, alignment: max(alignment, MemoryLayout<T>.alignment))
         withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
     }
 
-    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
+    public mutating func allocate<T: BitwiseCopyable>(_ values: Span<T>, alignment: Int = MemoryLayout<T>.alignment) throws(MetalPipelineError) -> ScratchSlice {
         try allocate(bytes: unsafe values.bytes, alignment: max(alignment, MemoryLayout<T>.alignment))
     }
 
-    package mutating func allocate(bytes: RawSpan, alignment: Int) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
+    package mutating func allocate(bytes: RawSpan, alignment: Int) throws(MetalPipelineError) -> ScratchSlice {
         let slice = try reserve(byteCount: bytes.byteCount, alignment: alignment)
         bytes.withUnsafeBytes { source in unsafe copySharedBytes(source, into: slice.buffer, at: slice.offset) }
         return slice
@@ -133,7 +132,7 @@ public struct ScratchArena: ~Copyable, Sendable {
         }
     }
 
-    private mutating func reserve(byteCount: Int, alignment: Int) throws(DomainError<MetalPipelineReason>) -> ScratchSlice {
+    private mutating func reserve(byteCount: Int, alignment: Int) throws(MetalPipelineError) -> ScratchSlice {
         let alignedSize = max(byteCount, 1)
         let effectiveAlignment =
             switch nextPowerOfTwo(max(alignment, Self.minimumConstantBufferAlignment)) {

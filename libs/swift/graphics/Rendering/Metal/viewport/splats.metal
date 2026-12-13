@@ -81,7 +81,7 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     keys[index] = uint2(index < count ? depth_key() : 0U, index);
 }
 
-[[kernel]] void viewport_splat_sort(device uint2* keys [[buffer(0)]], const constant uint2& step [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
+[[kernel]] void descending_key_sort(device uint2* keys [[buffer(0)]], const constant uint2& step [[buffer(1)]], const uint index [[thread_position_in_grid]]) {
     const uint low = (index & (step.x - 1U)) | ((index & ~(step.x - 1U)) << 1U);
     const uint high = low | step.x;
     const uint2 a = keys[low];

@@ -4,7 +4,9 @@ from base64 import b32encode
 from collections.abc import Mapping
 from functools import partial
 import importlib.resources
+from inspect import getfile
 from pathlib import Path
+import sys
 from types import MappingProxyType
 from typing import Annotated, Final, Self
 from uuid import NAMESPACE_URL, uuid5
@@ -100,6 +102,11 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return identifier.startswith(self.manifest.prefix)
 
     # --- [READS]
+
+    @property
+    def installed(self) -> Path:
+        """Returns the loaded extension's directory for Blender APIs that take filesystem paths."""
+        return Path(getfile(sys.modules[self.package])).parent
 
     def preferences[T: bpy.types.AddonPreferences](self, kind: type[T], /) -> Option[T]:
         """Reads the extension's add-on preferences as kind (`bpy.types.AddonPreferences` for any), Nothing while disabled or holding another class."""

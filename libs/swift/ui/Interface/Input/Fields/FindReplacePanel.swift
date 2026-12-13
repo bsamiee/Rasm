@@ -252,7 +252,7 @@ public struct FindReplacePanel: View {
                 }.disclosureGroupStyle(.automatic)
             case .readOnly: findRow(result)
             }
-        }.padding(theme.spacing.sm).surface(.panel, in: theme.radii.concentricShape(tier: .panel)).onExitCommand { (fieldHasMarkedText ? nil : onDismiss)?() }.task(id: input) {
+        }.padding(theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).onExitCommand { (fieldHasMarkedText ? nil : onDismiss)?() }.task(id: input) {
             let result = await query.search(input)
             switch searchInput {
             case input where !Task.isCancelled: query.publish(result)
@@ -329,7 +329,7 @@ public struct FindReplacePanel: View {
             query.options.formSymmetricDifference([option])
         } label: {
             Label(title, systemImage: systemImage).font(theme.typography.caption).foregroundStyle(theme.colors[isOn ? .accent : .secondary]).frame(width: 22, height: 22).background(
-                isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.radii.concentricShape(tier: .control))
+                isOn ? theme.colors[.selected].swiftUIColor : .clear, in: theme.surfaceShape(.control))
         }.buttonStyle(.plain).focused($focusedOption, equals: option).focusEffectDisabled().focusVisibleRing(isFocused: focusedOption == option).accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

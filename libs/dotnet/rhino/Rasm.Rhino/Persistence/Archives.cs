@@ -117,7 +117,8 @@ public static class Archives {
         let byIndex = toHashMap(read.Vertices.Map(static vertex => ((vertex.Identity.Type, vertex.Index), vertex.Identity)))
         let resolved = (from link in read.Links
                         let edge = from source in byId.Find(link.Source)
-                                   from target in link.Reference.Match(Left: index => byIndex.Find((link.Kind.Target, index)), Right: byId.Find)
+                                   from target in link.Reference.Match(Left: index => byIndex.Find((link.Kind.Target, index)),
+                                       Right: id => byId.Find(id).Filter(target => target.Type == link.Kind.Target))
                                    select new ComponentRelation(source, target, link.Kind)
                         select edge.ToEither(link)).PartitionSequence()
         let outEdges = resolved.Rights.ToLookup(static edge => edge.Source)

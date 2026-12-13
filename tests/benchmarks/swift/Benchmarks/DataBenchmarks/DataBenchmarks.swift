@@ -12,10 +12,12 @@ internal import Search
     case fault(code: Int, detail: String)
 }
 
-@ErrorReason private enum BenchFailureReason {
-    case invalidField(String)
-    case quotaExceeded(Int)
-    case wrapped(NSError)
+@ErrorStorage private struct BenchmarkError: DomainError {
+    @ErrorReason enum Reason {
+        case invalidField(String)
+        case quotaExceeded(Int)
+        case wrapped(NSError)
+    }
 }
 
 private struct SearchCatalogItem: Sendable {
@@ -33,7 +35,7 @@ private struct SearchFixture: Sendable {
 
 private struct ErrorChainFixture: Sendable {
     let inputs: [Int]
-    let deepError: DomainError<BenchFailureReason>
+    let deepError: BenchmarkError
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -92,9 +94,9 @@ private func makeErrorFixture(for regime: Regime) -> ErrorChainFixture {
         case .easy: 32
         case .hard: 2_048
         }
-    let leaf = DomainError<BenchFailureReason>(subject: "leaf", reason: .quotaExceeded(42))
-    let middle = DomainError<BenchFailureReason>(subject: "middle", reason: .wrapped(leaf as NSError))
-    let root = DomainError<BenchFailureReason>(subject: "root", reason: .wrapped(middle as NSError))
+    let leaf = BenchmarkError(subject: "leaf", reason: .quotaExceeded(42))
+    let middle = BenchmarkError(subject: "middle", reason: .wrapped(leaf as NSError))
+    let root = BenchmarkError(subject: "root", reason: .wrapped(middle as NSError))
     return ErrorChainFixture(inputs: Array(0..<count), deepError: root)
 }
 
@@ -122,7 +124,7 @@ private func measureTaggedJSONLines(_ records: [WireRecord]) throws -> Int {
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     let decoder = JSONDecoder()
     var digest = Hasher()
-    for record in records {
+    try records.forEach { record in
         let line = try JSONLines.encode(record, using: encoder)
         let decoded = try JSONLines.decode(WireRecord.self, from: line, using: decoder)
         precondition(decoded == record, "TaggedCodable round-trip parity")
@@ -159,8 +161,8 @@ private func measureErrorEncodingAndTraversal(_ fixture: ErrorChainFixture) thro
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
     let walker = EncodedError(error: fixture.deepError).causes()
     let wire = try encoder.encode(EncodedError(error: fixture.deepError, causes: .nest))
-    let traversed: Result<[Int], AggregateError<DomainError<BenchFailureReason>>> = AggregateError.traverse(fixture.inputs) { value in
-        value.isMultiple(of: 16) ? .failure(AggregateError(first: DomainError<BenchFailureReason>(subject: "item-\(value)", reason: .invalidField("slot")))) : .success(value &* 3)
+    let traversed: Result<[Int], AggregateError<BenchmarkError>> = AggregateError.traverse(fixture.inputs) { value in
+        value.isMultiple(of: 16) ? .failure(AggregateError(first: BenchmarkError(subject: "item-\(value)", reason: .invalidField("slot")))) : .success(value &* 3)
     }
     let summary: (succeeded: Int, failed: Int) =
         switch traversed {
@@ -178,11 +180,11 @@ private func measureErrorEncodingAndTraversal(_ fixture: ErrorChainFixture) thro
 private func measureSearchRanking(_ fixture: SearchFixture) -> Int {
     let locale = Locale(identifier: "en_US_POSIX")
     var digest = Hasher()
-    for query in fixture.queries {
+    fixture.queries.forEach { query in
         let matcher = SearchMatcher(query, locale: locale)
         let top = matcher.ranked(fixture.items, limit: fixture.limit) { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
         digest.combine(top.count)
-        for item in top.prefix(5) {
+        top.prefix(5).forEach { item in
             digest.combine(item.id)
             let ranges = matcher.emphasis(title: item.title, keywords: item.keywords, subtitle: item.subtitle)
             digest.combine(ranges.title.count)

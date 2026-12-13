@@ -208,6 +208,13 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
         owned.Rows.ForAll((key, text) => Rows.Find(key).Exists(held => declared.Find(key).Match(
             Some: value => value.Holds(held, package),
             None: () => string.Equals(held, text, StringComparison.Ordinal))));
+
+    internal Fin<Unit> Verify(Guid id, HashMap<ModeKey, ModeValue> requested, Option<FolderPath> package) {
+        string[] rejected = [.. toSeq<(ModeKey Key, ModeValue Value)>(requested)
+            .Filter(row => !Rows.Find(row.Key).Exists(held => row.Value.Holds(held, package)))
+            .Map(static row => string.Join('\\', [.. row.Key.Section.ToSeq(), row.Key.Name]))];
+        return rejected.Length is 0 ? unit : Fault.Of(RhinoReason.Declined, (id, string.Join(", ", rejected)));
+    }
 }
 
 internal sealed record ModeRow(string? Section, string Name, string Value);

@@ -33,12 +33,11 @@ public struct FinishingGainMap: Equatable, Sendable {
             minimumLogGain[axis] >= -126 && maximumLogGain[axis] <= 126 && minimumLogGain[axis] <= maximumLogGain[axis] && gamma[axis] > 0 && (1 / gamma[axis]).isFinite && standardOffset[axis] >= 0
                 && hdrOffset[axis] >= 0
         }
-        let _: Void =
-            switch (finite && domains, headroom.lowerBound >= 1 && headroom.upperBound.isFinite && headroom.lowerBound < headroom.upperBound) {
-            case (false, _): throw MetadataError.invalidGainRange
-            case (true, false): throw MetadataError.invalidHeadroom
-            case (true, true): ()
-            }
+        switch (finite && domains, headroom.lowerBound >= 1 && headroom.upperBound.isFinite && headroom.lowerBound < headroom.upperBound) {
+        case (false, _): throw MetadataError.invalidGainRange
+        case (true, false): throw MetadataError.invalidHeadroom
+        case (true, true): ()
+        }
         self.minimumLogGain = minimumLogGain
         self.maximumLogGain = maximumLogGain
         self.gamma = gamma

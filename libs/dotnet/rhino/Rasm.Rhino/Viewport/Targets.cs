@@ -138,6 +138,10 @@ public static class Viewports {
             .DistinctUntilChanged(static args => (Document: Conversions.Serial(args.RhinoDoc), Viewport: args.Viewport.Id), static args => args.Viewport.ChangeCounter)
             .Documents(static args => args.RhinoDoc);
 
+    internal static readonly DocumentEvent<PageViewSpaceChangeEventArgs> s_activeDetailChanged =
+        Subscriptions.On<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
+            .Documents(static args => args.PageView?.Document);
+
     public static HostEvent<Guid> Changed(RhinoDoc doc) =>
         doc.RuntimeSerialNumber switch {
             var serial => Subscriptions.Merged(
@@ -148,8 +152,7 @@ public static class Viewports {
                     .Documents(static args => args.View.Document).In(serial).Choose(static args => Some(args.View.ActiveViewportID)),
                 ProjectionChanged.In(serial).Choose(static args => Some(args.Viewport.Id)),
                 DisplayModes.Switches.In(serial).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id)),
-                Subscriptions.On<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
-                    .Documents(static args => args.PageView?.Document).In(serial)
+                s_activeDetailChanged.In(serial)
                     .Choose(static args => Conversions.Present(args.NewActiveDetailId) || Optional(args.PageView).Map(static page => page.MainViewport.Id)),
                 Subscriptions.On<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
                     .Documents(static args => args.DocumentSerialNumber).In(serial).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id))),
@@ -181,6 +184,7 @@ public static class Viewports {
 
     // --- [VISIBILITY]
 
+    /// <summary>Finds visible document objects in a live view or a rectangle in its client pixels.</summary>
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default) =>
         (from ids in use(static () => new SimpleArrayGuid())
@@ -190,6 +194,7 @@ public static class Viewports {
          })
          select toSeq(ids.ToArray()).Strict()).Bracket();
 
+    /// <summary>Reads the object and optional component at each client-pixel location in a live model view.</summary>
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points) =>
         from coordinates in IO.lift(points.ToArray)

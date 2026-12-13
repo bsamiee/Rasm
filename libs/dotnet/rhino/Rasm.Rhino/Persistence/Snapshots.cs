@@ -52,16 +52,17 @@ public abstract partial record SnapshotChange {
     // --- [EXECUTION]
 
     public IO<Unit> Run(RhinoDoc doc) =>
-        IO.lift(() => this is not Import && Snapshots.NativeAvailable)
-            .Bind(native => native && OperatingSystem.IsMacOSVersionAtLeast(27) ? Undoable(doc) : Scripted(doc)).OnUiThread();
+        IO.lift(() => this is not Import && Snapshots.NativeAvailable ? Undoable(doc) : Scripted(doc)).Flatten().OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private IO<Unit> Undoable(RhinoDoc doc) =>
-        IO.lift(() => doc.UndoRecordingIsActive).Bind(record => record ? Changed(doc) :
-            Commits.Commit(doc, GetType().Name, new RedrawPolicy.Silent(), Changed(doc)).Map(unit));
+        from recording in IO.lift(() => doc.UndoRecordingIsActive)
+        let change = Changed(doc)
+        from changed in recording ? change : Commits.Commit(doc, GetType().Name, new RedrawPolicy.Silent(), change).Map(unit)
+        select changed;
 
     private IO<Unit> Scripted(RhinoDoc doc) =>
-        from script in IO.lift(() => ValidScript(Conversions.Rows(doc.Snapshots.Names)))
+        from script in IO.lift(() => Script(Conversions.Rows(doc.Snapshots.Names)))
         from ran in Documents.RunScript(doc, script, echo: false, display: None)
         select ran;
 
@@ -74,7 +75,7 @@ public abstract partial record SnapshotChange {
         rename: static (document, row) => Write(document, rasm_rhino_snapshot_operation.rename, row.Name, key: row.NewName),
         import: static Fin<Unit> (_, row) => Fault.Of(RhinoReason.Unsupported, row),
         userText: static (document, row) => Write(document, rasm_rhino_snapshot_operation.user_text, row.Name, key: row.Key,
-            value: row.Value.Map(static text => (string)text).ValueUnsafe())));
+            value: row.Value.Fold((string?)null, static (_, text) => (string)text))));
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Write(
@@ -97,8 +98,9 @@ public abstract partial record SnapshotChange {
 
     // --- [SCRIPTS]
 
-    private Fin<string> ValidScript(Seq<string> names) =>
-        from supported in Fault.Unless(this is not Save { Clients.IsSome: true } and not Restore { Clients.IsSome: true }, RhinoReason.Unsupported, this)
+    private Fin<string> Script(Seq<string> names) =>
+        from supported in Fault.Unless(this is not (Save { Clients.IsSome: true } or Restore { Clients.IsSome: true }
+            or Restore { Animate: false } or Restore { WarnUnsaved: true }), RhinoReason.Unsupported, this)
         from quoted in Fault.Unless(Switch(
             save: static row => SnapshotText.Quotable(row.Name),
             restore: static row => SnapshotText.Quotable(row.Name),
@@ -107,23 +109,20 @@ public abstract partial record SnapshotChange {
             import: static row => SnapshotText.Quotable(row.Path),
             userText: static row => SnapshotText.Quotable(row.Name) && SnapshotText.Quotable(row.Key) && row.Value.ForAll(static value => SnapshotText.Quotable(value))),
             RhinoReason.Unqualified, this)
-        from script in Script(names)
+        from script in Switch(names,
+            save: static Fin<string> (held, change) => held.Exists(stored => change.Name == stored)
+                ? $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Yes _Enter"""
+                : $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Enter""",
+            restore: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Restore "{change.Name}" _Enter _Enter"""),
+            delete: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Delete "{change.Name}" _Enter"""),
+            rename: static (held, change) =>
+                (Present(held, change.Name), Fault.Unless(held.ForAll(stored => change.NewName != stored), RhinoReason.Taken, change.NewName))
+                    .Apply((_, _) => $"""_-Snapshots _Rename "{change.Name}" "{change.NewName}" _Enter""").As(),
+            import: static (_, change) => $"""_-Snapshots _Import "{change.Path}" _Enter""",
+            userText: static (held, change) => Present(held, change.Name).Map(_ => change.Value.Match(
+                Some: value => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" "{value}" _Enter _Enter""",
+                None: () => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" _Enter _Enter _Enter""")))
         select script;
-
-    private Fin<string> Script(Seq<string> names) => Switch(names,
-        save: static Fin<string> (held, change) => held.Exists(stored => change.Name == stored)
-            ? $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Yes _Enter"""
-            : $"""_-Snapshots _Save _Parameters=_All "{change.Name}" _Enter""",
-        restore: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Restore "{change.Name}" _Enter _Enter"""),
-        delete: static (held, change) => Present(held, change.Name).Map(_ => $"""_-Snapshots _Delete "{change.Name}" _Enter"""),
-        rename: static (held, change) =>
-            (Present(held, change.Name), Fault.Unless(held.ForAll(stored => change.NewName != stored), RhinoReason.Taken, change.NewName))
-                .Apply((_, _) => $"""_-Snapshots _Rename "{change.Name}" "{change.NewName}" _Enter""").As(),
-        import: static (_, change) => Fault.Unless(SnapshotText.Quotable(change.Path), RhinoReason.Unreadable, change.Path)
-            .Map(_ => $"""_-Snapshots _Import "{change.Path}" _Enter"""),
-        userText: static (held, change) => Present(held, change.Name).Map(_ => change.Value.Match(
-            Some: value => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" "{value}" _Enter _Enter""",
-            None: () => $"""_-Snapshots _UserText "{change.Name}" _Set "{change.Key}" _Enter _Enter _Enter""")));
 
     private static Fin<Unit> Present(Seq<string> names, SnapshotName name) =>
         Fault.Unless(names.Exists(stored => name == stored), RhinoReason.Missing, name);
@@ -134,7 +133,10 @@ public sealed record SnapshotState(StateName Name) : NamedState(Snapshots.Table,
 }
 
 public sealed record SnapshotRestore(StateName Name) : NamedRestore(Snapshots.Table, Name) {
-    internal override IO<NamedWrite> Restore(RhinoDoc doc) => Snapshots.Ran(doc, SnapshotName.Validated(Name).Map(static SnapshotChange (held) => new SnapshotChange.Restore(held)));
+    internal override IO<NamedWrite> Restore(RhinoDoc doc) =>
+        (from name in IO.lift(SnapshotName.Validated(Name))
+         from restored in new SnapshotChange.Restore(name, Animate: !Snapshots.NativeAvailable).Run(doc)
+         select NamedWrite.Undoable).OnUiThread();
 }
 
 public sealed record SnapshotObject(RhinoDoc Doc, RhinoObject Object, Transform Transform);
@@ -288,6 +290,7 @@ public sealed record SnapshotClient(Guid Id, string Name, string Category, bool 
 public sealed record SnapshotThumbnail(int Width, int Height, ReadOnlyMemory<uint> Argb);
 
 public static class Snapshots {
+    [SupportedOSPlatformGuard("macos27.0")]
     internal static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
 
     public static NamedTable Table { get; } = new(nameof(Snapshots), StringComparer.OrdinalIgnoreCase) {
@@ -310,11 +313,11 @@ public static class Snapshots {
     // --- [HOLDS]
 
     private static IO<NamedWrite> Held(RhinoDoc doc) =>
-        IO.lift(static () => NativeAvailable).Bind(native => native && OperatingSystem.IsMacOSVersionAtLeast(27)
+        IO.lift(() => NativeAvailable
             ? NativeHold(doc)
             : from name in IO.lift(static () => SnapshotName.Validated(Guid.NewGuid().ToString()))
               from saved in new SnapshotChange.Save(name).Run(doc)
-              select new NamedWrite(new SnapshotChange.Restore(name).Run(doc), new SnapshotChange.Delete(name).Run(doc)));
+              select new NamedWrite(new SnapshotChange.Restore(name, Animate: true).Run(doc), new SnapshotChange.Delete(name).Run(doc))).Flatten();
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<NamedWrite> NativeHold(RhinoDoc doc) =>
@@ -373,8 +376,22 @@ public static class Snapshots {
 
     [SupportedOSPlatform("macos")]
     public static IO<Unit> EnableClient(RhinoDoc doc, SnapshotName name, Guid client, bool enabled, bool partialRestore = false) =>
-        IO.lift(() => SnapshotChange.Write(doc, partialRestore ? rasm_rhino_snapshot_operation.client_partial : rasm_rhino_snapshot_operation.client_enabled,
-            name, client: client, enabled: enabled)).OnUiThread();
+        (from clients in Clients(doc, name)
+         from current in IO.lift(clients.Find(row => row.Id == client).ToFin(Fault.Of(RhinoReason.Missing, client)))
+         let prior = partialRestore ? current.PartialRestore : current.Enabled
+         from changed in unless(prior == enabled, ChangeClient(doc, name, client, prior, enabled, partialRestore)).As()
+         select changed).OnUiThread();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> ChangeClient(RhinoDoc doc, SnapshotName name, Guid client, bool prior, bool enabled, bool partialRestore) {
+        IO<Unit> Write(bool value) => IO.lift(() => SnapshotChange.Write(doc,
+            partialRestore ? rasm_rhino_snapshot_operation.client_partial : rasm_rhino_snapshot_operation.client_enabled, name, client: client, enabled: value));
+
+        IO<Unit> change = Commits.Undoable(doc, nameof(EnableClient), IO.pure(prior), Write, enabled);
+        return IO.lift(() => doc.UndoRecordingIsActive).Bind(recording => recording
+            ? change
+            : Commits.Commit(doc, nameof(EnableClient), new RedrawPolicy.Silent(), change).Map(static _ => unit)).Uninterruptible();
+    }
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<HashMap<string, string>> UserText(RhinoDoc doc, SnapshotName name) =>

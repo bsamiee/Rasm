@@ -70,14 +70,12 @@ public struct EffectContext: Equatable, Sendable {
     private let resolvedColors: [Color: ResolvedColor]
 
     public init(
-        interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark,
-        contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1, reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3,
-        frameTiming: FrameTiming? = nil
+        interaction: SurfaceInteraction = .idle, time: Double = 0, theme: ThemeUniforms? = nil, colorScheme: ColorScheme = .dark, contrast: ColorSchemeContrast = .standard, pixelLength: CGFloat = 1,
+        reduceTransparency: Bool = false, isRTL: Bool = false, destination: PixelColorSpace = .extendedLinearDisplayP3, frameTiming: FrameTiming? = nil
     ) {
         self.init(
-            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength),
-            colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL,
-            destination: destination, frameTiming: frameTiming, resolvedColors: [:])
+            interaction: interaction, time: time, theme: theme ?? Theme.default.uniforms(colorScheme: colorScheme, contrast: contrast, pixelLength: pixelLength), colorScheme: colorScheme,
+            contrast: contrast, pixelLength: pixelLength, reduceTransparency: reduceTransparency, isRTL: isRTL, destination: destination, frameTiming: frameTiming, resolvedColors: [:])
     }
 
     private init(
@@ -98,11 +96,14 @@ public struct EffectContext: Equatable, Sendable {
     }
 
     @MainActor public init(environment: EnvironmentValues, interaction: SurfaceInteraction? = nil, time: Double = 0, authoredColors: Set<Color> = []) {
+        self.init(resolving: environment, authoredColors: authoredColors, interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time)
+    }
+
+    internal init(resolving environment: EnvironmentValues, authoredColors: Set<Color>, interaction: SurfaceInteraction = .idle, time: Double = 0) {
         self.init(
-            interaction: interaction ?? environment.surfaceInteractionChannel?.current ?? .idle, time: time, theme: environment.theme.uniforms(in: environment), colorScheme: environment.colorScheme,
-            contrast: environment.colorSchemeContrast, pixelLength: environment.pixelLength, reduceTransparency: environment.accessibilityReduceTransparency,
-            isRTL: environment.layoutDirection == .rightToLeft, destination: .extendedLinearDisplayP3, frameTiming: nil,
-            resolvedColors: Dictionary(uniqueKeysWithValues: authoredColors.map { ($0, ResolvedColor($0.resolveHDR(in: environment))) }))
+            interaction: interaction, time: time, theme: environment.theme.uniforms(in: environment), colorScheme: environment.colorScheme, contrast: environment.colorSchemeContrast,
+            pixelLength: environment.pixelLength, reduceTransparency: environment.accessibilityReduceTransparency, isRTL: environment.layoutDirection == .rightToLeft,
+            destination: .extendedLinearDisplayP3, frameTiming: nil, resolvedColors: Dictionary(uniqueKeysWithValues: authoredColors.map { ($0, ResolvedColor($0.resolveHDR(in: environment))) }))
     }
 
     internal var abiUniforms: ShaderThemeUniforms { theme.abiUniforms }

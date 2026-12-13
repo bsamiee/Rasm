@@ -3,12 +3,18 @@ language: swiftlang
 severity: error
 rule:
     any:
-        - kind: type_identifier
-          regex: '^FileHandle$'
-        - kind: call_expression
-          has: { nthChild: 1, regex: '^(Foundation(\.|::))?FileHandle(\.init)?$' }
         - kind: navigation_expression
           all:
-              - has: { field: target, regex: '^(Foundation(\.|::))?FileHandle$' }
-              - not: { has: { field: suffix, regex: '^\.init$' } }
-message: '`Foundation.FileHandle` throws untyped Objective-C exceptions and lacks typed errors, use `System.FileDescriptor` or the `Files` module instead'
+              - has: { field: target, regex: '^(Foundation(\.|::))?FileHandle\.(standardInput|standardOutput|standardError)$' }
+              - has: { field: suffix, regex: '^\.availableData$' }
+        - kind: call_expression
+          all:
+              - has: { nthChild: 1, regex: '^(Foundation(\.|::))?FileHandle(\.init)?$' }
+              - has:
+                    kind: call_suffix
+                    has:
+                        kind: value_arguments
+                        has:
+                            kind: value_argument
+                            has: { kind: value_argument_label, regex: '^for(Reading|Writing|Updating)AtPath$' }
+message: 'Use a throwing file operation to preserve I/O failures, such as FileDescriptor.open, FileHandle(forReadingFrom:), read(upToCount:) or readToEnd()'

@@ -76,7 +76,7 @@ private func measureScalingSearch(_ items: [SearchItem]) -> Int {
     let ranked = matcher.ranked(items, limit: 25) { item in .init(title: item.title, keywords: item.keywords) }
     var digest = Hasher()
     digest.combine(ranked.count)
-    for item in ranked.prefix(8) { digest.combine(item.id) }
+    ranked.prefix(8).forEach { item in digest.combine(item.id) }
     return digest.finalize()
 }
 
@@ -84,7 +84,7 @@ private func measureScalingStripAxis(_ requests: [AxisSolveRequest]) -> Int {
     let spans = requests.spans(in: canvasBounds.width, gap: 4)
     var digest = Hasher()
     digest.combine(spans.count)
-    for span in spans.prefix(16) { digest.combine(span) }
+    spans.prefix(16).forEach { span in digest.combine(span) }
     return digest.finalize()
 }
 
@@ -92,7 +92,7 @@ private func measureScalingTiling(_ root: TilingNode<Int>) -> Int {
     let frames = root.resolveFrames(in: canvasBounds, gap: 6)
     var digest = Hasher()
     digest.combine(frames.count)
-    for id in frames.keys.sorted().prefix(16) { if let rect = frames[id] { digest.combine(rect) } }
+    frames.keys.sorted().prefix(16).lazy.compactMap { id in frames[id] }.forEach { rect in digest.combine(rect) }
     return digest.finalize()
 }
 
@@ -100,13 +100,16 @@ private func measureScalingFill(_ obstacles: [CGRect]) -> Int {
     let resolved = WindowPlacement.resolve(.fill(avoiding: obstacles), in: canvasBounds)
     var digest = Hasher()
     digest.combine(resolved != nil)
-    if let rect = resolved?.frame { digest.combine(rect) }
+    switch resolved?.frame {
+    case let rect?: digest.combine(rect)
+    case nil: break
+    }
     return digest.finalize()
 }
 
 private func measureScalingDeltaE(_ pairs: [(PerceptualColor, PerceptualColor)]) -> Int {
     var digest = Hasher()
-    for (lhs, rhs) in pairs { digest.combine(lhs.deltaE(to: rhs, method: .cie2000)) }
+    pairs.forEach { lhs, rhs in digest.combine(lhs.deltaE(to: rhs, method: .cie2000)) }
     return digest.finalize()
 }
 

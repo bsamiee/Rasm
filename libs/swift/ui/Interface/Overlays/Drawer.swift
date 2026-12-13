@@ -307,7 +307,7 @@ public struct Drawer<Content: View>: View {
             }
             bodyContainer(controls).accessibilityHidden(extent <= stops.gripDepth)
             gripperView(controls).accessibilityHidden(extent == 0 || !controls.isInteractive)
-        }.surface(.panel).onGeometryChange(for: Double.self) { proxy in
+        }.surface(.panel, in: theme.surfaceShape(.panel)).onGeometryChange(for: Double.self) { proxy in
             stops.dimmingProgress(for: vertical ? proxy.size.height : proxy.size.width)
         } action: { progress in
             overlayContext?.backdropProgress = progress

@@ -189,6 +189,7 @@ public struct OverlayCanvasClip: Sendable {
             let id = UUID()
             mountID = id
             controller.windowScope = scope
+            controller.hostWindow = window
             controller.attach(id, active: mode != .inactive, clickThrough: mode == .displayOnly, activity: activity)
         default: break
         }
@@ -200,6 +201,7 @@ public struct OverlayCanvasClip: Sendable {
         switch (controller, mountID.take()) {
         case let (controller?, id?) where controller.mountID == id:
             controller.windowScope = nil
+            controller.hostWindow = nil
             controller.detach(id)
         default: break
         }
@@ -314,7 +316,7 @@ public struct OverlayCanvasClip: Sendable {
             handle = controller.present(OverlayDescriptor(lane: .tooltip, backend: .panel(.tooltip, placement: placement), timeout: tooltipWatchdogDuration)) { card }
         case nil:
             let activePanel = panel ?? SurfacePanel(profile: .tooltip) { card }
-            activePanel.root = .detached(scope)
+            activePanel.inheritedScope = scope
             panel = activePanel
             activePanel.updateContent(card)
             activePanel.show(at: placement)
@@ -342,7 +344,7 @@ public struct OverlayCanvasClip: Sendable {
 
 extension EnvironmentValues {
     @Entry public var overlayContext: OverlayPresentationContext?
-    @Entry fileprivate var overlayHostScopeActive = false
+    @Entry fileprivate var overlayFocusStack: FocusRestoreStack?
 }
 
 extension View {
@@ -394,7 +396,7 @@ extension View {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 @MainActor public struct WindowRoot<Content: View>: View {
-    @Environment(\.overlayHostScopeActive) private var hasParentScope
+    @Environment(\.overlayFocusStack) private var parentScope
     private let controller: OverlayController?
     private let content: Content
 
@@ -404,10 +406,10 @@ extension View {
     }
 
     public var body: some View {
-        switch (controller, hasParentScope) {
+        switch (controller, parentScope) {
         case (let controller?, _): MountedOverlayCanvas(controller: controller, content: content)
-        case (nil, true): content
-        case (nil, false): OwnedOverlayCanvas(content: content)
+        case (nil, .some): content
+        case (nil, nil): OwnedOverlayCanvas(content: content)
         }
     }
 }
@@ -420,11 +422,17 @@ private struct OwnedOverlayCanvas<Content: View>: View {
 }
 
 private struct MountedOverlayCanvas<Content: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.commandCenter) private var inheritedCommands
+    @Environment(\.commandScopeDepth) private var commandScopeDepth
+    @Environment(\.overlayContext) private var parentContext
     @Environment(\.actionTriggerCenter) private var inheritedTriggers
+    @Environment(\.overlayFocusStack) private var inheritedFocusStack
+    @Environment(\.windowInputTracker) private var inheritedInputTracker
     @State private var session = OverlayHostSession()
-    @State private var focusStack = FocusRestoreStack()
+    @State private var localFocusStack = FocusRestoreStack()
 
     let controller: OverlayController
     let content: Content
@@ -434,18 +442,37 @@ private struct MountedOverlayCanvas<Content: View>: View {
         let mountID = scopedController?.mountID
         let modalID = mountID.flatMap { _ in controller.isWindowActive ? controller.modalEntryID : nil }
         let hasModal = modalID != nil
+        let tracker = session.focusTracker
+        let sameWindow = tracker != nil && tracker === inheritedInputTracker
+        let focusStack = session.commands.windowFocusStack ?? (sameWindow ? inheritedFocusStack : nil) ?? localFocusStack
+        let triggerOverride = inheritedInputTracker == nil || sameWindow ? inheritedTriggers : nil
+        let triggers = triggerOverride ?? session.commands.windowActionTriggers ?? session.triggers
+        let focusMode = hasModal && isEnabled && session.commands.ownsWindowInput ? session.mode : .inactive
+        let admission: WindowCommandAdmission =
+            switch (mountID, commandScopeDepth, session.mode) {
+            case (.some, .some, .withKeyboard) where isEnabled: .keyboard
+            case (.some, .some, .withoutKeyboard) where isEnabled: .pointer
+            default: .inactive
+            }
 
-        return content.disabled(hasModal).suppressesPointerHover(hasModal).allowsHitTesting(!hasModal).accessibilityHidden(hasModal).overlay {
+        let canvas = content.disabled(hasModal).suppressesPointerHover(hasModal).allowsHitTesting(!hasModal).accessibilityHidden(hasModal).overlay {
             switch mountID {
-            case let mountID?: OverlayBandStack(controller: controller, mountID: mountID, modalID: modalID, focusMode: hasModal ? session.mode : .inactive, focusStack: focusStack).id(mountID)
+            case let mountID?: OverlayBandStack(controller: controller, mountID: mountID, modalID: modalID, focusMode: focusMode, focusStack: focusStack).id(mountID)
             case nil: EmptyView()
             }
-        }.commandPalette(using: scopedController, commands: session.commands).environment(scopedController).environment(\.actionTriggerCenter, inheritedTriggers ?? session.triggers).environment(
-            \.overlayHostScopeActive, true
-        ).environment(\.windowFocusModality, session.focusTracker?.modality ?? .pointer).environment(\.windowInputTracker, session.focusTracker).environment(\.renderActivity, session.activity)
-            .captureWindowScope(session.scope).observingSystemAccent().onWindowEvent(
-                onWindowChange: { window in session.connectWindow(window) }, { _, windowState in session.updateWindowState(windowState) }
-            ).onExitCommand(perform: escapeAction(mountID: mountID)).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity) { _, activity in
+        }
+        return canvas.windowCommandScope(session.commands, admission: admission, parent: inheritedCommands, context: parentContext).commandPalette(using: scopedController, commands: session.commands)
+            .environment(scopedController).environment(\.actionTriggerCenter, triggers)
+            .environment(\.overlayFocusStack, focusStack).environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker)
+            .environment(\.renderActivity, session.activity).captureWindowScope(session.scope).observingSystemColors().onWindowEvent(
+                onWindowChange: { window in session.connectWindow(window) }, { event, windowState in
+                    switch event {
+                    case .willClose: session.connectWindow(nil)
+                    default: session.updateWindowState(windowState)
+                    }
+                }
+            ).onExitCommand(perform: isEnabled ? escapeAction(mountID: mountID) : nil).onChange(of: scenePhase, initial: true) { _, phase in session.setScenePhase(phase) }.onChange(of: renderActivity) {
+                _, activity in
                 session.setInheritedActivity(activity)
             }.onChange(of: ObjectIdentifier(controller), initial: true) { _, _ in session.bind(controller) }.onAppear { session.appear(activity: renderActivity) }.onChange(of: controller.mountID) {
                 _, _ in session.claim()
@@ -453,12 +480,12 @@ private struct MountedOverlayCanvas<Content: View>: View {
     }
 
     private func escapeAction(mountID: UUID?) -> (() -> Void)? {
-        switch (session.mode, mountID, controller.topEntryID.flatMap(controller.entry(for:))) {
-        case (.withKeyboard, let mountID?, let entry?) where entry.allowsInteractiveDismissal:
+        switch (session.mode, mountID) {
+        case (.withKeyboard, let mountID?) where session.commands.ownsWindowInput && controller.consumesEscape:
             {
                 switch session.mode {
-                case .withKeyboard: controller.handleEscape(mountID: mountID)
-                case .inactive, .displayOnly, .withoutKeyboard: break
+                case .withKeyboard where session.commands.ownsWindowInput: controller.handleEscape(mountID: mountID)
+                default: break
                 }
             }
         default: nil
@@ -527,7 +554,7 @@ private struct OverlayBackdropHandoff: View {
     @ContentBuilder private func backdropFill(_ paint: OverlayBackdropPaint) -> some View {
         let base = Rectangle().fill(theme.colors[paint.role].opacity(theme.elevation.metrics(for: paint.elevation).opacity))
         switch paint.material {
-        case let material?: base.surface(material.surfaceTier, in: Rectangle())
+        case let material?: base.surface(material.surfaceTier, in: Rectangle(), elevation: .flat)
         case nil: base
         }
     }
@@ -554,6 +581,7 @@ private struct OverlayBandLayer: View {
 private struct OverlayCard: View {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.theme) private var theme
+    @Environment(\.commandCenter) private var commands
     @FocusState private var keyboardFocus: UUID?
     @AccessibilityFocusState(for: .voiceOver) private var accessibilityFocus: Bool
     @State private var presentation: OverlayCardPresentation?
@@ -685,7 +713,8 @@ private struct OverlayCard: View {
             .escape
         ) { controller.exit(entry, mountID: mountID, reason: .escape) }
         switch entry.interaction {
-        case .modal: card.focusTrap(isActive: interactive && focusMode == .withKeyboard, restoreStack: focusStack)
+        case .modal:
+            card.focusTrap(isActive: interactive && focusMode == .withKeyboard, restoreStack: focusStack) { [commands] in commands?.mayRestoreWindowFocus ?? true }
         case .nonmodal, .passive: card
         }
     }
@@ -854,9 +883,9 @@ private struct TooltipPanelCard: View {
             Text(text).font(theme.typography.callout)
             (shortcut?.isEmpty == false ? shortcut : nil).map { shortcut in
                 Text(shortcut).font(theme.typography.caption.monospaced()).foregroundStyle(.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xxs).surface(
-                    .selection(strength: .highlight), in: theme.radii.concentricShape(tier: .control))
+                    .selection(strength: .highlight), in: theme.surfaceShape(.control))
             }
-        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.radii.concentricShape(tier: .card)).environment(\.theme, theme)
+        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.card)).environment(\.theme, theme)
     }
 }
 

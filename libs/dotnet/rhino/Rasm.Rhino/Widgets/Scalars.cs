@@ -1,4 +1,3 @@
-using AppKit;
 using Rhino.UI;
 
 namespace Rasm.Rhino.Widgets;
@@ -53,13 +52,7 @@ public abstract partial record Scalar {
 
         internal rasm_rhino_operation_kind Kind { get; }
 
-        private ModifierKey Modifier { get; }
-
-        internal NSEventModifierMask AppKitModifiers =>
-            (Modifier.HasFlag(ModifierKey.MacCommand) ? NSEventModifierMask.CommandKeyMask : default)
-            | (Modifier.HasFlag(ModifierKey.MacControl) ? NSEventModifierMask.ControlKeyMask : default)
-            | (Modifier.HasFlag(ModifierKey.Shift) ? NSEventModifierMask.ShiftKeyMask : default)
-            | (Modifier.HasFlag(ModifierKey.Alt) ? NSEventModifierMask.AlternateKeyMask : default);
+        internal ModifierKey Modifier { get; }
     }
 
     // --- [UNIFORMS]

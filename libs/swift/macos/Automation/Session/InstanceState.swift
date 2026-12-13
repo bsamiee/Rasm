@@ -38,7 +38,7 @@ public struct Space: Encodable, Hashable, Sendable {
         public let active: Bool
         public internal(set) var windows: [Window]
         public let usage: Result<ResourceUsage.Interval, Errno>?
-        public internal(set) var statusItems: Result<Int, DomainError<AutomationReason>>?
+        public internal(set) var statusItems: Result<Int, AutomationError>?
 
         public var prompting: Bool { windows.contains(where: \.prompting) }
     }
@@ -71,7 +71,7 @@ public struct Space: Encodable, Hashable, Sendable {
 
     public struct Termination: Equatable, Sendable {
         public let exit: ProcessExit
-        let report: Result<CrashReport, DomainError<DiagnosticReason>>?
+        let report: Result<CrashReport, DiagnosticError>?
 
         public var reportPending: Bool { report == nil && exit.producesReport != false }
     }
@@ -79,7 +79,7 @@ public struct Space: Encodable, Hashable, Sendable {
     // --- [CASES]
 
     case running(Activity)
-    case failed(failure: DomainError<AutomationReason>)
+    case failed(failure: AutomationError)
     case exited(termination: Termination)
 }
 
@@ -88,7 +88,7 @@ extension InstanceState {
 
     static func lifetime(
         exits: some AsyncSequence<Result<ProcessExit, Errno>, Never> & Sendable, terminated: some AsyncSequence<Bool, Never> & Sendable, subject: String,
-        reportLookup: @escaping @Sendable () -> Result<CrashReport, DomainError<DiagnosticReason>>?, clock: some Clock<Duration> & Sendable
+        reportLookup: @escaping @Sendable () -> Result<CrashReport, DiagnosticError>?, clock: some Clock<Duration> & Sendable
     ) -> some AsyncSequence<Self, Never> & Sendable {
         let attempts = chain([()].async, [Duration.milliseconds(250), .milliseconds(500), .seconds(1)].async.compactMap { delay in try? await clock.sleep(for: delay) })
         let report = attempts.compactMap { _ in reportLookup() }.prefix(1)
@@ -107,7 +107,7 @@ extension InstanceState.Termination: Encodable {
     @TaggedEncodable fileprivate enum Status {
         case status(status: TerminationStatus.Code)
         case signal(signal: TerminationStatus.Code)
-        case unread(failure: DomainError<AutomationReason>)
+        case unread(failure: AutomationError)
     }
 
     private enum CodingKeys: CodingKey { case detail, report, reportPending }
@@ -117,10 +117,10 @@ extension InstanceState.Termination: Encodable {
             switch exit {
             case .exited(.exited(let code), let detail): (.status(status: code), detail)
             case .exited(.signaled(let signal), let detail): (.signal(signal: signal), detail)
-            case .statusWithheld(let detail): (.unread(failure: DomainError(subject: "exit status", reason: .refused)), detail)
+            case .statusWithheld(let detail): (.unread(failure: AutomationError(subject: "exit status", reason: .refused)), detail)
             case .unobserved(.exited(let code)?): (.status(status: code), [])
             case .unobserved(.signaled(let signal)?): (.signal(signal: signal), [])
-            case .unobserved(nil): (.unread(failure: DomainError(subject: "exit status", reason: .absent)), [])
+            case .unobserved(nil): (.unread(failure: AutomationError(subject: "exit status", reason: .absent)), [])
             }
         try status.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -156,15 +156,15 @@ extension InstanceState.Window {
         projected(connection.windows(reading: [.spaces, .title]), in: connection).filter { row in (owner.map { owner in row.owner == owner } ?? true) && included(row) }
     }
 
-    static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(DomainError<AutomationReason>) -> [Self] {
+    static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(AutomationError) -> [Self] {
         let (others, owned) = listed(in: connection, where: included).partitioned { row in row.owner == owner }
         let hosts = Dictionary(grouping: owned, by: \.frame)
         let candidates = others.filter { row in hosts[row.frame] != nil }
-        let servers: [pid_t] = try candidates.map(\.owner).uniqued().filter { server throws(DomainError<AutomationReason>) -> Bool in
+        let servers: [pid_t] = try candidates.map(\.owner).uniqued().filter { server throws(AutomationError) -> Bool in
             switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: server) }) {
             case .success(let responsible): responsible == owner
             case .failure(.noSuchProcess): false
-            case .failure(let error): throw DomainError<AutomationReason>(subject: "owner of process \(server)", reason: .system(error))
+            case .failure(let error): throw AutomationError(subject: "owner of process \(server)", reason: .system(error))
             }
         }
         let served = Dictionary(grouping: candidates.filter { row in servers.contains(row.owner) }, by: \.frame)
@@ -209,13 +209,13 @@ extension InstanceState.Window {
 }
 
 extension InstanceState.Activity {
-    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(DomainError<AutomationReason>) -> [pid_t: Int] {
-        try windows.filter(\.statusBar).map { bar throws(DomainError<AutomationReason>) -> [pid_t: Int] in
-            switch Result(catching: { () throws(DomainError<AutomationReason>) -> [pid_t: Int] in
+    static func statusItems(hostedIn windows: [InstanceState.Window]) throws(AutomationError) -> [pid_t: Int] {
+        try windows.filter(\.statusBar).map { bar throws(AutomationError) -> [pid_t: Int] in
+            switch Result(catching: { () throws(AutomationError) -> [pid_t: Int] in
                 let items: [AXUIElement] = try AXUIElementCreateApplication(bar.owner).elements(.windows).filter { window in window.drawingWindowID == bar.number }.map {
-                    window throws(DomainError<AutomationReason>) -> [AXUIElement] in try window.elements(.children)
+                    window throws(AutomationError) -> [AXUIElement] in try window.elements(.children)
                 }.flatMap(\.self)
-                let owners: [pid_t?] = try items.map { item throws(DomainError<AutomationReason>) -> pid_t? in try (item.elements(.children).first ?? item).process }
+                let owners: [pid_t?] = try items.map { item throws(AutomationError) -> pid_t? in try (item.elements(.children).first ?? item).process }
                 return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
             }) {
             case .success(let counts): counts
@@ -245,8 +245,8 @@ extension RunningApplication {
 
         init(
             _ instance: RunningApplication, state: InstanceState, language: Locale.Language? = nil, usage: Result<ResourceUsage, Errno>? = nil,
-            powerAssertions: Result<[String: [String]], DomainError<HostReason>>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
-        ) throws(DomainError<AutomationReason>) {
+            powerAssertions: Result<[String: [String]], HostError>? = nil, listeningPorts: Result<[in_port_t], Errno>? = nil
+        ) throws(AutomationError) {
             (url, identifier) =
                 switch (instance.bundlePathURL, instance.bundleIdentifier) {
                 case let (url?, identifier?): (url, identifier)

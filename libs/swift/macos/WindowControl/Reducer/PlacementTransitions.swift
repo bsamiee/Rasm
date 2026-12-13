@@ -59,9 +59,11 @@ extension DesktopState {
         case .workspace(.delete(let id)): workspaceLayouts.removeValue(forKey: id).map { _ in [DesktopEffect.deleteWorkspaceLayout(id: id)] } ?? []
         case .workspace(.undoLayout): rewindWorkspaceLayout(.undo)
         case .workspace(.redoLayout): rewindWorkspaceLayout(.redo)
-        case .workspace(.switchTo(let slot)): activeDisplay.map { display in activateWorkspace(LogicalWorkspaceKey(surface: surfaceKey(for: display), slot: max(1, slot))) } ?? []
+        case .workspace(.switchTo(let slot, let surface)):
+            (surface ?? activeDisplay.map(surfaceKey(for:))).map { destination in activateWorkspace(LogicalWorkspaceKey(surface: destination, slot: slot)) } ?? []
         case .workspace(.toggleScratchpad(let name)): toggleScratchpad(named: name)
-        case .workspace(.setLayoutMode(let spaceID, let mode)): (spaceID ?? activeSpaceID).map { id in cancelStripSwipe() + setLayoutMode(mode, for: id) } ?? []
+        case .workspace(.setLayoutMode(let target, let mode)): workspaceKey(for: target).map { key in cancelStripSwipe() + setLayoutMode(mode, for: key) } ?? []
+        case .workspace(.moveWindow(let workspace)): cancelStripSwipe() + (resolveWindow(for: target).map { window in moveWorkspaceWindow(window, to: workspace) } ?? [])
         case .display(let selector):
             locate(target).flatMap { window, current in
                 destination(of: selector, from: current).flatMap { display in
@@ -70,9 +72,9 @@ extension DesktopState {
                     }
                 }
             } ?? []
-        case .space(.next): [.switchNativeSpace(.next)]
-        case .space(.previous): [.switchNativeSpace(.previous)]
-        case .space(.index(let slot)): [.switchNativeSpace(.space(slot))]
+        case .space(.next): switchNativeSpace(.next)
+        case .space(.previous): switchNativeSpace(.previous)
+        case .space(.index(let slot)): switchNativeSpace(.space(slot))
         case .system(.minimizeOthers):
             resolveWindow(for: target).map { window in
                 orderedWindows.filter { other in other.id != window.id && other.spaceID == window.spaceID && other.isVisible }.map { other in
@@ -104,6 +106,11 @@ extension DesktopState {
             case .index(let slot): slot > 0 && slot <= usable.count ? usable[slot - 1] : nil
             }
         return chosen.flatMap { display in display.id == current.id ? nil : display }
+    }
+
+    private mutating func switchNativeSpace(_ target: NativeSpaceTarget) -> [DesktopEffect] {
+        pendingActivation = nil
+        return [.switchNativeSpace(target)]
     }
 
     private mutating func arrangeWindows(_ arrangement: WindowArrangement, around target: WindowTarget) -> [DesktopEffect] {
@@ -158,11 +165,12 @@ extension DesktopState {
     }
 
     mutating func commitFrames(
-        _ frames: [WindowSnapshot.ID: CGRect], on display: DisplayFrame? = nil, history: FrameHistoryPolicy = .record, accepting fit: (WindowSnapshot.ID, CGRect) -> WindowPlacement? = { _, _ in nil }
+        _ frames: [WindowSnapshot.ID: CGRect], on display: DisplayFrame? = nil, history: FrameHistoryPolicy = .record, reasserting forced: Set<WindowSnapshot.ID> = [],
+        accepting fit: (WindowSnapshot.ID, CGRect) -> WindowPlacement? = { _, _ in nil }
     ) -> [DesktopEffect] {
         let moved = frames.sorted { lhs, rhs in lhs.key < rhs.key }.map { id, frame in
             let before = windows[id]
-            let write = move(id, to: frame, on: display, history: history, placement: fit(id, frame))
+            let write = move(id, to: frame, on: display, history: history, placement: fit(id, frame), reasserting: forced.contains(id))
             return (write: write, change: before == windows[id] ? nil : id)
         }
         return written(moved.map(\.write), affecting: Set(moved.compactMap(\.change)))
@@ -170,13 +178,13 @@ extension DesktopState {
 
     mutating func move(
         _ id: WindowSnapshot.ID, to frame: CGRect, on display: DisplayFrame? = nil, space: Tagged<Space, UInt64>? = nil, lane: WriteLane = .ordinary, history: FrameHistoryPolicy = .skip,
-        placement: WindowPlacement? = nil
+        placement: WindowPlacement? = nil, reasserting: Bool = false
     ) -> FrameWriteRequest? {
         (frame.isFiniteNonEmpty ? windows[id] : nil).flatMap { (window: WindowSnapshot) -> FrameWriteRequest? in
             let target = display ?? (frame == window.frame ? nil : DisplayFrame.greatestOverlap(for: frame, in: displays, preferring: window.displayID))
             _ = history.origin(of: window).map { origin in saveFrameHistory(frame, after: origin.frame, for: window, on: origin.display) }
             windows[id] = positioning(window, at: frame, on: target, in: space, from: window)
-            return frame == window.frame ? nil : FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, lane: lane, placement: placement)
+            return frame != window.frame || reasserting ? FrameWriteRequest(windowID: id.rawValue, pid: window.pid, targetFrame: frame, lane: lane, placement: placement) : nil
         }
     }
 
@@ -189,13 +197,25 @@ extension DesktopState {
         ledger = display.flatMap { source in origin.map { ledger.recording(frame, previousFrame: $0, for: window.id, in: source) } } ?? ledger
     }
 
-    mutating func settle(_ request: FrameWriteRequest, applied: CGRect?, from previous: DesktopState) {
+    mutating func settle(_ request: FrameWriteRequest, with outcome: FrameWriteOutcome?, from previous: DesktopState, confirmingWith arrivals: [CGWindowID: WindowRecord]? = nil) -> WindowServerError?
+    {
         let id = WindowSnapshot.ID(rawValue: request.windowID)
+        let placementSource = pendingWorkspacePlacement?.write(matching: request)?.source
         switch windows[id] {
-        case let current? where current.pid == request.pid && current.frame == request.targetFrame:
-            let prior = previous.windows[id].flatMap { $0.pid == current.pid ? $0 : nil }
-            let achieved = applied.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
-            ledger.settle(request.targetFrame, for: id, applied: achieved, previousFrame: prior?.frame, restoring: prior.flatMap { previous.ledger.entries[$0.id] })
+        case let current? where current.pid == request.pid && current.frame == request.targetFrame && (placementSource?.creationRank ?? current.creationRank) == current.creationRank:
+            let preceding = previous.windows[id].flatMap { $0.pid == current.pid && $0.creationRank == current.creationRank ? $0 : nil }
+            let prior = placementSource ?? preceding
+            let readBack: CGRect? =
+                switch outcome {
+                case .failure(let error):
+                    switch error.reason {
+                    case .readBack(.rect(let frame)): frame
+                    default: nil
+                    }
+                default: outcome?.applied
+                }
+            let achieved = readBack.flatMap { $0.isFiniteNonEmpty ? $0 : nil }
+            ledger.settle(request.targetFrame, for: id, applied: achieved, previousFrame: prior?.frame, restoring: preceding.flatMap { previous.ledger.entries[$0.id] })
             switch (achieved, prior) {
             case let (frame?, _) where frame != current.frame:
                 let display = DisplayFrame.greatestOverlap(for: frame, in: displays, preferring: current.displayID) ?? self.display(for: current)
@@ -215,7 +235,41 @@ extension DesktopState {
                 }
             default: break
             }
-        default: break
+            let refusal = arrivals.flatMap { records in confirmTransfer(of: current, observed: records[request.windowID]) }
+            let accepted = outcome?.applied != nil && refusal == nil
+            settleWorkspacePlacement(request, accepted: accepted && achieved != nil)
+            switch preceding {
+            case .some where !accepted:
+                stash.entries[id] = previous.stash.entries[id]
+                deferredUnstashFrames[id] = previous.deferredUnstashFrames[id]
+                deferredStashEdges[id] = previous.deferredStashEdges[id]
+                pendingStashReveals.remove(id)
+            default: break
+            }
+            return refusal
+        default:
+            settleWorkspacePlacement(request, accepted: false)
+            return WindowServerError(subject: "window \(request.windowID) frame", reason: .cancelled)
+        }
+    }
+
+    private mutating func confirmTransfer(of target: WindowSnapshot, observed: WindowRecord?) -> WindowServerError? {
+        let id = target.id
+        let match = observed.flatMap { record in DisplayFrame.greatestOverlap(for: record.bounds, in: displays, preferring: windows[id]?.displayID) }
+        switch (observed, match, observed?.spaceIDs.first) {
+        case let (record?, screen?, first?) where record.ownerPID == target.pid && record.bounds.isFiniteNonEmpty:
+            let reached = record.spaceIDs.contains(target.spaceID.rawValue)
+            let space = reached ? target.spaceID : .init(rawValue: first)
+            let actual = positioning(target, at: record.bounds, on: screen, in: space, from: target).with { window in window.nativeMembershipConfirmed = true }
+            windows[id] = actual
+            _ = workspaceKey(for: actual).map { key in
+                rehome(id, to: key)
+                seed([actual], in: key)
+            }
+            return reached && screen.id == target.displayID ? nil : .init(subject: "transfer window \(id.rawValue)", reason: .readBack(.rect(record.bounds)))
+        default:
+            windows[id]?.nativeMembershipConfirmed = false
+            return .init(subject: "transfer window \(id.rawValue)", reason: .unansweredMayHaveRun)
         }
     }
 

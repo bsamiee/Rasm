@@ -24,10 +24,6 @@
       {
         "key": "MTL_SHADER_VALIDATION_ABORT_ON_FAULT",
         "value": "1"
-      },
-      {
-        "key": "MTL_SHADER_VALIDATION_DISABLE_PIPELINES",
-        "value": "AB05E7D1EED27306CA8C53222DF47E801950C6FF2E52934001AA9262558C3FB8,ACE97ED48B6CE5F324CD3205EA65D893D7B83C00949FBE8B2DB171C9166F1941"
       }
     ]
   },
@@ -35,78 +31,8 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "AppearanceTests",
-        "name": "AppearanceTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "CanvasTests",
-        "name": "CanvasTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "ColorTests",
-        "name": "ColorTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "EffectsTests",
-        "name": "EffectsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "InteractionTests",
-        "name": "InteractionTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "InterfaceTests",
-        "name": "InterfaceTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "MotionTests",
-        "name": "MotionTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "OverlaysTests",
-        "name": "OverlaysTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowingTests",
-        "name": "WindowingTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "ErrorsTests",
-        "name": "ErrorsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "EncodingTests",
-        "name": "EncodingTests"
+        "identifier": "KeyboardTests",
+        "name": "KeyboardTests"
       }
     },
     {
@@ -119,22 +45,22 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "ImagingTests",
-        "name": "ImagingTests"
+        "identifier": "EncodingTests",
+        "name": "EncodingTests"
       }
     },
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "MetalPipelineTests",
-        "name": "MetalPipelineTests"
+        "identifier": "ColorTests",
+        "name": "ColorTests"
       }
     },
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "RPCTests",
-        "name": "RPCTests"
+        "identifier": "RenderingTests",
+        "name": "RenderingTests"
       }
     },
     {
@@ -161,13 +87,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "DarwinCTests",
-        "name": "DarwinCTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "HostTests",
         "name": "HostTests"
       }
@@ -175,50 +94,8 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "WindowLayoutTests",
-        "name": "WindowLayoutTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "DiagnosticsTests",
-        "name": "DiagnosticsTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "TelemetryTests",
-        "name": "TelemetryTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "TrustTests",
-        "name": "TrustTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "KeyLayoutTests",
-        "name": "KeyLayoutTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "DesktopTests",
-        "name": "DesktopTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
-        "identifier": "WindowServerTests",
-        "name": "WindowServerTests"
+        "identifier": "RPCTests",
+        "name": "RPCTests"
       }
     },
     {
@@ -231,8 +108,15 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "AppleEventsTests",
-        "name": "AppleEventsTests"
+        "identifier": "HostingTests",
+        "name": "HostingTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DesktopTests",
+        "name": "DesktopTests"
       }
     },
     {
@@ -245,6 +129,20 @@
     {
       "target": {
         "containerPath": "container:../..",
+        "identifier": "WindowControlTests",
+        "name": "WindowControlTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "WindowServerTests",
+        "name": "WindowServerTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
         "identifier": "DarwinExportsTests",
         "name": "DarwinExportsTests"
       }
@@ -252,8 +150,29 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "WindowControlTests",
-        "name": "WindowControlTests"
+        "identifier": "InterfaceTests",
+        "name": "InterfaceTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "EffectsTests",
+        "name": "EffectsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "CanvasTests",
+        "name": "CanvasTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "DarwinCTests",
+        "name": "DarwinCTests"
       }
     },
     {

@@ -43,9 +43,9 @@ private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), c
     @Test func signatureLookupFailureIsPropagatedOnlyForDefaultScope() async throws {
         let own: LogEntry.Source = try .process(ProcessInstance.current())
         let since = Date(timeIntervalSinceReferenceDate: 0)
-        let rejected = DomainError<DiagnosticReason>(subject: "signature-lookup", reason: .system(.permissionDenied))
-        await #expect(throws: rejected) { try await LogEntry.history(of: own, since: since, limit: 1) { _ throws(DomainError<DiagnosticReason>) in throw rejected } }
-        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault]) { _ throws(DomainError<DiagnosticReason>) in throw rejected }
+        let rejected = DiagnosticError(subject: "signature-lookup", reason: .system(.permissionDenied))
+        await #expect(throws: rejected) { try await LogEntry.history(of: own, since: since, limit: 1) { _ throws(DiagnosticError) in throw rejected } }
+        _ = try await LogEntry.history(of: own, since: since, limit: 1, levels: [.fault]) { _ throws(DiagnosticError) in throw rejected }
     }
 
     @Test func historyExcludesEntriesBeforeItsStart() async throws {
@@ -62,7 +62,7 @@ private let logger = Logger(subsystem: String(reflecting: LogEntryTests.self), c
 
     @Test func historyKeepsTheNewestEntriesUpToItsLimit() async throws {
         let token = UUID().uuidString
-        for index in 1...3 { logger.error("\(index, privacy: .public) \(token, privacy: .public)") }
+        (1...3).forEach { index in logger.error("\(index, privacy: .public) \(token, privacy: .public)") }
         let entries = try await LogEntry.history(of: .process(ProcessInstance.current()), since: .distantPast, limit: 2, containing: token)
         expectNoDifference(entries.map(\.composedMessage), ["3 \(token)", "2 \(token)"])
     }

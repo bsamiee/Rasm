@@ -1,3 +1,4 @@
+private import AppKit
 internal import Color
 internal import Encoding
 internal import Foundation
@@ -12,8 +13,9 @@ public struct ThemeEditor<Preview: View>: View {
 
     @State private var layer: ThemeDocument.Appearance = .all
     @State private var role: Palette.Role = .accent
+    @State private var fontRole: Typography.Role = .body
     @State private var saveRequest: UUID?
-    @State private var saveError: DomainError<ThemeReason>?
+    @State private var saveError: ThemeError?
 
     private let session: ThemeEditorSession
     private let preview: Preview
@@ -44,7 +46,7 @@ public struct ThemeEditor<Preview: View>: View {
             case nil: break
             case .some:
                 defer { saveRequest = nil }
-                switch await Result(catching: { () async throws(DomainError<ThemeReason>) in try await session.save() }) {
+                switch await Result(catching: { () async throws(ThemeError) in try await session.save() }) {
                 case .success: saveError = nil
                 case .failure(let error): saveError = error
                 }
@@ -53,21 +55,112 @@ public struct ThemeEditor<Preview: View>: View {
     }
 
     private var editor: some View {
-        Form {
-            TextField("Name", text: Binding(get: { session.draft.name }, set: { name in session.edit { document in document.name = name } }))
+        let draft = Binding(get: { session.draft }, set: { updated in session.edit { $0 = updated } })
+        let theme = session.preview?.applying(to: inherited) ?? inherited
+        let metrics = overrides(draft.metrics, empty: MetricsOverride())
+        let typography = overrides(draft.typography, empty: Typography())
+        let parentNames = Dictionary(uniqueKeysWithValues: session.parentThemes.map { ($0.id, $0.name) })
+        let parents = session.parentThemes.map(\.id)
+        let retainedParent = session.draft.parent.flatMap { parent in parentNames[parent] == nil ? parent : nil }
+        let seeds = Binding(get: { session.draft.seeds ?? session.preview?.document.seeds ?? SolvedColorScheme.default.seeds }, set: { draft.seeds.wrappedValue = $0 })
+        let color = Binding<PerceptualColor>(
+            get: {
+                let (scheme, contrast) = appearance
+                return session.draft.colors[layer]?[role] ?? theme.colors.unresolved(role).color(for: scheme, contrast: contrast)
+            }, set: { draft.colors.wrappedValue[layer, default: [:]][role] = $0 })
+        return Form {
+            Section("Theme") {
+                TextField("Name", text: draft.name)
+                inheritedPicker("Parent Theme", selection: draft.parent, values: parents + [retainedParent].compactMap(\.self)) { id in Text(verbatim: parentNames[id] ?? id.uuidString) }
+            }
+            Section("Palette") {
+                inheritedPicker("Scheme", selection: draft.variant, values: SchemeVariant.allCases) { Text($0.title) }
+                ForEach(Self.seedFields, id: \.1) { title, path in colorPicker(title, selection: seeds[dynamicMember: path]) }
+                Button("Reset Palette Seeds") { draft.seeds.wrappedValue = nil }.disabled(session.draft.seeds == nil)
+            }
             Section("Colors") {
                 Picker("Appearance", selection: $layer) { ForEach([.all] + ThemeDocument.Appearance.resolvedCases, id: \.self) { appearance in Text(appearance.title).tag(appearance) } }
                 Picker("Role", selection: $role) { ForEach(Palette.Role.allCases, id: \.self) { role in Text(role.title).tag(role) } }
-                ColorPicker("Color", selection: Binding(get: color, set: updateColor))
-                Button("Reset Color") { session.edit { document in document.colors[layer]?[role] = nil } }.disabled(session.draft.colors[layer]?[role] == nil)
+                colorPicker("Color", selection: color)
+                Button("Reset Color") {
+                    let layerColors = (session.draft.colors[layer] ?? [:]).filter { entry in entry.key != role }
+                    draft.colors.wrappedValue[layer] = layerColors.isEmpty ? nil : layerColors
+                }.disabled(session.draft.colors[layer]?[role] == nil)
             }
             Section("Layout") {
-                Picker("Density", selection: Binding(get: { session.draft.metrics?.density }, set: updateDensity)) {
-                    Text("Inherit").tag(nil as Density?)
-                    ForEach(Density.allCases, id: \.self) { density in Text(density.title).tag(Optional(density)) }
+                inheritedPicker("Density", selection: metrics.density, values: Density.allCases) { Text($0.title) }
+                ForEach(Self.metricFields, id: \.1) { title, field, resolved in
+                    number(title, selection: metrics[dynamicMember: field], inherited: Double(theme[keyPath: resolved]), number: { Double($0) }, value: { CGFloat($0) })
                 }
             }
+            Section("Typography") {
+                let range = Typography.Scale.range
+                number("Type Scale", selection: typography.scale, inherited: theme.typography.scale?.rawValue ?? 1, number: \.rawValue, value: Typography.Scale.init(rawValue:)).help(
+                    Text("Allowed scale is \(range.lowerBound, format: .number) to \(range.upperBound, format: .number)"))
+                fontPicker(typography.faces, preview: theme.typography)
+            }
         }.formStyle(.grouped)
+    }
+
+    private static var seedFields: [(LocalizedStringResource, WritableKeyPath<SchemeSeeds, PerceptualColor>)] {
+        [
+            ("Light Seed", \.light), ("Dark Seed", \.dark), ("Accent Seed", \.accent), ("Success Seed", \.success), ("Warning Seed", \.warning), ("Destructive Seed", \.danger),
+            ("Information Seed", \.info)
+        ]
+    }
+
+    private static var metricFields: [(LocalizedStringResource, WritableKeyPath<MetricsOverride, CGFloat?>, KeyPath<Theme, CGFloat>)] {
+        [("Item Spacing", \.itemSpacing, \.spacing.item), ("Content Padding", \.contentPadding, \.spacing.contentPadding), ("Corner Radius", \.cornerRadius, \.radii.panel)]
+    }
+
+    private func overrides<Value: Equatable & Sendable>(_ selection: Binding<Value?>, empty: Value) -> Binding<Value> {
+        Binding(get: { selection.wrappedValue ?? empty }, set: { selection.wrappedValue = $0 == empty ? nil : $0 })
+    }
+
+    private func inheritedPicker<Value: Hashable>(_ title: LocalizedStringResource, selection: Binding<Value?>, values: [Value], label: @escaping (Value) -> Text) -> some View {
+        Picker(title, selection: selection) {
+            Text("Inherit").tag(nil as Value?)
+            ForEach(values, id: \.self) { label($0).tag(Optional($0)) }
+        }
+    }
+
+    private func number<Value: Equatable & Sendable>(
+        _ title: LocalizedStringResource, selection: Binding<Value?>, inherited: Double, number: @escaping @Sendable (Value) -> Double, value: @escaping @Sendable (Double) -> Value?
+    ) -> some View {
+        let input = Binding(get: { selection.wrappedValue.map(number) ?? inherited }, set: { selection.wrappedValue = value($0) ?? selection.wrappedValue })
+        return LabeledContent(title) {
+            HStack {
+                TextField(title, value: input, format: .number).labelsHidden()
+                Button {
+                    selection.wrappedValue = nil
+                } label: {
+                    Label("Reset \(Text(title))", systemImage: "arrow.uturn.backward").labelStyle(.iconOnly)
+                }.buttonStyle(.borderless).disabled(selection.wrappedValue == nil)
+            }
+        }
+    }
+
+    private func fontPicker(_ faces: Binding<[Typography.Role: Typography.Face]>, preview: Typography) -> some View {
+        let role = fontRole
+        let selection = Binding(get: { faces.wrappedValue[role] }, set: { faces.wrappedValue[role] = $0 })
+        let storedName: String? =
+            switch selection.wrappedValue {
+            case .custom(let name): name
+            default: nil
+            }
+        let pointSize = role.defaultPointSize
+        let available = NSFontManager.shared.availableFonts.filter { name in role != .code || NSFont(name: name, size: pointSize)?.isFixedPitch == true }
+        let fonts = Set(available).union([storedName].compactMap(\.self)).sorted(using: .localizedStandard)
+        return Group {
+            Picker("Text Role", selection: $fontRole) { ForEach(Typography.Role.allCases, id: \.self) { Text($0.title).tag($0) } }
+            inheritedPicker("Font Face", selection: selection, values: [.system] + fonts.map(Typography.Face.custom(postScriptName:))) { face in
+                switch face {
+                case .system: Text("System")
+                case .custom(let name): Text(verbatim: name)
+                }
+            }
+            Text("The quick brown fox jumps over the lazy dog.").font(preview.font(for: role))
+        }
     }
 
     private var appearance: (ColorScheme, ColorSchemeContrast) {
@@ -80,23 +173,43 @@ public struct ThemeEditor<Preview: View>: View {
         }
     }
 
-    private func color() -> SwiftUI.Color {
+    private func colorPicker(_ title: LocalizedStringResource, selection: Binding<PerceptualColor>) -> some View {
         let (scheme, contrast) = appearance
-        let theme = session.preview?.applying(to: inherited) ?? inherited
-        return (session.draft.colors[layer]?[role] ?? theme.colors.unresolved(role).color(for: scheme, contrast: contrast)).swiftUIColor
+        return ColorPicker(
+            title,
+            selection: Binding(
+                get: { selection.wrappedValue.swiftUIColor },
+                set: { color in selection.wrappedValue = PerceptualColor(resolved: color.resolveHDR(in: AdaptiveColor.environment(for: scheme, contrast: contrast))) }))
     }
+}
 
-    private func updateColor(_ color: SwiftUI.Color) {
-        let (scheme, contrast) = appearance
-        let resolved = color.resolveHDR(in: AdaptiveColor.environment(for: scheme, contrast: contrast))
-        session.edit { document in document.colors[layer, default: [:]][role] = PerceptualColor(resolved: resolved) }
+extension SchemeVariant {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .fidelity: "Fidelity"
+        case .tonal: "Tonal"
+        case .vibrant: "Vibrant"
+        case .monochrome: "Monochrome"
+        }
     }
+}
 
-    private func updateDensity(_ density: Density?) {
-        session.edit { document in
-            let existing = document.metrics
-            let updated = MetricsOverride(density: density, itemSpacing: existing?.itemSpacing, contentPadding: existing?.contentPadding, cornerRadius: existing?.cornerRadius)
-            document.metrics = updated == MetricsOverride() ? nil : updated
+extension Typography.Role {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .largeTitle: "Large Title"
+        case .title: "Title"
+        case .title2: "Title 2"
+        case .title3: "Title 3"
+        case .headline: "Headline"
+        case .subheadline: "Subheadline"
+        case .body: "Body"
+        case .callout: "Callout"
+        case .footnote: "Footnote"
+        case .caption: "Caption"
+        case .caption2: "Caption 2"
+        case .reading: "Reading"
+        case .code: "Code"
         }
     }
 }
@@ -110,13 +223,15 @@ public struct ThemePreview: View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             Text("Theme Preview").font(theme.typography.title)
             Text("Secondary text").font(theme.typography.body).foregroundStyle(theme.colors.secondary)
-            Text("Selected").padding(theme.spacing.item).surface(.selection(strength: .selected), in: theme.surfaceShape)
+            Text("Selected").padding(theme.spacing.item).surface(.selection(strength: .selected), in: theme.surfaceShape(.panel))
             HStack(spacing: theme.spacing.item) {
                 ForEach([Palette.Role.accent, .success, .warning, .destructive, .info], id: \.self) { role in
                     Circle().fill(theme.colors[role]).frame(width: theme.spacing.xl, height: theme.spacing.xl).accessibilityLabel(Text(role.title))
                 }
             }
-        }.foregroundStyle(theme.colors.primary).padding(theme.spacing.contentPadding).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(theme.colors.canvas)
+        }.foregroundStyle(theme.colors.primary).padding(theme.spacing.contentPadding).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel)).padding(theme.spacing.contentPadding).frame(
+            maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading
+        ).background(theme.colors.canvas)
     }
 }
 

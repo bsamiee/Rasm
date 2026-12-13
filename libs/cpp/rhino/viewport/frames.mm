@@ -159,15 +159,18 @@ auto push(CRhinoDisplayPipeline& pipeline,
     Depth_buffer depth,
     bool saves_back_buffer,
     std::optional<bool> color_writing) -> std::expected<Pushed, Refusal> {
-    return present(pipeline.Engine(), Refusal::declined).and_then([&](CRhinoDisplayEngine& engine) -> std::expected<Pushed, Refusal> {
-        const bool saves_depth = depth == Depth_buffer::clear_and_restore;
-        auto previous_lights = lights.transform([&](auto) { return lights_of(engine); });
+    const bool saves_depth = depth == Depth_buffer::clear_and_restore;
+    const auto engine = present(pipeline.Engine(), Refusal::declined).and_then([&](std::reference_wrapper<CRhinoDisplayEngine> held) {
+        return require(!saves_depth || pipeline.CanSaveDepthBuffer(), Refusal::unsupported).transform([held] { return held; });
+    });
+    return engine.and_then([&](CRhinoDisplayEngine& target) -> std::expected<Pushed, Refusal> {
+        auto previous_lights = lights.transform([&](auto) { return lights_of(target); });
         Pushed pushed{};
         auto rollback = boost::scope::make_scope_exit([&pipeline, &pushed] noexcept { const auto _ = restore(pipeline, pushed); });
         pushed.back_buffer = saves_back_buffer && pipeline.SaveBackBuffer();
         return require(!saves_back_buffer || pushed.back_buffer, Refusal::unsupported)
             .and_then([&] {
-                pushed.depth = saves_depth && pipeline.CanSaveDepthBuffer() && pipeline.SaveDepthBuffer();
+                pushed.depth = saves_depth && pipeline.SaveDepthBuffer();
                 return require(!saves_depth || pushed.depth, Refusal::unsupported);
             })
             .transform([&] {
@@ -176,15 +179,15 @@ auto push(CRhinoDisplayPipeline& pipeline,
                     pushed.projection = true;
                 });
                 pushed.lights = std::move(previous_lights);
-                std::ranges::for_each(lights, [&](std::span<const ON_Light> list) { replace_lights(engine, list); });
+                std::ranges::for_each(lights, [&](std::span<const ON_Light> list) { replace_lights(target, list); });
                 std::ranges::for_each(color_writing, [&](bool enabled) {
-                    engine.PushColorWriting(enabled);
+                    target.PushColorWriting(enabled);
                     pushed.color_write = true;
                 });
                 switch (depth) {
                 case Depth_buffer::clear_and_restore:
                 case Depth_buffer::clear_in_place:
-                    engine.ClearDepthBuffer();
+                    target.ClearDepthBuffer();
                     break;
                 case Depth_buffer::unchanged:
                     break;

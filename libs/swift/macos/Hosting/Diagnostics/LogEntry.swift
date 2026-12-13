@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AsyncAlgorithms
 internal import Dispatch
-package import Encoding
+internal import Encoding
 internal import Files
 package import Foundation
 internal import OSLog
@@ -107,8 +107,8 @@ extension LogEntry.Source {
     }
 
     fileprivate func predicate(
-        levels: [LogEntry.Level]?, containing text: String?, codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignature?)?
-    ) throws(DomainError<DiagnosticReason>) -> NSPredicate {
+        levels: [LogEntry.Level]?, containing text: String?, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)?
+    ) throws(DiagnosticError) -> NSPredicate {
         let image: FilePath?
         do throws(Errno) {
             image =
@@ -128,10 +128,10 @@ extension LogEntry.Source {
         let matching: [NSPredicate]
         switch (levels, text) {
         case (nil, nil):
-            let signature = try image.map { path throws(DomainError<DiagnosticReason>) in
+            let signature = try image.map { path throws(DiagnosticError) in
                 switch codeSignature {
                 case let lookup?: try lookup(path)
-                case nil: try DomainError<DiagnosticReason>.catching(subject: path.string) { try CodeSignature.of(path) }
+                case nil: try DiagnosticError.catching(subject: path.string) { try CodeSignature.of(path) }
                 }
             }.flatMap(\.self)
             let sender = signature.map { signed in
@@ -155,12 +155,11 @@ extension LogEntry {
     private static let span: TimeInterval = 600
 
     @concurrent package static func history(
-        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil,
-        codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignature?)? = nil
-    ) async throws(DomainError<DiagnosticReason>) -> [Self] {
-        try await withTaskExecutorPreference(queue) { () throws(DomainError<DiagnosticReason>) -> [Self] in
+        of source: Source, since: Date, limit: Int, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)? = nil
+    ) async throws(DiagnosticError) -> [Self] {
+        try await withTaskExecutorPreference(queue) { () throws(DiagnosticError) -> [Self] in
             let matching = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature)
-            return try DomainError<DiagnosticReason>.catching(subject: source.subject) {
+            return try DiagnosticError.catching(subject: source.subject) {
                 let current = try ProcessInstance.current()
                 let (store, floor): (OSLogStore, Date) =
                     switch source {
@@ -203,15 +202,15 @@ extension LogEntry {
     // --- [STREAM]
 
     package static func stream(
-        of source: Source, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(DomainError<DiagnosticReason>) -> CodeSignature?)? = nil,
-        _ read: (any AsyncSequence<Self, DomainError<DiagnosticReason>>) async throws(DomainError<DiagnosticReason>) -> Void
-    ) async throws(DomainError<DiagnosticReason>) {
+        of source: Source, levels: [Level]? = nil, containing text: String? = nil, codeSignature: (@Sendable (FilePath) throws(DiagnosticError) -> CodeSignature?)? = nil,
+        _ read: (any AsyncSequence<Self, DiagnosticError>) async throws(DiagnosticError) -> Void
+    ) async throws(DiagnosticError) {
         let level: [String] = Level.allCases.first { level in levels?.contains(level) ?? true }.map { level in ["--level", level.codes.streamed] } ?? []
         let format: String = try source.predicate(levels: levels, containing: text, codeSignature: codeSignature).predicateFormat
         let arguments: [String] = ["stream", "--style", "ndjson", "--predicate", format] + level
         let log = Configuration(executable: .path("/usr/bin/log"), arguments: Arguments(arguments))
         let decoder = JSONDecoder()
-        do throws(DomainError<ProcessReason>) {
+        do throws(ProcessError) {
             try await log.run(
                 input: .none, output: .sequence, error: .string(limit: Configuration.outputByteLimit), subject: source.subject,
                 accepting: { status in status.isSuccess || status == .signaled(SIGTERM) }
@@ -220,7 +219,7 @@ extension LogEntry {
                 try await read(
                     execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"])).dropFirst().filter { line in !line.isEmpty }.map { line throws -> Self in
                         try decoder.decode(Self.self, from: Data(line.utf8))
-                    }.mapError { error in DomainError<DiagnosticReason>(subject: source.subject, error) })
+                    }.mapError { error in DiagnosticError(subject: source.subject, error) })
             }
         } catch { throw .init(subject: source.subject, error.cause) }
     }

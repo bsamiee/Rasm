@@ -201,7 +201,7 @@ public struct RichTextEditor: View {
     }
 
     private var commandBar: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let active = session.activeRichTextCommands
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(commands, id: \.self) { command in

@@ -25,13 +25,13 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
 
     private var capacity: Int { allowsMultipleSelection ? selectionLimit ?? .max : 1 }
 
-    public init(selectedIDs: Set<ID> = [], selectionLimit: Int? = nil, allowsMultipleSelection: Bool = true, allowsEmptySelection: Bool = true) {
+    public init(selectedIDs: [ID] = [], selectionLimit: Int? = nil, allowsMultipleSelection: Bool = true, allowsEmptySelection: Bool = true) {
         let normalizedLimit = selectionLimit.flatMap { $0 > 0 ? $0 : nil }
         self.selectionLimit = normalizedLimit
         self.allowsMultipleSelection = allowsMultipleSelection
         self.allowsEmptySelection = allowsEmptySelection
         let effectiveLimit = allowsMultipleSelection ? normalizedLimit ?? .max : 1
-        let initial = Set(selectedIDs.prefix(effectiveLimit))
+        let initial = Set(selectedIDs.lazy.uniqued().prefix(effectiveLimit))
         let first = initial.count == 1 ? initial.first : nil
         self.selectedIDs = initial
         self.anchorID = first
@@ -55,12 +55,24 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
     // --- [MUTATIONS]
 
     @discardableResult public func handleClick(on id: ID, in orderedIDs: [ID], modifiers: EventModifiers = [], isWindowActive: Bool = true, clickCount: Int = 1) -> SelectionClickDisposition {
-        switch Self.clickDisposition(isWindowActive: isWindowActive, clickCount: clickCount) {
-        case .ignore: return .ignore
-        case let disposition where orderedIDs.contains(id):
+        orderedIDs.firstIndex(of: id).map { index in
+            handleClick(at: index, in: orderedIDs, anchor: nil, modifiers: modifiers, isWindowActive: isWindowActive, clickCount: clickCount)
+        } ?? .ignore
+    }
+
+    @discardableResult func handleClick<Rows: RandomAccessCollection>(
+        at index: Int, in orderedIDs: Rows, anchor: Int?, modifiers: EventModifiers = [], isWindowActive: Bool = true, clickCount: Int = 1
+    ) -> SelectionClickDisposition where Rows.Index == Int, Rows.Element == ID {
+        switch (Self.clickDisposition(isWindowActive: isWindowActive, clickCount: clickCount), orderedIDs.indices.contains(index)) {
+        case (.ignore, _), (_, false): return .ignore
+        case (let disposition, true):
+            let id = orderedIDs[index]
             let extends = modifiers.contains(.shift)
             let toggles = modifiers.contains(.command)
-            let range = allowsMultipleSelection && extends ? (anchorID ?? focusID).flatMap { rangeSelection(from: $0, to: id, in: orderedIDs, preserving: toggles ? selectedIDs : []) } : nil
+            let range = (allowsMultipleSelection && extends ? (anchorID ?? focusID) : nil).flatMap { key in
+                let start = anchor.flatMap { orderedIDs.indices.contains($0) && orderedIDs[$0] == key ? $0 : nil } ?? orderedIDs.firstIndex(of: key)
+                return start.map { (ids: rangeSelection(from: $0, to: index, in: orderedIDs, preserving: toggles ? selectedIDs : []), anchor: key) }
+            }
             (selectedIDs, anchorID) =
                 switch (range, toggles, allowsMultipleSelection, isSelected(id)) {
                 case let (range?, _, _, _): (range.ids, range.anchor)
@@ -73,23 +85,24 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
                 }
             focusID = id
             return disposition
-        case .select, .activate: return .ignore
         }
     }
 
     public func extendSelection(to id: ID, in orderedIDs: [ID]) {
-        (orderedIDs.contains(id) ? id : nil).map { target in
-            let anchor = anchorID ?? focusID ?? target
-            let range = allowsMultipleSelection ? rangeSelection(from: anchor, to: target, in: orderedIDs, preserving: []) : nil
-            (selectedIDs, anchorID, focusID) = (range?.ids ?? [target], range?.anchor ?? target, target)
+        orderedIDs.firstIndex(of: id).map { target in
+            let anchor = anchorID ?? focusID ?? id
+            let start = allowsMultipleSelection ? orderedIDs.firstIndex(of: anchor) : nil
+            let range = start.map { rangeSelection(from: $0, to: target, in: orderedIDs, preserving: []) }
+            (selectedIDs, anchorID, focusID) = (range ?? [id], start == nil ? id : anchor, id)
         }
     }
 
-    public func replaceSelection(with ids: Set<ID>) {
-        let preferred = [focusID, anchorID].compacted().filter(ids.contains)
-        let ordered = chain(preferred, chain(selectedIDs.intersection(ids), ids)).uniqued()
+    public func replaceSelection(with ids: [ID]) {
+        let available = Set(ids)
+        let preferred = [focusID, anchorID].compacted().filter(available.contains)
+        let ordered = chain(preferred, chain(ids.lazy.filter(selectedIDs.contains), ids)).uniqued()
         let updated = Set(ordered.prefix(capacity))
-        let fallback = (focusID ?? anchorID ?? selectedIDs.first).map { Set([$0]) } ?? []
+        let fallback = (focusID ?? anchorID).map { Set([$0]) } ?? selectedIDs
         selectedIDs = !allowsEmptySelection && updated.isEmpty ? fallback : updated
         anchorID = anchorID.flatMap { selectedIDs.contains($0) ? $0 : nil } ?? ordered.first { selectedIDs.contains($0) }
     }
@@ -107,21 +120,21 @@ public enum SelectionClickDisposition: Equatable, Hashable, Sendable {
         anchorID = allowsEmptySelection ? nil : anchorID
     }
 
-    public func reconcile(validIDs: Set<ID>) {
-        let selection = selectedIDs.intersection(validIDs)
-        let anchor = anchorID.flatMap { validIDs.contains($0) ? $0 : nil }
-        let focus = focusID.flatMap { validIDs.contains($0) ? $0 : nil }
+    public func reconcile(validIDs: [ID]) {
+        let available = Set(validIDs)
+        let retained = selectedIDs.intersection(available)
+        let anchor = anchorID.flatMap { available.contains($0) ? $0 : nil }
+        let focus = focusID.flatMap { available.contains($0) ? $0 : nil }
+        let fallback = (focus ?? anchor ?? validIDs.first).map { Set([$0]) } ?? []
+        let selection = retained.isEmpty && !allowsEmptySelection ? fallback : retained
         let surviving = selection.count == 1 ? selection.first : nil
         (selectedIDs, anchorID, focusID) = (selection, anchor ?? surviving, focus ?? surviving)
     }
 
-    private func rangeSelection(from anchor: ID, to target: ID, in orderedIDs: [ID], preserving existing: Set<ID>) -> (ids: Set<ID>, anchor: ID)? {
-        switch (orderedIDs.firstIndex(of: anchor), orderedIDs.firstIndex(of: target)) {
-        case let (from?, to?):
-            let positions = stride(from: from, through: to, by: from <= to ? 1 : -1)
-            let additions = positions.lazy.map { orderedIDs[$0] }.filter { !existing.contains($0) }.uniqued().prefix(max(0, capacity - existing.count))
-            return (existing.union(additions), anchor)
-        default: return nil
-        }
+    private func rangeSelection<Rows: RandomAccessCollection>(from anchor: Int, to target: Int, in orderedIDs: Rows, preserving existing: Set<ID>) -> Set<ID>
+    where Rows.Index == Int, Rows.Element == ID {
+        let positions = stride(from: anchor, through: target, by: anchor <= target ? 1 : -1)
+        let additions = positions.lazy.map { orderedIDs[$0] }.filter { !existing.contains($0) }.uniqued().prefix(max(0, capacity - existing.count))
+        return existing.union(additions)
     }
 }

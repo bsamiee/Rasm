@@ -1,3 +1,4 @@
+internal import Algorithms
 public import Foundation
 internal import OrderedCollections
 
@@ -41,8 +42,10 @@ public struct WorkbenchTabGroup<Document: Hashable & Sendable>: Equatable, Senda
 
     private init(entries: OrderedDictionary<UUID, WorkbenchTab<Document>>, history: NavigationHistory<UUID>) {
         self.entries = entries
-        let path = history.path.filter(entries.keys.contains)
-        self.history = NavigationHistory(path: path.isEmpty ? Array(entries.keys.prefix(1)) : path, forward: history.forward.filter(entries.keys.contains))
+        let retained = history.path.filter(entries.keys.contains)
+        let path = retained.isEmpty ? Array(entries.keys.prefix(1)) : Array(retained.prefix(1)) + retained.adjacentPairs().compactMap { prior, next in prior == next ? nil : next }
+        let following = Array(path.suffix(1)) + history.forward.filter(entries.keys.contains)
+        self.history = NavigationHistory(path: path, forward: following.adjacentPairs().compactMap { prior, next in prior == next ? nil : next })
     }
 
     public var tabs: [WorkbenchTab<Document>] { Array(entries.values) }

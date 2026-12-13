@@ -11,7 +11,7 @@ extension View {
     fileprivate func fileDropBorder(isTargeted: Bool, theme: Theme, idle: StrokeStyle? = nil) -> some View {
         overlay {
             (isTargeted ? StrokeStyle(lineWidth: 2) : idle).map { style in
-                theme.radii.concentricShape(tier: .card).stroke(isTargeted ? theme.colors.accent : theme.colors.border, style: style).padding(style.lineWidth / 2)
+                theme.surfaceShape(.card).stroke(isTargeted ? theme.colors.accent : theme.colors.border, style: style).padding(style.lineWidth / 2)
             }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
@@ -73,7 +73,7 @@ public struct FileDropZone<Content: View>: View {
                 }
             case .passive: content
             }
-        }.surface(isTargeted ? .selection(strength: .highlight) : .control(interactivity: interactivity), in: theme.radii.concentricShape(tier: .card)).fileDropBorder(
+        }.surface(isTargeted ? .selection(strength: .highlight) : .control(interactivity: interactivity), in: theme.surfaceShape(.card)).fileDropBorder(
             isTargeted: isTargeted, theme: theme, idle: StrokeStyle(lineWidth: 1, dash: [5, 4])
         ).fileDropTarget(policy: policy, isTargeted: $isTargeted, onDrop: onDrop).focusVisibleRing(isFocused: isFocused, tier: .card).fileImporter(
             isPresented: $isImporterPresented, allowedContentTypes: policy.selectableTypes, allowsMultipleSelection: policy.allowsMultiple

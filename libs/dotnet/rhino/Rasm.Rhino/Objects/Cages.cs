@@ -109,15 +109,15 @@ public sealed record CageCapture(Guid Control, Seq<Guid> Captives) {
         Commits.Commit(doc, "Capture objects", new RedrawPolicy.Silent(), Captured(doc, control, captives)).Map(static result => result.Value).OnUiThread();
 
     [SupportedOSPlatform("macos")]
-    public static IO<Unit> Release(RhinoDoc doc, Guid captive) =>
-        Native.Call<Unit>(captive, (_, _) => NativeMethods.rasm_rhino_cages_captive_release(new() { document = doc.RuntimeSerialNumber, id = captive }));
+    public static IO<Unit> ReleaseInActiveDocument(RhinoDoc doc, Guid captive) =>
+        Native.Call<Unit>((doc.RuntimeSerialNumber, captive), (_, _) => NativeMethods.rasm_rhino_cages_captive_release(new() { document = doc.RuntimeSerialNumber, id = captive }));
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<CageCapture> Captured(RhinoDoc doc, Guid id, Seq<Guid> joining) =>
+    internal static unsafe IO<CageCapture> Captured(RhinoDoc doc, Guid controlId, Seq<Guid> joining) =>
         (from joined in use(() => new SimpleArrayGuid(joining))
          from held in use(static () => new SimpleArrayGuid())
-         from control in Native.Call<Guid>(id, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
-             new() { document = doc.RuntimeSerialNumber, id = id }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
+         from control in Native.Call<Guid>(controlId, (_, found) => NativeMethods.rasm_rhino_cages_captives_capture(
+             new() { document = doc.RuntimeSerialNumber, id = controlId }, (void*)joined.ConstPointer(), (void*)held.NonConstPointer(), found))
          select new CageCapture(control, toSeq(held.ToArray()))).Bracket();
 }
 

@@ -325,9 +325,9 @@ public struct ZoomableImage: View {
                 FetchedImage(detail.map { ThumbnailRequest(raster: revision, maximumPixelDimension: maximum, region: $0.region) }, scale: 1) { detailPhase in
                     let image = detailPhase.image ?? base.image
                     let placement = detailPhase.image == nil ? imageBounds : detail?.placement ?? imageBounds
-                    image?.interpolation(interpolation).resizable().frame(width: placement.width * active.scale, height: placement.height * active.scale).offset(
-                        x: (placement.minX - imageBounds.minX) * active.scale, y: (placement.minY - imageBounds.minY) * active.scale
-                    ).frame(width: imageBounds.width * active.scale, height: imageBounds.height * active.scale, alignment: .topLeading)
+                    image?.interpolation(interpolation).resizable().frame(width: placement.width * active.scale, height: placement.height * active.scale).position(
+                        x: (placement.midX - imageBounds.minX) * active.scale, y: (placement.midY - imageBounds.minY) * active.scale
+                    ).frame(width: imageBounds.width * active.scale, height: imageBounds.height * active.scale).environment(\.layoutDirection, .leftToRight)
                 }
             }.canvasPlacement(.bounds(imageBounds))
         }

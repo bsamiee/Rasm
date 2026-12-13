@@ -595,11 +595,9 @@ public struct TilingWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable
             frozenFocus: frozenFocus == id ? nil : frozenFocus)
     }
 
-    public func moving(_ id: WindowID, direction: DisplayDirection, in bounds: CGRect, gap: Double = 0) -> Self {
-        neighbor(of: id, direction: direction, in: bounds, gap: gap).map { neighbor in moving(id, past: neighbor, direction: direction) } ?? self
+    public func swapping(_ id: WindowID, toward direction: DisplayDirection, in bounds: CGRect, gap: Double = 0) -> Self {
+        neighbor(of: id, direction: direction, in: bounds, gap: gap).map { neighbor in applyingDrop(.centerSwap, dragged: id, onto: neighbor) } ?? self
     }
-
-    package func moving(_ id: WindowID, past target: WindowID, direction: DisplayDirection) -> Self { applyingDrop(.split(edge: direction), dragged: id, onto: target) }
 
     public func promoting(_ id: WindowID) -> Self {
         switch root {

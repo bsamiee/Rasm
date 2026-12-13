@@ -3,7 +3,7 @@ internal import Concurrency
 internal import CryptoKit
 internal import Darwin
 internal import Dispatch
-public import Encoding
+internal import Encoding
 internal import Files
 public import Foundation
 internal import Logging
@@ -26,21 +26,23 @@ public actor ThemeStore {
         fileprivate let storeID: UUID
         fileprivate let revision: Revision
 
-        fileprivate func issue(_ error: DomainError<ThemeReason>) -> Catalog.Issue { Catalog.Issue(file: file, error: error, storeID: storeID, revision: revision) }
+        fileprivate func issue(_ error: ThemeError) -> Catalog.Issue { Catalog.Issue(file: file, error: error, storeID: storeID, revision: revision) }
     }
 
     public struct Catalog: Sendable {
         public struct Issue: Sendable {
             public let file: URL
-            public let error: DomainError<ThemeReason>
+            public let error: ThemeError
             fileprivate let storeID: UUID
             fileprivate let revision: Revision?
         }
 
-        public let themes: [UUID: ThemeDocument.Resolved]
+        public let resolutions: [UUID: Result<ThemeDocument.Resolved, ThemeError>]
         public let issues: [Issue]
         public let entries: [UUID: SavedDocument]
         fileprivate let fileCounts: [UUID: Int]
+
+        public var themes: [UUID: ThemeDocument.Resolved] { resolutions.compactMapValues { $0[case: \.success] } }
     }
 
     @CasePathable fileprivate enum IndexedFile {
@@ -61,7 +63,7 @@ public actor ThemeStore {
             }
         }
 
-        func document() throws(DomainError<ThemeReason>) -> ThemeDocument {
+        func document() throws(ThemeError) -> ThemeDocument {
             switch self {
             case .saved(let entry): entry.document
             case .issue(let issue, _): throw issue.error
@@ -90,15 +92,17 @@ public actor ThemeStore {
         case files(Set<URL>)
     }
 
+    private enum StagingCleanup { case onlyIfEmpty, includingContents }
+
     private static let logger = Logger(label: String(reflecting: ThemeStore.self))
 
     public let directory: URL
     private let moveToTrash: @Sendable (URL) throws -> Void
     private let identity = UUID()
     private let fileExecutor = DispatchSerialQueue(label: String(reflecting: ThemeStore.self))
-    private var broadcast = Broadcast<Result<Catalog, DomainError<ThemeReason>>>()
+    private var broadcast = Broadcast<Result<Catalog, ThemeError>>()
     private var indexedFiles: [URL: IndexedFile] = [:]
-    private var catalog = Catalog(themes: [:], issues: [], entries: [:], fileCounts: [:])
+    private var catalog = Catalog(resolutions: [:], issues: [], entries: [:], fileCounts: [:])
 
     public init(directory: URL) { self.init(directory: directory) { file in _ = try file.trash() } }
 
@@ -111,10 +115,10 @@ public actor ThemeStore {
 
     // --- [OPERATIONS]
 
-    public func read() throws(DomainError<ThemeReason>) -> Catalog { try reconcile(in: directory) }
+    public func read() throws(ThemeError) -> Catalog { try reconcile(in: directory) }
 
-    @discardableResult public func create(_ document: ThemeDocument) throws(DomainError<ThemeReason>) -> SavedDocument {
-        try coordinateWrite { directory, _ throws(DomainError<ThemeReason>) in
+    @discardableResult public func create(_ document: ThemeDocument) throws(ThemeError) -> SavedDocument {
+        try coordinateWrite { directory, _ throws(ThemeError) in
             let catalog = try reconcile(in: directory)
             switch catalog.fileCounts[document.id] {
             case .some: throw .init(document: document.id, reason: .duplicateDocument(document.id))
@@ -126,14 +130,14 @@ public actor ThemeStore {
         }
     }
 
-    @discardableResult public func update(_ document: ThemeDocument, replacing original: SavedDocument) throws(DomainError<ThemeReason>) -> SavedDocument {
+    @discardableResult public func update(_ document: ThemeDocument, replacing original: SavedDocument) throws(ThemeError) -> SavedDocument {
         let id = document.id
         switch (id == original.document.id, identity == original.storeID) {
         case (false, _): throw .init(document: id, reason: .mismatchedReplacement(original: original.document.id, replacement: id))
         case (true, false): throw .init(document: id, reason: .staleDocument(id))
         case (true, true): break
         }
-        return try coordinateChange(to: original.file) { directory, file throws(DomainError<ThemeReason>) in
+        return try coordinateChange(to: original.file) { directory, file throws(ThemeError) in
             let catalog = try reconcile(in: directory)
             try validate(original, at: file, in: catalog)
             switch document {
@@ -141,14 +145,15 @@ public actor ThemeStore {
             default:
                 _ = try document.resolve { parentID in catalog.entries[parentID]?.document }
                 let staged = try Self.stage(document.encoded(), near: file, named: file.lastPathComponent)
-                let outcome = Result { () throws(DomainError<ThemeReason>) in
+                let outcome = Result { () throws(ThemeError) in
                     try validate(original, at: file, in: catalog)
-                    try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) { _ = try FileManager.default.replaceItemAt(file, withItemAt: staged.file) }
+                    try ThemeError.catching(subject: file.path(percentEncoded: false)) { _ = try FileManager.default.replaceItemAt(file, withItemAt: staged.file) }
                 }
                 switch outcome {
-                case .success: Self.discardStaging(staged.directory, onlyIfEmpty: true)
+                case .success: Self.discardStaging(staged.directory, cleanup: .onlyIfEmpty)
                 case .failure(let error):
-                    Self.discardStaging(staged.directory, onlyIfEmpty: Self.revision(of: file) != .success(original.revision.metadata))
+                    let cleanup: StagingCleanup = Self.revision(of: file) == .success(original.revision.metadata) ? .includingContents : .onlyIfEmpty
+                    Self.discardStaging(staged.directory, cleanup: cleanup)
                     throw error
                 }
                 return try refreshed(id, at: file, in: directory)
@@ -156,24 +161,24 @@ public actor ThemeStore {
         }
     }
 
-    public func trash(_ entry: SavedDocument) throws(DomainError<ThemeReason>) {
-        try coordinateChange(to: entry.file, options: .forDeleting) { directory, file throws(DomainError<ThemeReason>) -> Void in
+    public func trash(_ entry: SavedDocument) throws(ThemeError) {
+        try coordinateChange(to: entry.file, options: .forDeleting) { directory, file throws(ThemeError) -> Void in
             let catalog = try reconcile(in: directory)
             try validate(entry, at: file, in: catalog)
-            try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) { try moveToTrash(file) }
+            try ThemeError.catching(subject: file.path(percentEncoded: false)) { try moveToTrash(file) }
             _ = try reconcile(in: directory)
         }
     }
 
-    public func trash(_ issue: Catalog.Issue) throws(DomainError<ThemeReason>) {
+    public func trash(_ issue: Catalog.Issue) throws(ThemeError) {
         switch (identity == issue.storeID, issue.revision) {
         case (true, let revision?) where revision.metadata.type == .regular:
-            try coordinateChange(to: issue.file, options: .forDeleting) { directory, file throws(DomainError<ThemeReason>) -> Void in
+            try coordinateChange(to: issue.file, options: .forDeleting) { directory, file throws(ThemeError) -> Void in
                 let catalog = try reconcile(in: directory, .directory(reloadBytes: true))
                 let matchingIssue = catalog.issues.first { current in current.file.filePath == file.filePath && current.revision == revision }
                 switch (matchingIssue, Self.revision(of: file)) {
                 case (.some, .success(revision.metadata)):
-                    try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) { try moveToTrash(file) }
+                    try ThemeError.catching(subject: file.path(percentEncoded: false)) { try moveToTrash(file) }
                     _ = try reconcile(in: directory)
                 default: throw .init(file: file, reason: .staleFile(file))
                 }
@@ -182,15 +187,15 @@ public actor ThemeStore {
         }
     }
 
-    @discardableResult public func importDocument(from file: URL) throws(DomainError<ThemeReason>) -> URL {
+    @discardableResult public func importDocument(from file: URL) throws(ThemeError) -> URL {
         let scoped = file.startAccessingSecurityScopedResource() ? file : nil
         defer { scoped?.stopAccessingSecurityScopedResource() }
         let original = try Self.readBytes(file).data
         let document = try Self.decode(original, from: file)
-        return try coordinateWrite { directory, _ throws(DomainError<ThemeReason>) -> URL in
+        return try coordinateWrite { directory, _ throws(ThemeError) -> URL in
             let initialCatalog = try reconcile(in: directory)
             _ = try document.resolve { parentID in initialCatalog.entries[parentID]?.document }
-            func publishCopy(in currentCatalog: Catalog) throws(DomainError<ThemeReason>) -> URL {
+            func publishCopy(in currentCatalog: Catalog) throws(ThemeError) -> URL {
                 let names = Set(currentCatalog.entries.values.lazy.map(\.document.name))
                 let suffix = (2...).first { index in !names.contains("\(document.name) \(index)") } ?? 2
                 let copy = document.duplicate(name: "\(document.name) \(suffix)")
@@ -202,7 +207,7 @@ public actor ThemeStore {
             switch initialCatalog.fileCounts[document.id] {
             case .some: return try publishCopy(in: initialCatalog)
             case nil:
-                do throws(DomainError<ThemeReason>) {
+                do throws(ThemeError) {
                     let published = try publish(id: document.id, data: original, in: directory)
                     _ = try reconcile(in: directory)
                     return published
@@ -213,13 +218,13 @@ public actor ThemeStore {
 
     // --- [OBSERVATION]
 
-    public func updates() throws(DomainError<ThemeReason>) -> AsyncStream<Result<Catalog, DomainError<ThemeReason>>> {
-        try broadcast.stream(initial: [.success(read())], bufferingPolicy: .bufferingNewest(2)) { () throws(DomainError<ThemeReason>) in try startWatcher() }
+    public func updates() throws(ThemeError) -> AsyncStream<Result<Catalog, ThemeError>> {
+        try broadcast.stream(initial: [.success(read())], bufferingPolicy: .bufferingNewest(2)) { () throws(ThemeError) in try startWatcher() }
     }
 
-    private func startWatcher() throws(DomainError<ThemeReason>) -> @Sendable () -> Void {
+    private func startWatcher() throws(ThemeError) -> @Sendable () -> Void {
         let parent = directory.deletingLastPathComponent()
-        try DomainError<ThemeReason>.catching(subject: parent.path(percentEncoded: false)) { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
+        try ThemeError.catching(subject: parent.path(percentEncoded: false)) { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true) }
         let task = Task { [weak store = self] in
             let stopped = await FileEvent.events(of: [parent], latency: .milliseconds(150)).first { delivery in await store?.processDelivery(delivery, parent: parent) != true }
             switch stopped {
@@ -230,12 +235,12 @@ public actor ThemeStore {
         return { task.cancel() }
     }
 
-    private func processDelivery(_ delivery: Result<FileEvent.Delivery, DomainError<FileReason>>, parent: URL) -> Bool {
+    private func processDelivery(_ delivery: Result<FileEvent.Delivery, FileError>, parent: URL) -> Bool {
         let outcome =
             Task.isCancelled
             ? nil
-            : Result { () throws(DomainError<ThemeReason>) in
-                let event = try DomainError<ThemeReason>.catching(subject: parent.path(percentEncoded: false)) { try delivery.get() }
+            : Result { () throws(ThemeError) in
+                let event = try ThemeError.catching(subject: parent.path(percentEncoded: false)) { try delivery.get() }
                 try receive(event)
             }
         switch outcome {
@@ -247,7 +252,7 @@ public actor ThemeStore {
         }
     }
 
-    private func receive(_ delivery: FileEvent.Delivery) throws(DomainError<ThemeReason>) {
+    private func receive(_ delivery: FileEvent.Delivery) throws(ThemeError) {
         switch delivery {
         case .fresh, .resumed: _ = try reconcile(in: directory, .directory(reloadBytes: true))
         case .events(let events, _):
@@ -271,7 +276,7 @@ public actor ThemeStore {
         }
     }
 
-    private func finishUpdates(throwing error: DomainError<ThemeReason>? = nil) {
+    private func finishUpdates(throwing error: ThemeError? = nil) {
         switch Result(catching: Task.checkCancellation) {
         case .failure: break
         case .success:
@@ -282,7 +287,7 @@ public actor ThemeStore {
 
     // --- [RECONCILIATION]
 
-    private func reconcile(in directory: URL, _ scan: Scan = .directory(reloadBytes: false)) throws(DomainError<ThemeReason>) -> Catalog {
+    private func reconcile(in directory: URL, _ scan: Scan = .directory(reloadBytes: false)) throws(ThemeError) -> Catalog {
         try validateDirectory(directory)
         let updated: [URL: IndexedFile]
         switch scan {
@@ -307,7 +312,7 @@ public actor ThemeStore {
         return catalog
     }
 
-    private func refreshed(_ id: UUID, at file: URL, in directory: URL) throws(DomainError<ThemeReason>) -> SavedDocument {
+    private func refreshed(_ id: UUID, at file: URL, in directory: URL) throws(ThemeError) -> SavedDocument {
         let entry = try reconcile(in: directory, .files([file])).entries[id]
         return switch entry {
         case let saved? where saved.file.filePath == file.filePath: saved
@@ -321,17 +326,15 @@ public actor ThemeStore {
         let fileIssues = files.values.compactMap(\.issue)
         let candidates = Dictionary(grouping: savedDocuments, by: \.document.id)
         let unique = candidates.compactMapValues { matches in matches.count == 1 ? matches.first : nil }
-        let duplicateIssues = candidates.flatMap { id, matches -> [Catalog.Issue] in
-            matches.count > 1 ? matches.map { match in match.issue(DomainError<ThemeReason>(document: id, reason: .duplicateDocument(id))) } : []
+        let duplicateResults: [UUID: Result<ThemeDocument.Resolved, ThemeError>] = Dictionary(
+            uniqueKeysWithValues: candidates.lazy.filter { $0.value.count > 1 }.map { id, _ in (id, .failure(.init(document: id, reason: .duplicateDocument(id)))) })
+        var memo: [UUID: Result<ThemeDocument.Resolved, ThemeError>] = [:]
+        let resolutions = unique.values.sorted(using: KeyPathComparator(\.file.lastPathComponent)).reduce(into: duplicateResults) { results, source in
+            results[source.document.id] = source.document.resolve(lookingUp: { id in unique[id]?.document }, memo: &memo)
         }
-        var memo: [UUID: Result<ThemeDocument.Resolved, DomainError<ThemeReason>>] = [:]
-        let resolvedEntries = unique.values.sorted(using: KeyPathComparator(\.file.lastPathComponent)).map { source in
-            (source: source, result: source.document.resolve(lookingUp: { id in unique[id]?.document }, memo: &memo))
-        }
-        let themes = Dictionary(uniqueKeysWithValues: resolvedEntries.compactMap { entry in entry.result[case: \.success].map { theme in (entry.source.document.id, theme) } })
-        let resolutionIssues = resolvedEntries.compactMap { entry in entry.result[case: \.failure].map(entry.source.issue) }
-        let allIssues = (fileIssues + duplicateIssues + resolutionIssues).sorted(using: KeyPathComparator(\.file.lastPathComponent))
-        catalog = Catalog(themes: themes, issues: allIssues, entries: unique, fileCounts: candidates.mapValues(\.count))
+        let resolutionIssues = candidates.flatMap { id, entries in resolutions[id]?[case: \.failure].map { error in entries.map { $0.issue(error) } } ?? [] }
+        let allIssues = (fileIssues + resolutionIssues).sorted(using: KeyPathComparator(\.file.lastPathComponent))
+        catalog = Catalog(resolutions: resolutions, issues: allIssues, entries: unique, fileCounts: candidates.mapValues(\.count))
         broadcast.yield(.success(catalog))
     }
 
@@ -340,11 +343,11 @@ public actor ThemeStore {
             case unchanged(IndexedFile)
             case loaded(metadata: Stat, data: Data)
         }
-        let readResult = Result { () throws(DomainError<ThemeReason>) -> ReadSample in
-            let metadata = try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) { try status.get() }
+        let readResult = Result { () throws(ThemeError) -> ReadSample in
+            let metadata = try ThemeError.catching(subject: file.path(percentEncoded: false)) { try status.get() }
             return try Self.withReader(file) { descriptor, opened in
                 switch (opened == metadata, reloadBytes, previous) {
-                case (false, _, _): throw DomainError<ThemeReason>(file: file, reason: .staleFile(file))
+                case (false, _, _): throw ThemeError(file: file, reason: .staleFile(file))
                 case (true, false, let previous?) where previous.revision?.metadata == opened: .unchanged(previous)
                 case (true, _, _): .loaded(metadata: opened, data: try Self.readBytes(file, from: descriptor, at: opened))
                 }
@@ -357,7 +360,7 @@ public actor ThemeStore {
             switch previous {
             case let previous? where previous.revision == revision: return previous
             default:
-                let decoded = Result { () throws(DomainError<ThemeReason>) in
+                let decoded = Result { () throws(ThemeError) in
                     switch previous {
                     case let previous? where previous.revision?.digest == revision.digest: try previous.document()
                     default: try Self.decode(data, from: file)
@@ -380,10 +383,8 @@ public actor ThemeStore {
 
     // --- [FILES]
 
-    private func coordinateChange<Value>(
-        to candidate: URL, options: NSFileCoordinator.WritingOptions = [], _ operation: (URL, URL) throws(DomainError<ThemeReason>) -> Value
-    ) throws(DomainError<ThemeReason>) -> Value {
-        try coordinateWrite(file: candidate, options: options) { directory, file throws(DomainError<ThemeReason>) in
+    private func coordinateChange<Value>(to candidate: URL, options: NSFileCoordinator.WritingOptions = [], _ operation: (URL, URL) throws(ThemeError) -> Value) throws(ThemeError) -> Value {
+        try coordinateWrite(file: candidate, options: options) { directory, file throws(ThemeError) in
             switch file {
             case let file? where file.filePath == candidate.filePath && Self.contains(file, in: directory): try operation(directory, file)
             default: throw .init(file: candidate, reason: .staleFile(candidate))
@@ -391,33 +392,29 @@ public actor ThemeStore {
         }
     }
 
-    private func coordinateWrite<Value>(
-        file: URL? = nil, options: NSFileCoordinator.WritingOptions = [], _ operation: (URL, URL?) throws(DomainError<ThemeReason>) -> Value
-    ) throws(DomainError<ThemeReason>) -> Value {
+    private func coordinateWrite<Value>(file: URL? = nil, options: NSFileCoordinator.WritingOptions = [], _ operation: (URL, URL?) throws(ThemeError) -> Value) throws(ThemeError) -> Value {
         let coordinator = NSFileCoordinator()
         var coordinationError: NSError?
-        var outcome: Result<Value, DomainError<ThemeReason>>?
+        var outcome: Result<Value, ThemeError>?
         switch file {
         case let file?:
             unsafe coordinator.coordinate(writingItemAt: directory, options: [], writingItemAt: file, options: options, error: &coordinationError) { directory, file in
-                outcome = Result { () throws(DomainError<ThemeReason>) in try operation(directory, file) }
+                outcome = Result { () throws(ThemeError) in try operation(directory, file) }
             }
-        case nil:
-            unsafe coordinator.coordinate(writingItemAt: directory, error: &coordinationError) { directory in outcome = Result { () throws(DomainError<ThemeReason>) in try operation(directory, nil) }
-            }
+        case nil: unsafe coordinator.coordinate(writingItemAt: directory, error: &coordinationError) { directory in outcome = Result { () throws(ThemeError) in try operation(directory, nil) } }
         }
         return try (outcome ?? .failure(.init(file: file ?? directory, reason: .coordination(directory: directory, file: file, cause: coordinationError)))).get()
     }
 
-    private func validateDirectory(_ directory: URL) throws(DomainError<ThemeReason>) {
+    private func validateDirectory(_ directory: URL) throws(ThemeError) {
         switch FilePath(directory.resolvingSymlinksInPath()) {
         case self.directory.filePath: break
         default: throw .init(file: directory, reason: .invalidDirectory(directory))
         }
     }
 
-    private static func themeFiles(in directory: URL) throws(DomainError<ThemeReason>) -> [URL] {
-        let entries = try DomainError<ThemeReason>.catching(subject: directory.path(percentEncoded: false)) {
+    private static func themeFiles(in directory: URL) throws(ThemeError) -> [URL] {
+        let entries = try ThemeError.catching(subject: directory.path(percentEncoded: false)) {
             try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) }
         }
         return Array((entries ?? []).lazy.filter(Self.isThemeFile).map(\.standardizedFileURL))
@@ -431,7 +428,7 @@ public actor ThemeStore {
         return revision
     }
 
-    private func validate(_ entry: SavedDocument, at file: URL, in catalog: Catalog) throws(DomainError<ThemeReason>) {
+    private func validate(_ entry: SavedDocument, at file: URL, in catalog: Catalog) throws(ThemeError) {
         let id = entry.document.id
         switch (catalog.entries[id], Self.revision(of: file)) {
         case (let saved?, .success(entry.revision.metadata)) where identity == entry.storeID && saved.file.filePath == file.filePath: break
@@ -444,18 +441,18 @@ public actor ThemeStore {
         }
     }
 
-    private func publish(id: UUID, data: Data, in directory: URL) throws(DomainError<ThemeReason>) -> URL {
-        try DomainError<ThemeReason>.catching(subject: directory.path(percentEncoded: false)) { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    private func publish(id: UUID, data: Data, in directory: URL) throws(ThemeError) -> URL {
+        try ThemeError.catching(subject: directory.path(percentEncoded: false)) { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let stem = id.uuidString
         let staged = try Self.stage(data, near: directory, named: stem)
         defer { Self.discardStaging(staged.directory) }
-        let outcome = (1...).lazy.compactMap { index -> Result<URL, DomainError<ThemeReason>>? in
+        let outcome = (1...).lazy.compactMap { index -> Result<URL, ThemeError>? in
             let name = index == 1 ? stem : "\(stem)-\(index)"
             let file = directory.appending(component: name).appendingPathExtension(for: .json)
             switch Result(catching: { () throws(Errno) in try staged.file.filePath.rename(to: file.filePath, options: .exclusive) }) {
             case .success: return .success(file)
             case .failure(.fileExists):
-                let existing = Result { () throws(DomainError<ThemeReason>) in try Self.decode(Self.readBytes(file).data, from: file) }
+                let existing = Result { () throws(ThemeError) in try Self.decode(Self.readBytes(file).data, from: file) }
                 return existing[case: \.success]?.id == id ? .failure(.init(document: id, reason: .duplicateDocument(id))) : nil
             case .failure(let error): return .failure(.init(file: file, error))
             }
@@ -463,8 +460,8 @@ public actor ThemeStore {
         return try (outcome ?? .failure(.init(file: directory, Errno.fileExists))).get()
     }
 
-    private static func stage(_ data: Data, near destination: URL, named name: String) throws(DomainError<ThemeReason>) -> (directory: URL, file: URL) {
-        let directory = try DomainError<ThemeReason>.catching(subject: destination.path(percentEncoded: false)) {
+    private static func stage(_ data: Data, near destination: URL, named name: String) throws(ThemeError) -> (directory: URL, file: URL) {
+        let directory = try ThemeError.catching(subject: destination.path(percentEncoded: false)) {
             try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: destination, create: true)
         }
         let file = directory.appending(component: name)
@@ -476,16 +473,16 @@ public actor ThemeStore {
         }
     }
 
-    private static func discardStaging(_ directory: URL, onlyIfEmpty: Bool = false) {
+    private static func discardStaging(_ directory: URL, cleanup: StagingCleanup = .includingContents) {
         do {
-            switch onlyIfEmpty {
-            case true:
+            switch cleanup {
+            case .onlyIfEmpty:
                 let status = unsafe directory.filePath.withPlatformString { path in unsafe rmdir(path) }
                 switch status == 0 ? nil : Errno(rawValue: errno) {
                 case nil, .noSuchFileOrDirectory: break
                 case let failure?: throw failure
                 }
-            case false: _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) }
+            case .includingContents: _ = try directory.ifPresent { try FileManager.default.removeItem(at: directory) }
             }
         } catch { logger.warning("Retained theme staging directory", metadata: ["error": "\(error.localizedDescription)"]) }
     }
@@ -494,24 +491,24 @@ public actor ThemeStore {
 
     private static func contains(_ file: URL, in directory: URL) -> Bool { file.isFileURL && file.deletingLastPathComponent().filePath == directory.filePath && isThemeFile(file) }
 
-    private static func withReader<Value>(_ file: URL, _ read: (FileDescriptor, Stat) throws -> Value) throws(DomainError<ThemeReason>) -> Value {
+    private static func withReader<Value>(_ file: URL, _ read: (FileDescriptor, Stat) throws -> Value) throws(ThemeError) -> Value {
         switch FilePath(file) {
         case nil: throw .init(file: file, reason: .invalidFileURL(file))
         case let path?:
-            return try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) {
+            return try ThemeError.catching(subject: file.path(percentEncoded: false)) {
                 let descriptor = try FileDescriptor.open(path, .readOnly, options: [.noFollow, .nonBlocking, .closeOnExec])
                 return try descriptor.closing {
                     let info = normalized(try descriptor.stat())
                     return switch info.type {
                     case .regular: try read(descriptor, info)
-                    default: throw DomainError<ThemeReason>(file: file, reason: .notRegularFile(file))
+                    default: throw ThemeError(file: file, reason: .notRegularFile(file))
                     }
                 }
             }
         }
     }
 
-    private static func readBytes(_ file: URL) throws(DomainError<ThemeReason>) -> (data: Data, revision: Stat) {
+    private static func readBytes(_ file: URL) throws(ThemeError) -> (data: Data, revision: Stat) {
         try withReader(file) { descriptor, info in (try readBytes(file, from: descriptor, at: info), info) }
     }
 
@@ -519,7 +516,7 @@ public actor ThemeStore {
         let limit = ThemeDocument.maximumDocumentBytes
         switch info.size {
         case ...Int64(limit): break
-        default: throw DomainError<ThemeReason>(file: file, reason: .oversizedFile(file, bytes: info.size))
+        default: throw ThemeError(file: file, reason: .oversizedFile(file, bytes: info.size))
         }
         let capacity = Int(max(0, info.size)) + 1
         let reads = sequence(state: 0) { offset -> Result<Data, Errno>? in
@@ -537,15 +534,13 @@ public actor ThemeStore {
         }
         let data = try reads.reduce(into: Data()) { data, read in data.append(try read.get()) }
         return switch data.count {
-        case let count where count > limit: throw DomainError<ThemeReason>(file: file, reason: .oversizedFile(file, bytes: Int64(count)))
+        case let count where count > limit: throw ThemeError(file: file, reason: .oversizedFile(file, bytes: Int64(count)))
         case let count where try Int64(count) == info.size && normalized(descriptor.stat()) == info: data
-        default: throw DomainError<ThemeReason>(file: file, reason: .staleFile(file))
+        default: throw ThemeError(file: file, reason: .staleFile(file))
         }
     }
 
-    private static func decode(_ data: Data, from file: URL) throws(DomainError<ThemeReason>) -> ThemeDocument {
-        try DomainError<ThemeReason>.catching(subject: file.path(percentEncoded: false)) {
-            do { return try JSONDecoder().decode(ThemeDocument.self, from: data) } catch let cause as DecodingError { throw DomainError<ThemeReason>(file: file, reason: .decoding(cause as NSError)) }
-        }
+    private static func decode(_ data: Data, from file: URL) throws(ThemeError) -> ThemeDocument {
+        try ThemeError.catching(subject: file.path(percentEncoded: false)) { try JSONDecoder().decode(ThemeDocument.self, from: data) }
     }
 }

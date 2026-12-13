@@ -48,6 +48,11 @@ enum class Key : std::uint8_t {
     decrease,
 };
 
+enum class Key_delivery : std::uint8_t {
+    character,
+    key_down,
+};
+
 enum class Scroll_phase : std::uint8_t {
     unphased,
     began,
@@ -103,11 +108,13 @@ struct Action : std::variant<Dragging, Committing, Raising> {
 
 struct Waiting {
     rasm_rhino_handle list;
+    std::uint64_t defined{};
     Action action;
 };
 
 struct Pressing {
     Part part;
+    std::uint64_t defined{};
 };
 
 struct Running {
@@ -136,11 +143,20 @@ struct Key_commit {
     std::uint32_t part;
     std::uint32_t component;
     double value;
-    bool focuses;
 };
 
 struct Key_action : std::variant<std::monostate, Key_commit, Raising> {
     using variant::variant;
+};
+
+struct Key_stroke {
+    NSEvent* _Nullable event;
+    unsigned int key;
+    std::optional<unsigned int> unmodified;
+    std::uint32_t modifiers;
+    std::expected<Key, Refusal> navigation;
+
+    auto edit_in(const scene::Rows& rows) const -> std::optional<std::uint32_t>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -153,10 +169,17 @@ auto selection_of(const Target& target, std::optional<ON_4iRect> port) -> scene:
 
 auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part>;
 
-inline auto choices_of(const scene::List& list, std::uint32_t component) {
-    return scene::indices_of(list.rows->parts) | std::views::filter([rows = list.rows, component](std::uint32_t part) {
-        const rasm_rhino_input& input = rows->parts[part].input;
-        return input.kind == rasm_rhino_input_kind_choose && input.component == component;
+inline auto eligible(const scene::List& list, const Target& target, std::uint32_t part) -> bool {
+    return owns(*list.rows, target, part) && list.rows->parts[part].input.kind != rasm_rhino_input_kind_passive && scene::state_of(list, part, list.interaction) != rasm_rhino_style_state_disabled;
+}
+
+inline auto choices_of(const scene::List& list, const Target& target, std::uint32_t component) {
+    return scene::indices_of(target.parts) | std::views::filter([&list, target, component](std::uint32_t part) {
+        const auto choice = [&] {
+            const rasm_rhino_input& input = list.rows->parts[part].input;
+            return input.kind == rasm_rhino_input_kind_choose && input.component == component;
+        };
+        return eligible(list, target, part) && choice();
     });
 }
 
@@ -174,25 +197,21 @@ template <std::invocable<scene::Interaction&> Change>
 auto update_interaction(scene::List& list, scene::Clock::time_point now, Change&& change) -> void {
     scene::Interaction next = list.interaction;
     std::invoke(std::forward<Change>(change), next);
-    std::ranges::for_each(borrowed(next != list.interaction ? &list : nullptr), [&](scene::List& changed) {
-        scene::enter(changed, next, now);
-        scene::redraw(changed);
-    });
+    if (next != list.interaction) {
+        scene::enter(list, next, now);
+        scene::redraw(list);
+    }
 }
 
 // --- [KEYS]
 
 auto center_of(const CRhinoViewport& viewport) -> std::optional<ON_2iPoint>;
 
-auto key_of(unsigned int key, unsigned int flags) -> std::expected<Key, Refusal>;
-
-auto binding_key(unsigned int key) -> unsigned int;
-
-auto binding_flags(unsigned int flags) -> unsigned int;
+auto key_stroke_of(Key_delivery delivery, unsigned int received, unsigned int flags, NSEvent* _Nullable event) -> std::optional<Key_stroke>;
 
 auto scroll_phase_of(NSEvent* _Nullable event) -> Scroll_phase;
 
-auto key_action_of(const scene::List& list, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action>;
+auto key_action_of(const scene::List& list, const Target& target, std::uint32_t part, Key keyed, std::uint32_t modifiers) -> std::optional<Key_action>;
 
 auto announce(const ON_wString& text) -> void;
 
@@ -249,15 +268,13 @@ auto step_scroll(
 
 auto handle_run_command(Overlay& overlay, scene::State& state, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result>;
 
-auto handle_key_down(Overlay& overlay,
+auto handle_key(Overlay& overlay,
     CRhinoUserInterfaceObject& self,
     Focusable& focusable,
     CRhinoDoc& document,
     std::span<const Target> targets,
     const CRhinoMouseEventArgs& mouse,
-    unsigned int key,
-    std::uint32_t held,
-    std::expected<Key, Refusal> keyed,
+    const Key_stroke& stroke,
     scene::Clock::time_point now) -> bool;
 
 }

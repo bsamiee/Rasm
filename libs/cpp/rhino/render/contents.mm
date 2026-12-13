@@ -6,10 +6,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -80,25 +82,38 @@ auto with_selector(std::uint32_t document, rasm_rhino_content_kind kind, auto op
         content_kinds.decode(kind));
 }
 
-auto read_ancestors(std::uint32_t document, std::span<const std::uint32_t> serials) {
-    return decode_each(serials, [document](std::uint32_t serial) {
-        return present(CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial)), Refusal::missing).and_then([](const CRhinoInstanceObject& instance) static {
-            return require(!instance.IsDeleted(), Refusal::missing).transform([&] { return std::cref(instance); });
+auto read_ancestors(const CRhinoObject& object, std::span<const std::uint32_t> serials) {
+    return decode_each(serials, [document = object.DocumentRuntimeSerialNumber()](std::uint32_t serial) {
+        return present(CRhinoInstanceObject::Cast(CRhinoObject::FromRuntimeSerialNumber(document, serial)), Refusal::missing).and_then([document](const CRhinoInstanceObject& instance) {
+            return all(require(!instance.IsDeleted(), Refusal::missing), require(instance.DocumentRuntimeSerialNumber() == document, Refusal::mismatched)).transform([&] {
+                return std::cref(instance);
+            });
         });
+    }).and_then([&object](auto instances) {
+        const auto contains_next = [&](std::size_t index) {
+            const CRhinoObject& child = index + 1U == instances.size() ? object : instances[index + 1U].get();
+            const auto definition = borrowed(instances[index].get().InstanceDefinition());
+            return child.IsInstanceDefinitionGeometry() && definition && !definition->IsDeleted() && definition->IsInstanceGeometryId(child.ModelObjectId());
+        };
+        const bool valid = instances.empty() ? !object.IsInstanceDefinitionGeometry()
+                                             : !instances.front().get().IsInstanceDefinitionGeometry() && std::ranges::all_of(std::views::indices(instances.size()), contains_next);
+        return require(valid, Refusal::mismatched).transform([&] { return std::move(instances); });
     });
 }
 
 auto with_surface(const rasm_rhino_bake_surface& surface, auto operate) {
     return present(CRhinoObject::FromRuntimeSerialNumber(surface.document, surface.object), Refusal::missing).and_then([&](const CRhinoObject& object) {
-        return elements_of(surface.ancestors, surface.ancestor_count).and_then([&](auto serials) { return read_ancestors(surface.document, serials); }).and_then([&](const auto& instances) {
-            CRhRdkObjectAncestry ancestry;
-            std::ranges::for_each(instances, [&](const CRhinoInstanceObject& instance) { const auto& _ = (ancestry += &instance); });
-            const auto* const material = RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material));
-            return all(require(ancestry.Ancestry().UnsignedCount() == instances.size(), Refusal::out_of_memory),
-                require(!object.IsDeleted(), Refusal::missing),
-                require(surface.material == nullptr || material != nullptr, Refusal::mismatched))
-                .and_then([&] { return std::invoke(operate, object, ancestry, material); });
-        });
+        const auto document = object.DocumentRuntimeSerialNumber();
+        return all(require(!object.IsDeleted() && document != 0U, Refusal::missing), require(surface.document == 0U || surface.document == document, Refusal::mismatched))
+            .and_then([&] { return elements_of(surface.ancestors, surface.ancestor_count); })
+            .and_then([&](auto serials) { return read_ancestors(object, serials); })
+            .and_then([&](const auto& instances) {
+                CRhRdkObjectAncestry ancestry;
+                std::ranges::for_each(instances, [&ancestry](const CRhinoInstanceObject& instance) { ancestry += &instance; });
+                const auto* const material = RhRdkContentAsMaterial(static_cast<const CRhRdkContent*>(surface.material));
+                return all(require(ancestry.Ancestry().UnsignedCount() == instances.size(), Refusal::out_of_memory), require(surface.material == nullptr || material != nullptr, Refusal::mismatched))
+                    .and_then([&] { return std::invoke(operate, object, ancestry, material); });
+            });
     });
 }
 
@@ -119,11 +134,10 @@ auto bake_texture(const rasm_rhino_bake_request& request, ON_wString& path) -> s
                 canceled,
                 &ancestry,
                 material);
-            return canceled ? std::expected<rasm_rhino_bake_state, Refusal>{rasm_rhino_bake_state_canceled}
-                            : require(baked && (request.asynchronous || !name.IsEmpty()), Refusal::declined).transform([&] {
-                                  path = std::move(name);
-                                  return request.asynchronous ? rasm_rhino_bake_state_submitted : rasm_rhino_bake_state_written;
-                              });
+            return require(canceled || (baked && (request.asynchronous || !name.IsEmpty())), Refusal::declined).transform([&] {
+                path = canceled ? ON_wString{} : std::move(name);
+                return canceled ? rasm_rhino_bake_state_canceled : request.asynchronous ? rasm_rhino_bake_state_submitted : rasm_rhino_bake_state_written;
+            });
         });
     });
 }
@@ -137,9 +151,9 @@ State::State(std::uint32_t first_pool)
 
 State::~State() = default;
 
-auto State::pause(std::uint32_t expected_changes, bool wait_cursor) -> std::expected<rasm_rhino_handle, Refusal> {
-    return all(require(::RhinoIsMainThread(), Refusal::declined), require(std::in_range<int>(expected_changes), Refusal::out_of_range)).and_then([&] {
-        return pauses_.add([&](rasm_rhino_handle) { return std::make_unique<CRhRdkDisplayUpdate>(static_cast<int>(expected_changes), wait_cursor); });
+auto State::pause(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rasm_rhino_handle, Refusal> {
+    return all(require(::RhinoIsMainThread(), Refusal::declined), require(expected_changes >= -1, Refusal::out_of_range)).and_then([&] {
+        return pauses_.add([&](rasm_rhino_handle) { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
     });
 }
 

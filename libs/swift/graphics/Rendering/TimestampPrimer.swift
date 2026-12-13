@@ -1,5 +1,5 @@
 internal import Algorithms
-public import Encoding
+internal import Encoding
 public import Foundation
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -43,12 +43,12 @@ struct PassMeasurements: Sendable {
     let heap: any MTL4CounterHeap
     let frequency: UInt64
 
-    init(labels: [String], device: any MTLDevice) throws(DomainError<MetalPipelineReason>) {
+    init(labels: [String], device: any MTLDevice) throws(MetalPipelineError) {
         let descriptor = MTL4CounterHeapDescriptor()
         descriptor.type = .timestamp
         descriptor.count = labels.count * 2
         self.labels = labels
-        self.heap = try DomainError<MetalPipelineReason>.catching(subject: "Pass timings", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
+        self.heap = try MetalPipelineError.catching(subject: "Pass timings", as: { (error: any Error) in .resourceCreationFailed(nil, cause: error as NSError) }) {
             try device.makeCounterHeap(descriptor: descriptor)
         }
         self.frequency = device.queryTimestampFrequency()
@@ -134,16 +134,19 @@ public final class CounterHeapPool: Sendable {
 
     public var liveCount: Int { state.withLock { $0.liveCount } }
 
-    public func acquire() throws(DomainError<MetalPipelineReason>) -> any MTL4CounterHeap {
-        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(DomainError<MetalPipelineReason>) in
+    public func acquire() throws(MetalPipelineError) -> any MTL4CounterHeap {
+        let recycled: (any MTL4CounterHeap)? = try state.withLock { held throws(MetalPipelineError) in
             switch held.available.popLast() {
             case let existing?:
                 held.checkedOut[ObjectIdentifier(existing)] = existing
                 return existing
             case nil:
-                guard held.liveCount < Self.maxLiveHeaps else { throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap pool limit (\(Self.maxLiveHeaps)) reached")) }
-                held.allocating += 1
-                return nil
+                switch held.liveCount {
+                case ..<Self.maxLiveHeaps:
+                    held.allocating += 1
+                    return nil
+                default: throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap pool limit (\(Self.maxLiveHeaps)) reached"))
+                }
             }
         }
         switch recycled {
@@ -153,13 +156,13 @@ public final class CounterHeapPool: Sendable {
             descriptor.type = .timestamp
             descriptor.count = slotsPerHeap
             let result = Result { try device.makeCounterHeap(descriptor: descriptor) }
-            return try state.withLock { held throws(DomainError<MetalPipelineReason>) in
+            return try state.withLock { held throws(MetalPipelineError) in
                 held.allocating -= 1
                 switch result {
                 case .success(let heap):
                     held.checkedOut[ObjectIdentifier(heap)] = heap
                     return heap
-                case .failure(let error): throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap: \(error.localizedDescription)"))
+                case .failure(let error): throw .init(subject: "CounterHeapPool", reason: .resourceCreationFailed("MTL4CounterHeap", cause: error as NSError))
                 }
             }
         }

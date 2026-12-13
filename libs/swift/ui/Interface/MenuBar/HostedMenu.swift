@@ -26,10 +26,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
             }
             accessory
         }.font(Font(font)).foregroundStyle(isHighlighted ? Color(nsColor: .selectedMenuItemTextColor) : .primary).frame(width: width, alignment: .leading).background {
-            switch isHighlighted {
-            case true: MenuSelectionBackground()
-            case false: EmptyView()
-            }
+            isHighlighted ? MenuSelectionBackground() : nil
         }.fixedSize(horizontal: false, vertical: true).onGeometryChange(for: CGFloat.self, of: \.size.height) { resize?($0) }
     }
 }
@@ -122,9 +119,9 @@ private struct MenuSelectionBackground: NSViewRepresentable {
         let measuredHeight = resolveHeight(rootView.font, requestedWidth) { fittingSize.height }
         let size = NSSize(width: requestedWidth ?? fittingSize.width, height: measuredHeight)
         setFrameSize(size)
-        switch item.view === self {
-        case true: break
-        case false: item.view = self
+        switch item.view {
+        case let view? where view === self: break
+        default: item.view = self
         }
     }
 
@@ -249,9 +246,7 @@ private struct MenuSelectionBackground: NSViewRepresentable {
 
     public var onKeyEquivalent: (@MainActor (NSEvent) -> Bool)?
 
-    public func menuHasKeyEquivalent(
-        _: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>
-    ) -> Bool {
+    public func menuHasKeyEquivalent(_: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool {
         unsafe target.pointee = nil
         unsafe action.pointee = nil
         return onKeyEquivalent?(event) == true

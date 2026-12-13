@@ -37,6 +37,7 @@ const Fleet = Schema.fromJsonString(
     Schema.Struct({
         domain: Schema.NonEmptyString,
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ address: Schema.NonEmptyString, cnames: Schema.Array(Schema.NonEmptyString) })),
+        runners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ repository: Schema.NonEmptyString, tempDir: Schema.NonEmptyString })),
         serverTags: Schema.NonEmptyArray(Schema.NonEmptyString),
         niks3: Schema.NonEmptyString,
     }),
@@ -44,37 +45,7 @@ const Fleet = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readFleet = Effect.flatMap(
-    run(
-        [
-            'nix',
-            'eval',
-            '--no-update-lock-file',
-            '--inputs-from',
-            '.',
-            '--json',
-            'platform#lib',
-            '--apply',
-            `
-                { inventory, nixosInventory, ... }:
-                let
-                    inherit (inventory) hosts network;
-                    servers = builtins.removeAttrs hosts (builtins.filter (name: !hosts.\${name}.deploy) (builtins.attrNames hosts));
-                in {
-                    inherit (network) domain;
-                    inherit (network.tailnet) serverTags;
-                    niks3 = network.services.nix-cache.url;
-                    hosts = builtins.mapAttrs (name: host: {
-                        inherit (host) address;
-                        cnames = map (route: route.host) (builtins.attrValues nixosInventory.\${name}.routes);
-                    }) servers;
-                }
-            `,
-        ],
-        { cwd: workspaceRoot },
-    ),
-    ({ stdout }) => Schema.decodeEffect(Fleet)(stdout),
-);
+const readFleet = Effect.flatMap(run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', 'platform#lib.infrastructure'], { cwd: workspaceRoot }), ({ stdout }) => Schema.decodeEffect(Fleet)(stdout));
 
 const abortUploads = (age: Duration.Duration) => ({
     id: 'abort-incomplete-multipart-uploads',
@@ -174,7 +145,7 @@ class Repository extends Data.Class<{
             project,
             description,
             feed,
-            fleet: { domain, hosts, serverTags, niks3 },
+            fleet: { domain, hosts, runners, serverTags, niks3 },
         } = this;
         const cloud = [project, 'release' satisfies (typeof Repository.configs)[number]].join('-');
         const program = Effect.sync(() => {
@@ -262,6 +233,10 @@ class Repository extends Data.Class<{
                     rules: [abortUploads(Duration.days(2))],
                 }).id,
                 endpoint: R2Credentials('nix-cache-r2', { buckets: [nixCacheBucket], access: ['Read', 'Write'], title: 'nix-cache R2' }).endpoint.origin,
+                runnerTemps: Record.map(
+                    Record.filter(runners, (runner) => runner.repository === name),
+                    ({ tempDir }, runner) => new github.ActionsVariable(`${runner}-runner-temp`, { repository, variableName: `${runner.toUpperCase()}_RUNNER_TEMP`, value: tempDir }).variableName,
+                ),
                 variables: Record.map(
                     { 'parametric-forge': forge.repository, rasm: repository, zirbana: zirbana.repository },
                     (repo, key) =>

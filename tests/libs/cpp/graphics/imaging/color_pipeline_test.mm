@@ -40,12 +40,6 @@ using rasm::test::metal::upload_buffer;
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Pixel = std::array<float, 4>;
-using Reference = std::array<double, 4>;
-using Transfer_sample = std::array<float, 2>;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr double fp32_tolerance = 2e-6;
@@ -54,24 +48,24 @@ constexpr double pq_relative_tolerance = 2e-4;
 constexpr double gamut_inverse_tolerance = 3e-4;
 constexpr float unwritten = -9999.0F;
 constexpr float nan_value = std::numeric_limits<float>::quiet_NaN();
-constexpr Pixel sentinel{unwritten, unwritten, unwritten, unwritten};
-static_assert(sizeof(Pixel) == 4 * sizeof(float) && sizeof(Transfer_sample) == 2 * sizeof(float));
+constexpr std::array<float, 4> sentinel{unwritten, unwritten, unwritten, unwritten};
+static_assert(sizeof(std::array<float, 4>) == 4 * sizeof(float) && sizeof(std::array<float, 2>) == 2 * sizeof(float));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [GPU]
 
-constexpr auto guard_of(std::type_identity<Pixel>) -> Pixel { return sentinel; }
+constexpr auto guard_of(std::type_identity<std::array<float, 4>>) -> std::array<float, 4> { return sentinel; }
 
-constexpr auto guard_of(std::type_identity<Transfer_sample>) -> Transfer_sample { return {unwritten, unwritten}; }
+constexpr auto guard_of(std::type_identity<std::array<float, 2>>) -> std::array<float, 2> { return {unwritten, unwritten}; }
 
-template <typename Output = Pixel, std::ranges::contiguous_range Inputs>
+template <typename Output = std::array<float, 4>, std::ranges::contiguous_range Inputs>
 auto compute(std::string_view entry, const Inputs& input) -> std::vector<Output> {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const auto source = upload_buffer(harness, input);
         constexpr Output guard = guard_of(std::type_identity<Output>{});
-        constexpr std::size_t padding = std::tuple_size_v<Pixel> / std::tuple_size_v<Output>;
+        constexpr std::size_t padding = std::tuple_size_v<std::array<float, 4>> / std::tuple_size_v<Output>;
         const std::vector initialized(input.size() + (2 * padding), guard);
         const auto destination = upload_buffer(harness, initialized);
         const std::array bindings{
@@ -87,15 +81,19 @@ auto compute(std::string_view entry, const Inputs& input) -> std::vector<Output>
     }
 }
 
-constexpr auto composite = [](std::span<const Pixel> backdrop, std::span<const Pixel> source, Composited_parameters parameters, rasm_metal_grid_origin origin = {}) static -> std::vector<Pixel> {
+constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
+                               std::span<const std::array<float, 4>> source,
+                               Composited_parameters parameters,
+                               rasm_metal_grid_origin origin = {}) static -> std::vector<std::array<float, 4>> {
     @autoreleasepool {
         REQUIRE(backdrop.size() == source.size());
         REQUIRE(origin.x < source.size());
         REQUIRE(origin.y == 0U);
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(source.size(), 1, 1);
-        const auto texture = [&](std::span<const Pixel> pixels, MTLTextureUsage usage) {
-            return checked(harness.texture(extent, MTLPixelFormatRGBA32Float, usage, std::as_bytes(pixels), pixels.size_bytes()));
+        constexpr auto format = MTLPixelFormatRGBA32Float;
+        const auto texture = [&](std::span<const std::array<float, 4>> pixels, MTLTextureUsage usage) {
+            return checked(harness.texture(extent, format, usage, std::as_bytes(pixels), pixels.size_bytes()));
         };
         const std::vector initialized(source.size(), sentinel);
         const auto output = texture(initialized, MTLTextureUsageShaderWrite);
@@ -109,7 +107,7 @@ constexpr auto composite = [](std::span<const Pixel> backdrop, std::span<const P
             Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{origin})},
         };
         checked(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
-        return checked(harness.read_texture<Pixel>(output));
+        return checked(harness.read_texture<std::array<float, 4>>(output, format));
     }
 };
 
@@ -149,13 +147,13 @@ TEST_CASE("ST 2084 PQ anchors and negative light clamp survive GPU encoding and 
     const float white = GENERATE(100.0F, 200.0F);
     const double light = static_cast<double>(std::max(nits, 0.0F)) / static_cast<double>(white);
     CAPTURE(nits, signal, white);
-    const auto actual = compute<Transfer_sample>("pq_probe", std::views::single(Pixel{nits / white, static_cast<float>(signal), white, 10000.0F})).front();
+    const auto actual = compute<std::array<float, 2>>("pq_probe", std::views::single(std::array{nits / white, static_cast<float>(signal), white, 10000.0F})).front();
     CHECK_THAT(actual[0], Catch::Matchers::WithinAbs(signal, 1e-9) || Catch::Matchers::WithinRel(signal, pq_relative_tolerance));
     CHECK_THAT(actual[1], WithinAbs(light, transfer_tolerance) || Catch::Matchers::WithinRel(light, pq_relative_tolerance));
 }
 
 TEST_CASE("PQ negative signal decodes to black rather than a nonfinite luminance", "[gpu][color]") {
-    const auto actual = compute<Transfer_sample>("pq_probe", std::views::single(Pixel{0.0F, -0.1F, 100.0F, 10000.0F})).front();
+    const auto actual = compute<std::array<float, 2>>("pq_probe", std::views::single(std::array{0.0F, -0.1F, 100.0F, 10000.0F})).front();
     CHECK_THAT(actual, approx_vec(std::array{0.0000007309559026, 0.0}, 1e-9, transfer_tolerance));
 }
 
@@ -163,21 +161,21 @@ TEST_CASE("BT.2100 HLG transfer preserves the square-root and logarithmic seam",
     const float signal = GENERATE(0.0F, 0.125F, 0.4999F, 0.5F, 0.5001F, 0.75F, 1.0F);
     const double scene = hlg_scene(static_cast<double>(signal));
     CAPTURE(signal, scene);
-    const auto actual = compute<Transfer_sample>("hlg_probe", std::views::single(Pixel{static_cast<float>(scene), signal, 0.0F, 0.0F})).front();
+    const auto actual = compute<std::array<float, 2>>("hlg_probe", std::views::single(std::array{static_cast<float>(scene), signal, 0.0F, 0.0F})).front();
     CHECK_THAT(actual, approx_vec(std::array{static_cast<double>(signal), scene}, fp32_tolerance, transfer_tolerance));
 }
 
 TEST_CASE("BT.2100 HLG OOTF scales chromatic and seam-adjacent signals by scene luminance", "[gpu][color]") {
-    const Pixel signal = GENERATE(Pixel{0.4999F, 0.5F, 0.5001F, 1000.0F}, Pixel{0.75F, 0.25F, 0.875F, 2000.0F}, Pixel{0.25F, 0.25F, 0.25F, 500.0F});
+    const std::array<float, 4> signal = GENERATE(std::array{0.4999F, 0.5F, 0.5001F, 1000.0F}, std::array{0.75F, 0.25F, 0.875F, 2000.0F}, std::array{0.25F, 0.25F, 0.25F, 500.0F});
     CAPTURE(signal);
-    const Reference scene{hlg_scene(static_cast<double>(signal[0])), hlg_scene(static_cast<double>(signal[1])), hlg_scene(static_cast<double>(signal[2])), 1.0};
+    const std::array<double, 4> scene{hlg_scene(static_cast<double>(signal[0])), hlg_scene(static_cast<double>(signal[1])), hlg_scene(static_cast<double>(signal[2])), 1.0};
     const double luma = (0.2627 * scene[0]) + (0.6780 * scene[1]) + (0.0593 * scene[2]);
     const double gamma = 1.2 + (0.42 * std::log10(static_cast<double>(signal[3]) / 1000.0));
     const double gain = std::pow(luma, gamma) / luma;
-    const Reference expected{scene[0] * gain, scene[1] * gain, scene[2] * gain, static_cast<double>(signal[3])};
+    const std::array<double, 4> expected{scene[0] * gain, scene[1] * gain, scene[2] * gain, static_cast<double>(signal[3])};
     const auto display = compute("hlg_display", std::views::single(signal));
     CHECK_THAT(display.front(), approx_vec(expected, fp32_tolerance, transfer_tolerance));
-    const Pixel reference_display{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), signal[3]};
+    const std::array<float, 4> reference_display{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), signal[3]};
     CHECK_THAT(compute("hlg_signal", std::views::single(reference_display)).front(), approx_vec(signal, fp32_tolerance, transfer_tolerance));
 }
 
@@ -187,12 +185,12 @@ TEST_CASE("ACEScc encoding maps the toe and its two sides to the published log2 
     const double signal = acescc_code(static_cast<double>(light));
     const double bounded = static_cast<double>(std::max(light, 0.0F));
     CAPTURE(light, signal);
-    const auto actual = compute<Transfer_sample>("acescc_probe", std::views::single(Pixel{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
+    const auto actual = compute<std::array<float, 2>>("acescc_probe", std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
     CHECK_THAT(actual, approx_vec(std::array{signal, bounded}, 1e-7, transfer_tolerance));
 }
 
 TEST_CASE("ACEScc decoding clamps above the largest half-float and preserves NaN in both directions", "[gpu][color]") {
-    const auto actual = compute<Transfer_sample>("acescc_probe", std::array{Pixel{nan_value, 2.0F, 0.0F, 0.0F}, Pixel{1.0F, nan_value, 0.0F, 0.0F}});
+    const auto actual = compute<std::array<float, 2>>("acescc_probe", std::array{std::array{nan_value, 2.0F, 0.0F, 0.0F}, std::array{1.0F, nan_value, 0.0F, 0.0F}});
     CHECK(std::isnan(actual[0][0]));
     CHECK_THAT(actual[0][1], WithinAbs(65504.0, 0.0));
     CHECK(std::isnan(actual[1][1]));
@@ -203,7 +201,7 @@ TEST_CASE("Camera log remains continuous and invertible across its linear join",
     const auto level = static_cast<double>(light);
     const double signal = level <= 0.5 ? 0.375 + (0.75 * level) : 0.75 + (0.5 * std::log2(level + 0.5));
     CAPTURE(light, signal);
-    const auto actual = compute<Transfer_sample>("camera_log_probe", std::views::single(Pixel{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
+    const auto actual = compute<std::array<float, 2>>("camera_log_probe", std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
     CHECK_THAT(actual, approx_vec(std::array{signal, level}, fp32_tolerance, transfer_tolerance));
 }
 
@@ -223,12 +221,12 @@ TEST_CASE("Exponent transforms preserve their declared negative-domain extension
         {"exponent_mon_mirror", -0.75F, -0.64, -0.75},
     }));
     CAPTURE(entry, light, signal);
-    const auto actual = compute<Transfer_sample>(entry, std::views::single(Pixel{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
+    const auto actual = compute<std::array<float, 2>>(entry, std::views::single(std::array{light, static_cast<float>(signal), 0.0F, 0.0F})).front();
     CHECK_THAT(actual, approx_vec(std::array{signal, decoded}, fp32_tolerance, transfer_tolerance));
 }
 
 TEST_CASE("ACES Reference Gamut Compression fixes neutrals and maps each published limit to zero", "[gpu][color]") {
-    const auto [source, expected] = GENERATE(table<Pixel, Reference>({
+    const auto [source, expected] = GENERATE(table<std::array<float, 4>, std::array<double, 4>>({
         {{0.0F, 0.0F, 0.0F, 1.0F}, {0.0, 0.0, 0.0, 1.0}},
         {{0.75F, 0.75F, 0.75F, 1.0F}, {0.75, 0.75, 0.75, 1.0}},
         {{-0.25F, -0.25F, -0.25F, 1.0F}, {-0.25, -0.25, -0.25, 1.0}},
@@ -244,20 +242,20 @@ TEST_CASE("ACES Reference Gamut Compression fixes neutrals and maps each publish
     CHECK_THAT(compressed.front(), approx_vec(expected, fp32_tolerance, transfer_tolerance));
     const auto rgb = compressed.front() | std::views::take(3);
     CHECK_THAT(std::ranges::max(rgb), WithinAbs(static_cast<double>(std::ranges::max(source | std::views::take(3))), fp32_tolerance));
-    const Pixel reference{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), static_cast<float>(expected[3])};
+    const std::array<float, 4> reference{static_cast<float>(expected[0]), static_cast<float>(expected[1]), static_cast<float>(expected[2]), static_cast<float>(expected[3])};
     CHECK_THAT(compute("gamut_inverse", std::views::single(reference)).front(), approx_vec(source, transfer_tolerance, gamut_inverse_tolerance));
 }
 
 TEST_CASE("ACES RGC inverse leaves distances beyond its asymptote unchanged", "[gpu][color]") {
-    const Pixel color = GENERATE(Pixel{-1.0F, 1.0F, -1.0F, 1.0F}, Pixel{1.0F, -1.0F, -1.0F, 1.0F});
+    const std::array<float, 4> color = GENERATE(std::array{-1.0F, 1.0F, -1.0F, 1.0F}, std::array{1.0F, -1.0F, -1.0F, 1.0F});
     CAPTURE(color);
     CHECK_THAT(compute("gamut_inverse", std::views::single(color)).front(), approx_vec(color, fp32_tolerance, fp32_tolerance));
 }
 
 TEST_CASE("Opaque compositing evaluates every declared blend mode on asymmetric colors", "[gpu][color]") {
-    constexpr Pixel backdrop{0.125F, 0.5F, 0.875F, 1.0F};
-    constexpr Pixel source{0.75F, 0.25F, 0.375F, 1.0F};
-    constexpr std::array<std::pair<Blending_mode_code, Reference>, magic_enum::enum_count<Blending_mode_code>()> rows{
+    constexpr std::array<float, 4> backdrop{0.125F, 0.5F, 0.875F, 1.0F};
+    constexpr std::array<float, 4> source{0.75F, 0.25F, 0.375F, 1.0F};
+    constexpr std::array<std::pair<Blending_mode_code, std::array<double, 4>>, magic_enum::enum_count<Blending_mode_code>()> rows{
         {
             {blending_mode_code_normal, {0.75, 0.25, 0.375, 1.0}},
             {blending_mode_code_multiply, {0.09375, 0.125, 0.328125, 1.0}},
@@ -296,7 +294,7 @@ TEST_CASE("Opaque compositing evaluates every declared blend mode on asymmetric 
 }
 
 TEST_CASE("Blend modes resolve their piecewise boundaries and whole-color selections", "[gpu][color]") {
-    const auto [mode, backdrop, source, expected] = GENERATE(table<Blending_mode_code, Pixel, Pixel, Reference>({
+    const auto [mode, backdrop, source, expected] = GENERATE(table<Blending_mode_code, std::array<float, 4>, std::array<float, 4>, std::array<double, 4>>({
         {blending_mode_code_color_dodge, {0.0F, 0.25F, 1.0F, 1.0F}, {1.0F, 1.0F, 0.0F, 1.0F}, {0.0, 1.0, 1.0, 1.0}},
         {blending_mode_code_color_burn, {1.0F, 0.25F, 0.0F, 1.0F}, {0.0F, 0.0F, 1.0F, 1.0F}, {1.0, 0.0, 0.0, 1.0}},
         {blending_mode_code_divide, {0.25F, 0.0F, 0.75F, 1.0F}, {0.0F, 0.0F, 0.5F, 1.0F}, {0.25, 0.0, 1.5, 1.0}},
@@ -315,8 +313,8 @@ TEST_CASE("Blend modes resolve their piecewise boundaries and whole-color select
 }
 
 TEST_CASE("Nonseparable PDF blend modes retain their target luminance and saturation when unclipped", "[gpu][color]") {
-    constexpr Pixel backdrop{0.25F, 0.5F, 0.65F, 1.0F};
-    constexpr Pixel source{0.625F, 0.375F, 0.4375F, 1.0F};
+    constexpr std::array<float, 4> backdrop{0.25F, 0.5F, 0.65F, 1.0F};
+    constexpr std::array<float, 4> source{0.625F, 0.375F, 0.4375F, 1.0F};
     const auto [mode, target_lum, target_sat] = GENERATE_COPY(table<Blending_mode_code, double, double>({
         {blending_mode_code_hue, luminance(backdrop), saturation(backdrop)},
         {blending_mode_code_saturation, luminance(backdrop), saturation(source)},
@@ -331,7 +329,7 @@ TEST_CASE("Nonseparable PDF blend modes retain their target luminance and satura
 }
 
 TEST_CASE("PDF clip_color intersects the color ray with the unit cube without changing luminance", "[gpu][color]") {
-    const auto [shifted, expected] = GENERATE(table<Pixel, Reference>({
+    const auto [shifted, expected] = GENERATE(table<std::array<float, 4>, std::array<double, 4>>({
         {{-0.4F, 0.65F, 0.7F, 0.3405F}, {0.0, 0.48281566509115464, 0.5058068872383524, 0.3405}},
         {{0.5F, 0.6F, 1.5F, 0.669F}, {0.601684717208183, 0.6415162454873646, 1.0, 0.669}},
         {{-0.8F, 0.75F, 1.4F, 0.3565F}, {0.0, 0.4777993947254648, 0.6781668828361436, 0.3565}},
@@ -378,7 +376,7 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
         std::pair{1.0, 1.0},
     };
     const auto premultiplied = [](const auto& colors, double alpha) {
-        return Pixel{static_cast<float>(colors[0] * alpha), static_cast<float>(colors[1] * alpha), static_cast<float>(colors[2] * alpha), static_cast<float>(alpha)};
+        return std::array{static_cast<float>(colors[0] * alpha), static_cast<float>(colors[1] * alpha), static_cast<float>(colors[2] * alpha), static_cast<float>(alpha)};
     };
     const auto source = alphas | std::views::transform([&](const auto& pair) { return premultiplied(source_color, std::get<0>(pair)); }) | std::ranges::to<std::vector>();
     const auto backdrop = alphas | std::views::transform([&](const auto& pair) { return premultiplied(backdrop_color, std::get<1>(pair)); }) | std::ranges::to<std::vector>();
@@ -390,7 +388,7 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
         const double intersection = src_alpha * dst_alpha;
         const double src = (source_only ? src_alpha - intersection : 0.0) + (source_overlap ? intersection : 0.0);
         const double dst = (backdrop_only ? dst_alpha - intersection : 0.0) + (backdrop_overlap ? intersection : 0.0);
-        const Reference expected{
+        const std::array<double, 4> expected{
             (src * source_color[0]) + (dst * backdrop_color[0]),
             (src * source_color[1]) + (dst * backdrop_color[1]),
             (src * source_color[2]) + (dst * backdrop_color[2]),
@@ -402,13 +400,13 @@ TEST_CASE("Porter-Duff operators integrate the source-only overlap and destinati
 }
 
 TEST_CASE("Partial opacity weights the source-only and overlapping regions of a multiply blend", "[gpu][color]") {
-    const auto [opacity, expected] = GENERATE(table<float, Pixel>({
+    const auto [opacity, expected] = GENERATE(table<float, std::array<float, 4>>({
         {0.0F, {0.125F, 0.25F, 0.375F, 0.5F}},
         {0.5F, {0.2109375F, 0.234375F, 0.390625F, 0.625F}},
         {1.0F, {0.296875F, 0.21875F, 0.40625F, 0.75F}},
     }));
-    constexpr Pixel backdrop{0.125F, 0.25F, 0.375F, 0.5F};
-    constexpr Pixel source{0.375F, 0.125F, 0.25F, 0.5F};
+    constexpr std::array<float, 4> backdrop{0.125F, 0.25F, 0.375F, 0.5F};
+    constexpr std::array<float, 4> source{0.375F, 0.125F, 0.25F, 0.5F};
     CAPTURE(opacity, backdrop, source);
     const auto actual = composite(
         std::views::single(backdrop), std::views::single(source), {.mode = blending_mode_code_multiply, .opacity = opacity, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
@@ -417,19 +415,19 @@ TEST_CASE("Partial opacity weights the source-only and overlapping regions of a 
 
 TEST_CASE("Offset compositing writes only the dispatched pixels and ignores hidden transparent colors", "[gpu][color]") {
     constexpr std::array backdrop{
-        Pixel{0.25F, 0.125F, 0.5F, 1.0F},
-        Pixel{0.0F, 0.25F, 0.0F, 0.25F},
-        Pixel{0.125F, 0.25F, 0.375F, 0.5F},
-        Pixel{0.75F, 0.125F, 0.25F, 0.0F},
+        std::array{0.25F, 0.125F, 0.5F, 1.0F},
+        std::array{0.0F, 0.25F, 0.0F, 0.25F},
+        std::array{0.125F, 0.25F, 0.375F, 0.5F},
+        std::array{0.75F, 0.125F, 0.25F, 0.0F},
     };
     constexpr std::array source{
-        Pixel{0.75F, 0.25F, 0.125F, 1.0F},
-        Pixel{0.5F, 0.0F, 0.0F, 0.5F},
-        Pixel{0.25F, 0.5F, 0.75F, 0.0F},
-        Pixel{0.375F, 0.125F, 0.25F, 0.5F},
+        std::array{0.75F, 0.25F, 0.125F, 1.0F},
+        std::array{0.5F, 0.0F, 0.0F, 0.5F},
+        std::array{0.25F, 0.5F, 0.75F, 0.0F},
+        std::array{0.375F, 0.125F, 0.25F, 0.5F},
     };
     const auto actual = composite(backdrop, source, {.mode = blending_mode_code_normal, .opacity = 1.0F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U}, {.x = 1U, .y = 0U});
-    const std::array expected{sentinel, Pixel{0.5F, 0.125F, 0.0F, 0.625F}, backdrop[2], source[3]};
+    const std::array expected{sentinel, std::array{0.5F, 0.125F, 0.0F, 0.625F}, backdrop[2], source[3]};
     REQUIRE(actual.size() == expected.size());
     std::ranges::for_each(std::views::zip(actual, expected), [](const auto& row) static {
         const auto& [got, want] = row;
@@ -438,18 +436,18 @@ TEST_CASE("Offset compositing writes only the dispatched pixels and ignores hidd
 }
 
 TEST_CASE("Dissolve chooses covered or uncovered pixels rather than interpolating colors", "[gpu][color]") {
-    constexpr Pixel backdrop{0.25F, 0.875F, 0.375F, 1.0F};
-    constexpr Pixel source{0.75F, 0.125F, 0.5F, 1.0F};
+    constexpr std::array<float, 4> backdrop{0.25F, 0.875F, 0.375F, 1.0F};
+    constexpr std::array<float, 4> source{0.75F, 0.125F, 0.5F, 1.0F};
     constexpr std::size_t samples = 257;
     const auto actual = composite(
         std::vector(samples, backdrop), std::vector(samples, source), {.mode = blending_mode_code_dissolve, .opacity = 0.5F, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
-    CHECK(std::ranges::all_of(actual, [&](const Pixel& value) { return value == backdrop || value == source; }));
+    CHECK(std::ranges::all_of(actual, [&](const std::array<float, 4>& value) { return value == backdrop || value == source; }));
     CHECK(std::ranges::contains(actual, source));
     CHECK(std::ranges::contains(actual, backdrop));
 }
 
 TEST_CASE("Association and unassociation preserve straight color across partial and endpoint alpha", "[gpu][color]") {
-    const auto [straight, premultiplied] = GENERATE(table<Pixel, Pixel>({
+    const auto [straight, premultiplied] = GENERATE(table<std::array<float, 4>, std::array<float, 4>>({
         {{0.75F, -0.25F, 2.0F, 0.25F}, {0.1875F, -0.0625F, 0.5F, 0.25F}},
         {{0.75F, -0.25F, 2.0F, 0.875F}, {0.65625F, -0.21875F, 1.75F, 0.875F}},
         {{0.75F, -0.25F, 2.0F, 0.0F}, {0.75F, -0.25F, 2.0F, 0.0F}},

@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "../shading/blend.h"
 #include "../shading/fields.h"
 #include "bezier.h"
 #else
@@ -151,6 +152,19 @@ template <typename Geometry>
 static inline auto vector_signed_distance(const float2 field, const uint rule) -> float {
     const bool inside = (int(metal::rint(field.x)) & metal::select(~0, 1, rule == rasm_vector_fill_rule_even_odd)) != 0;
     return metal::select(field.y, -field.y, inside);
+}
+
+static inline auto vector_composite(const rasm_vector_primitive primitive, const float pixel_width, const float2 draws, const float clip_mask = 1.0F) {
+    const auto layer = [pixel_width, clip_mask, mode = uint(primitive.blend_mode)](const half4 backdrop, const float4 color, const float signed_distance, const float draw) {
+        const float coverage = sdf_aa_fill(signed_distance, pixel_width) * clip_mask;
+        const float alpha = color.a * coverage;
+        const half4 source = mode == blending_mode_code_dissolve ? premultiply(half4(half3(color.rgb), half(draw < alpha))) : premultiply(half4(color), half(coverage));
+        return blend_premultiplied(backdrop, source, mode);
+    };
+    return [=](const half4 backdrop, const float2 field) {
+        const half4 filled = layer(backdrop, primitive.fill_color, vector_signed_distance(field, primitive.fill_rule), draws.x);
+        return primitive.stroke_width > 0.0F ? layer(filled, primitive.stroke_color, field.y - 0.5F * primitive.stroke_width, draws.y) : filled;
+    };
 }
 
 [[gnu::always_inline]] static inline auto vector_clip_mask(

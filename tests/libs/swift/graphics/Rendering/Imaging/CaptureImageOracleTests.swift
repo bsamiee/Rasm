@@ -1,6 +1,5 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Rendering
 internal import TestSupport
@@ -82,7 +81,7 @@ internal import Testing
         expectNoDifference(simdContrasts.count, oracleContrasts.count)
         expectNoDifference(try image.contrasts(in: []), [])
         let tolerance: Float = 0.03
-        for (simd, oracle) in zip(simdContrasts, oracleContrasts) {
+        zip(simdContrasts, oracleContrasts).forEach { simd, oracle in
             let delta: Float = abs(simd - oracle)
             #expect(delta < tolerance)
         }
@@ -112,7 +111,7 @@ internal import Testing
         expectNoDifference(scaled16.bitsPerComponent, 16)
         expectNoDifference(scaled16.width, 64)
 
-        #expect(throws: DomainError<ImagingReason>.self) { _ = try image.scaled(longestSide: 0) }
+        #expect(throws: ImagingError.self) { _ = try image.scaled(longestSide: 0) }
     }
 
     private func makeRaw32BitImage(bytes: [UInt8], width: Int, height: Int, space: CGColorSpace, bitmapInfo: CGBitmapInfo) throws -> CGImage {

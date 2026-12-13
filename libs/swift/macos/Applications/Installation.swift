@@ -63,11 +63,11 @@ private struct TypeEntry: Decodable {
     package let quarantine: Quarantine?
     private let info: Info
     private let plist: Data
-    private let scriptability: Result<Bool, DomainError<ApplicationReason>>
-    private let intents: Result<[AppIntent], DomainError<ApplicationReason>>
+    private let scriptability: Result<Bool, ApplicationError>
+    private let intents: Result<[AppIntent], ApplicationError>
 
-    package var scriptable: Bool { get throws(DomainError<ApplicationReason>) { try scriptability.get() } }
-    package var appIntents: [AppIntent] { get throws(DomainError<ApplicationReason>) { try intents.get() } }
+    package var scriptable: Bool { get throws(ApplicationError) { try scriptability.get() } }
+    package var appIntents: [AppIntent] { get throws(ApplicationError) { try intents.get() } }
 
     public subscript<Value>(dynamicMember keyPath: KeyPath<Info, Value>) -> Value { info[keyPath: keyPath] }
 
@@ -79,7 +79,7 @@ private struct TypeEntry: Decodable {
     public func encode(to encoder: any Encoder) throws {
         try info.encode(to: encoder)
         var fields = encoder.container(keyedBy: CodingKeys.self)
-        let unread: [DomainError<ApplicationReason>] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
+        let unread: [ApplicationError] = [scriptability[case: \.failure], intents[case: \.failure]].compactMap(\.self)
         let policy: String =
             switch info.activationPolicy {
             case .regular: "regular"
@@ -133,27 +133,25 @@ private struct BundleInfo: Decodable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation {
-    package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(DomainError<ApplicationReason>) {
-        try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate)
-    }
+    package init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
 
-    init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(DomainError<ApplicationReason>) {
+    init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
         let path = bundle.path(percentEncoded: false)
-        let read: (plist: Data, info: Info)? = try DomainError<ApplicationReason>.catching(subject: path) {
+        let read: (plist: Data, info: Info)? = try ApplicationError.catching(subject: path) {
             try bundle.ifPresent { try Data(contentsOf: Self.infoPlist(in: bundle)) }.map { plist in (plist, try PropertyListDecoder().decode(BundleInfo.self, from: plist).metadata) }
         }
         let application = Bundle(url: bundle)
-        let values: Result<URLResourceValues, DomainError<ApplicationReason>> = Result { () throws(DomainError<ApplicationReason>) in
-            try DomainError<ApplicationReason>.catching(subject: path) { try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey]) }
+        let values: Result<URLResourceValues, ApplicationError> = Result { () throws(ApplicationError) in
+            try ApplicationError.catching(subject: path) { try bundle.resourceValues(forKeys: [.localizedNameKey, .applicationIsScriptableKey, .quarantinePropertiesKey]) }
         }
         let (name, quarantine) = (values[case: \.success]?.localizedName ?? bundle.deletingPathExtension().lastPathComponent, values[case: \.success]?.quarantineProperties.map(Quarantine.init))
-        let scriptability: Result<Bool, DomainError<ApplicationReason>> = values.map { resources in resources.applicationIsScriptable == true }
+        let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {
             case let ((plist, info)?, identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
                 Self(
                     url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL }, quarantine: quarantine, info: info, plist: plist,
-                    scriptability: scriptability, intents: Result { () throws(DomainError<ApplicationReason>) in try application.map(AppIntent.declared(by:)) ?? [] })
+                    scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
             case (.some, .some): throw .init(subject: name, reason: .outsideScope)
             case (nil, _), (_, nil): throw .init(subject: "bundle identifier of \(path)", reason: .absent)
             }
@@ -172,16 +170,16 @@ extension Installation {
         }
     }
 
-    package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(DomainError<ApplicationReason>) -> Value? {
-        try DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
+    package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
+        try ApplicationError.catching(subject: url.path(percentEncoded: false)) {
             try (unsafe PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])?[key].map { value in
                 try PropertyListDecoder().decode(Value.self, from: PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0))
             }
         }
     }
 
-    static func resolvedBundle(_ url: URL) throws(DomainError<ApplicationReason>) -> URL {
-        try DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
+    static func resolvedBundle(_ url: URL) throws(ApplicationError) -> URL {
+        try ApplicationError.catching(subject: url.path(percentEncoded: false)) {
             let alias = try url.ifPresent { try url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile == true }
             let directory = try alias == true ? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]) : url
             return resolvedDirectory(directory)
@@ -194,8 +192,8 @@ extension Installation {
 }
 
 extension URL {
-    func entries(conformingTo type: UTType) throws(DomainError<ApplicationReason>) -> [URL] {
-        try DomainError<ApplicationReason>.catching(subject: path(percentEncoded: false)) {
+    func entries(conformingTo type: UTType) throws(ApplicationError) -> [URL] {
+        try ApplicationError.catching(subject: path(percentEncoded: false)) {
             try (ifPresent { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentTypeKey]) } ?? []).filter { (entry: Self) throws -> Bool in
                 try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: type) == true
             }.sorted { (first: Self, second: Self) -> Bool in first.lastPathComponent < second.lastPathComponent }

@@ -118,13 +118,13 @@ jobs:
                   ref: ${{ github.sha }}
                   persist-credentials: false
             - name: Set up Nix environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-deploy
             - name: Install JavaScript packages
-              run: nix run .#ci-deploy-setup -- pnpm
+              run: dev-setup pnpm
             - name: Authenticate to Google Cloud
               uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
               with:
@@ -132,23 +132,21 @@ jobs:
                   service_account: ${{ vars.GOOGLE_SERVICE_ACCOUNT }}
             - id: apply
               name: Recheck main and operate on the cloud stack
+              working-directory: infra
               env:
                   GH_TOKEN: ${{ github.token }}
                   DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
                   PULUMI_RESULT_FILE: &receipts ${{ runner.temp }}/pulumi-results.jsonl
-                  PREVIEW: ${{ inputs.preview == true }}
+                  OPERATION: ${{ case(inputs.preview, 'preview', 'converge') }}
               run: |-
-                  checkout="$(git rev-parse HEAD)"
-                  [[ "${checkout}" == "${GITHUB_SHA}" ]]
                   current="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
                   if [[ "${current}" != "${GITHUB_SHA}" ]]; then
                       printf 'Main advanced to %s before the cloud operation.\n' "${current}" >> "${GITHUB_STEP_SUMMARY}"
-                  elif [[ "${PREVIEW}" == 'true' ]]; then
-                      pnpm exec nx dry-run @rasm/infra --skip-nx-cache
-                  else
-                      pnpm exec nx deploy @rasm/infra --skip-nx-cache
-                      pnpm exec nx dry-run @rasm/infra --configuration=converged --skip-nx-cache
-                      jq -es --arg sha "${GITHUB_SHA}" 'all(.[]; .revision == $sha and .result == "succeeded") and map(.operation) == ["up", "preview"] and (map(.stack) | unique | length == 1)' "${PULUMI_RESULT_FILE}" >/dev/null
+                      exit 0
+                  fi
+                  node stacks.ts deploy --operation="${OPERATION}" --revision="${GITHUB_SHA}"
+                  if [[ "${OPERATION}" == 'converge' ]]; then
+                      jq -es -L ../.github --arg sha "${GITHUB_SHA}" 'include "deploy"; converged($sha)' "${PULUMI_RESULT_FILE}" >/dev/null
                       printf 'applied=true\n' >> "${GITHUB_OUTPUT}"
                   fi
             - name: Record converged deployment

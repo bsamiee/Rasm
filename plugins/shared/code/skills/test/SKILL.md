@@ -200,10 +200,10 @@ Then: behaviors in behavior_source with no test, unspecified cases, disagreement
 
 Each step changes either production code or tests, and the side left alone checks the side that changed:
 
-| [INDEX] | [CHANGED]       | [FIXED]         | [PROOF]                                                 |
-| :-----: | :-------------- | :-------------- | :------------------------------------------------------ |
-|  [01]   | Production code | Tests           | Covering tests green per step                           |
-|  [02]   | Tests           | Production code | Every break caught before is caught after               |
+| [INDEX] | [CHANGED]       | [FIXED]         | [PROOF]                                   |
+| :-----: | :-------------- | :-------------- | :---------------------------------------- |
+|  [01]   | Production code | Tests           | Covering tests green per step             |
+|  [02]   | Tests           | Production code | Every break caught before is caught after |
 
 Production code under tests:
 - Before a first edit, apply breaks to code about to change and add a test for each break nothing catches

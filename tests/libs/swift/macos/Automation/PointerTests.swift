@@ -35,12 +35,16 @@ private let dragCases: [(record: WindowRecord, draggingFrame: CGRect?)] = [
         let customTree = InterfaceTree(
             sequence: 0, containers: [], located: [:],
             pointer: .init(cursor: .custom(digest: "abcd1234", hotSpot: CGPoint(x: 4, y: 6), size: CGSize(width: 24, height: 24)), draggingFrame: CGRect(x: 10, y: 20, width: 40, height: 40)))
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(customTree))
-        guard case .object(let fields) = encoded, case .object(let pointer)? = fields["pointer"], case .object(let cursor)? = pointer["cursor"] else {
-            Issue.record("Expected encoded cursor object")
-            return
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(customTree))
+        switch fields["pointer"] {
+        case .object(let pointer):
+            switch pointer["cursor"] {
+            case .object(let cursor):
+                expectNoDifference(cursor["_tag"], .string("custom"))
+                expectNoDifference(cursor["digest"], .string("abcd1234"))
+            default: Issue.record("Expected encoded cursor object")
+            }
+        default: Issue.record("Expected encoded pointer object")
         }
-        expectNoDifference(cursor["_tag"], .string("custom"))
-        expectNoDifference(cursor["digest"], .string("abcd1234"))
     }
 }

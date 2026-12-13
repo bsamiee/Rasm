@@ -1,4 +1,3 @@
-public import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -17,8 +16,9 @@ public struct ImagePresentation: Sendable {
         self.blend = blend
     }
 
-    public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(DomainError<MetalPipelineReason>) -> Pass {
-        try ImageGPU.require(source !== target && (0...1).contains(opacity), "Image presentation", "Use a distinct render target and opacity within 0...1")
+    public func pass(_ source: any MTLTexture, into target: any MTLTexture, load: MTLLoadAction = .clear) throws(MetalPipelineError) -> Pass {
+        try ImageGPU.requireDisjoint([source], from: target, "Image presentation")
+        try PassGraph.require((0...1).contains(opacity), subject: "Image presentation", message: "Opacity must be in 0...1")
         let record = PresentationUniforms(opacity: opacity, flipped: flipped ? 1 : 0, softwareLinear: softwareInterpolation ? 1 : 0)
         return Pass(
             vertex: "present_vertex", fragment: "present_fragment", into: target, vertexCount: 3, blend: blend, load: load, library: .rendering,
@@ -30,11 +30,11 @@ public enum ImageGuide: Sendable {
     case depth(metersPerUnit: Float)
     case normals
 
-    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
         try ImageGPU.match([source], target, "Image guide")
         switch self {
         case .depth(let meters):
-            try ImageGPU.require(meters.isFinite && meters > 0, "Depth guide", "Meters per scene unit must be positive")
+            try PassGraph.require(meters.isFinite && meters > 0, subject: "Depth guide", message: "Meters per scene unit must be positive")
             return ImageGPU.kernel("depth_meters", into: target, reading: [source], buffers: [.value(DepthMeters(meters: meters))])
         case .normals: return ImageGPU.kernel("unit_normals", into: target, reading: [source])
         }
@@ -64,7 +64,7 @@ public struct ImageStudioLight: Sendable {
         self.highlights = highlights
     }
 
-    public func pass(into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public func pass(into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
         let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]
         let table = try ImageGPU.table(samples, on: target.device, rowWidth: samples.count)
         return ImageGPU.kernel("reference_scene", into: target, reading: [table], buffers: [.value(ambient), ImageGPU.origin])

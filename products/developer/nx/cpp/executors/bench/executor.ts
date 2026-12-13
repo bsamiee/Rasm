@@ -32,13 +32,16 @@ const runBench = executor(
                 return { executable: join(root, executable), suite, gate };
             }),
         );
-        yield* Effect.forEach(
-            presets,
-            Effect.fnUntraced(function* ({ configure, build }) {
-                const { targets } = yield* new CMakeTree({ workspaceRoot: root, tree }).configure(project.data.root, configure, []);
-                yield* Effect.forEach(Array.fromNullishOr(build), (held) => Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names], { cwd, ...stdio })));
-            }),
-            { discard: true },
+        const source = new CMakeTree({ workspaceRoot: root, tree });
+        yield* source.exclusive(
+            Effect.forEach(
+                presets,
+                Effect.fnUntraced(function* ({ configure, build }) {
+                    const { targets } = yield* source.configure(project.data.root, configure, []);
+                    yield* Effect.forEach(Array.fromNullishOr(build), (held) => Effect.flatMap(targets, (names) => run(['cmake', '--build', ...held, '--target', ...names], { cwd, ...stdio })));
+                }),
+                { discard: true },
+            ),
         );
         const fs = yield* FileSystem.FileSystem;
         const outFolder = join(root, outputDir);

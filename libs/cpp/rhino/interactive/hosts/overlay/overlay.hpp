@@ -120,6 +120,8 @@ private:
 
     auto step(const CRhinoMouseEventArgs& mouse, double delta, bool precise, NSEvent* _Nullable event, scene::Clock::time_point now) -> void;
 
+    auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool;
+
     std::weak_ptr<Overlay> overlay_;
     std::optional<Part> hovered_;
     std::optional<Mouse_hit> last_hit_;
@@ -133,7 +135,7 @@ extern template class Defined_user_interface_object<CRhinoUserInterfaceLabel>;
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now) noexcept;
+    Overlay(std::weak_ptr<scene::State> state, const Binding& bound, scene::Clock::time_point now, scene::Clock::time_point boot) noexcept;
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
@@ -141,6 +143,8 @@ public:
     auto attach(rasm_rhino_handle list) -> std::expected<void, Refusal>;
 
     auto detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void;
+
+    auto watch_shortcuts(bool focused) -> void;
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
@@ -157,15 +161,18 @@ public:
     Gesture gesture;
     std::optional<Focus> focus;
     std::optional<Pointer_position> pointer;
+    id _Nullable shortcut_monitor{};
+    __weak NSEvent* _Nullable consumed_key{};
     unsigned int focus_document{};
     scene::Clock::time_point last_at{};
+    scene::Clock::time_point boot_epoch;
 };
 
 // --- [HOSTS]
 
 class Attachment final : public scene::Host {
 public:
-    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay, scene::Clock::time_point boot);
+    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay);
     ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;

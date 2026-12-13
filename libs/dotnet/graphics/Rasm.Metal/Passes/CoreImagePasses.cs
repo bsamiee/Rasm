@@ -129,10 +129,15 @@ internal static class CoreImagePasses {
         s_working.Map(static space => new CIImageInitializationOptions { ColorSpace = space }.Dictionary)
             .Map(static tags => NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count));
 
-    internal static Fin<CIContext> Context(IMTLDevice device) =>
-        s_working.Map(space => CIContext.FromMetalDevice(device, new CIContextOptions {
-            WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
-        }));
+    internal static Fin<CIContext> Context(IMTLCommandQueue queue) =>
+        s_working.Map(space => {
+            using NSAutoreleasePool pool = new();
+            using NSDictionary options = new CIContextOptions {
+                WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
+            }.Dictionary;
+            using NSDictionary<NSString, NSObject> settings = NSDictionary<NSString, NSObject>.FromObjectsAndKeys(options.Values, options.Keys, (nint)options.Count);
+            return CIContext.Create(queue, settings);
+        });
 
     private static IO<CIImage> Textured(MPSImage image) =>
         use(IO.lift(() => s_tags.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));

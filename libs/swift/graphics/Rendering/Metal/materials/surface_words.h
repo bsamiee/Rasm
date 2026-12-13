@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
 // --- [MODELS] ----------------------------------------------------------------------------
@@ -32,8 +33,6 @@ struct Surface_frame {
 // --- [CONSTANTS] -------------------------------------------------------------------------
 
 constexpr constant float material_sqrt_three = 1.7320508075688772F;
-constexpr constant metal::float3x3 srgb_to_display_p3(float3(0.82246197F, 0.03319420F, 0.01708263F), float3(0.17753803F, 0.96680580F, 0.07239744F), float3(0.0F, 0.0F, 0.91051993F));
-constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.04205695F, -0.01963755F), float3(-0.22494018F, 1.04205695F, -0.07863605F), float3(0.0F, 0.0F, 1.09827360F));
 
 // --- [OPERATIONS] ------------------------------------------------------------------------
 
@@ -61,22 +60,4 @@ static inline auto view_ray(const float2 uv, const float aspect, const float4 ca
     const float3 vertical = metal::cross(forward, right);
     const float2 screen = (2.0F * uv - 1.0F) * float2(aspect, -1.0F) * camera.w;
     return safe_normalize(forward + screen.x * right + screen.y * vertical);
-}
-
-static inline auto display_encoded(const float3 rgb, const uint encoding) -> float3 {
-    const float3 linear = encoding == 1U || encoding == 2U ? srgb_to_display_p3 * rgb : rgb;
-    const auto transfer = [&]() {
-        const float3 magnitude = metal::abs(linear);
-        return metal::sign(linear) * metal::select(12.92F * magnitude, 1.055F * metal::fast::powr(magnitude, float3(1.0F / 2.4F)) - 0.055F, magnitude > 0.0031308F);
-    };
-    return encoding >= 2U ? transfer() : linear;
-}
-
-static inline auto display_decoded(const float3 rgb, const uint encoding) -> float3 {
-    const auto transfer = [&]() {
-        const float3 magnitude = metal::abs(rgb);
-        return metal::sign(rgb) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
-    };
-    const float3 linear = encoding >= 2U ? transfer() : rgb;
-    return encoding == 1U || encoding == 2U ? display_p3_to_srgb * linear : linear;
 }

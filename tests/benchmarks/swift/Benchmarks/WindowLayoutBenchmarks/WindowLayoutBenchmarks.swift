@@ -167,8 +167,8 @@ private func measureTilingTree(_ fixture: TilingFixture) -> Int {
     var digest = Hasher()
     digest.combine(frames.count)
     digest.combine(neighbor ?? -1)
-    for id in 1...min(8, fixture.leafCount) { if let rect = frames[id] { digest.combine(rect) } }
-    for point in fixture.probePoints {
+    (1...min(8, fixture.leafCount)).lazy.compactMap { id in frames[id] }.forEach { rect in digest.combine(rect) }
+    fixture.probePoints.forEach { point in
         let hit = balanced.root?.splitBoundaryHit(at: point, in: displayBounds, gap: 8)
         digest.combine(hit?.path.count ?? -1)
         digest.combine(hit?.position ?? -1)
@@ -183,8 +183,11 @@ private func measureZoneSnapping(_ fixture: ZoneFixture) -> Int {
     var digest = Hasher()
     digest.combine(rects.count)
     digest.combine(spanIndices.count)
-    if let combined { digest.combine(combined) }
-    for point in fixture.probes { digest.combine(fixture.layout.selectZone(at: point, in: displayBounds) ?? -1) }
+    switch combined {
+    case let selection?: digest.combine(selection)
+    case nil: break
+    }
+    fixture.probes.forEach { point in digest.combine(fixture.layout.selectZone(at: point, in: displayBounds) ?? -1) }
     return digest.finalize()
 }
 
@@ -200,7 +203,7 @@ private func measureStashLedger(_ fixture: StashFixture) -> Int {
     var digest = Hasher()
     digest.combine(populated.evicted)
     digest.combine(revealed.entries.count)
-    for id in orderedIDs.prefix(8) { if let frame = revealed.stashedFrame(for: id, in: fixture.display.usableBounds) { digest.combine(frame) } }
+    orderedIDs.prefix(8).lazy.compactMap { id in revealed.stashedFrame(for: id, in: fixture.display.usableBounds) }.forEach { frame in digest.combine(frame) }
     return digest.finalize()
 }
 

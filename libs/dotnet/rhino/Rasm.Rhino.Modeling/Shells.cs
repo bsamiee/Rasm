@@ -32,6 +32,8 @@ public static class Shells {
         from answered in Products.Many(() => (Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, tolerances.Absolute, out Brep[] blends, out Brep[] walls), (Blends: blends, Walls: walls)))
         from blends in Products.Many(() => answered.Out.Blends, required: false)
         from walls in Products.Many(() => answered.Out.Walls, required: false)
+        from oriented in when(solid, IO.lift(() => answered.Values.Filter(static offset => offset.SolidOrientation is BrepSolidOrientation.Inward)
+            .Iter(static offset => offset.Flip()))).As()
         select new OffsetResult(answered.Values, blends, walls);
 
     public static IO<Seq<Brep>> Shell(Tolerances tolerances, Brep brep, Seq<int> removedFaces, double distance) =>

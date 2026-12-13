@@ -1,5 +1,5 @@
 public import Darwin
-public import Encoding
+internal import Encoding
 internal import System
 internal import Processes
 
@@ -31,7 +31,7 @@ public struct SystemLoad: Encodable, Sendable {
             ticks = start.processors.count == end.processors.count ? zip(start.processors, end.processors).map { earlier, later in SIMD4(truncatingIfNeeded: later &- earlier) } : nil
         }
 
-        public init(since start: SystemLoad) throws(DomainError<HostReason>) { try self.init(start: start, end: SystemLoad()) }
+        public init(since start: SystemLoad) throws(HostError) { try self.init(start: start, end: SystemLoad()) }
 
         public func encode(to encoder: any Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
@@ -81,18 +81,18 @@ public struct SystemLoad: Encodable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemLoad {
-    public init() throws(DomainError<HostReason>) {
+    public init() throws(HostError) {
         let host = Mach.Port<Mach.SendRight>(name: mach_host_self())
-        let (processors, vmStatistics) = try host.withBorrowedName { name in Result { () throws(DomainError<HostReason>) in try Self.readHostMetrics(on: name) } }.get()
-        let loadAverage: SIMD3<Double> = try withUnsafeTemporaryAllocation(of: Double.self, capacity: SIMD3<Double>.scalarCount) { buffer throws(DomainError<HostReason>) in
+        let (processors, vmStatistics) = try host.withBorrowedName { name in Result { () throws(HostError) in try Self.readHostMetrics(on: name) } }.get()
+        let loadAverage: SIMD3<Double> = try withUnsafeTemporaryAllocation(of: Double.self, capacity: SIMD3<Double>.scalarCount) { buffer throws(HostError) in
             switch buffer.baseAddress {
-            case nil: throw DomainError<HostReason>(subject: "getloadavg", reason: .absent)
+            case nil: throw HostError(subject: "getloadavg", reason: .absent)
             case let base?:
                 let sampled: Int32 = unsafe getloadavg(base, Int32(buffer.count))
                 return switch Int(sampled) {
                 case buffer.count: unsafe SIMD3(buffer[0], buffer[1], buffer[2])
-                case ..<0: throw DomainError<HostReason>(subject: "getloadavg", reason: .system(Errno(rawValue: errno)))
-                default: throw DomainError<HostReason>(subject: "getloadavg", reason: .size(expected: buffer.count, read: Int(sampled)))
+                case ..<0: throw HostError(subject: "getloadavg", reason: .system(Errno(rawValue: errno)))
+                default: throw HostError(subject: "getloadavg", reason: .size(expected: buffer.count, read: Int(sampled)))
                 }
             }
         }
@@ -101,7 +101,7 @@ extension SystemLoad {
             memoryFreePercentage: Int(Sysctl.value("kern.memorystatus_level", as: UInt32.self)), loadAverage: loadAverage)
     }
 
-    private static func readHostMetrics(on name: host_t) throws(DomainError<HostReason>) -> ([SIMD4<UInt32>], vm_statistics64) {
+    private static func readHostMetrics(on name: host_t) throws(HostError) -> ([SIMD4<UInt32>], vm_statistics64) {
         let processorSubject = "host_processor_info \(processor_cpu_load_info.self)"
         var processorCount: natural_t = 0
         var loads: processor_info_array_t?
@@ -118,10 +118,10 @@ extension SystemLoad {
                 processors = unsafe UnsafeRawBufferPointer(start: loads, count: bytes).withMemoryRebound(to: processor_cpu_load_info.self) { cpus in
                     unsafe cpus.map { cpu in SIMD4(cpu.cpu_ticks.0, cpu.cpu_ticks.1, cpu.cpu_ticks.2, cpu.cpu_ticks.3) }
                 }
-            default: throw DomainError<HostReason>(subject: processorSubject, reason: .size(expected: expected, read: Int(words)))
+            default: throw HostError(subject: processorSubject, reason: .size(expected: expected, read: Int(words)))
             }
-        case (KERN_SUCCESS, nil): throw DomainError<HostReason>(subject: processorSubject, reason: .absent)
-        default: throw DomainError<HostReason>(subject: processorSubject, reason: .mach(MachStatus(loaded)))
+        case (KERN_SUCCESS, nil): throw HostError(subject: processorSubject, reason: .absent)
+        default: throw HostError(subject: processorSubject, reason: .mach(MachStatus(loaded)))
         }
         let statisticsSubject = "host_statistics64 \(vm_statistics64.self)"
         let capacity: Int = MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.stride
@@ -133,8 +133,8 @@ extension SystemLoad {
         let filled = Int(count) * MemoryLayout<integer_t>.stride
         return switch (read, filled) {
         case (KERN_SUCCESS, MemoryLayout<vm_statistics64>.size): (processors, vmStatistics)
-        case (KERN_SUCCESS, _): throw DomainError<HostReason>(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled))
-        default: throw DomainError<HostReason>(subject: statisticsSubject, reason: .mach(MachStatus(read)))
+        case (KERN_SUCCESS, _): throw HostError(subject: statisticsSubject, reason: .size(expected: MemoryLayout<vm_statistics64>.size, read: filled))
+        default: throw HostError(subject: statisticsSubject, reason: .mach(MachStatus(read)))
         }
     }
 }

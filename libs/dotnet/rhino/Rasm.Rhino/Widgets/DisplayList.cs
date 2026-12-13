@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using AppKit;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Rhino.Display;
@@ -10,6 +9,7 @@ using Rasm.Rhino.UI.Numeric;
 using Rhino.DocObjects;
 using Rhino.Runtime;
 using Wacton.Unicolour;
+using SuperLinq;
 
 namespace Rasm.Rhino.Widgets;
 
@@ -144,7 +144,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
 
     // --- [STATE]
 
-    private readonly HashSet<GeometryBase> _retired = new(ReferenceEqualityComparer.Instance);
+    private readonly System.Collections.Generic.HashSet<GeometryBase> _retired = [with(ReferenceEqualityComparer.Instance)];
     private Lowering _lowering = new();
     private rasm_rhino_display_list _header;
 
@@ -229,7 +229,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
                 list._operations.Add(new rasm_rhino_operation { kind = held.Operation });
                 return first;
             },
-            uniform: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = (uint)held.AppKitModifiers }));
+            uniform: static (list, held) => list._operations.Add(new rasm_rhino_operation { kind = held.Kind, component = (uint)held.Modifier.AppKitMask }));
 
     private uint Index(Part part) {
         if (_lowering.Indices.TryGetValue(part, out uint at))
@@ -263,7 +263,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             pressed.Key.IsSupported
                 ? Some(new rasm_rhino_key_edit {
                     key = pressed.Key.Character,
-                    modifiers = pressed.Key.Shift ? (uint)NSEventModifierMask.ShiftKeyMask : 0u,
+                    modifiers = (uint)pressed.Key.Modifiers.AppKitMask,
                     edit = pressed.Value.Index,
                 })
                 : RefusedKey(pressed.Key)), static key => key);
@@ -674,7 +674,7 @@ internal sealed unsafe class DisplayList(AtomHashMap<DisplayImage.Pixels, rasm_r
             vertical = placement.Vertical,
             flags = (placement.FillsWidth ? rasm_rhino_panel_flags.fills_width : default) | (placement.AtPointer ? rasm_rhino_panel_flags.at_pointer : default),
         });
-        laid.Rows.Iter((index, row) => {
+        laid.Rows.ForEach((row, index) => {
             rasm_rhino_scalar shown = Lowered(row.Row.Shown.IfNone(1d));
             rasm_rhino_scalar extent = _styles.Rows[(int)row.Style].states[(int)rasm_rhino_style_state.idle].extent;
             _cells.Add(row.Cells, cell => cell with { shown = shown, extent = extent, panel = at, row = (uint)index });

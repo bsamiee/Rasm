@@ -13,7 +13,6 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant uint window_proxy_mode [[function_constant(0)]];
-constant bool uses_proxy_texture = !is_function_constant_defined(window_proxy_mode) || window_proxy_mode != shader_window_proxy_mode_edge_peek;
 
 namespace {
 
@@ -47,7 +46,7 @@ constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::li
 }
 
 [[fragment]] auto window_proxy_fragment(const Overlay_vertex_out in [[stage_in]],
-    metal::texture2d<half, metal::access::sample> proxy_texture [[texture(0), function_constant(uses_proxy_texture)]],
+    metal::texture2d<half, metal::access::sample> proxy_texture [[texture(0)]],
     constant shader_window_proxy_uniforms& uniforms [[buffer(0)]],
     const device shader_window_proxy_instance* const instances [[buffer(1)]]) -> half4 {
     const shader_window_proxy_instance inst = instances[in.instance_index];
@@ -95,7 +94,8 @@ constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::li
     }();
     const bool is_genie = active_mode == shader_window_proxy_mode_genie;
     const float2 atlas_uv = inst.uv_bounds.xy + metal::saturate(sample_uv) * inst.uv_bounds.zw;
-    const half4 sampled = uses_proxy_texture ? proxy_texture.sample(linear_zero, atlas_uv) : half4(0.0H);
+    const bool textured = !is_function_constant_defined(window_proxy_mode) || window_proxy_mode != shader_window_proxy_mode_edge_peek;
+    const half4 sampled = textured ? proxy_texture.sample(linear_zero, atlas_uv) : half4(0.0H);
 
     const float2 proxy_local = metal::select(local, (sample_uv - 0.5F) * bounds_size, is_genie);
     const auto distance = [&](const float2 at) __attribute__((always_inline)) { return sdf_shape_distance(at, half_size, inst.corner_radii, continuous); };

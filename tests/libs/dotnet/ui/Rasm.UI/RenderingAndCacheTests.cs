@@ -132,19 +132,19 @@ public sealed class RenderingAndCacheTests {
 
         using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
         GlyphSource svgGlyph = new("dot", svgData);
-        using LoadedMedia loadedSvg = decoding.Load(new ArtKey(svgGlyph, Shaded: false, Some(SKColors.Red), [], [])).ThrowIfFail();
+        using LoadedMedia loadedSvg = decoding.Load(new ArtKey.Vector(svgGlyph, Shaded: false, Some(SKColors.Red), [], [])).ThrowIfFail();
         Assert.False(loadedSvg.Animated);
         Assert.True(loadedSvg.Still.IsSome);
 
         using SKData lottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":24,"h":24,"layers":[]}""");
         GlyphSource lottieGlyph = new("anim", lottieData);
-        using LoadedMedia loadedLottie = decoding.Load(new ArtKey(lottieGlyph, Shaded: false, None, [], [])).ThrowIfFail();
+        using LoadedMedia loadedLottie = decoding.Load(new ArtKey.Lottie(lottieGlyph, Shaded: false)).ThrowIfFail();
         Assert.True(loadedLottie.Animated);
         loadedLottie.Seek(Duration.FromMilliseconds(250));
 
         using SKData zeroLottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}""");
         GlyphSource zeroLottieGlyph = new("zero-anim", zeroLottieData);
-        using LoadedMedia zeroLottie = decoding.Load(new ArtKey(zeroLottieGlyph, Shaded: false, None, [], [])).ThrowIfFail();
+        using LoadedMedia zeroLottie = decoding.Load(new ArtKey.Lottie(zeroLottieGlyph, Shaded: false)).ThrowIfFail();
         zeroLottie.Seek(Duration.FromMilliseconds(100));
     }
 

@@ -1,5 +1,4 @@
 internal import Concurrency
-package import Encoding
 internal import Foundation
 internal import IOKit
 internal import IOKit.hidsystem
@@ -143,7 +142,7 @@ package enum MultitouchDevice {
     /// A handler that has acquired its callback can finish during close.
     package static func startStream(
         for attachment: Attachment, handler: @escaping @Sendable (_ contacts: [MultitouchContact], _ timestamp: Duration, _ frame: UInt64) -> Void
-    ) throws(DomainError<WindowServerReason>) -> @Sendable () -> Void {
+    ) throws(WindowServerError) -> @Sendable () -> Void {
         let deviceID = attachment.id
         let subject = "MultitouchSupport device \(deviceID)"
         let previous = liveDevices.withLock { devices in devices.updateValue(.leased, forKey: deviceID) }
@@ -154,30 +153,23 @@ package enum MultitouchDevice {
             throw .init(subject: subject, reason: .unansweredMayHaveRun)
         case .unresolved, nil: break
         }
-        var ownsReservation = true
-        defer {
-            switch ownsReservation {
-            case true: _ = liveDevices.withLock { devices in devices.removeValue(forKey: deviceID) }
-            case false: break
-            }
-        }
+        var reservation: UInt64? = deviceID
+        defer { _ = reservation.map { id in liveDevices.withLock { devices in devices.removeValue(forKey: id) } } }
         let (device, register, unregister, start, stop, isRunning) =
             switch unsafe (
                 MTDeviceCreateFromDeviceID?(deviceID)?.takeRetainedValue(), MTRegisterContactFrameCallbackWithRefcon, MTUnregisterContactFrameCallback, MTDeviceStart, MTDeviceStop, MTDeviceIsRunning
             ) {
             case let (device?, register?, unregister?, start?, stop?, isRunning?): unsafe (device, register, unregister, start, stop, isRunning)
-            default: throw DomainError<WindowServerReason>(subject: subject, reason: .absent)
+            default: throw WindowServerError(subject: subject, reason: .absent)
             }
         switch attachment.registryID {
         case let expected? where registryID(for: device) != expected: throw .init(subject: subject, reason: .absent)
         case .some, nil: break
         }
-        try DomainError<WindowServerReason>.check(isRunning(device) ? .invalidOperation : .success, subject: subject)
+        try WindowServerError.check(isRunning(device) ? .invalidOperation : .success, subject: subject)
         let registration = frames.register(handler)
-        switch unsafe register(device, frameCallback, registration.context) {
-        case false: throw .init(subject: subject, reason: .refused)
-        case true: break
-        }
+        let registered: Result<Void, WindowServerError> = unsafe register(device, frameCallback, registration.context) ? .success(()) : .failure(.init(subject: subject, reason: .refused))
+        try registered.get()
         let close = { @Sendable in
             // Stop delivery before mutating the native callback table.
             let status = stop(device)
@@ -194,7 +186,7 @@ package enum MultitouchDevice {
             let resolved = close()
             liveDevices.withLock { devices in devices[deviceID] = resolved ? nil : .unresolved(close) }
         }
-        ownsReservation = false
+        reservation = nil
         switch start(device, 0) {
         case KERN_SUCCESS: return stream.close
         default:

@@ -2,6 +2,7 @@ internal import Algorithms
 internal import Interface
 internal import CoreGraphics
 internal import Foundation
+internal import IdentifiedCollections
 internal import SwiftUI
 internal import Tagged
 internal import Desktop
@@ -115,13 +116,14 @@ struct ZoneEditorModel: Equatable, Sendable {
                 (.convert(to: .canvas), .canvas):
                 mode
             }
-        next.selection = switch (edit, mode) {
-        case (.toggle(let zone), _): selection.symmetricDifference([zone])
-        case (.merge(let zones), .grid(let grid)) where mode != next.mode: grid.selection(selection, merging: zones)
-        case (.remove(let zone), .canvas) where mode != next.mode: Set(selection.subtracting([zone]).map { $0 > zone ? $0 - 1 : $0 })
-        case (.convert(to: .grid), .canvas): []
-        default: selection
-        }
+        next.selection =
+            switch (edit, mode) {
+            case (.toggle(let zone), _): selection.symmetricDifference([zone])
+            case (.merge(let zones), .grid(let grid)) where mode != next.mode: grid.selection(selection, merging: zones)
+            case (.remove(let zone), .canvas) where mode != next.mode: Set(selection.subtracting([zone]).map { $0 > zone ? $0 - 1 : $0 })
+            case (.convert(to: .grid), .canvas): []
+            default: selection
+            }
         return next
     }
 
@@ -137,6 +139,7 @@ struct DesktopCaptureCandidate<WindowID: Hashable & Sendable>: Identifiable, Equ
     var launchTarget: WorkspaceLaunchTarget?
     var isIncluded = true
     var zones: [Int] = []
+    var documentURL: URL?
 }
 
 struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Sendable {
@@ -145,6 +148,7 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
     var name: String
     var candidates: [DesktopCaptureCandidate<WindowID>]
     var selectedID: WindowID?
+    fileprivate var launchDrafts: [WindowID: WorkspaceLaunchDraft] = [:]
 
     init(name: String, displays: [DisplayFrame], windows: [DesktopCaptureCandidate<WindowID>], activeLayout: ZoneLayout? = nil, snapshotID: WorkspaceLayoutSnapshot.ID = .init(UUID())) {
         (self.snapshotID, self.displays, self.name, selectedID) = (snapshotID, displays, name, windows.first?.id)
@@ -157,14 +161,85 @@ struct DesktopCaptureEditorModel<WindowID: Hashable & Sendable>: Equatable, Send
         }
     }
 
+    var hasValidLaunchTargets: Bool { candidates.lazy.filter(\.isIncluded).allSatisfy { candidate in launchDrafts[candidate.id].map { $0.target != nil } ?? true } }
+
     var snapshot: WorkspaceLayoutSnapshot {
         let apps = candidates.filter(\.isIncluded).map { candidate in
-            WorkspaceAppSnapshot(
+            let target = launchDrafts[candidate.id]?.target ?? candidate.launchTarget
+            let sameTarget = target == candidate.launchTarget
+            return WorkspaceAppSnapshot(
                 bundleID: candidate.bundleID, displayUUID: candidate.displayFrame.uuid, normalizedFrame: DisplayFrame.normalizedRect(candidate.frame, within: candidate.displayFrame.usableBounds),
-                zoneIndices: candidate.zones, launchTarget: candidate.launchTarget)
+                zoneIndices: candidate.zones, launchTarget: target, windowTitle: sameTarget && !candidate.title.isEmpty ? candidate.title : nil, documentURL: sameTarget ? candidate.documentURL : nil)
         }
         return WorkspaceLayoutSnapshot(id: snapshotID, name: name, displays: displays, apps: apps)
     }
+}
+
+private struct WorkspaceLaunchDraft: Equatable, Sendable {
+    enum Kind: CaseIterable, Sendable {
+        case application
+        case document
+        case url
+        case executable
+
+        var traits: (title: LocalizedStringKey, field: LocalizedStringKey, fileSelectable: Bool) {
+            switch self {
+            case .application: ("Application", "Bundle Identifier", false)
+            case .document: ("Document", "File Path", true)
+            case .url: ("URL", "URL", false)
+            case .executable: ("Executable", "Executable Path", true)
+            }
+        }
+    }
+
+    struct Argument: Identifiable, Equatable, Sendable {
+        let id: Int
+        var value: String
+    }
+
+    var kind: Kind
+    var arguments: IdentifiedArrayOf<Argument>
+    private var nextArgumentID: Int
+    private var values: [Kind: String]
+
+    init(_ target: WorkspaceLaunchTarget?, defaultBundleID: String) {
+        let input: (Kind, String, [String]) =
+            switch target ?? .appBundle(bundleID: defaultBundleID) {
+            case .appBundle(let bundleID): (.application, bundleID, [])
+            case .file(let url): (.document, url.absoluteString, [])
+            case .url(let url): (.url, url.absoluteString, [])
+            case .executable(let url, let arguments): (.executable, url.absoluteString, arguments)
+            }
+        kind = input.0
+        arguments = IdentifiedArray(uniqueElements: input.2.enumerated().map { offset, value in Argument(id: offset, value: value) })
+        nextArgumentID = input.2.count
+        values = [.application: defaultBundleID].merging([input.0: input.1]) { _, authored in authored }
+    }
+
+    var value: String {
+        get { values[kind, default: ""] }
+        set { values[kind] = newValue }
+    }
+
+    var target: WorkspaceLaunchTarget? {
+        switch kind {
+        case .application:
+            let bundleID = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return bundleID.isEmpty || bundleID.contains(where: \.isWhitespace) ? nil : .appBundle(bundleID: bundleID)
+        case .document: return file.map { .file(url: $0) }
+        case .url:
+            let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines))
+            return url.flatMap { $0.scheme == nil || $0.isFileURL ? nil : .url(url: $0) }
+        case .executable: return file.map { .executable(url: $0, arguments: arguments.map(\.value)) }
+        }
+    }
+
+    mutating func addArgument() {
+        arguments.append(Argument(id: nextArgumentID, value: ""))
+        nextArgumentID += 1
+    }
+
+    private var file: URL? { value.hasPrefix("/") ? URL(filePath: value) : URL(string: value).flatMap { $0.isFileURL && $0.path(percentEncoded: false).hasPrefix("/") ? $0 : nil } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -200,9 +275,7 @@ extension GridZoneModel {
                 case .horizontal: cellChildMap[lane][index] != cellChildMap[lane][edge]
                 case .vertical: cellChildMap[index][lane] != cellChildMap[edge][lane]
                 }
-            }.max { cross[$0] < cross[$1] }.map { lane in
-                (index, edges[edge] / extent, (crossEdges[lane] + cross[lane] / 2) / crossExtent)
-            }
+            }.max { lhs, rhs in cross[lhs] < cross[rhs] }.map { lane in (index, edges[edge] / extent, (crossEdges[lane] + cross[lane] / 2) / crossExtent) }
         }
     }
 }
@@ -222,7 +295,7 @@ extension OverlappingZonesAlgorithm {
 
 struct ZoneLayoutEditorView: View {
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var model: ZoneEditorModel
     @State private var axis = LayoutAxis.horizontal
@@ -233,7 +306,7 @@ struct ZoneLayoutEditorView: View {
     var body: some View {
         let reference = CGRect(origin: .zero, size: model.referenceSize)
         let zones = model.layout.resolvedZoneRects(in: reference)
-        let outline = theme.radii.concentricShape(tier: .panel)
+        let outline = theme.surfaceShape(.panel)
         VStack(alignment: .leading, spacing: theme.spacing.section) {
             TextField("Layout Name", text: $model.name).textFieldStyle(.bordered)
             HStack(spacing: theme.spacing.item) {
@@ -242,12 +315,15 @@ struct ZoneLayoutEditorView: View {
                 }.pickerStyle(.segmented)
                 if case .canvas = model.mode {
                     actions([.add(reference.insetBy(dx: reference.width / 4, dy: reference.height / 4))])
-                    Menu("Select Zone") {
-                        ForEach(zones.indices, id: \.self) { zone in Button("Zone \(zone + 1)") { model.selection = [zone] } }
-                    }.disabled(zones.isEmpty)
+                    Menu("Select Zone") { ForEach(zones.indices, id: \.self) { zone in Button("Zone \(zone + 1)") { model.selection = [zone] } } }.disabled(zones.isEmpty)
                 }
-                let edits = model.selection.sorted().flatMap { zone in zoneActions(zone) }.filter { edit in edit != .merge(model.selection) }
-                Menu("Zone Actions") { actions([.merge(model.selection)].filter(model.offers) + edits) }.disabled(edits.isEmpty && !model.offers(.merge(model.selection)))
+                let selected = model.selection.sorted()
+                let merge = [ZoneEdit.merge(model.selection)].filter(model.offers)
+                let groups = selected.map { (zone: $0, edits: zoneActions($0)) }.filter { !$0.edits.isEmpty }
+                Menu("Zone Actions") {
+                    actions(merge)
+                    ForEach(groups, id: \.zone) { group in Section("Zone \(group.zone + 1)") { actions(group.edits) } }
+                }.disabled(merge.isEmpty && groups.isEmpty)
             }
             HUDCanvasLayout(referenceSize: reference.size, minimumTileEdge: theme.spacing.xl) {
                 ForEach(zones.indexed(), id: \.index) { zone, frame in
@@ -276,31 +352,28 @@ struct ZoneLayoutEditorView: View {
     }
 
     @ViewBuilder private func geometryControls(size: CGSize, reference: CGRect) -> some View {
-        switch model.mode {
-        case .grid(let grid):
+        switch (model.mode, size.isPositiveFinite) {
+        case (.grid(let grid), true):
             ForEach([LayoutAxis.horizontal, .vertical], id: \.self) { axis in
                 ForEach(grid.dividers(along: axis), id: \.index) { divider in
                     let isAcross = axis == .horizontal
                     let unit = isAcross ? CGPoint(x: divider.position, y: divider.crossPosition) : CGPoint(x: divider.crossPosition, y: divider.position)
                     let title: Text = isAcross ? Text("Column divider \(divider.index + 1)") : Text("Row divider \(divider.index + 1)")
-                    ZoneGeometryHandle(
-                        kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))
-                    ) { translation in
+                    ZoneGeometryHandle(kind: .divider(axis), space: canvasSpace, title: title, value: Text(divider.position, format: .percent.precision(.fractionLength(1)))) { translation in
                         let delta = translation[keyPath: axis.lanes.length] / size[keyPath: axis.lanes.length]
                         apply(.moveDivider(divider.index, along: axis, to: divider.position + delta))
                     }.position(x: unit.x * size.width, y: unit.y * size.height)
                 }
             }
-        case .canvas(let canvas):
+        case (.canvas(let canvas), true):
             if model.selection.count == 1, let zone = model.selection.first, canvas.zones.indices.contains(zone) {
                 let frame = canvas.fitting(canvas.zones[zone])
                 let scale = CGSize(width: size.width / reference.width, height: size.height / reference.height)
                 ZoneGeometryHandle(
                     kind: .move, space: canvasSpace, title: Text("Move zone \(zone + 1)"),
                     value: Text("\(frame.minX, format: .number.precision(.fractionLength(0))) from left, \(frame.minY, format: .number.precision(.fractionLength(0))) from top")
-                ) { translation in
-                    apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height)))
-                }.position(x: frame.midX * scale.width, y: frame.midY * scale.height)
+                ) { translation in apply(.reshape(zone, to: frame.offsetBy(dx: translation.width / scale.width, dy: translation.height / scale.height))) }.position(
+                    x: frame.midX * scale.width, y: frame.midY * scale.height)
                 ZoneGeometryHandle(
                     kind: .resize, space: canvasSpace, title: Text("Resize zone \(zone + 1)"),
                     value: Text("\(frame.width, format: .number.precision(.fractionLength(0))) wide, \(frame.height, format: .number.precision(.fractionLength(0))) high")
@@ -310,12 +383,11 @@ struct ZoneLayoutEditorView: View {
                     apply(.reshape(zone, to: CGRect(origin: frame.origin, size: CGSize(width: width, height: height))))
                 }.position(x: frame.maxX * scale.width, y: frame.maxY * scale.height)
             }
+        case (_, false): EmptyView()
         }
     }
 
-    private func zoneActions(_ zone: Int) -> [ZoneEdit] {
-        [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove(zone)].filter(model.offers)
-    }
+    private func zoneActions(_ zone: Int) -> [ZoneEdit] { [.split(zone, along: axis), .split(zone, along: axis.opposite), .duplicate(zone), .remove(zone)].filter(model.offers) }
 
     private func zoneTile(_ zone: Int, size: CGSize) -> some View {
         let toggle = ZoneEdit.toggle(zone)
@@ -323,11 +395,9 @@ struct ZoneLayoutEditorView: View {
         let primary = edits.first ?? toggle
         let title = Text("Zone \(zone + 1)")
         let selected = model.selection.contains(zone)
-        let tile = RoundedRectangle(cornerRadius: theme.radii.control)
-        let pixel = 1 / displayScale
+        let tile = theme.surfaceShape(.control)
         let halo = selected ? theme.colors.accent : theme.colors.borderSubtle
-        let pattern = StrokeStyle(lineWidth: pixel, dash: [theme.spacing.xs, theme.spacing.xs])
-        let outline = tile.strokeBorder(selected ? theme.colors.accent : theme.colors.border, lineWidth: selected ? pixel * 2 : pixel)
+        let pattern = StrokeStyle(lineWidth: pixelLength, dash: [theme.spacing.xs, theme.spacing.xs])
         let text = ViewThatFits {
             VStack(spacing: theme.spacing.xxs) {
                 title.font(theme.typography.headline.monospacedDigit())
@@ -340,9 +410,11 @@ struct ZoneLayoutEditorView: View {
             let extent = min(proxy.size.width, proxy.size.height)
             let scale = min(proxy.size.width / max(size.width, 1), proxy.size.height / max(size.height, 1))
             let reach = min(max(model.sensitivityRadius, 0) * scale, extent / 2)
-            tile.strokeBorder(halo, style: pattern).padding(-reach)
+            tile.stroke(halo, style: pattern).padding(pixelLength / 2 - reach)
         }.allowsHitTesting(false)
-        let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).overlay { outline }.background { sensitivity }
+        let label = text.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity).clipped().background(fill, in: tile).hairlineBorder(
+            selected ? theme.colors.accent : theme.colors.border, in: tile, widthMultiplier: selected ? 2 : 1
+        ).background { sensitivity }
         let control = label.contentShape([.interaction, .focusEffect], tile).onTapGesture(count: 2) { apply(primary) }.onTapGesture { apply(toggle) }.accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton).focusable(interactions: .activate)
         let keys: Set<KeyEquivalent> = [.space, .return]
@@ -365,20 +437,19 @@ private struct ZoneGeometryHandle: View {
         case move
         case resize
 
-        var traits: (symbol: String, cursor: PointerStyle, directions: [DisplayDirection]) {
+        func traits(isDragging: Bool) -> (symbol: String, cursor: PointerStyle, axisLock: Drag.AxisLock, directions: [DisplayDirection]) {
             switch self {
-            case .divider(.horizontal): ("arrow.left.and.right", .columnResize, [.left, .right])
-            case .divider(.vertical): ("arrow.up.and.down", .rowResize, [.up, .down])
-            case .move: ("arrow.up.and.down.and.arrow.left.and.right", .grabIdle, DisplayDirection.allCases)
-            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), DisplayDirection.allCases)
+            case .divider(.horizontal): ("arrow.left.and.right", .columnResize, .horizontal, [.left, .right])
+            case .divider(.vertical): ("arrow.up.and.down", .rowResize, .vertical, [.up, .down])
+            case .move: ("arrow.up.and.down.and.arrow.left.and.right", isDragging ? .grabActive : .grabIdle, .free, DisplayDirection.allCases)
+            case .resize: ("arrow.up.left.and.arrow.down.right", .frameResize(position: .bottomTrailing), .free, DisplayDirection.allCases)
             }
         }
     }
 
     @Environment(\.theme) private var theme
-    @Environment(\.displayScale) private var displayScale
+    @Environment(\.pixelLength) private var pixelLength
     @FocusState private var focused: Bool
-    @GestureState private var isDragging = false
     @State private var started: ((CGSize) -> Void)?
 
     let kind: Kind
@@ -388,36 +459,38 @@ private struct ZoneGeometryHandle: View {
     let adjust: (CGSize) -> Void
 
     var body: some View {
-        let traits = kind.traits
-        let edge = theme.spacing.lg
-        Image(systemName: traits.symbol).font(theme.typography.caption.weight(.semibold)).frame(width: edge, height: edge)
-            .surface(.control(), in: Circle()).contentShape(Circle()).pointerStyle(isDragging && traits.symbol == Kind.move.traits.symbol ? .grabActive : traits.cursor)
-            .gesture(DragGesture(coordinateSpace: .named(space)).updating($isDragging) { _, active, _ in active = true }.onChanged { sample in
-                let perform = started ?? adjust
-                started = perform
-                perform(sample.translation)
-            }.onEnded { sample in
-                (started ?? adjust)(sample.translation)
-                started = nil
-            }).onChange(of: isDragging) { _, active in if !active { started = nil } }
-            .focusable(interactions: .edit).focused($focused).onKeyPress(keys: Set(traits.directions.map(\.editorKey))) { press in
-                switch traits.directions.first(where: { $0.editorKey == press.key }) {
-                case let direction?:
-                    nudge(direction, step: press.modifiers.contains(.shift) ? theme.spacing.sm : 1 / displayScale)
+        let traits = kind.traits(isDragging: started != nil)
+        let edge = theme.spacing.xl
+        ZStack { Image(systemName: traits.symbol).accessibilityHidden(true) }.font(theme.typography.caption.weight(.semibold)).frame(width: edge, height: edge).surface(.control(), in: Circle())
+            .contentShape(Circle()).pointerStyle(traits.cursor).pointerDrag(.init(axisLock: traits.axisLock), coordinateSpace: .named(space)) { transition in
+                switch transition.phase {
+                case .active:
+                    let perform = started ?? adjust
+                    started = perform
+                    transition.sample.map { perform($0.translation) }
+                case .ended:
+                    let perform = started ?? adjust
+                    started = nil
+                    transition.sample.map { perform($0.translation) }
+                case .cancelled:
+                    started?(.zero)
+                    started = nil
+                case .idle, .pending: break
+                }
+            }.focusable(interactions: .edit).focused($focused).focusEffectDisabled().focusVisibleRing(isFocused: focused, in: Circle()).onKeyPress(keys: Set(traits.directions.map(\.editorKey))) {
+                press in
+                switch (traits.directions.first(where: { $0.editorKey == press.key }), press.modifiers.isDisjoint(with: [.command, .control, .option])) {
+                case (let direction?, true):
+                    nudge(direction, step: press.modifiers.contains(.shift) ? theme.spacing.sm : pixelLength)
                     return .handled
-                case nil: return .ignored
+                default: return .ignored
                 }
-            }
-            .accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value).accessibilityActions {
-                ForEach(traits.directions, id: \.self) { direction in
-                    Button(direction.editorTitle) { nudge(direction, step: theme.spacing.xs) }
-                }
+            }.accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value).accessibilityActions {
+                ForEach(traits.directions, id: \.self) { direction in Button(direction.editorTitle) { nudge(direction, step: theme.spacing.xs) } }
             }
     }
 
-    private func nudge(_ direction: DisplayDirection, step: CGFloat) {
-        adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step))
-    }
+    private func nudge(_ direction: DisplayDirection, step: CGFloat) { adjust(CGSize(width: CGFloat(direction.step.dx) * step, height: CGFloat(direction.step.dy) * step)) }
 }
 
 extension DisplayDirection {
@@ -452,14 +525,23 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                 previews
                 ScrollView(.horizontal) { previews }
             }
-            List($model.candidates) { $candidate in
+            List($model.candidates, selection: $model.selectedID) { $candidate in
                 HStack {
-                    Toggle(candidate.title, isOn: $candidate.isIncluded)
+                    Toggle(candidate.title.isEmpty ? candidate.bundleID : candidate.title, isOn: $candidate.isIncluded)
                     Spacer()
                     Text(candidate.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary)
                     Text(candidate.zones.map { zone in String(localized: "Zone \(zone + 1)") }.formatted()).font(.caption2.monospacedDigit())
-                }
+                }.tag(candidate.id)
             }.frame(minHeight: rowHeight, idealHeight: rowHeight * CGFloat(min(4, max(1, model.candidates.count))))
+            if let selected = model.candidates.first(where: { $0.id == model.selectedID }) {
+                WorkspaceLaunchTargetEditor(
+                    draft: Binding {
+                        model.launchDrafts[selected.id] ?? WorkspaceLaunchDraft(selected.launchTarget, defaultBundleID: selected.bundleID)
+                    } set: { authored in
+                        model.launchDrafts[selected.id] = authored
+                    }
+                ).id(selected.id)
+            }
         }.padding(theme.spacing.contentPadding)
     }
 
@@ -473,5 +555,58 @@ struct DesktopCaptureEditorView<WindowID: Hashable & Sendable>: View {
                 WindowArrangementPreview(displayFrame: display.usableBounds, windows: windows, selectedID: $model.selectedID)
             }
         }
+    }
+}
+
+private struct WorkspaceLaunchTargetEditor: View {
+    @Environment(\.theme) private var theme
+    @Binding var draft: WorkspaceLaunchDraft
+    @State private var isChoosingFile = false
+    @State private var fileError: String?
+
+    var body: some View {
+        let traits = draft.kind.traits
+        GroupBox("Launch Target") {
+            VStack(alignment: .leading, spacing: theme.spacing.item) {
+                Picker("Kind", selection: $draft.kind) { ForEach(WorkspaceLaunchDraft.Kind.allCases, id: \.self) { kind in Text(kind.traits.title).tag(kind) } }
+                HStack {
+                    TextField(traits.field, text: $draft.value).textFieldStyle(.bordered)
+                    if traits.fileSelectable { Button("Choose File…") { isChoosingFile = true } }
+                }
+                if draft.kind == .executable {
+                    if !draft.arguments.isEmpty {
+                        ScrollView {
+                            VStack(spacing: theme.spacing.xs) {
+                                ForEach(draft.arguments.enumerated(), id: \.element.id) { index, argument in
+                                    HStack {
+                                        let value = Binding {
+                                            draft.arguments[id: argument.id]?.value ?? argument.value
+                                        } set: { value in
+                                            draft.arguments[id: argument.id]?.value = value
+                                        }
+                                        TextField("Argument \(index + 1)", text: value, axis: .vertical).textFieldStyle(.bordered).lineLimit(1...3)
+                                        Button(role: .destructive) {
+                                            draft.arguments.remove(id: argument.id)
+                                        } label: {
+                                            Label("Remove Argument \(index + 1)", systemImage: "minus.circle")
+                                        }.labelStyle(.iconOnly)
+                                    }
+                                }
+                            }
+                        }.frame(idealHeight: CGFloat(min(draft.arguments.count, 3)) * (Typography.Role.body.defaultPointSize + theme.spacing.lg))
+                    }
+                    Button("Add Argument", systemImage: "plus") { draft.addArgument() }
+                }
+                if let fileError { Text(fileError).font(theme.typography.caption).foregroundStyle(.secondary) }
+                if draft.target == nil { Text("Enter a valid \(Text(traits.field)) to save this launch target.").font(theme.typography.caption).foregroundStyle(.secondary) }
+            }
+        }.fileImporter(isPresented: $isChoosingFile, allowedContentTypes: [.item]) { result in
+            switch result {
+            case .success(let file):
+                draft.value = file.path(percentEncoded: false)
+                fileError = nil
+            case .failure(let error): fileError = error.localizedDescription
+            }
+        }.onChange(of: draft.kind) { fileError = nil }
     }
 }

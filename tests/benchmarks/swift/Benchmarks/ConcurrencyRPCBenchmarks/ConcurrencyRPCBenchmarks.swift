@@ -18,7 +18,7 @@ private struct FramingFixture: Sendable {
     let expectedLines: Int
 }
 
-private struct RPCFaultFixture: Sendable { let errors: [DomainError<RPCReason>] }
+private struct RPCFaultFixture: Sendable { let errors: [RPCError] }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -69,8 +69,8 @@ private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
         case .easy: 64
         case .hard: 1_024
         }
-    let errors: [DomainError<RPCReason>] = (0..<count).map { index in
-        let reason: RPCReason =
+    let errors: [RPCError] = (0..<count).map { index in
+        let reason: RPCError.Reason =
             switch index % 5 {
             case 0: .refused(JSONRPCError(code: -32_000 - (index % 100), message: "refused-\(index)", data: .integer(Int128(index))))
             case 1: .timedOut(.milliseconds(100 + index))
@@ -78,7 +78,7 @@ private func makeRPCFaultFixture(for regime: Regime) -> RPCFaultFixture {
             case 3: .closed
             default: .cancelled
             }
-        return DomainError<RPCReason>(subject: "rpc.method.\(index % 12)", reason: reason)
+        return RPCError(subject: "rpc.method.\(index % 12)", reason: reason)
     }
     return RPCFaultFixture(errors: errors)
 }
@@ -89,14 +89,13 @@ private func measureBroadcastFanOut(_ fixture: BroadcastFixture) async -> Int {
     let broadcast = Broadcast<UInt64>()
     let streams: [AsyncStream<UInt64>] = (0..<fixture.subscriberCount).map { _ in broadcast.stream(bufferingPolicy: .unbounded) }
     let perSubscriberDigests: [Int] = await withTaskGroup(of: Int.self) { group in
-        for stream in streams {
+        streams.forEach { stream in
             group.addTask {
-                var digest = Hasher()
-                for await value in stream { digest.combine(value) }
+                let digest = await stream.reduce(into: Hasher()) { digest, value in digest.combine(value) }
                 return digest.finalize()
             }
         }
-        for value in fixture.payloads { broadcast.yield(value) }
+        fixture.payloads.forEach(broadcast.yield)
         broadcast.finish()
         return await group.reduce(into: []) { collected, value in collected.append(value) }
     }
@@ -110,24 +109,21 @@ private func measureBroadcastFanOut(_ fixture: BroadcastFixture) async -> Int {
 
 private func measureJSONLinesFraming(_ fixture: FramingFixture) async throws -> Int {
     let (rawStream, continuation) = AsyncStream<Data>.makeStream()
-    for chunk in fixture.chunks { continuation.yield(chunk) }
+    fixture.chunks.forEach { chunk in continuation.yield(chunk) }
     continuation.finish()
 
     let decoder = JSONDecoder()
     let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    var lineCount = 0
-    var digest = Hasher()
-
-    for try await line in JSONLines.chunks(rawStream, maxBytes: 16_384) {
+    var framedLines = try await JSONLines.chunks(rawStream, maxBytes: 16_384).reduce(into: (count: 0, digest: Hasher())) { measured, line in
         let message = try JSONLines.decode(JSONValue.self, from: line, using: decoder)
         let framed = try JSONLines.encode(message, using: encoder)
-        lineCount += 1
-        digest.combine(framed.count)
-        digest.combine(framed.prefix(12))
+        measured.count += 1
+        measured.digest.combine(framed.count)
+        measured.digest.combine(framed.prefix(12))
     }
-    precondition(lineCount == fixture.expectedLines, "JSONLines.chunks reassembled frame count")
-    digest.combine(lineCount)
-    return digest.finalize()
+    precondition(framedLines.count == fixture.expectedLines, "JSONLines.chunks reassembled frame count")
+    framedLines.digest.combine(framedLines.count)
+    return framedLines.digest.finalize()
 }
 
 private func measureRPCFaultClassification(_ fixture: RPCFaultFixture) throws -> Int {

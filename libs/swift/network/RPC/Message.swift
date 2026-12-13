@@ -142,7 +142,7 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
                 }
             let keys: [any CodingKey] = Array(path.dropFirst()) + [key].compactMap(\.self)
             let subject: String = ([method] + keys.map(\.stringValue)).joined(separator: ".")
-            return .failure(AggregateError(first: .fail(error: EncodedError(error: DomainError<RPCReason>(subject: subject, cause: error, classifiedBy: RPCReason.malformed)))))
+            return .failure(AggregateError(first: .fail(error: EncodedError(error: RPCError(subject: subject, cause: error, classifiedBy: RPCError.Reason.malformed)))))
         } catch { return .failure(AggregateError(first: .die(defect: EncodedError(error: error)))) }
     }
 }

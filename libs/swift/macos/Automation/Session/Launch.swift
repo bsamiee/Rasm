@@ -17,7 +17,7 @@ internal import WindowServer
     case launched(instance: ApplicationIdentity, identifier: String, created: Bool, replacedOnDisk: Bool)
     case state(state: InstanceState)
     case opened(reply: AppleEventValue)
-    case failed(failure: DomainError<AutomationReason>)
+    case failed(failure: AutomationError)
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -32,11 +32,11 @@ extension SessionRegistry {
         let opening: [String: AppleEventValue]? = parameters.isEmpty ? nil : parameters.merging(["direct": files]) { _, direct in direct }
         let clock = ContinuousClock()
         let expires = deadline.map { duration in clock.now.advanced(by: duration) }
-        let expired = deadline.map { duration in DomainError<AutomationReason>(subject: "launch of \(installation.name)", reason: .pastReplyDeadline(duration)) }
+        let expired = deadline.map { duration in AutomationError(subject: "launch of \(installation.name)", reason: .pastReplyDeadline(duration)) }
         let work = { @Sendable () async -> [LaunchEvent] in
-            let launched = await Result { () async throws(DomainError<AutomationReason>) -> ApplicationSession? in
-                try DomainError<AutomationReason>.catching(subject: installation.name, Task.checkCancellation)
-                let running = try DomainError<AutomationReason>.catching { try RunningApplication.all(matching: installation.runs) }
+            let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
+                try AutomationError.catching(subject: installation.name, Task.checkCancellation)
+                let running = try AutomationError.catching { try RunningApplication.all(matching: installation.runs) }
                 switch (newInstance, running.count) {
                 case (false, 2...):
                     throw .init(subject: installation.name, reason: .unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted())))
@@ -46,9 +46,9 @@ extension SessionRegistry {
                 let pids = Set(before.map(\.pid))
                 let creates: Bool = newInstance || running.isEmpty
                 let hold = try await self.foregroundGrant.holding(excluding: { application in installation.runs(application) && !(creates && pids.contains(application.processIdentifier)) }) {
-                    () async throws(DomainError<AutomationReason>) -> ApplicationSession? in
-                    try DomainError<AutomationReason>.catching(subject: installation.name, Task.checkCancellation)
-                    let instance = try await DomainError<AutomationReason>.catching {
+                    () async throws(AutomationError) -> ApplicationSession? in
+                    try AutomationError.catching(subject: installation.name, Task.checkCancellation)
+                    let instance = try await AutomationError.catching {
                         try await installation.open(documents: opening.map { _ in [] } ?? documents) { configuration in
                             configuration.activates = false
                             configuration.promptsUserIfNeeded = false
@@ -60,9 +60,9 @@ extension SessionRegistry {
                         }
                     }
                     let created = !before.contains(instance.process)
-                    let replacedOnDisk: Bool = !created && Result { () throws(DomainError<TrustReason>) in try CodeSignature.runsInstalledCode(instance.process) } == .success(false)
+                    let replacedOnDisk: Bool = !created && Result { () throws(TrustError) in try CodeSignature.runsInstalledCode(instance.process) } == .success(false)
                     output.yield(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
-                    let attached = await Result { () async throws(DomainError<AutomationReason>) in try await self.session(for: instance) }
+                    let attached = await Result { () async throws(AutomationError) in try await self.session(for: instance) }
                     let session: ApplicationSession
                     switch attached {
                     case .success(let held): session = held
@@ -89,11 +89,11 @@ extension SessionRegistry {
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
                     let requested: Bool? = await created ? session.reveal() : nil
-                    let unhiding: AutomationReason? = requested.map { (requested: Bool) -> AutomationReason in requested ? .readBack(.bool(true)) : .refused }
-                    let refusal: AutomationReason? = await [unhiding].async.compacted().first { _ in await !instance.wait(for: \.isHidden, equals: false) }
+                    let unhiding: AutomationError.Reason? = requested.map { (requested: Bool) -> AutomationError.Reason in requested ? .readBack(.bool(true)) : .refused }
+                    let refusal: AutomationError.Reason? = await [unhiding].async.compacted().first { _ in await !instance.wait(for: \.isHidden, equals: false) }
                     switch (Task.isCancelled, refusal) {
                     case (true, _): throw .init(subject: installation.name, reason: .cancelled)
-                    case (false, let reason?): output.yield(.failed(failure: DomainError<AutomationReason>(subject: "Unhiding \(installation.name)", reason: reason)))
+                    case (false, let reason?): output.yield(.failed(failure: AutomationError(subject: "Unhiding \(installation.name)", reason: reason)))
                     case (false, nil): break
                     }
                     return settled?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
@@ -105,14 +105,14 @@ extension SessionRegistry {
             case (.failure(let failure), _): [.failed(failure: failure)]
             case (.success(let session?), let arguments?):
                 await Task.race { () async -> [LaunchEvent] in
-                    let sent = await Result { () async throws(DomainError<AutomationReason>) -> Result<AppleEventValue, AggregateError<DomainError<AppleEventReason>>> in
+                    let sent = await Result { () async throws(AutomationError) -> Result<AppleEventValue, AggregateError<AppleEventError>> in
                         let dictionary = try await self.dictionaries.dictionary(of: installation)
                         let left = expires.map { end in clock.now.duration(to: end) }
                         switch (left, expired) {
                         case (let left?, let expired?) where left <= .zero: throw expired
-                        default: try DomainError<AutomationReason>.catching(subject: installation.name, Task.checkCancellation)
+                        default: try AutomationError.catching(subject: installation.name, Task.checkCancellation)
                         }
-                        return await Result { () async throws(AggregateError<DomainError<AppleEventReason>>) -> AppleEventValue in
+                        return await Result { () async throws(AggregateError<AppleEventError>) -> AppleEventValue in
                             try await dictionary.send(
                                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenDocuments)), arguments: arguments,
                                 target: NSAppleEventDescriptor(processIdentifier: session.instance.process.pid), within: left)
@@ -121,7 +121,7 @@ extension SessionRegistry {
                     return switch sent {
                     case .failure(let failure): [.failed(failure: failure)]
                     case .success(.success(let reply)): [.opened(reply: reply)]
-                    case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: DomainError<AutomationReason>(subject: installation.name, reason: .event(failure))) }
+                    case .success(.failure(let failures)): failures.errors.map { failure in .failed(failure: AutomationError(subject: installation.name, reason: .event(failure))) }
                     }
                 } against: { () async -> [LaunchEvent] in
                     await session.states().first { state in state.is(\.exited) || state.running?.prompting == true }.map { state in [LaunchEvent.state(state: state)] } ?? []

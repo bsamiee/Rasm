@@ -11,7 +11,8 @@ public sealed class SolidsEditsAndTopologyTests {
 
     [Fact]
     public async Task DeclaredTriangularFaceUsesItsSingularCornerAndHasAnalyticArea() {
-        using Brep reference = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(8, 0, 0), new Point3d(2, 6, 0), ModelGrid.Model.Absolute);
+        Point3d corner = new(2, 6, 0);
+        using Brep reference = Brep.CreateFromCornerPoints(Point3d.Origin, new Point3d(8, 0, 0), corner, corner, ModelGrid.Model.Absolute);
         BrepTopology topology = DeclaredTriangle(reference);
         BrepTrim singular = Assert.Single(reference.Trims, static trim => trim.TrimType is BrepTrimType.Singular);
         using Brep built = await RhinoHost.RunAsync(SolidAssembly.Build(topology));

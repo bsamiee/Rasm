@@ -1,6 +1,5 @@
 internal import Interface
 public import CoreGraphics
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShaderLayout
@@ -105,7 +104,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
         switch self {
         case .plasma(let frequency, let speed, let intensity, _, _):
             let uniforms = PlasmaUniforms(
@@ -123,7 +122,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
 
     public func encodeStep(
         session: ComputeEffectSession, width: Int, height: Int, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph, pixelFormat: MTLPixelFormat = .rg32Float
-    ) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+    ) throws(MetalPipelineError) -> any MTLTexture {
         let label = "Effects.ReactionDiffusionSim"
         switch self {
         case .plasma:
@@ -133,16 +132,15 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         case .reactionDiffusion(let scale, _, _, _, _, _, _, _, let seed) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             let fieldScale = Float(max(1, scale))
             let shape = (width, height, pixelFormat, fieldScale, seed)
-            let field = try session.resources(of: Self.self, for: shape, on: graph.commandQueue) { () throws(DomainError<MetalPipelineReason>) in
+            let field = try session.resources(of: Self.self, for: shape, in: graph) { () throws(MetalPipelineError) in
                 let current = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
                 return (current: current, next: next, initialized: try session.initializationMarker(label: label))
             }
-            let seedValue = try BufferBinding.address(graph.scratch.allocate(seed).gpuAddress)
-            let scaleValue = try BufferBinding.address(graph.scratch.allocate(fieldScale).gpuAddress)
-            let uniforms = try BufferBinding.address(graph.scratch.allocate(reactionUniforms(budget: budget)).gpuAddress)
-            let initialize = ProceduralDispatch(
-                "field_reaction_diffusion_seed", output: field.current, buffers: [seedValue, scaleValue, .buffer(field.initialized)], reads: [field.initialized])
+            let seedValue = try graph.scratch.allocate(seed).binding
+            let scaleValue = try graph.scratch.allocate(fieldScale).binding
+            let uniforms = try graph.scratch.allocate(reactionUniforms(budget: budget)).binding
+            let initialize = ProceduralDispatch("field_reaction_diffusion_seed", output: field.current, buffers: [seedValue, scaleValue, .buffer(field.initialized)], reads: [field.initialized])
             let simulate = ProceduralDispatch("field_reaction_diffusion", output: field.next, inputs: [field.current], buffers: [uniforms])
             try ProceduralDispatch.encode([initialize, simulate], into: &graph, label: label, marking: field.initialized, preserving: [(field.next, field.current)])
             return field.next
@@ -152,7 +150,7 @@ public enum FieldEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    private func reactionUniforms(budget: EffectBudget) throws(DomainError<MetalPipelineReason>) -> ReactionDiffusionUniforms {
+    private func reactionUniforms(budget: EffectBudget) throws(MetalPipelineError) -> ReactionDiffusionUniforms {
         switch self {
         case .reactionDiffusion(_, let feedRate, let killRate, let diffusionA, let diffusionB, let opacity, _, _, _):
             ReactionDiffusionUniforms(

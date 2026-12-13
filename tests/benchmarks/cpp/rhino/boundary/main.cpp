@@ -50,6 +50,19 @@ constexpr std::uint32_t boundary_seed = 0xB004'2026U;
 
 constexpr auto slot_payload(std::size_t index) noexcept -> std::uint64_t { return (static_cast<std::uint64_t>(index) * 31U) + 7U; }
 
+template <Access_order Order, typename Element>
+auto order_access(std::vector<Element>& elements) -> void {
+    switch (Order) {
+    case Access_order::sequential:
+        return;
+    case Access_order::shuffled: {
+        Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(elements.size())};
+        rasm::bench::shuffle(elements, lcg);
+        return;
+    }
+    }
+}
+
 auto populate_pool(rasm::data::Pool<std::uint64_t, rasm_rhino_handle, Refusal>& pool, std::size_t count) -> std::vector<rasm_rhino_handle> {
     return std::views::indices(count) | std::views::transform([&pool](std::size_t index) {
         const std::expected<rasm_rhino_handle, Refusal> added = pool.add([index](rasm_rhino_handle) noexcept -> std::expected<std::uint64_t, Refusal> { return slot_payload(index); });
@@ -71,10 +84,7 @@ auto pool_find_hit_order(benchmark::State& state) -> void {
     const auto count = static_cast<std::size_t>(state.range(0));
     rasm::data::Pool<std::uint64_t, rasm_rhino_handle, Refusal> pool{1U};
     std::vector<rasm_rhino_handle> handles = populate_pool(pool, count);
-    if constexpr (Order == Access_order::shuffled) {
-        Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
-        rasm::bench::shuffle(handles, lcg);
-    }
+    order_access<Order>(handles);
     const std::uint64_t expected_sum =
         std::ranges::fold_left(std::views::indices(count), std::uint64_t{0U}, [](std::uint64_t acc, std::size_t index) static noexcept { return acc + slot_payload(index); });
     const auto last_sum = measure(state, [&] { return sum_payloads(pool, handles); });
@@ -151,14 +161,8 @@ auto pool_add_remove_churn(benchmark::State& state) -> void {
         benchmark::DoNotOptimize(removed);
     });
     std::vector<rasm_rhino_handle> batch(count);
-    const auto take_order = [&] {
-        if constexpr (Order == Access_order::shuffled) {
-            Deterministic_lcg lcg{boundary_seed ^ static_cast<std::uint32_t>(count)};
-            return shuffled_indices(count, lcg);
-        } else {
-            return std::views::indices(count) | std::ranges::to<std::vector>();
-        }
-    }();
+    auto take_order = std::views::indices(count) | std::ranges::to<std::vector>();
+    order_access<Order>(take_order);
     const std::uint64_t expected_sum = (static_cast<std::uint64_t>(count) * (static_cast<std::uint64_t>(count) + 1U)) / 2U;
     const auto last_sum = measure(state, [&] { return churn_round(pool, batch, take_order); });
     verify_oracle(state, last_sum == expected_sum, "PoolAddRemoveChurn oracle sum mismatch");

@@ -59,6 +59,17 @@ typedef enum rasm_rhino_overlay_format : uint32_t {
     rasm_rhino_overlay_format_coverage,
 } rasm_rhino_overlay_format;
 
+typedef enum rasm_rhino_render_file_result : uint32_t {
+    rasm_rhino_render_file_result_success,
+    rasm_rhino_render_file_result_open_read_fail,
+    rasm_rhino_render_file_result_open_write_fail,
+    rasm_rhino_render_file_result_read_fail,
+    rasm_rhino_render_file_result_write_fail,
+    rasm_rhino_render_file_result_read_exception,
+    rasm_rhino_render_file_result_write_exception,
+    rasm_rhino_render_file_result_wrong_renderer,
+} rasm_rhino_render_file_result;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rasm_rhino_bake_surface {
@@ -117,14 +128,18 @@ typedef struct rasm_rhino_pixel_buffer {
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_data_write(const void* content, rasm_rhino_uuid plugin, rasm_rhino_uuid key, const uint8_t* data, size_t count);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_selection_read(uint32_t document, rasm_rhino_content_kind kind, void* contents);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_selection_set(uint32_t document, rasm_rhino_content_kind kind, const void* contents);
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_pause_add(rasm_rhino_session* session, uint32_t expected_changes, bool wait_cursor, rasm_rhino_handle* pause);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_content_pause_add(rasm_rhino_session* session, int32_t expected_changes, bool wait_cursor, rasm_rhino_handle* pause);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_texture_bake_needed(const rasm_rhino_bake_surface* surface, uint32_t functions, rasm_rhino_uuid renderer, rasm_rhino_bake_need* need);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_texture_bake(const rasm_rhino_bake_request* request, void* filename, rasm_rhino_bake_state* state);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const void* view, int32_t width, int32_t height, void* _Nullable* _Nonnull window);
 [[gnu::nothrow]] void rasm_rhino_render_window_destroy(void* _Nullable window);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_save(
+    const void* window, const void* filename, rasm_rhino_uuid renderer, bool save_alpha, rasm_rhino_render_file_result* result);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_add(void* window, rasm_rhino_uuid channel, uint32_t pixel_size);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_read(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_window_channel_write(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, const uint8_t* pixels);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_post_effect_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_effects_run(void* window, const rasm_rhino_effect_run* run, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_render_overlays_read(
     uint32_t document, const void* view, rasm_rhino_uuid mode, rasm_rhino_overlay_feature features, rasm_rhino_overlay_format format, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels);

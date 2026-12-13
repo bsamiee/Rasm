@@ -1,58 +1,22 @@
-project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal 4.1 imaging compute and stitchable shader headers" LANGUAGES C)
+project(rasm-imaging-shaders VERSION 0.1.0 DESCRIPTION "Metal imaging layouts, pixel storage, compute kernels, and stitchable shaders" LANGUAGES C)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-imaging-shaders INTERFACE)
-target_link_libraries(rasm-imaging-shaders INTERFACE rasm-shading)
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    enable_language(OBJC)
+    add_library(rasm-imaging-shaders STATIC pixel_format.m)
+    target_link_options(rasm-imaging-shaders INTERFACE "LINKER:-framework,Metal" "LINKER:-framework,Foundation")
+else()
+    add_library(rasm-imaging-shaders INTERFACE)
+endif()
+set(package_dependencies rasm-shading)
+target_link_libraries(rasm-imaging-shaders INTERFACE ${package_dependencies})
+file(GLOB_RECURSE layouts CONFIGURE_DEPENDS "*.h")
+file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 target_sources(
     rasm-imaging-shaders
     INTERFACE
-        FILE_SET HEADERS
-            BASE_DIRS ../..
-            FILES
-                analysis/sorting.h
-                analysis/statistics.h
-                analysis/studio_lighting.h
-                analysis/world_position.h
-                color/aces.h
-                color/channels.h
-                color/composite.h
-                color/gamuts.h
-                color/grading.h
-                color/luts.h
-                color/matte.h
-                color/tone.h
-                color/transfers.h
-                finish/dither.h
-                finish/film.h
-                finish/glitch.h
-                finish/grain.h
-                finish/television.h
-                finish/video.h
-                optics/bloom.h
-                optics/bokeh.h
-                optics/bokeh_depth.h
-                optics/convolution.h
-                optics/diffraction.h
-                optics/edge_sources.h
-                optics/edges.h
-                optics/flares.h
-                optics/kuwahara.h
-                optics/maps.h
-                optics/moments.h
-                optics/outlines.h
-                optics/sharpen.h
-                optics/tone.h
-                optics/vignette.h
-                procedural/atmosphere.h
-                procedural/cells.h
-                procedural/particles.h
-                procedural/patterns.h
-                procedural/shapes.h
-                procedural/textures.h
-                present/guides.h
-                present/present.h
+        FILE_SET HEADERS BASE_DIRS ../.. FILES ${layouts}
+        FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels}
+        FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ImagingLayout.apinotes
 )
-target_sources(rasm-imaging-shaders INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap ImagingLayout.apinotes)
-
-install(TARGETS rasm-imaging-shaders COMPONENT Development FILE_SET HEADERS FILE_SET clang_module)

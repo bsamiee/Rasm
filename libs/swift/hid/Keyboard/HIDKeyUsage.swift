@@ -1,5 +1,4 @@
 public import CoreHID
-public import Encoding
 internal import Foundation
 internal import IOKit.hid
 internal import IOKit.hidsystem
@@ -78,8 +77,8 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case keyboard(KeyboardService.ID)
     }
 
-    public static func keyboardServices() throws(DomainError<KeyboardReason>) -> [KeyboardService] {
-        try keyboards(on: client()).map { id, service in
+    public static func keyboardServices() throws(KeyboardError) -> [KeyboardService] {
+        try keyboards(on: IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)).map { id, service in
             KeyboardService(
                 id: id, productName: IOHIDServiceClientCopyProperty(service, kIOHIDProductKey as CFString) as? String,
                 transport: IOHIDServiceClientCopyProperty(service, kIOHIDTransportKey as CFString) as? String)
@@ -100,16 +99,16 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         public let hasPublishedProperty: Bool
     }
 
-    public static func snapshot(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(DomainError<KeyboardReason>) -> Snapshot {
+    public static func snapshot(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> Snapshot {
         let current = try target(in: scope).read()
         return Snapshot(destinations: try destinations(for: sources, in: current ?? []), hasPublishedProperty: current != nil)
     }
 
-    public static func destinations(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(DomainError<KeyboardReason>) -> [HIDKeyUsage: [HIDKeyUsage]] {
+    public static func destinations(for sources: Set<HIDKeyUsage>, in scope: Scope = .session) throws(KeyboardError) -> [HIDKeyUsage: [HIDKeyUsage]] {
         try snapshot(for: sources, in: scope).destinations
     }
 
-    public static func replace(_ changes: [HIDKeyUsage: Change], in scope: Scope = .session) throws(DomainError<KeyboardReason>) {
+    public static func replace(_ changes: [HIDKeyUsage: Change], in scope: Scope = .session) throws(KeyboardError) {
         let target = try changes.isEmpty ? nil : target(in: scope)
         switch target {
         case let target?:
@@ -143,7 +142,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         case session(IOHIDEventSystemClient)
         case keyboard(IOHIDServiceClient)
 
-        func read() throws(DomainError<KeyboardReason>) -> [Any]? {
+        func read() throws(KeyboardError) -> [Any]? {
             let value =
                 switch self {
                 case .session(let client): IOHIDEventSystemClientCopyProperty(client, property)
@@ -156,7 +155,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
             }
         }
 
-        func replace(_ previous: [Any]?, with replacement: [Any]) throws(DomainError<KeyboardReason>) {
+        func replace(_ previous: [Any]?, with replacement: [Any]) throws(KeyboardError) {
             switch (previous, try read()) {
             case (nil, nil): break
             case (let previous?, let latest?) where CFEqual(previous as CFArray, latest as CFArray): break
@@ -176,8 +175,8 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    private static func target(in scope: Scope) throws(DomainError<KeyboardReason>) -> Target {
-        let client = try client()
+    private static func target(in scope: Scope) throws(KeyboardError) -> Target {
+        let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
         return switch scope {
         case .session: .session(client)
         case .keyboard(let id):
@@ -188,14 +187,7 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    private static func client() throws(DomainError<KeyboardReason>) -> IOHIDEventSystemClient {
-        switch IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault) as IOHIDEventSystemClient? {
-        case let client?: client
-        case nil: throw .init(subject: "HID event system client", reason: .absent)
-        }
-    }
-
-    private static func keyboards(on client: IOHIDEventSystemClient) throws(DomainError<KeyboardReason>) -> [(id: KeyboardService.ID, service: IOHIDServiceClient)] {
+    private static func keyboards(on client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: KeyboardService.ID, service: IOHIDServiceClient)] {
         switch IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] {
         case let services?:
             services.compactMap { service in
@@ -208,8 +200,8 @@ public struct HIDKeyUsage: RawRepresentable, Hashable, Codable, Sendable {
         }
     }
 
-    private static func destinations(for sources: Set<HIDKeyUsage>, in entries: [Any]) throws(DomainError<KeyboardReason>) -> [HIDKeyUsage: [HIDKeyUsage]] {
-        let pairs = try entries.map { entry throws(DomainError<KeyboardReason>) -> (source: HIDKeyUsage, destination: HIDKeyUsage)? in
+    private static func destinations(for sources: Set<HIDKeyUsage>, in entries: [Any]) throws(KeyboardError) -> [HIDKeyUsage: [HIDKeyUsage]] {
+        let pairs = try entries.map { entry throws(KeyboardError) -> (source: HIDKeyUsage, destination: HIDKeyUsage)? in
             switch source(of: entry) {
             case let source? where sources.contains(source):
                 switch ((entry as? [String: Any])?[destinationKey] as? UInt64).flatMap(HIDKeyUsage.init(rawValue:)) {

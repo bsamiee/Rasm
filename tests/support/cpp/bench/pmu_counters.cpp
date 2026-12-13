@@ -22,6 +22,7 @@
 #endif
 
 #include "bench/allocation_tracker.hpp"
+#include "bench/oracle.hpp"
 
 namespace rasm::bench {
 
@@ -124,20 +125,20 @@ auto Pmu_scope::pause() noexcept -> void {
 #ifdef __APPLE__
     const auto before = std::exchange(start_, std::nullopt);
     const auto after = before && !state_.skipped() ? sample(state_) : std::nullopt;
-    if (after) {
+    std::ranges::for_each(after, [this, &before](const rusage_info_v6& current) {
         std::ranges::for_each(metrics, [&](const Metric& metric) {
             auto& total = total_.*metric.field;
-            const auto value = (*after).*metric.field;
+            const auto value = current.*metric.field;
             total = metric.merge == Merge::sum ? total + delta((*before).*metric.field, value) : metric.merge == Merge::last ? value : std::ranges::max(total, value);
         });
         const auto first = before->ri_phys_footprint;
-        const auto last = after->ri_phys_footprint;
+        const auto last = current.ri_phys_footprint;
         constexpr auto limit = std::numeric_limits<std::int64_t>::max();
         const auto magnitude = static_cast<std::int64_t>(std::ranges::min(delta(first, last) + delta(last, first), static_cast<std::uint64_t>(limit)));
         const auto change = last >= first ? magnitude : -magnitude;
         std::int64_t sum{};
         footprint_change_ = __builtin_add_overflow(footprint_change_, change, &sum) ? (change > 0 ? limit : std::numeric_limits<std::int64_t>::min()) : sum;
-    }
+    });
 #endif
 }
 
@@ -170,9 +171,7 @@ Pmu_scope::~Pmu_scope() noexcept {
         *e_instructions_ = benchmark::Counter{static_cast<double>(delta(total_.ri_pinstructions, total_.ri_instructions)), benchmark::Counter::kAvgIterations};
         *footprint_delta_ = benchmark::Counter{static_cast<double>(footprint_change_), benchmark::Counter::kDefaults, benchmark::Counter::kIs1024};
 #ifdef __aarch64__
-        if (total_.ri_instructions > 100'000U && ratio(total_, pcore_ratio) < 0.98) {
-            state_.SkipWithError("Apple Silicon E-core spillover detected (pcore_ratio < 0.98)");
-        }
+        verify_oracle(state_, total_.ri_instructions <= 100'000U || ratio(total_, pcore_ratio) >= 0.98, "Apple Silicon E-core spillover detected (pcore_ratio < 0.98)");
 #endif
     }
 #endif

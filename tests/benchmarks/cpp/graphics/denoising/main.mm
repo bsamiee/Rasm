@@ -21,6 +21,7 @@
 #include <expected>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -35,10 +36,6 @@
 #include "graphics/denoising/denoiser.h"
 #include "metal/buffer.hpp"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Command_buffers = std::vector<id<MTLCommandBuffer> _Nonnull>;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @interface RASMDenoiseTimingQueue : NSObject
@@ -47,13 +44,12 @@ using Command_buffers = std::vector<id<MTLCommandBuffer> _Nonnull>;
 - (id<MTLCommandBuffer> _Nullable)commandBuffer;
 - (id<MTLCommandBuffer> _Nullable)commandBufferWithDescriptor:(MTLCommandBufferDescriptor* _Nonnull)descriptor;
 - (id<MTLCommandBuffer> _Nullable)commandBufferWithUnretainedReferences;
-@property (nonatomic, readonly) id<MTLCommandQueue> _Nonnull underlyingQueue;
-@property (nonatomic, readonly) Command_buffers* _Nonnull commands;
+@property (nonatomic, readonly, strong) id<MTLCommandQueue> _Nonnull underlyingQueue;
+@property (nonatomic, readonly) std::vector<id<MTLCommandBuffer> _Nonnull>* _Nonnull commands;
 @end
 
 @implementation RASMDenoiseTimingQueue {
-    id<MTLCommandQueue> _underlyingQueue;
-    Command_buffers _commandStorage;
+    std::vector<id<MTLCommandBuffer> _Nonnull> _commandStorage;
 }
 
 - (instancetype)initWithQueue:(id<MTLCommandQueue>)queue {
@@ -127,9 +123,6 @@ struct Denoiser_deleter {
     static auto operator()(rasm_metal_denoiser* denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
 };
 
-using Unique_error = std::unique_ptr<rasm_metal_error, Error_deleter>;
-using Unique_denoiser = std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>;
-
 struct Frame_buffers {
     std::uint32_t width;
     std::uint32_t height;
@@ -167,9 +160,11 @@ struct Synthetic_pixel {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto error_text(const Unique_error& error, std::string_view fallback) -> std::string { return error ? std::string{rasm_metal_error_message_read(error.get())} : std::string{fallback}; }
+auto error_text(const std::unique_ptr<rasm_metal_error, Error_deleter>& error, std::string_view fallback) -> std::string {
+    return std::string{error ? rasm_metal_error_message_read(error.get()) : fallback};
+}
 
-auto checked_status(rasm_metal_status status, const Unique_error& error, std::string_view fallback) -> std::expected<void, std::string> {
+auto checked_status(rasm_metal_status status, const std::unique_ptr<rasm_metal_error, Error_deleter>& error, std::string_view fallback) -> std::expected<void, std::string> {
     return status == rasm_metal_status_done ? std::expected<void, std::string>{} : std::unexpected{error_text(error, fallback)};
 }
 
@@ -179,13 +174,13 @@ auto check_oidn(oidn::DeviceRef& device, std::string_view fallback) -> std::expe
 }
 
 auto execute_request(rasm_metal_denoiser& denoiser, const rasm_metal_denoise_request& request, std::string_view fallback) -> std::expected<void, std::string> {
-    Unique_error error{};
+    std::unique_ptr<rasm_metal_error, Error_deleter> error{};
     const auto status = rasm_metal_denoiser_execute(&denoiser, &request, std::out_ptr(error));
     return checked_status(status, error, fallback);
 }
 
 auto sync_denoiser(rasm_metal_denoiser& denoiser, std::string_view fallback) -> std::expected<void, std::string> {
-    Unique_error error{};
+    std::unique_ptr<rasm_metal_error, Error_deleter> error{};
     const auto status = rasm_metal_denoiser_sync(&denoiser, std::out_ptr(error));
     return checked_status(status, error, fallback);
 }
@@ -255,50 +250,50 @@ auto make_scene_buffers(id<MTLDevice> _Nonnull device, std::uint32_t width, std:
     const id<MTLBuffer> _Nullable output = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
     const id<MTLBuffer> _Nullable albedo = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
     const id<MTLBuffer> _Nullable normal = [device newBufferWithLength:byte_count options:MTLResourceStorageModeShared];
-    if (color == nil || output == nil || albedo == nil || normal == nil) {
-        return std::unexpected{std::string{"Failed to allocate shared Metal HDR/AOV buffers"}};
-    }
-    const auto active_color = static_cast<id<MTLBuffer> _Nonnull>(color);
-    const auto active_output = static_cast<id<MTLBuffer> _Nonnull>(output);
-    const auto active_albedo = static_cast<id<MTLBuffer> _Nonnull>(albedo);
-    const auto active_normal = static_cast<id<MTLBuffer> _Nonnull>(normal);
-    std::vector<float> clean_hdr(float_count);
-    const std::span<float> color_out = buffer_span<float>(active_color).first(float_count);
-    const std::span<float> albedo_out = buffer_span<float>(active_albedo).first(float_count);
-    const std::span<float> normal_out = buffer_span<float>(active_normal).first(float_count);
-    rasm::bench::Deterministic_lcg lcg{seed ^ ((width * 31U) + height)};
-    const float inv_w = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
-    const float inv_h = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
-    const double sq_err_sum = std::ranges::fold_left(std::views::indices(pixel_count), 0.0, [&](double acc, std::size_t pixel) noexcept {
-        const std::size_t row = pixel / width;
-        const std::size_t col = pixel % width;
-        const float uu = static_cast<float>(col) * inv_w;
-        const float vv = static_cast<float>(row) * inv_h;
-        const Synthetic_pixel sample = synthesise_pixel(uu, vv, lcg);
-        const std::size_t base = pixel * channels_per_pixel;
-        std::ranges::copy(sample.clean, std::span{clean_hdr}.subspan(base, channels_per_pixel).begin());
-        std::ranges::copy(sample.noisy, color_out.subspan(base, channels_per_pixel).begin());
-        std::ranges::copy(sample.albedo, albedo_out.subspan(base, channels_per_pixel).begin());
-        std::ranges::copy(sample.normal, normal_out.subspan(base, channels_per_pixel).begin());
-        return acc + sample.sq_err;
+    auto allocated = color != nil && output != nil && albedo != nil && normal != nil ? std::expected<void, std::string>{}
+                                                                                     : std::expected<void, std::string>{std::unexpect, "Failed to allocate shared Metal HDR/AOV buffers"};
+    return std::move(allocated).transform([&] {
+        const auto active_color = static_cast<id<MTLBuffer> _Nonnull>(color);
+        const auto active_output = static_cast<id<MTLBuffer> _Nonnull>(output);
+        const auto active_albedo = static_cast<id<MTLBuffer> _Nonnull>(albedo);
+        const auto active_normal = static_cast<id<MTLBuffer> _Nonnull>(normal);
+        std::vector<float> clean_hdr(float_count);
+        const std::span<float> color_out = buffer_span<float>(active_color).first(float_count);
+        const std::span<float> albedo_out = buffer_span<float>(active_albedo).first(float_count);
+        const std::span<float> normal_out = buffer_span<float>(active_normal).first(float_count);
+        rasm::bench::Deterministic_lcg lcg{seed ^ ((width * 31U) + height)};
+        const float inv_w = width > 1U ? 1.0F / static_cast<float>(width - 1U) : 1.0F;
+        const float inv_h = height > 1U ? 1.0F / static_cast<float>(height - 1U) : 1.0F;
+        const double sq_err_sum = std::ranges::fold_left(std::views::indices(pixel_count), 0.0, [&](double acc, std::size_t pixel) noexcept {
+            const std::size_t row = pixel / width;
+            const std::size_t col = pixel % width;
+            const float uu = static_cast<float>(col) * inv_w;
+            const float vv = static_cast<float>(row) * inv_h;
+            const Synthetic_pixel sample = synthesise_pixel(uu, vv, lcg);
+            const std::size_t base = pixel * channels_per_pixel;
+            std::ranges::copy(sample.clean, std::span{clean_hdr}.subspan(base, channels_per_pixel).begin());
+            std::ranges::copy(sample.noisy, color_out.subspan(base, channels_per_pixel).begin());
+            std::ranges::copy(sample.albedo, albedo_out.subspan(base, channels_per_pixel).begin());
+            std::ranges::copy(sample.normal, normal_out.subspan(base, channels_per_pixel).begin());
+            return acc + sample.sq_err;
+        });
+        return Frame_buffers{
+            .width = width,
+            .height = height,
+            .clean_hdr = std::move(clean_hdr),
+            .color = active_color,
+            .output = active_output,
+            .albedo = active_albedo,
+            .normal = active_normal,
+            .initial_mse = sq_err_sum / static_cast<double>(pixel_count * 3U),
+        };
     });
-    return Frame_buffers{
-        .width = width,
-        .height = height,
-        .clean_hdr = std::move(clean_hdr),
-        .color = active_color,
-        .output = active_output,
-        .albedo = active_albedo,
-        .normal = active_normal,
-        .initial_mse = sq_err_sum / static_cast<double>(pixel_count * 3U),
-    };
 }
 
 template <std::size_t Frames>
 auto make_frames(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32_t height) -> std::expected<std::vector<Frame_buffers>, std::string> {
     static_assert(Frames > 0U && Frames <= scene_seeds.size());
-    using Result = std::expected<std::vector<Frame_buffers>, std::string>;
-    return std::ranges::fold_left(scene_seeds | std::views::take(Frames), Result{}, [&](Result held, std::uint32_t seed) {
+    return std::ranges::fold_left(scene_seeds | std::views::take(Frames), std::expected<std::vector<Frame_buffers>, std::string>{}, [&](auto held, std::uint32_t seed) {
         return std::move(held).and_then([&](std::vector<Frame_buffers> frames) {
             return make_scene_buffers(device, width, height, seed).transform([&](Frame_buffers frame) {
                 frames.push_back(std::move(frame));
@@ -308,22 +303,23 @@ auto make_frames(id<MTLDevice> _Nonnull device, std::uint32_t width, std::uint32
     });
 }
 
-auto make_denoiser(RASMDenoiseTimingQueue* _Nonnull queue) -> std::expected<Unique_denoiser, std::string> {
-    Unique_denoiser denoiser{};
-    Unique_error error{};
+auto make_denoiser(RASMDenoiseTimingQueue* _Nonnull queue) -> std::expected<std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>, std::string> {
+    std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter> denoiser{};
+    std::unique_ptr<rasm_metal_error, Error_deleter> error{};
     const auto status = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
-    return checked_status(status, error, "rasm_metal_denoiser_create failed").and_then([&] -> std::expected<Unique_denoiser, std::string> {
-        return denoiser ? std::expected<Unique_denoiser, std::string>{std::move(denoiser)} : std::unexpected{error_text(error, "rasm_metal_denoiser_create returned null denoiser")};
+    return checked_status(status, error, "rasm_metal_denoiser_create failed").and_then([&] -> std::expected<std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>, std::string> {
+        return denoiser ? std::expected<std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>, std::string>{std::move(denoiser)}
+                        : std::unexpected{error_text(error, "rasm_metal_denoiser_create returned null denoiser")};
     });
 }
 
 auto make_oidn_device(RASMDenoiseTimingQueue* _Nonnull queue) -> std::expected<oidn::DeviceRef, std::string> {
     oidn::DeviceRef device = oidn::newMetalDevice(static_cast<id>(queue));
-    if (!device) {
-        return std::unexpected{std::string{"oidn::newMetalDevice failed"}};
-    }
-    device.commit();
-    return check_oidn(device, "OIDN device commit failed").transform([&] { return std::move(device); });
+    auto opened = device ? std::expected<void, std::string>{} : std::expected<void, std::string>{std::unexpect, "oidn::newMetalDevice failed"};
+    return std::move(opened).and_then([&] {
+        device.commit();
+        return check_oidn(device, "OIDN device commit failed").transform([&] { return std::move(device); });
+    });
 }
 
 template <oidn::Quality Quality>
@@ -333,24 +329,23 @@ auto make_warm_filter(oidn::DeviceRef& device, const Frame_buffers& scene) -> st
     const oidn::BufferRef output = device.newBuffer(scene.output);
     const oidn::BufferRef albedo = device.newBuffer(scene.albedo);
     const oidn::BufferRef normal = device.newBuffer(scene.normal);
-    if (!filter || !color || !output || !albedo || !normal) {
-        return std::unexpected{std::string{"Failed to bind persistent OIDN Metal buffers"}};
-    }
-    filter.setImage("color", color, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
-    filter.setImage("output", output, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
-    filter.setImage("albedo", albedo, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
-    filter.setImage("normal", normal, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
-    filter.set("hdr", true);
-    filter.set("cleanAux", true);
-    filter.set("quality", Quality);
-    filter.commit();
-    return check_oidn(device, "OIDN warm filter commit failed").transform([&] { return std::move(filter); });
+    auto bound = filter && color && output && albedo && normal ? std::expected<void, std::string>{} : std::expected<void, std::string>{std::unexpect, "Failed to bind persistent OIDN Metal buffers"};
+    return std::move(bound).and_then([&] {
+        filter.setImage("color", color, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+        filter.setImage("output", output, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+        filter.setImage("albedo", albedo, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+        filter.setImage("normal", normal, oidn::Format::Float3, scene.width, scene.height, 0U, pixel_stride_bytes);
+        filter.set("hdr", true);
+        filter.set("cleanAux", true);
+        filter.set("quality", Quality);
+        filter.commit();
+        return check_oidn(device, "OIDN warm filter commit failed").transform([&] { return std::move(filter); });
+    });
 }
 
 template <oidn::Quality Quality>
 auto make_warm_filters(oidn::DeviceRef& device, std::span<const Frame_buffers> frames) -> std::expected<std::vector<oidn::FilterRef>, std::string> {
-    using Result = std::expected<std::vector<oidn::FilterRef>, std::string>;
-    return std::ranges::fold_left(frames, Result{}, [&](Result held, const Frame_buffers& frame) {
+    return std::ranges::fold_left(frames, std::expected<std::vector<oidn::FilterRef>, std::string>{}, [&](auto held, const Frame_buffers& frame) {
         return std::move(held).and_then([&](std::vector<oidn::FilterRef> filters) {
             return make_warm_filter<Quality>(device, frame).transform([&](oidn::FilterRef filter) {
                 filters.push_back(std::move(filter));
@@ -370,7 +365,8 @@ auto evaluate_output_oracle(const Frame_buffers& scene) noexcept -> Oracle_summa
         bool finite{true};
     };
 
-    const Acc summary = std::ranges::fold_left(std::views::indices(pixel_count), Acc{}, [&](Acc acc, std::size_t pixel) noexcept {
+    const Acc initial{};
+    const Acc summary = std::ranges::fold_left(std::views::indices(pixel_count), initial, [&](Acc acc, std::size_t pixel) noexcept {
         const std::size_t base = pixel * channels_per_pixel;
         const float out_r = output[base];
         const float out_g = output[base + 1U];
@@ -393,19 +389,19 @@ auto evaluate_output_oracle(const Frame_buffers& scene) noexcept -> Oracle_summa
     };
 }
 
-auto read_gpu_timing(const Command_buffers& commands) -> std::expected<Gpu_timing, std::string> {
-    using Result = std::expected<Gpu_timing, std::string>;
-    if (commands.empty()) {
-        return std::unexpected{std::string{"No OIDN Metal command buffers were submitted"}};
-    }
-    return std::ranges::fold_left(commands, Result{}, [](Result held, id<MTLCommandBuffer> _Nonnull command) {
-        return std::move(held).and_then([&](Gpu_timing timing) -> Result {
+auto read_gpu_timing(const std::vector<id<MTLCommandBuffer> _Nonnull>& commands) -> std::expected<Gpu_timing, std::string> {
+    auto initial = commands.empty() ? std::expected<Gpu_timing, std::string>{std::unexpect, "No OIDN Metal command buffers were submitted"} : std::expected<Gpu_timing, std::string>{};
+    return std::ranges::fold_left(commands, std::move(initial), [](auto held, id<MTLCommandBuffer> _Nonnull command) {
+        return std::move(held).and_then([&](Gpu_timing timing) -> std::expected<Gpu_timing, std::string> {
             const double gpu_start = [command GPUStartTime];
             const double gpu_end = [command GPUEndTime];
             const double kernel_start = [command kernelStartTime];
             const double kernel_end = [command kernelEndTime];
             return [command status] == MTLCommandBufferStatusCompleted && gpu_start > 0.0 && gpu_end > gpu_start && kernel_start > 0.0 && kernel_end >= kernel_start
-                       ? Result{Gpu_timing{.gpu_seconds = timing.gpu_seconds + (gpu_end - gpu_start), .kernel_seconds = timing.kernel_seconds + (kernel_end - kernel_start)}}
+                       ? std::expected<Gpu_timing, std::string>{Gpu_timing{
+                             .gpu_seconds = timing.gpu_seconds + (gpu_end - gpu_start),
+                             .kernel_seconds = timing.kernel_seconds + (kernel_end - kernel_start),
+                         }}
                        : std::unexpected{std::string{"OIDN Metal command buffer failed or returned invalid timestamps"}};
         });
     });
@@ -433,8 +429,6 @@ auto publish_frame_counters(benchmark::State& state, std::size_t pixel_count, st
     state.counters[std::string{submit_counter}] = benchmark::Counter{total.submit_seconds * 1.0e3, benchmark::Counter::kAvgIterations};
 }
 
-using Steady_now = std::chrono::steady_clock::time_point (&)() noexcept;
-
 template <typename Submit>
 auto submit_all_frames(std::size_t count, Submit& submit) -> std::expected<void, std::string> {
     return std::ranges::fold_left(std::views::indices(count), std::expected<void, std::string>{}, [&](std::expected<void, std::string> held, std::size_t index) {
@@ -443,12 +437,14 @@ auto submit_all_frames(std::size_t count, Submit& submit) -> std::expected<void,
 }
 
 template <typename Reset, typename Submit, typename Sync>
-auto run_gpu_timed_loop(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, Steady_now now, Reset reset, Submit submit, Sync sync)
+auto run_gpu_timed_loop(
+    benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, decltype(std::chrono::steady_clock::now)& now, Reset reset, Submit submit, Sync sync)
     -> Denoise_timing {
     Denoise_timing total{};
     rasm::bench::Pmu_scope pmu{state};
     auto& commands = *[queue commands];
-    while (state.KeepRunning()) {
+    std::expected<void, std::string> iteration{};
+    while (iteration && state.KeepRunning()) {
         @autoreleasepool {
             {
                 const rasm::bench::Scoped_measurement_pause pause{state, pmu};
@@ -460,31 +456,35 @@ auto run_gpu_timed_loop(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnul
             const auto submitted_at = now();
             const auto synced = sync();
             const auto completed_at = now();
-            const auto measured = submitted.and_then([&] { return synced; }).and_then([&] {
-                const rasm::bench::Scoped_measurement_pause pause{state, pmu};
-                return read_gpu_timing(commands);
-            });
-            if (!measured) {
-                state.SkipWithError(measured.error());
-                break;
-            }
-            const auto elapsed = std::chrono::duration<double>{completed_at - start}.count();
-            state.SetIterationTime(elapsed);
-            total = Denoise_timing{
-                .submit_seconds = total.submit_seconds + std::chrono::duration<double>{submitted_at - start}.count(),
-                .gpu = Gpu_timing{.gpu_seconds = total.gpu.gpu_seconds + measured->gpu_seconds, .kernel_seconds = total.gpu.kernel_seconds + measured->kernel_seconds},
-            };
+            iteration = submitted.and_then([&] { return synced; })
+                            .and_then([&] {
+                                const rasm::bench::Scoped_measurement_pause pause{state, pmu};
+                                return read_gpu_timing(commands);
+                            })
+                            .transform([&](const Gpu_timing& measured) {
+                                const auto elapsed = std::chrono::duration<double>{completed_at - start}.count();
+                                state.SetIterationTime(elapsed);
+                                total = Denoise_timing{
+                                    .submit_seconds = total.submit_seconds + std::chrono::duration<double>{submitted_at - start}.count(),
+                                    .gpu = Gpu_timing{.gpu_seconds = total.gpu.gpu_seconds + measured.gpu_seconds, .kernel_seconds = total.gpu.kernel_seconds + measured.kernel_seconds},
+                                };
+                            })
+                            .transform_error([&](std::string error) {
+                                state.SkipWithError(error);
+                                return error;
+                            });
         }
     }
     return total;
 }
 
 auto append_distinct_oracle(std::vector<Oracle_summary> oracles, Oracle_summary oracle) -> std::expected<std::vector<Oracle_summary>, std::string> {
-    if (std::ranges::any_of(oracles, [digest = oracle.digest](const Oracle_summary& prior) { return prior.digest == digest; })) {
-        return std::unexpected{std::string{"Distinct frame inputs produced the same warmup digest"}};
-    }
-    oracles.push_back(oracle);
-    return oracles;
+    const bool duplicate = std::ranges::contains(oracles, oracle.digest, &Oracle_summary::digest);
+    auto distinct = duplicate ? std::expected<void, std::string>{std::unexpect, "Distinct frame inputs produced the same warmup digest"} : std::expected<void, std::string>{};
+    return std::move(distinct).transform([&] {
+        oracles.push_back(oracle);
+        return std::move(oracles);
+    });
 }
 
 auto matches_warmed_oracles(std::span<const Frame_buffers> frames, std::span<const Oracle_summary> expected) -> bool {
@@ -494,8 +494,7 @@ auto matches_warmed_oracles(std::span<const Frame_buffers> frames, std::span<con
 
 template <typename Reset, typename Submit, typename Sync>
 auto warm_frame_oracles(std::span<const Frame_buffers> frames, Reset& reset, Submit& submit, Sync& sync) -> std::expected<std::vector<Oracle_summary>, std::string> {
-    using Oracles = std::expected<std::vector<Oracle_summary>, std::string>;
-    return std::ranges::fold_left(std::views::indices(frames.size()), Oracles{}, [&](Oracles held, std::size_t index) {
+    return std::ranges::fold_left(std::views::indices(frames.size()), std::expected<std::vector<Oracle_summary>, std::string>{}, [&](auto held, std::size_t index) {
         return std::move(held).and_then([&](std::vector<Oracle_summary> oracles) {
             const auto& frame = frames[index];
             reset(frame);
@@ -509,26 +508,31 @@ auto warm_frame_oracles(std::span<const Frame_buffers> frames, Reset& reset, Sub
 }
 
 template <typename Reset, typename Submit, typename Sync>
-auto run_denoise_benchmark(
-    benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, std::span<const Frame_buffers> frames, Steady_now now, Reset reset, Submit submit, Sync sync, std::string_view submit_counter)
-    -> std::expected<void, std::string> {
+auto run_denoise_benchmark(benchmark::State& state,
+    RASMDenoiseTimingQueue* _Nonnull queue,
+    std::span<const Frame_buffers> frames,
+    decltype(std::chrono::steady_clock::now)& now,
+    Reset reset,
+    Submit submit,
+    Sync sync,
+    std::string_view submit_counter) -> std::expected<void, std::string> {
     return warm_frame_oracles(frames, reset, submit, sync).and_then([&](const std::vector<Oracle_summary>& expected) -> std::expected<void, std::string> {
         std::ranges::for_each(frames, [](const Frame_buffers& frame) { std::ranges::fill(buffer_span<float>(frame.output).first(frame.clean_hdr.size()), std::numeric_limits<float>::quiet_NaN()); });
         const auto total = run_gpu_timed_loop(state, queue, frames, now, reset, submit, sync);
         [queue commands]->clear();
-        if (!state.skipped()) {
-            rasm::bench::verify_oracle(state, matches_warmed_oracles(frames, expected), "OIDN output differs from its independently warmed frame");
-            if (!state.skipped()) {
-                publish_frame_counters(state, frames.front().clean_hdr.size() / channels_per_pixel, frames.size(), total, submit_counter);
-            }
-        }
+        rasm::bench::verify_oracle(state, state.skipped() || matches_warmed_oracles(frames, expected), "OIDN output differs from its independently warmed frame");
+        std::ranges::for_each(state.skipped() ? std::nullopt : std::optional<const Denoise_timing&>{total},
+            [&](const Denoise_timing& verified) { publish_frame_counters(state, frames.front().clean_hdr.size() / channels_per_pixel, frames.size(), verified, submit_counter); });
         return {};
     });
 }
 
 template <rasm_metal_denoise_quality Quality>
-auto run_cold_commit_frames(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, Unique_denoiser& denoiser, std::span<const Frame_buffers> frames, Steady_now now)
-    -> std::expected<void, std::string> {
+auto run_cold_commit_frames(benchmark::State& state,
+    RASMDenoiseTimingQueue* _Nonnull queue,
+    std::unique_ptr<rasm_metal_denoiser, Denoiser_deleter>& denoiser,
+    std::span<const Frame_buffers> frames,
+    decltype(std::chrono::steady_clock::now)& now) -> std::expected<void, std::string> {
     const auto requests = frames | std::views::transform([](const Frame_buffers& frame) { return make_request(frame, Quality); }) | std::ranges::to<std::vector>();
     return run_denoise_benchmark(
         state,
@@ -542,7 +546,8 @@ auto run_cold_commit_frames(benchmark::State& state, RASMDenoiseTimingQueue* _No
 }
 
 template <oidn::Quality Quality>
-auto run_warm_reuse_frames(benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, oidn::DeviceRef& device, std::span<const Frame_buffers> frames, Steady_now now)
+auto run_warm_reuse_frames(
+    benchmark::State& state, RASMDenoiseTimingQueue* _Nonnull queue, oidn::DeviceRef& device, std::span<const Frame_buffers> frames, decltype(std::chrono::steady_clock::now)& now)
     -> std::expected<void, std::string> {
     return make_warm_filters<Quality>(device, frames).and_then([&](std::vector<oidn::FilterRef> filters) {
         return run_denoise_benchmark(
@@ -574,19 +579,19 @@ auto denoise_frames(benchmark::State& state) -> void {
             const auto frames = context.and_then([&](const auto&) { return make_frames<Frames>([(*queue) device], width, height); });
             return frames.and_then([&](const std::vector<Frame_buffers>& buffers) { return Measure(state, *queue, *context, buffers, std::chrono::steady_clock::now); });
         }();
-        if (!result) {
-            state.SkipWithError(result.error());
-        }
+        std::ranges::for_each(result ? std::nullopt : std::optional<const std::string&>{result.error()}, [&state](const std::string& error) { state.SkipWithError(error); });
     }
 }
 
 template <std::size_t Frames, auto Open, auto Measure>
 auto register_denoising(const std::string& name) -> benchmark::Benchmark& {
     const auto registered = benchmark::RegisterBenchmark(name, denoise_frames<Frames, Open, Measure>);
-    if constexpr (Frames == 1U) {
-        registered->Args({512, 512});
-    }
-    return *registered->Args({1920, 1080})->Args({3840, 2160})->UseManualTime()->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN);
+    constexpr std::array resolutions{std::array{512, 512}, std::array{1920, 1080}, std::array{3840, 2160}};
+    std::ranges::for_each(resolutions | std::views::drop(Frames == 1U ? 0 : 1), [registered](const auto& size) {
+        const auto [width, height] = size;
+        registered->ArgPair(width, height);
+    });
+    return *registered->UseManualTime()->Unit(benchmark::kMillisecond)->Complexity(benchmark::oN);
 }
 
 }

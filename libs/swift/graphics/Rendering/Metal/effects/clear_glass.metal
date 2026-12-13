@@ -2,7 +2,6 @@
 
 #include "effects.h"
 #include "glass_optics.h"
-#include "graphics/shading/fields.h"
 
 #pragma METAL fp math_mode(fast)
 
@@ -26,15 +25,17 @@
         const float3 normal = safe_normalize(float3(-tilt, 1.0F));
         const float dispersion = glass_dispersion(uniforms.dispersion * rim);
         const float depth = metal::max(half_size.x, half_size.y) * uniforms.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
-        const Optical_refraction optics{packed_float3(normal), depth, uniforms.refractive_index, dispersion, glass_optical_material()};
+        const Optical_material medium = glass_optical_material();
+        const Optical_refraction optics{packed_float3(normal), depth, optical_reference_ior(medium, uniforms.refractive_index), dispersion, medium};
         const auto [source, refracted] = glass_refraction(sample, position, optics);
         const bool frosted = (!is_function_constant_defined(glass_frost_enabled) || glass_frost_enabled) && uniforms.frost > 0.0F;
         const half4 scattered = frosted ? metal::mix(refracted, glass_frost(backdrop, source, uniforms.frost), half(metal::saturate(0.32F * uniforms.frost))) : refracted;
         const half4 tint = premultiply(half4(uniforms.tint_color));
-        const half4 edge = premultiply(half4(uniforms.rim_color), half(sdf_aa_stroke(distance, uniforms.rim_width, 1.0F)));
+        const half4 rim_color = premultiply(half4(uniforms.rim_color));
+        const half4 edge = rim_color * half(sdf_aa_stroke(distance, uniforms.rim_width, 1.0F));
         const half4 glass = glass_composite(scattered, tint, edge);
-        const half4 lit = glass_light(glass, half3(uniforms.rim_color.rgb), glass_fresnel(normal.z, uniforms.refractive_index) * rim * uniforms.specular_strength);
-        return dithered(lit, position);
+        const half4 lit = glass_light(glass, rim_color.rgb, dielectric_fresnel(normal.z, optics.base_ior) * rim * uniforms.specular_strength);
+        return optical_dither(lit, position);
     };
     output.write(coverage > 0.0F ? metal::mix(base, glazed(), half(coverage)) : base, gid);
 }

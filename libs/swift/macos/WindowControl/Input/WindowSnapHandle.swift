@@ -81,18 +81,18 @@ public struct ZonePreviewHandle: Sendable {
     }
 
     public override func mouseDown(with event: NSEvent) {
+        let unhandled: NSEvent?
         switch unsafe window {
         case let window?:
             cancelActiveDrag()
             let origin = window.frame.origin
             move = Move(window: window, initialOrigin: origin, dragOrigin: previewOrigin?() ?? origin)
             let captured = dragSession.begin(with: event, in: self, coordinateMode: .screenQuartz) { [weak self] transition, reason in self?.handleDragTransition(transition, releaseReason: reason) }
-            if !captured {
-                move = nil
-                super.mouseDown(with: event)
-            }
-        case nil: super.mouseDown(with: event)
+            move = captured ? move : nil
+            unhandled = captured ? nil : event
+        case nil: unhandled = event
         }
+        _ = unhandled.map { event in super.mouseDown(with: event) }
     }
 
     public override func mouseDragged(with event: NSEvent) { dragSession.update(with: event) }
@@ -199,8 +199,8 @@ private struct DefaultZonePreviewView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.selection(strength: .selected), in: theme.radii.concentricShape(tier: .panel)).hairlineBorder(
-            theme.colors[.accent], in: theme.radii.concentricShape(tier: .panel))
+        Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).surface(.selection(strength: .selected), in: theme.surfaceShape(.panel)).hairlineBorder(
+            theme.colors[.accent], in: theme.surfaceShape(.panel))
     }
 }
 

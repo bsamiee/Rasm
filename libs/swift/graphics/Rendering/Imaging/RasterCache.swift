@@ -2,10 +2,10 @@ internal import Caching
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-public import Encoding
 public import Foundation
 public import ImageIO
 internal import IOSurface
+internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
@@ -58,7 +58,7 @@ public struct RasterRevision: Hashable, Sendable {
     let layout: StreamingPixelLayout
     private let renderRegion: @Sendable (CGRect) -> CIImage
 
-    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(DomainError<ImagingReason>) {
+    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(ImagingError) {
         let (bounds, _, _) = try image.extent.finitePixelExtent(subject: "RasterRevision")
         self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) { region in
             image.cropped(to: region)
@@ -110,6 +110,8 @@ public struct TileCoordinate: Hashable, Sendable {
         self.y = y
         self.level = level
     }
+
+    fileprivate var topLeftOrigin: (x: Int, y: Int) { (Int(x) * RasterSnapshot.tileDimension, Int(y) * RasterSnapshot.tileDimension) }
 }
 
 public struct RasterSnapshot: Equatable, Sendable {
@@ -124,31 +126,52 @@ public struct RasterSnapshot: Equatable, Sendable {
 
     // --- [PROPERTIES]
 
+    private struct Tile: Equatable, Sendable {
+        let data: Data
+        let topLeftCoverage: [CGRect]
+
+        static func == (left: Self, right: Self) -> Bool {
+            switch (left.data == right.data, left.topLeftCoverage == right.topLeftCoverage) {
+            case (false, _): return false
+            case (true, true): return true
+            case (true, false):
+                let sharedArea = left.topLeftCoverage.reduce(CGFloat.zero) { area, bounds in
+                    right.topLeftCoverage.reduce(area) { area, other in
+                        let intersection = bounds.intersection(other)
+                        return intersection.isNull ? area : area + intersection.width * intersection.height
+                    }
+                }
+                return [left.topLeftCoverage, right.topLeftCoverage].allSatisfy { rectangles in sharedArea == rectangles.reduce(CGFloat.zero) { area, rect in area + rect.width * rect.height } }
+            }
+        }
+    }
+
     public let pixelWidth: Int
     public let pixelHeight: Int
     public let pixelFormat: MTLPixelFormat
     public let bytesPerPixel: Int
     public let colorSpace: CGColorSpace?
-    private let revisionID = UUID()
-    private let tiles: [TileCoordinate: Data]
+    private let revisionID: UUID
+    private let tiles: [TileCoordinate: Tile]
 
-    public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(DomainError<ImagingReason>) {
-        switch PixelBlockLayout(format: pixelFormat) {
-        case let layout? where pixelWidth >= 0 && pixelHeight >= 0 && layout.width == 1 && layout.height == 1:
+    public init(pixelWidth: Int, pixelHeight: Int, pixelFormat: MTLPixelFormat = .rgba8Unorm, colorSpace: CGColorSpace? = nil, tiles: [TileCoordinate: Data] = [:]) throws(ImagingError) {
+        switch PixelBlock(format: pixelFormat, options: []) {
+        case let layout where pixelWidth >= 0 && pixelHeight >= 0 && layout.width == 1 && layout.height == 1:
             let space = colorSpace ?? CGColorSpace(name: pixelFormat == .rgba16Float || pixelFormat == .rgba32Float ? CGColorSpace.extendedLinearDisplayP3 : CGColorSpace.sRGB)
-            self.init(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: tiles)
-            _ = try tiles.map { coordinate, data throws(DomainError<ImagingReason>) in try validate(data, at: coordinate) }
+            let snapshot = Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: layout.bytes, colorSpace: space, tiles: [:])
+            self = try snapshot.applying(tiles.mapValues(Patch.replace))
         default: throw .init(subject: "RasterSnapshot", reason: .invalidInput("Invalid extent or non-linear pixel layout"))
         }
     }
 
-    private init(width: Int, height: Int, format: MTLPixelFormat, bytesPerPixel: Int, colorSpace: CGColorSpace?, tiles: [TileCoordinate: Data]) {
+    private init(width: Int, height: Int, format: MTLPixelFormat, bytesPerPixel: Int, colorSpace: CGColorSpace?, tiles: [TileCoordinate: Tile]) {
         self.pixelWidth = width
         self.pixelHeight = height
         self.pixelFormat = format
         self.bytesPerPixel = bytesPerPixel
         self.colorSpace = colorSpace
         self.tiles = tiles
+        revisionID = UUID()
     }
 
     // --- [OPERATIONS]
@@ -157,7 +180,7 @@ public struct RasterSnapshot: Equatable, Sendable {
 
     public var dirtyCoordinates: [TileCoordinate] { Array(tiles.keys) }
 
-    public func tile(at coordinate: TileCoordinate) -> Data? { tiles[coordinate] }
+    public func tile(at coordinate: TileCoordinate) -> Data? { tiles[coordinate]?.data }
 
     public static func == (left: Self, right: Self) -> Bool {
         left.revisionID == right.revisionID
@@ -165,7 +188,7 @@ public struct RasterSnapshot: Equatable, Sendable {
                 && left.tiles == right.tiles)
     }
 
-    public func revision(at level: UInt16 = 0) throws(DomainError<ImagingReason>) -> RasterRevision {
+    public func revision(at level: UInt16 = 0) throws(ImagingError) -> RasterRevision {
         let format: CIFormat =
             switch pixelFormat {
             case .r8Unorm, .r8Unorm_srgb: .R8
@@ -191,18 +214,22 @@ public struct RasterSnapshot: Equatable, Sendable {
             default: .rgba16Float
             }
         return RasterRevision(id: .init(value: revisionID, level: level), bounds: bounds, colorSpace: colorSpace, layout: layout) { region in
-            let fragments = tiles(in: region, level: level, height: size.height).compactMap { coordinate, data in tileImage(data, at: coordinate, within: region, height: size.height, format: format) }
+            let topLeftToImage = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.maxY)
+            let topLeftRegion = region.applying(topLeftToImage)
+            let fragments = tiles(in: topLeftRegion, level: level).flatMap { coordinate, tile in
+                tileImages(tile, at: coordinate, within: topLeftRegion, intoImage: topLeftToImage, format: format)
+            }
             let clear = CIImage(color: .clear).cropped(to: region)
             return fragments.isEmpty ? clear : Self.composite(fragments[...]).composited(over: clear)
         }
     }
 
-    private func tiles(in region: CGRect, level: UInt16, height: Int) -> [(TileCoordinate, Data)] {
+    private func tiles(in topLeftRegion: CGRect, level: UInt16) -> [(TileCoordinate, Tile)] {
         let dimension = CGFloat(Self.tileDimension)
-        let firstColumn = Int32(exactly: floor(region.minX / dimension))
-        let lastColumn = Int32(exactly: ceil(region.maxX / dimension) - 1)
-        let firstRow = Int32(exactly: floor((CGFloat(height) - region.maxY) / dimension))
-        let lastRow = Int32(exactly: ceil((CGFloat(height) - region.minY) / dimension) - 1)
+        let firstColumn = Int32(exactly: floor(topLeftRegion.minX / dimension))
+        let lastColumn = Int32(exactly: ceil(topLeftRegion.maxX / dimension) - 1)
+        let firstRow = Int32(exactly: floor(topLeftRegion.minY / dimension))
+        let lastRow = Int32(exactly: ceil(topLeftRegion.maxY / dimension) - 1)
         return switch (firstColumn, lastColumn, firstRow, lastRow) {
         case let (left?, right?, top?, bottom?) where right >= left && bottom >= top && Double(Int(right) - Int(left) + 1) * Double(Int(bottom) - Int(top) + 1) < Double(tiles.count):
             (top...bottom).flatMap { y in
@@ -211,33 +238,37 @@ public struct RasterSnapshot: Equatable, Sendable {
                     return tiles[coordinate].map { (coordinate, $0) }
                 }
             }
-        default: tiles.compactMap { coordinate, data in coordinate.level == level ? (coordinate, data) : nil }
+        default: tiles.compactMap { coordinate, tile in coordinate.level == level ? (coordinate, tile) : nil }
         }
     }
 
-    private func tileImage(_ data: Data, at coordinate: TileCoordinate, within region: CGRect, height: Int, format: CIFormat) -> CIImage? {
-        let dimension = Self.tileDimension
-        let rowBytes = dimension * bytesPerPixel
-        let (rows, trailingBytes) = data.count.quotientAndRemainder(dividingBy: rowBytes)
-        let x = Int(coordinate.x) * dimension
-        let top = height - Int(coordinate.y) * dimension
-        let bounds = CGRect(x: x, y: top - dimension, width: dimension, height: dimension)
-        switch bounds.intersection(region) {
-        case let overlap where overlap.hasFinitePixels && !data.isEmpty:
-            let fragments = [(width: dimension, height: rows, offset: 0), (width: trailingBytes / bytesPerPixel, height: 1, offset: rows * rowBytes)].compactMap { fragment -> CIImage? in
-                let row = fragment.offset / rowBytes
-                let destination = CGRect(x: x, y: top - row - fragment.height, width: fragment.width, height: fragment.height)
-                let stride = fragment.width * bytesPerPixel
-                return switch destination.intersection(overlap) {
-                case let clipped where clipped.hasFinitePixels:
-                    CIImage(bitmapData: data.dropFirst(fragment.offset).prefix(stride * fragment.height), bytesPerRow: stride, size: destination.size, format: format, colorSpace: colorSpace)
-                        .transformed(by: CGAffineTransform(translationX: destination.minX, y: destination.minY)).cropped(to: clipped)
-                default: nil
+    private func tileImages(_ tile: Tile, at coordinate: TileCoordinate, within topLeftRegion: CGRect, intoImage topLeftToImage: CGAffineTransform, format: CIFormat) -> [CIImage] {
+        let (x, y) = coordinate.topLeftOrigin
+        let tileToImage = CGAffineTransform(translationX: CGFloat(x), y: CGFloat(y)).concatenating(topLeftToImage)
+        let tileRegion = topLeftRegion.offsetBy(dx: -CGFloat(x), dy: -CGFloat(y))
+        let visible = tile.topLeftCoverage.map { $0.intersection(tileRegion) }.filter(\.hasFinitePixels)
+        return visible.isEmpty
+            ? []
+            : payloadRectangles(byteCount: tile.data.count).flatMap { fragment -> [CIImage] in
+                let clips = visible.map { $0.intersection(fragment) }.filter(\.hasFinitePixels)
+                switch clips.first {
+                case nil: return []
+                case .some:
+                    let destination = fragment.applying(tileToImage)
+                    let offset = Int(fragment.minY) * Self.tileDimension * bytesPerPixel
+                    let stride = Int(fragment.width) * bytesPerPixel
+                    let bytes = tile.data.dropFirst(offset).prefix(stride * Int(fragment.height))
+                    let bitmap = CIImage(bitmapData: bytes, bytesPerRow: stride, size: destination.size, format: format, colorSpace: colorSpace).transformed(
+                        by: CGAffineTransform(translationX: destination.minX, y: destination.minY))
+                    return clips.map { bitmap.cropped(to: $0.applying(tileToImage)) }
                 }
             }
-            return fragments.isEmpty ? nil : Self.composite(fragments[...])
-        default: return nil
-        }
+    }
+
+    private func payloadRectangles(byteCount: Int) -> [CGRect] {
+        let dimension = Self.tileDimension
+        let (rows, trailingBytes) = byteCount.quotientAndRemainder(dividingBy: dimension * bytesPerPixel)
+        return [CGRect(x: 0, y: 0, width: dimension, height: rows), CGRect(x: 0, y: rows, width: trailingBytes / bytesPerPixel, height: 1)].filter(\.hasFinitePixels)
     }
 
     private static func composite(_ images: ArraySlice<CIImage>) -> CIImage {
@@ -250,48 +281,51 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
-    public func applying(_ patches: [TileCoordinate: Patch]) throws(DomainError<ImagingReason>) -> Self {
-        let replacements = try patches.map { coordinate, patch throws(DomainError<ImagingReason>) -> (TileCoordinate, Data?) in
-            switch patch {
-            case .replace(let data):
-                try validate(data, at: coordinate)
-                return (coordinate, data)
-            case .clear:
-                try validate(nil, at: coordinate)
-                return (coordinate, nil)
+    public func applying(_ patches: [TileCoordinate: Patch]) throws(ImagingError) -> Self {
+        let replacements = try patches.map { coordinate, patch throws(ImagingError) -> (TileCoordinate, Tile?) in
+            let data: Data? =
+                switch patch {
+                case .replace(let payload): payload
+                case .clear: nil
+                }
+            let bounds = try validatedTileBounds(data, at: coordinate)
+            let tile = data.map { bytes in
+                let coverage = payloadRectangles(byteCount: bytes.count).map { $0.intersection(bounds) }.filter(\.hasFinitePixels)
+                return Tile(data: bytes, topLeftCoverage: coverage)
             }
+            return (coordinate, tile)
         }
-        let changes = replacements.filter { coordinate, data in tiles[coordinate] != data }
+        let changes = replacements.filter { coordinate, tile in tiles[coordinate] != tile }
         switch changes.first {
         case nil: return self
         case .some:
             var updated = tiles
-            changes.forEach { coordinate, data in updated[coordinate] = data }
+            changes.forEach { coordinate, tile in updated[coordinate] = tile }
             return Self(width: pixelWidth, height: pixelHeight, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: updated)
         }
     }
 
-    public func merging(_ newer: Self) throws(DomainError<ImagingReason>) -> Self {
-        switch (pixelFormat == newer.pixelFormat, colorSpace == newer.colorSpace) {
+    public func merging(_ topLeftAligned: Self) throws(ImagingError) -> Self {
+        let width = max(pixelWidth, topLeftAligned.pixelWidth)
+        let height = max(pixelHeight, topLeftAligned.pixelHeight)
+        return switch (pixelFormat == topLeftAligned.pixelFormat, colorSpace == topLeftAligned.colorSpace) {
+        case (true, true) where width == pixelWidth && height == pixelHeight && topLeftAligned.tiles.allSatisfy({ tiles[$0.key] == $0.value }): self
         case (true, true):
-            Self(
-                width: max(pixelWidth, newer.pixelWidth), height: max(pixelHeight, newer.pixelHeight), format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace,
-                tiles: tiles.merging(newer.tiles) { _, incoming in incoming })
+            Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: tiles.merging(topLeftAligned.tiles) { _, incoming in incoming })
         default: throw .init(subject: "RasterSnapshot", reason: .invalidInput("Snapshots use different pixel formats or color spaces"))
         }
     }
 
-    private func validate(_ data: Data?, at coordinate: TileCoordinate) throws(DomainError<ImagingReason>) {
+    private func validatedTileBounds(_ data: Data?, at coordinate: TileCoordinate) throws(ImagingError) -> CGRect {
         let dimensions = extent(at: coordinate.level)
-        let x = Int(coordinate.x) * Self.tileDimension
-        let y = Int(coordinate.y) * Self.tileDimension
+        let (x, y) = coordinate.topLeftOrigin
         let count = data?.count ?? 0
         let capacity = Self.tileDimension * Self.tileDimension * bytesPerPixel
-        switch count {
+        return switch count {
         case _ where !(0..<dimensions.width).contains(x) || !(0..<dimensions.height).contains(y): throw .init(subject: "RasterSnapshot", reason: .invalidInput("Tile coordinate is outside its level"))
         case (capacity + 1)...: throw .init(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(count) bytes exceeds \(capacity) bytes"))
         case _ where !count.isMultiple(of: bytesPerPixel): throw .init(subject: "RasterSnapshot", reason: .invalidInput("Tile payload ends with a partial pixel"))
-        default: ()
+        default: CGRect(x: 0, y: 0, width: min(Self.tileDimension, dimensions.width - x), height: min(Self.tileDimension, dimensions.height - y))
         }
     }
 
@@ -299,9 +333,9 @@ public struct RasterSnapshot: Equatable, Sendable {
 
     private func empty(width: Int = 0, height: Int = 0) -> Self { Self(width: width, height: height, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: [:]) }
 
-    public func cropped(to pixelRect: CGRect) -> Self {
+    public func cropped(to topLeftPixelRect: CGRect) -> Self {
         let image = CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
-        let clipped = pixelRect.hasFinitePixels ? pixelRect.intersection(image).integral : .null
+        let clipped = topLeftPixelRect.hasFinitePixels ? topLeftPixelRect.intersection(image).integral : .null
         return switch clipped {
         case image: self
         case let area where area.hasFinitePixels: cropped(overlap: area)
@@ -309,10 +343,11 @@ public struct RasterSnapshot: Equatable, Sendable {
         }
     }
 
-    private struct Row: Sendable {
+    private struct TileSlice: Sendable {
         let coordinate: TileCoordinate
-        let destination: Int
-        let bytes: Data
+        let source: CGRect
+        let destination: CGRect
+        let data: Data
     }
 
     private func cropped(overlap: CGRect) -> Self {
@@ -328,48 +363,49 @@ public struct RasterSnapshot: Equatable, Sendable {
                 let dimensions = output.extent(at: level)
                 let x = min(bounds.x.lowerBound >> level, original.width - dimensions.width)
                 let y = min(bounds.y.lowerBound >> level, original.height - dimensions.height)
-                return (level, (x: x..<(x + dimensions.width), y: y..<(y + dimensions.height)))
+                return (level, CGRect(x: x, y: y, width: dimensions.width, height: dimensions.height))
             })
         let rowStride = Self.tileDimension * bytesPerPixel
-        let segments = tiles.lazy.flatMap { coordinate, data in levelBounds[coordinate.level].map { crop in rows(from: coordinate, bytes: data, crop: crop, rowStride: rowStride) } ?? [] }
-        let rebased = Dictionary(grouping: segments, by: \.coordinate).mapValues { rows in
-            let length = rows.lazy.map { row in row.destination + row.bytes.count }.max() ?? 0
-            var tile = Data(count: length)
-            rows.forEach { row in tile.replaceSubrange(row.destination..<(row.destination + row.bytes.count), with: row.bytes) }
-            return tile
+        let tileSlices = tiles.lazy.flatMap { coordinate, tile in levelBounds[coordinate.level].map { crop in slices(from: tile, at: coordinate, crop: crop) } ?? [] }
+        let rebased = Dictionary(grouping: tileSlices, by: \.coordinate).mapValues { fragments in
+            let length = fragments.lazy.map { (Int($0.destination.maxY) - 1) * rowStride + Int($0.destination.maxX) * bytesPerPixel }.max() ?? 0
+            var data = Data(count: length)
+            fragments.forEach { fragment in
+                let sourceStart = fragment.data.startIndex + Int(fragment.source.minY) * rowStride + Int(fragment.source.minX) * bytesPerPixel
+                let targetStart = Int(fragment.destination.minY) * rowStride + Int(fragment.destination.minX) * bytesPerPixel
+                let byteCount = Int(fragment.source.width) * bytesPerPixel
+                (0..<Int(fragment.source.height)).forEach { row in
+                    let source = sourceStart + row * rowStride
+                    let target = targetStart + row * rowStride
+                    data.replaceSubrange(target..<(target + byteCount), with: fragment.data[source..<(source + byteCount)])
+                }
+            }
+            return Tile(data: data, topLeftCoverage: fragments.map(\.destination))
         }
         return Self(width: output.pixelWidth, height: output.pixelHeight, format: pixelFormat, bytesPerPixel: bytesPerPixel, colorSpace: colorSpace, tiles: rebased)
     }
 
-    private func rows(from coordinate: TileCoordinate, bytes: Data, crop: (x: Range<Int>, y: Range<Int>), rowStride: Int) -> [Row] {
+    private func slices(from tile: Tile, at coordinate: TileCoordinate, crop: CGRect) -> [TileSlice] {
         let dimension = Self.tileDimension
-        let x = Int(coordinate.x) * dimension
-        let y = Int(coordinate.y) * dimension
-        let sourceX = (x..<(x + dimension)).clamped(to: crop.x)
-        let sourceY = (y..<(y + dimension)).clamped(to: crop.y)
-        let targetX = (sourceX.lowerBound - crop.x.lowerBound)..<(sourceX.upperBound - crop.x.lowerBound)
-        return switch targetX {
-        case let extent where !extent.isEmpty:
-            sourceY.flatMap { sourceRow in
-                let targetRow = sourceRow - crop.y.lowerBound
-                let targetTiles = (extent.lowerBound / dimension)...((extent.upperBound - 1) / dimension)
-                return targetTiles.compactMap { tileX in
-                    let tileStart = tileX * dimension
-                    let targetSegment = extent.clamped(to: tileStart..<(tileStart + dimension))
-                    let sourceColumn = targetSegment.lowerBound + crop.x.lowerBound - x
-                    let sourceOffset = (sourceRow - y) * rowStride + sourceColumn * bytesPerPixel
-                    let byteCount = min(bytes.count - sourceOffset, targetSegment.count * bytesPerPixel)
-                    return switch byteCount {
-                    case 1...:
-                        Row(
-                            coordinate: TileCoordinate(x: Int32(tileX), y: Int32(targetRow / dimension), level: coordinate.level),
-                            destination: targetRow.quotientAndRemainder(dividingBy: dimension).remainder * rowStride + (targetSegment.lowerBound - tileStart) * bytesPerPixel,
-                            bytes: bytes[(bytes.startIndex + sourceOffset)..<(bytes.startIndex + sourceOffset + byteCount)])
-                    default: nil
+        let (x, y) = coordinate.topLeftOrigin
+        let shift = CGPoint(x: CGFloat(x) - crop.minX, y: CGFloat(y) - crop.minY)
+        let output = CGRect(origin: .zero, size: crop.size)
+        return tile.topLeftCoverage.flatMap { bounds -> [TileSlice] in
+            switch bounds.offsetBy(dx: shift.x, dy: shift.y).intersection(output) {
+            case let overlap where overlap.hasFinitePixels:
+                let columns = (Int(overlap.minX) / dimension)...((Int(overlap.maxX) - 1) / dimension)
+                let rows = (Int(overlap.minY) / dimension)...((Int(overlap.maxY) - 1) / dimension)
+                return rows.flatMap { row in
+                    columns.map { column in
+                        let bounds = CGRect(x: column * dimension, y: row * dimension, width: dimension, height: dimension)
+                        let fragment = overlap.intersection(bounds)
+                        return TileSlice(
+                            coordinate: TileCoordinate(x: Int32(column), y: Int32(row), level: coordinate.level), source: fragment.offsetBy(dx: -shift.x, dy: -shift.y),
+                            destination: fragment.offsetBy(dx: -bounds.minX, dy: -bounds.minY), data: tile.data)
                     }
                 }
+            default: return []
             }
-        default: []
         }
     }
 }
@@ -397,12 +433,12 @@ public final class RasterCache: Sendable {
         let id: UUID
         var pinned: Bool
         var publishes: Bool = true
-        let task: Task<Result<any MTLTexture, DomainError<ImagingReason>>, Never>
+        let task: Task<Result<any MTLTexture, ImagingError>, Never>
     }
 
     private enum Preparation: Sendable {
         case cached(any MTLTexture)
-        case pending(Task<Result<any MTLTexture, DomainError<ImagingReason>>, Never>)
+        case pending(Task<Result<any MTLTexture, ImagingError>, Never>)
     }
 
     private struct CacheState {
@@ -477,9 +513,7 @@ public final class RasterCache: Sendable {
 
     // --- [POPULATION]
 
-    public func prepare(
-        _ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(DomainError<ImagingReason>) -> any MTLTexture
-    ) async throws(DomainError<ImagingReason>) -> any MTLTexture {
+    public func prepare(_ key: RasterCacheKey, pinned: Bool = false, commit: @escaping @Sendable () async throws(ImagingError) -> any MTLTexture) async throws(ImagingError) -> any MTLTexture {
         try checkImagingCancellation(subject: "RasterCache")
         let now = elapsed()
         let preparation: Preparation = state.withLock { held in
@@ -495,7 +529,7 @@ public final class RasterCache: Sendable {
                 case nil:
                     let id = UUID()
                     let task = Task {
-                        let outcome = await Result { () async throws(DomainError<ImagingReason>) in
+                        let outcome = await Result { () async throws(ImagingError) in
                             let texture = try await commit()
                             try Self.validate(texture, for: key)
                             return texture
@@ -516,7 +550,7 @@ public final class RasterCache: Sendable {
         }
     }
 
-    private func finishPrepare(_ outcome: Result<any MTLTexture, DomainError<ImagingReason>>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, DomainError<ImagingReason>> {
+    private func finishPrepare(_ outcome: Result<any MTLTexture, ImagingError>, key: RasterCacheKey, id: UUID) -> Result<any MTLTexture, ImagingError> {
         let now = elapsed()
         let cached: (any MTLTexture)? = state.withLock { held in
             switch held.inFlightPrepares[key] {
@@ -538,7 +572,7 @@ public final class RasterCache: Sendable {
         return cached.map(Result.success) ?? outcome
     }
 
-    public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(DomainError<ImagingReason>) -> [any MTLTexture] {
+    public func buildLanczosPyramid(from revision: RasterRevision, levels: Int, using queue: ImagingQueue) async throws(ImagingError) -> [any MTLTexture] {
         let levelCap: Int =
             switch levels {
             case 1...: min(levels, Int.bitWidth - 1)
@@ -552,14 +586,12 @@ public final class RasterCache: Sendable {
             let divisor = Double(1 << level)
             return level == 0 || width > 1 || height > 1 ? (level, width, height, 1 / divisor) : nil
         }
-        func build(
-            from remaining: ArraySlice<(level: Int, width: Int, height: Int, scale: Double)>, into textures: consuming [any MTLTexture]
-        ) async throws(DomainError<ImagingReason>) -> [any MTLTexture] {
+        func build(from remaining: ArraySlice<(level: Int, width: Int, height: Int, scale: Double)>, into textures: consuming [any MTLTexture]) async throws(ImagingError) -> [any MTLTexture] {
             switch remaining.first {
             case nil: return textures
             case let descriptor?:
                 let key = RasterCacheKey(tier: .lanczosPyramid, revision: revision.id, on: queue.device, color: queue.colorContract, level: descriptor.level)
-                let texture = try await prepare(key) { () async throws(DomainError<ImagingReason>) in
+                let texture = try await prepare(key) { () async throws(ImagingError) in
                     let scaled: CIImage
                     switch descriptor.level {
                     case 0: scaled = source
@@ -585,10 +617,10 @@ public final class RasterCache: Sendable {
         return try await build(from: descriptors[...], into: [])
     }
 
-    public func bakeEdit(_ revision: RasterRevision, using queue: ImagingQueue) async throws(DomainError<ImagingReason>) -> any MTLTexture {
+    public func bakeEdit(_ revision: RasterRevision, using queue: ImagingQueue) async throws(ImagingError) -> any MTLTexture {
         let (_, width, height) = try revision.bounds.finitePixelExtent(subject: "EditBake")
         let key = RasterCacheKey(tier: .editBake, revision: revision, on: queue.device, color: queue.colorContract)
-        return try await prepare(key) { () async throws(DomainError<ImagingReason>) in
+        return try await prepare(key) { () async throws(ImagingError) in
             let image = revision.image()
             let longest = max(width, height)
             let scale: CGFloat = longest > Self.maxEditBakeDimension ? CGFloat(Self.maxEditBakeDimension) / CGFloat(longest) : 1
@@ -602,7 +634,7 @@ public final class RasterCache: Sendable {
         }
     }
 
-    public func store(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool = false) throws(DomainError<ImagingReason>) {
+    public func store(_ texture: any MTLTexture, for key: RasterCacheKey, pinned: Bool = false) throws(ImagingError) {
         try Self.validate(texture, for: key)
         let now = elapsed()
         state.withLock { held in held.insert(texture, for: key, pinned: pinned, at: now) }
@@ -650,7 +682,7 @@ public final class RasterCache: Sendable {
 
     // --- [CACHE_MAINTENANCE]
 
-    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(DomainError<ImagingReason>) {
+    private static func validate(_ texture: any MTLTexture, for key: RasterCacheKey) throws(ImagingError) {
         switch ObjectIdentifier(texture.device) {
         case key.device: ()
         default: throw .init(subject: "RasterCache", reason: .invalidInput("Texture belongs to another Metal device"))

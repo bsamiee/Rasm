@@ -41,8 +41,9 @@ extension DesktopState {
             }
             return zoned
                 ?? relocation.flatMap { display in
-                    WindowPlacement.resolve(PlacementPreset.center.action, in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)
-                        .map { centered in place(window.id, at: centered, on: display) }
+                    WindowPlacement.resolve(PlacementPreset.center.action, in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
+                        place(window.id, at: centered, on: display)
+                    }
                 }
         } ?? []
     }
@@ -122,7 +123,8 @@ extension DesktopState {
 
     // --- [DISPLAY_CHANGES]
 
-    mutating func updateDisplays(_ next: [DisplayFrame], active: DisplayFrame.ID?, spaces: [UUID: Tagged<Space, UInt64>]) -> [DesktopEffect] {
+    mutating func updateDisplays(_ next: [DisplayFrame], active: DisplayFrame.ID?, spaces: [UUID: Tagged<Space, UInt64>], managed: Set<ZoneSurfaceKey> = []) -> [DesktopEffect] {
+        managedSurfaces = managed
         let previous = displays.keyed(by: \.id)
         displays = next
         activeDisplayID = active ?? next.first(where: \.isMain)?.id ?? next.first?.id
@@ -130,7 +132,8 @@ extension DesktopState {
         let unstashed = restoreDeferredStash()
         let repositioned =
             (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: DisplayFrame) -> [DesktopEffect] in
-                let moved: [FrameWriteRequest?] = windows.values.filter(isProjectedVisible).sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
+                let moved: [FrameWriteRequest?] = windows.values.filter { window in !layoutParkedWindows.contains(window.id) && isProjectedVisible(window) }.sorted { lhs, rhs in lhs.id < rhs.id }.map
+                { window in
                     switch stash.entries[window.id] {
                     case let entry?: reanchor(window, entry, display: successorDisplay(of: entry.displayID, after: previous) ?? fallback)
                     case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)
@@ -139,7 +142,8 @@ extension DesktopState {
                 return written(moved)
             } ?? []
         let removed = previous.keys.contains { id in !next.contains { $0.id == id } }
-        return (removed ? [.hideWorkspaceNavigation] : []) + unstashed + repositioned + reconcileVisibleWorkspaces()
+        let activated = completeWorkspaceActivation()
+        return (removed ? [.hideWorkspaceNavigation] : []) + unstashed + repositioned + activated.effects + reconcileVisibleWorkspaces(excluding: activated.surface)
     }
 
     private mutating func relocate(_ window: WindowSnapshot, to display: DisplayFrame, after previous: [DisplayFrame.ID: DisplayFrame]) -> FrameWriteRequest? {

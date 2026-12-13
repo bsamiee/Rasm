@@ -1,5 +1,4 @@
 internal import AppKit
-internal import Encoding
 internal import QuartzCore
 public import SwiftUI
 

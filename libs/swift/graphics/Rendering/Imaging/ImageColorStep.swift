@@ -1,4 +1,3 @@
-public import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -8,12 +7,10 @@ public struct ImageCubeLUT: Sendable {
     let settings: CubeLUTParameters
     let lattice: ImageColorTable
 
-    public init(
-        size: Int, lattice: ImageColorTable, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral
-    ) throws(DomainError<MetalPipelineReason>) {
-        try ImageGPU.require(
-            (2...1_290).contains(size) && lattice.count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, "Cube LUT",
-            "Provide exactly size³ lattice samples, red varying fastest, and an increasing finite input domain for each channel")
+    public init(size: Int, lattice: ImageColorTable, minimum: SIMD3<Float> = .zero, maximum: SIMD3<Float> = .one, interpolation: LUTInterpolation = .tetrahedral) throws(MetalPipelineError) {
+        try PassGraph.require(
+            (2...1_290).contains(size) && lattice.count == size * size * size && (0..<3).allSatisfy { minimum[$0].isFinite && maximum[$0].isFinite && minimum[$0] < maximum[$0] }, subject: "Cube LUT",
+            message: "Provide exactly size³ lattice samples, red varying fastest, and an increasing finite input domain for each channel")
         self.lattice = lattice
         settings = .init(
             interpolation: interpolation, size: UInt32(size), domainMinimum: .init(x: minimum.x, y: minimum.y, z: minimum.z), domainMaximum: .init(x: maximum.x, y: maximum.y, z: maximum.z),
@@ -26,8 +23,8 @@ public struct ImageAcesTables: Sendable {
     public let pass: Pass
     let rendering: ACESRenderingParameters
 
-    public init(_ rendering: ACESRenderingParameters, on device: any MTLDevice) throws(DomainError<MetalPipelineReason>) {
-        try ImageGPU.require((1...12).contains(rendering.nominalLength), "ACES tables", "Provide the rendering transform's nominal hue samples")
+    public init(_ rendering: ACESRenderingParameters, on device: any MTLDevice) throws(MetalPipelineError) {
+        try PassGraph.require((1...12).contains(rendering.nominalLength), subject: "ACES tables", message: "Provide the rendering transform's nominal hue samples")
         self.rendering = rendering
         texture = try ImageGPU.texture(on: device, width: 363, height: 3, format: .rgba32Float, storage: .private, usage: [.shaderRead, .shaderWrite])
         pass = ImageGPU.kernel("aces_rendering", into: texture, buffers: [.value(rendering)])
@@ -87,7 +84,7 @@ public enum ImageColorStep: Sendable {
     case pullCoverage(PullCoverageParameters, color: any MTLTexture)
     case worldPosition(WorldPositionParameters)
 
-    func encode() throws(DomainError<MetalPipelineReason>) -> (function: String, record: ImageRecord) {
+    func encode() throws(MetalPipelineError) -> (function: String, record: ImageRecord) {
         let empty = ImageRecord()
         return switch self {
         case .unpremultiply: ("unpremultiply", empty)
@@ -154,7 +151,7 @@ public enum ImageColorStep: Sendable {
         }
     }
 
-    private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(DomainError<MetalPipelineReason>) -> ImageRecord {
+    private static func channelCurve(_ layout: ChannelCurveParameters, table: ImageColorTable) throws(MetalPipelineError) -> ImageRecord {
         let length = Int(layout.length)
         let valid =
             switch layout.flags.rawValue {
@@ -169,7 +166,7 @@ public enum ImageColorStep: Sendable {
             case 0: length >= 2 && length == table.count
             default: false
             }
-        try ImageGPU.require(valid, "Channel LUT", "Provide a table matching the curve domain and its monotonic bounds")
+        try PassGraph.require(valid, subject: "Channel LUT", message: "Provide a table matching the curve domain and its monotonic bounds")
         return ImageRecord(layout, attaching: [(\.table, table.texture)])
     }
 }

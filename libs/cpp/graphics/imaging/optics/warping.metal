@@ -15,17 +15,23 @@
     const float2 pixel = float2(position) + 0.5F;
     const float2 destination = float2(output.get_width(), output.get_height());
     const float2 source = float2(input.get_width(), input.get_height());
-    const auto weighed = [&](const device uchar* const record) -> metal::float2x4 {
+    const auto weighed = [&](const device uchar* const record, const device uchar* const next) -> metal::float2x4 {
         const float4 gains = float4(parameters_of<Warp_sample_parameters>(record).gains);
-        const Traced at = mapped(payload_after<Warp_sample_parameters>(record), next_record(record), pixel, destination, source);
-        const float4 contribution = at.coverage > 0.0F ? gains * at.coverage * sampled_associated(input, at.point, at.map.sampling, at.map.reach, at.map.across, at.map.down) : float4(0.0F);
-        return metal::float2x4(metal::select(float4(0.0F), contribution, gains != 0.0F), gains);
+        const bool4 active = gains != 0.0F;
+        const auto contribution = [&] {
+            const Traced at = mapped(payload_after<Warp_sample_parameters>(record), next, pixel, destination, source);
+            return at.coverage > 0.0F ? gains * at.coverage * sampled_associated(input, at.point, at.map.sampling, at.map.reach, at.map.across, at.map.down) : float4(0.0F);
+        };
+        const float4 weighted = metal::any(active) ? metal::select(float4(0.0F), contribution(), active) : float4(0.0F);
+        return metal::float2x4(weighted, gains);
     };
     const auto gathered = [&](const auto& self, const metal::float2x4 held, const device uchar* const record, const uint index) -> float4 {
         if (index < samples) {
-            [[clang::musttail]] return self(self, held + weighed(record), next_record(record), index + 1U);
+            const device uchar* const next = next_record(record);
+            [[clang::musttail]] return self(self, held + weighed(record, next), next, index + 1U);
         }
-        return metal::select(held[0] / held[1], float4(0.0F), held[1] == 0.0F);
+        const bool4 empty = held[1] == 0.0F;
+        return metal::select(held[0] / metal::select(held[1], float4(1.0F), empty), float4(0.0F), empty);
     };
     output.write(gathered(gathered, metal::float2x4(0.0F), step_after<Warped_parameters>(buffer), 0U), position);
 }

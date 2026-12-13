@@ -188,11 +188,20 @@ public struct TrackingHoverSample: Equatable, Sendable {
 
     public var onHover: (@MainActor (TrackingHoverSample) -> Void)?
     public var isInside: Bool { trackingLocation != nil }
+    public var trackingPath: Path? {
+        didSet {
+            switch trackingPath {
+            case oldValue: break
+            default: scheduleReconciliation()
+            }
+        }
+    }
 
     private var trackingLocation: CGPoint?
     private var activeArea: NSTrackingArea?
     private var observation: WindowObservation?
     private var mouseMoves: MouseMoveDelivery?
+    private var reconciliation: Task<Void, Never>?
 
     public init(frame: NSRect = .zero, options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect], onHover: (@MainActor (TrackingHoverSample) -> Void)? = nil) {
         self.options = options.hoverTracking
@@ -203,13 +212,18 @@ public struct TrackingHoverSample: Equatable, Sendable {
 
     @available(*, unavailable) public required init?(coder _: NSCoder) { nil }
 
-    isolated deinit { clearTrackingArea() }
+    isolated deinit {
+        reconciliation?.cancel()
+        clearTrackingArea()
+    }
 
     // --- [GEOMETRY]
 
     public override var isFlipped: Bool { true }
 
     public override func hitTest(_: NSPoint) -> NSView? { nil }
+
+    private func tracks(_ point: CGPoint) -> Bool { (options.contains(.inVisibleRect) ? visibleRect : bounds).contains(point) && (trackingPath?.contains(point) ?? true) }
 
     // --- [LIFECYCLE]
 
@@ -226,7 +240,7 @@ public struct TrackingHoverSample: Equatable, Sendable {
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observation = (unsafe window).map { window in
-            WindowObservation(for: window) { [weak self, weak window] event, state in
+            WindowObservation(for: window) { [weak self] event, state in
                 switch event {
                 case .willClose: self?.resetTracking()
                 case .willMiniaturize: self?.suspendTracking()
@@ -234,8 +248,8 @@ public struct TrackingHoverSample: Equatable, Sendable {
                 case .changedOcclusion where state.isOccluded: self?.emitExitIfNeeded()
                 case .resignedKey where self?.options.contains(.activeInKeyWindow) == true: self?.emitExitIfNeeded()
                 case .willResignActive where self?.options.contains(.activeInActiveApp) == true: self?.emitExitIfNeeded()
-                case .changedOcclusion, .becameKey, .applicationActivated, .moved, .resized, .changedScreen, .screenParametersChanged, .activeSpaceChanged:
-                    window.map { self?.reconcilePointer(in: $0) }
+                case .changedOcclusion, .becameKey, .resignedKey, .applicationActivated, .applicationDeactivated, .moved, .resized, .changedScreen, .screenParametersChanged, .activeSpaceChanged:
+                    self?.scheduleReconciliation()
                 default: break
                 }
             }
@@ -261,13 +275,14 @@ public struct TrackingHoverSample: Equatable, Sendable {
     private func clearTrackingArea() { activeArea.take().map(removeTrackingArea) }
 
     private func suspendTracking() {
+        reconciliation.take()?.cancel()
         clearTrackingArea()
         mouseMoves = nil
         emitExitIfNeeded()
     }
 
     private func refreshTrackingArea() {
-        switch (isTrackingEnabled && !isHiddenOrHasHiddenAncestor, unsafe window) {
+        switch (observation != nil && isTrackingEnabled && !isHiddenOrHasHiddenAncestor, unsafe window) {
         case (true, let window?) where !window.isMiniaturized:
             mouseMoves = mouseMoves ?? MouseMoveDelivery.acquire(for: window)
             let rect = options.contains(.inVisibleRect) ? .zero : bounds
@@ -279,7 +294,7 @@ public struct TrackingHoverSample: Equatable, Sendable {
                 addTrackingArea(area)
                 activeArea = area
             }
-            reconcilePointer(in: window)
+            scheduleReconciliation()
         default: suspendTracking()
         }
     }
@@ -298,7 +313,8 @@ public struct TrackingHoverSample: Equatable, Sendable {
         switch (activeArea, unsafe window) {
         case (.some, let attached?) where event.window === attached && !isHiddenOrHasHiddenAncestor:
             let point = convert(event.locationInWindow, from: nil)
-            emitMovement(at: point, modifiers: EventModifiers(appKitFlags: event.modifierFlags))
+            let modifiers = EventModifiers(appKitFlags: event.modifierFlags)
+            tracks(point) ? emitMovement(at: point, modifiers: modifiers) : emitExitIfNeeded(modifiers: modifiers)
         default: break
         }
     }
@@ -310,7 +326,33 @@ public struct TrackingHoverSample: Equatable, Sendable {
         }
     }
 
-    private func reconcilePointer(in window: NSWindow) {
+    fileprivate func synchronizePointer() -> CGPoint? {
+        let pointer = NSEvent.mouseLocation
+        trackingLocation = (unsafe window).flatMap { hoverLocation(at: pointer, in: $0) }
+        return trackingLocation
+    }
+
+    fileprivate func synchronizePointer(with event: NSEvent) -> CGPoint? {
+        trackingLocation = event.window.flatMap { window in
+            window === (unsafe self.window) && event.locationInWindow.isFinite ? hoverLocation(at: window.convertPoint(toScreen: event.locationInWindow), in: window) : nil
+        }
+        return trackingLocation
+    }
+
+    private func scheduleReconciliation() {
+        reconciliation =
+            reconciliation
+            ?? Task { @MainActor [weak self] in
+                switch self {
+                case let view? where !Task.isCancelled:
+                    view.reconciliation = nil
+                    (unsafe view.window).map(view.reconcilePointer(in:))
+                default: break
+                }
+            }
+    }
+
+    private func hoverLocation(at pointer: CGPoint, in window: NSWindow) -> CGPoint? {
         let active =
             switch options.intersection([.activeAlways, .activeInKeyWindow, .activeInActiveApp, .activeWhenFirstResponder]) {
             case .activeInKeyWindow: window.isKeyWindow
@@ -318,13 +360,14 @@ public struct TrackingHoverSample: Equatable, Sendable {
             case .activeWhenFirstResponder: window.firstResponder === self
             default: true
             }
-        let pointer = NSEvent.mouseLocation
         let location = convert(window.convertPoint(fromScreen: pointer), from: nil)
-        let rect = options.contains(.inVisibleRect) ? visibleRect : bounds
-        let eligible = active && isTrackingEnabled && !isHiddenOrHasHiddenAncestor && window.isVisible && window.isOnActiveSpace && rect.contains(location)
+        let eligible = activeArea != nil && active && isTrackingEnabled && !isHiddenOrHasHiddenAncestor && !window.isMiniaturized && window.isVisible && window.isOnActiveSpace && tracks(location)
+        return eligible && NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == window.windowNumber ? location : nil
+    }
+
+    private func reconcilePointer(in window: NSWindow) {
         let modifiers = EventModifiers(appKitFlags: NSEvent.modifierFlags)
-        let visibleLocation = eligible && NSWindow.windowNumber(at: pointer, belowWindowWithWindowNumber: 0) == window.windowNumber ? location : nil
-        switch visibleLocation {
+        switch hoverLocation(at: NSEvent.mouseLocation, in: window) {
         case let point? where trackingLocation != point: emitMovement(at: point, modifiers: modifiers)
         case nil: emitExitIfNeeded(modifiers: modifiers)
         case .some: break
@@ -382,9 +425,10 @@ extension EnvironmentValues { @Entry public var suppressesPointerHover = false }
 
 extension View {
     @ContentBuilder public func onHoverIntent(
-        dwell: HoverDwell = .immediate, coordinateSpace: some CoordinateSpaceProtocol = .local, onSample: (@MainActor (PointerSample) -> Void)? = nil, _ action: @escaping @MainActor (Bool) -> Void
+        in shape: some Shape = Rectangle(), dwell: HoverDwell = .immediate, coordinateSpace: some CoordinateSpaceProtocol = .local, onSample: (@MainActor (PointerSample) -> Void)? = nil,
+        _ action: @escaping @MainActor (Bool) -> Void
     ) -> some View {
-        let tracking = modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: dwell, engagementChanged: action, perform: onSample))
+        let tracking = modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: dwell, shape: shape, engagementChanged: action, perform: onSample))
         switch onSample {
         case nil: tracking
         case .some: tracking.windowFocusScope()
@@ -393,13 +437,13 @@ extension View {
 
     public func onPointerSample(
         coordinateSpace: some CoordinateSpaceProtocol = .local, channel: SurfaceInteractionChannel? = nil, perform: @escaping @MainActor (PointerSample) -> Void = { _ in }
-    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, explicitChannel: channel, perform: perform)).windowFocusScope() }
+    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, shape: Rectangle(), explicitChannel: channel, perform: perform)).windowFocusScope() }
 
     public func suppressesPointerHover(_ suppressed: Bool = true) -> some View { transformEnvironment(\.suppressesPointerHover) { inherited in inherited = inherited || suppressed } }
 
     public func onRestFilteredHover(
         threshold: CGFloat = 2, coordinateSpace: some CoordinateSpaceProtocol = .local, suppress: Bool = false, perform: @escaping @MainActor (HoverPhase) -> Void
-    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, rest: (threshold, suppress, perform))) }
+    ) -> some View { modifier(PointerHoverModifier(coordinateSpace: coordinateSpace, dwell: .immediate, shape: Rectangle(), rest: (threshold, suppress, perform))) }
 
     public func onTrackingHover(isEnabled: Bool = true, options: NSTrackingArea.Options = [.activeAlways, .inVisibleRect], perform: @escaping @MainActor (TrackingHoverSample) -> Void) -> some View {
         overlay { TrackingHoverRepresentable(isEnabled: isEnabled, options: options, perform: perform).allowsHitTesting(false).accessibilityHidden(true) }
@@ -408,18 +452,115 @@ extension View {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifier {
+struct PointerHoverModifier<Space: CoordinateSpaceProtocol, Outline: Shape>: ViewModifier {
     private struct PendingSchedule: Equatable {
         let generation: UInt64
         let target: Bool
         let delay: Duration
     }
 
+    private struct PointerGesture: NSGestureRecognizerRepresentable {
+        @MainActor final class Recognizer: NSGestureRecognizer {
+            var position: (view: TrackingHoverView, point: CGPoint)?
+            var beginPress: (@MainActor (NSEvent) -> Bool)?
+            var movePress: (@MainActor (NSEvent) -> Void)?
+            var endPress: (@MainActor () -> Void)?
+            private var observation: WindowObservation?
+
+            override func location(in view: NSView?) -> NSPoint { position.map { $0.view.convert($0.point, to: view) } ?? super.location(in: view) }
+
+            override func canPrevent(_: NSGestureRecognizer) -> Bool { false }
+
+            override func canBePrevented(by _: NSGestureRecognizer) -> Bool { false }
+
+            override func mouseDown(with event: NSEvent) {
+                super.mouseDown(with: event)
+                switch (event.window, beginPress?(event)) {
+                case (let window?, true?):
+                    observation = WindowObservation(for: window, onInterruption: { [weak self] _ in self?.finish(.cancelled) })
+                    state = .began
+                default: state = .failed
+                }
+            }
+
+            override func mouseDragged(with event: NSEvent) {
+                super.mouseDragged(with: event)
+                switch state {
+                case .began: movePress?(event)
+                default: break
+                }
+            }
+
+            override func mouseUp(with event: NSEvent) {
+                super.mouseUp(with: event)
+                finish(.ended)
+            }
+
+            override func mouseCancelled(with event: NSEvent) {
+                super.mouseCancelled(with: event)
+                finish(.cancelled)
+            }
+
+            override func reset() {
+                super.reset()
+                observation = nil
+                endPress?()
+            }
+
+            private func finish(_ outcome: NSGestureRecognizer.State) {
+                switch state {
+                case .began:
+                    observation = nil
+                    state = outcome
+                    endPress?()
+                default: break
+                }
+            }
+        }
+
+        let space: Space
+        let tracker: Tracker
+        let refresh: @MainActor () -> Void
+        let beginPress: (@MainActor (NSEvent) -> Bool)?
+        let movePress: @MainActor (NSEvent) -> Void
+        let endPress: @MainActor () -> Void
+
+        func makeNSGestureRecognizer(context: Context) -> Recognizer {
+            let recognizer = Recognizer(target: nil, action: nil)
+            recognizer.allowedTouchTypes = []
+            recognizer.isCancellableByScrollGesture = true
+            updateNSGestureRecognizer(recognizer, context: context)
+            switch space.coordinateSpace {
+            case .local: break
+            default: Task { @MainActor in refresh() }
+            }
+            return recognizer
+        }
+
+        func updateNSGestureRecognizer(_ recognizer: Recognizer, context: Context) {
+            recognizer.beginPress = beginPress
+            recognizer.movePress = movePress
+            recognizer.endPress = endPress
+            recognizer.isEnabled = beginPress != nil
+            let converter = context.converter
+            tracker.project = { [space, weak recognizer] view, point in
+                recognizer.map { recognizer in
+                    recognizer.position = (view, point)
+                    defer { recognizer.position = nil }
+                    return converter.location(in: space)
+                }
+            }
+        }
+    }
+
     @MainActor private final class Tracker {
         var machine = HoverIntentState()
         var generation: UInt64 = 0
+        weak var trackingView: TrackingHoverView?
+        var project: (@MainActor (TrackingHoverView, CGPoint) -> CGPoint?)?
         var velocityFilter = PointerVelocityFilter()
         var lastLocation: CGPoint?
+        var isPressed = false
         var restFilter = RestFilter()
         var bounds: CGRect = .zero { didSet { updateContribution() } }
         private var restLocation: CGPoint?
@@ -430,14 +571,14 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
         isolated deinit { activeChannel?.update(nil, from: source) }
 
         func sample(channel: SurfaceInteractionChannel?, input: FocusModalityTracker.PointerInput, perform: @MainActor (PointerSample) -> Void) {
-            switch lastLocation {
+            switch lastLocation ?? (isPressed ? latestSample?.location : nil) {
             case let location?:
                 switch activeChannel {
                 case let previous? where previous !== channel: previous.update(nil, from: source)
                 default: break
                 }
                 activeChannel = channel
-                let sample = PointerSample(location: location, velocity: velocityFilter.velocity, modifiers: input.modifiers, pressedButtons: input.buttons, isInside: true)
+                let sample = PointerSample(location: location, velocity: velocityFilter.velocity, modifiers: input.modifiers, pressedButtons: input.buttons, isInside: lastLocation != nil)
                 let previous = latestSample
                 latestSample = sample
                 updateContribution()
@@ -449,7 +590,9 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
             }
         }
 
-        private func updateContribution() { activeChannel?.update(latestSample?.surfaceInteraction(in: bounds.size, at: bounds.origin), from: source) }
+        private func updateContribution() {
+            activeChannel?.update(latestSample?.surfaceInteraction(in: bounds.size, at: bounds.origin, phase: isPressed ? .pressed : lastLocation != nil ? .hovered : .idle), from: source)
+        }
 
         func endSamples(perform: @MainActor (PointerSample) -> Void) {
             activeChannel?.update(nil, from: source)
@@ -482,13 +625,16 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
         }
     }
 
-    let coordinateSpace: Space
-    let dwell: HoverDwell
-    var explicitChannel: SurfaceInteractionChannel?
-    var engagementChanged: (@MainActor (Bool) -> Void)?
-    var perform: (@MainActor (PointerSample) -> Void)?
-    var rest: (threshold: CGFloat, suppress: Bool, perform: @MainActor (HoverPhase) -> Void)?
+    private let coordinateSpace: Space
+    private let dwell: HoverDwell
+    private let shape: Outline
+    private let explicitChannel: SurfaceInteractionChannel?
+    private let engagementChanged: (@MainActor (Bool) -> Void)?
+    private let perform: (@MainActor (PointerSample) -> Void)?
+    private let pressChanged: (@MainActor (Bool) -> Void)?
+    private let rest: (threshold: CGFloat, suppress: Bool, perform: @MainActor (HoverPhase) -> Void)?
 
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.suppressesPointerHover) private var suppressed
     @Environment(\.surfaceInteractionChannel) private var environmentChannel
@@ -498,6 +644,22 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
 
     private var channel: SurfaceInteractionChannel? { engagementChanged == nil ? explicitChannel ?? environmentChannel : nil }
     private var allowed: Bool { isEnabled && !suppressed }
+    private var tracksPrimaryPress: Bool { pressChanged != nil || (perform != nil && channel != nil) }
+
+    init(
+        coordinateSpace: Space, dwell: HoverDwell, shape: Outline, explicitChannel: SurfaceInteractionChannel? = nil, engagementChanged: (@MainActor (Bool) -> Void)? = nil,
+        perform: (@MainActor (PointerSample) -> Void)? = nil, pressChanged: (@MainActor (Bool) -> Void)? = nil,
+        rest: (threshold: CGFloat, suppress: Bool, perform: @MainActor (HoverPhase) -> Void)? = nil
+    ) {
+        self.coordinateSpace = coordinateSpace
+        self.dwell = dwell
+        self.shape = shape
+        self.explicitChannel = explicitChannel
+        self.engagementChanged = engagementChanged
+        self.perform = perform
+        self.pressChanged = pressChanged
+        self.rest = rest
+    }
 
     private func apply(_ step: HoverIntentState.Step) {
         tracker.machine = step.state
@@ -517,34 +679,75 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
         rest.map { tracker.endRest(perform: $0.perform) }
     }
 
-    private func presentHover(at location: CGPoint, timestamp: TimeInterval? = nil) {
-        rest.map { policy in tracker.filter(location, suppress: policy.suppress, perform: policy.perform) }
-        perform.map { perform in
-            tracker.velocityFilter = timestamp.map { tracker.velocityFilter.advancing(to: location, timestamp: $0) } ?? tracker.velocityFilter
-            let input = FocusModalityTracker.PointerInput(buttons: inputTracker?.pointerInput.buttons ?? [], modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags))
-            tracker.sample(channel: channel, input: input, perform: perform)
-        }
-    }
-
-    private func receive(_ phase: HoverPhase) {
-        let location: CGPoint? =
-            switch phase {
-            case .active(let location) where location.isFinite: location
-            default: nil
+    private func receive(_ local: CGPoint?, modifiers: EventModifiers, timestamp: TimeInterval?) {
+        let location = local.flatMap { point -> CGPoint? in
+            switch (coordinateSpace.coordinateSpace, tracker.trackingView) {
+            case (.local, _): point
+            case (_, let view?): tracker.project?(view, point)
+            case (_, nil): nil
             }
+        }.flatMap { point in point.isFinite ? point : nil }
         tracker.lastLocation = location
-        apply(tracker.machine.next(inside: location != nil, allowed: allowed, dwell: dwell))
-        switch allowed ? location : nil {
-        case let location?: presentHover(at: location, timestamp: ProcessInfo.processInfo.systemUptime)
-        case nil: withdrawHover()
+        apply(tracker.machine.next(inside: local != nil, allowed: allowed, dwell: dwell))
+        switch (allowed, location, tracker.isPressed) {
+        case (true, let location?, _):
+            rest.map { policy in tracker.filter(location, suppress: policy.suppress, perform: policy.perform) }
+            tracker.velocityFilter = timestamp.map { tracker.velocityFilter.advancing(to: location, timestamp: $0) } ?? tracker.velocityFilter
+        case (true, nil, true):
+            rest.map { tracker.endRest(perform: $0.perform) }
+            tracker.velocityFilter.reset()
+        default:
+            withdrawHover()
+            return
+        }
+        let input = FocusModalityTracker.PointerInput(buttons: inputTracker?.pointerInput.buttons ?? [], modifiers: modifiers)
+        perform.map { tracker.sample(channel: channel, input: input, perform: $0) }
+    }
+
+    private func beginPress(_ event: NSEvent) -> Bool {
+        switch allowed && tracksPrimaryPress && !event.modifierFlags.contains(.control) ? tracker.trackingView?.synchronizePointer(with: event) : nil {
+        case let location?:
+            tracker.isPressed = true
+            receive(location, modifiers: EventModifiers(appKitFlags: event.modifierFlags), timestamp: event.timestamp)
+            pressChanged?(true)
+            return true
+        case nil: return false
         }
     }
 
-    func body(content: Content) -> some View {
-        let tracking = content.onContinuousHover(coordinateSpace: coordinateSpace, perform: receive).onChange(of: allowed, initial: true) { _, allowed in
-            apply(tracker.machine.next(on: .eligibilityChanged(allowed: allowed), dwell: dwell))
-            refreshHover()
-        }.onChange(of: dwell) { _, _ in apply(tracker.machine.next(on: .eligibilityChanged(allowed: allowed), dwell: dwell)) }.task(id: pending) {
+    private func movePress(_ event: NSEvent) {
+        switch tracker.trackingView {
+        case let view? where allowed && tracker.isPressed: receive(view.synchronizePointer(with: event), modifiers: EventModifiers(appKitFlags: event.modifierFlags), timestamp: event.timestamp)
+        default: break
+        }
+    }
+
+    private func clearPress() {
+        let notify = exchange(&tracker.isPressed, with: false) ? pressChanged : nil
+        notify?(false)
+    }
+
+    private func endPress() {
+        clearPress()
+        refreshHover()
+    }
+
+    @ContentBuilder func body(content: Content) -> some View {
+        let tracking = content.overlay {
+            GeometryReader { proxy in
+                let path = Outline.self == Rectangle.self ? nil : shape.path(in: CGRect(origin: .zero, size: proxy.size))
+                let mirrored = shape.layoutDirectionBehavior == .mirrors(in: layoutDirection)
+                TrackingHoverRepresentable(
+                    isEnabled: nil, options: [.activeAlways, .inVisibleRect, .enabledDuringMouseDrag],
+                    trackingPath: mirrored ? path?.applying(CGAffineTransform(translationX: proxy.size.width, y: 0).scaledBy(x: -1, y: 1)) : path,
+                    perform: { sample in (allowed ? sample : nil).map { sample in receive(sample.location, modifiers: sample.modifiers, timestamp: ProcessInfo.processInfo.systemUptime) } },
+                    attach: { view in tracker.trackingView = view }
+                ).onChange(of: proxy.frame(in: coordinateSpace), initial: true) { _, frame in
+                    tracker.bounds = frame.isFiniteNonEmpty ? frame : .zero
+                    refreshHover()
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }.onChange(of: allowed, initial: true) { refreshHover() }.onChange(of: dwell) { refreshHover() }.onChange(of: coordinateSpace.coordinateSpace) { refreshHover() }.task(id: pending) {
             switch pending {
             case let current?:
                 do {
@@ -557,56 +760,71 @@ private struct PointerHoverModifier<Space: CoordinateSpaceProtocol>: ViewModifie
                 } catch {}
             case nil: break
             }
-        }.onChange(of: rest?.threshold, initial: true) { _, threshold in threshold.map { tracker.restFilter.updateThreshold($0) } }.onChange(of: rest?.suppress, initial: true) { _, suppressed in
-            switch (suppressed, rest) {
-            case (true?, let rest?):
+        }.onChange(of: rest?.threshold, initial: true) { _, threshold in threshold.map { tracker.restFilter.updateThreshold($0) } }.onChange(of: rest?.suppress, initial: true) {
+            wasSuppressed, suppressed in
+            switch (wasSuppressed, suppressed, rest) {
+            case (_, true?, let rest?), (true?, false?, let rest?):
                 tracker.restFilter.suppress(at: NSEvent.mouseLocation)
                 tracker.endRest(perform: rest.perform)
             default: break
             }
         }.onDisappear {
+            clearPress()
             apply(tracker.machine.next(on: .disappeared, dwell: dwell))
             tracker.lastLocation = nil
             tracker.restFilter.reset()
             withdrawHover()
         }
 
-        switch perform {
-        case let perform?:
-            let pointerEvents = allowed ? inputTracker?.pointerEvents : nil
-            tracking.background {
-                GeometryReader { geometry in Color.clear.onChange(of: geometry.frame(in: coordinateSpace), initial: true) { _, frame in tracker.bounds = frame.isFiniteNonEmpty ? frame : .zero } }
-                    .allowsHitTesting(false).accessibilityHidden(true)
-            }.onChange(of: inputTracker.map(ObjectIdentifier.init), refreshHover).onChange(of: channel.map(ObjectIdentifier.init), refreshHover).onReceive(
-                pointerEvents ?? FocusModalityTracker.noPointerEvents
-            ) { input in tracker.sample(channel: channel, input: input, perform: perform) }
-        case nil: tracking
+        let sampled = tracking.onChange(of: inputTracker.map(ObjectIdentifier.init)) {
+            clearPress()
+            refreshHover()
+        }.onChange(of: tracksPrimaryPress) { refreshHover() }.onChange(of: channel.map(ObjectIdentifier.init), refreshHover).onReceive(
+            (allowed && perform != nil ? inputTracker?.pointerEvents : nil) ?? FocusModalityTracker.noPointerEvents
+        ) { input in
+            switch input.buttons {
+            case let buttons where tracker.isPressed && !buttons.contains(MouseButton.left): endPress()
+            default: perform.map { tracker.sample(channel: channel, input: input, perform: $0) }
+            }
+        }
+
+        switch (coordinateSpace.coordinateSpace, tracksPrimaryPress) {
+        case (.local, false): sampled
+        default:
+            sampled.gesture(
+                PointerGesture(space: coordinateSpace, tracker: tracker, refresh: refreshHover, beginPress: allowed && tracksPrimaryPress ? beginPress : nil, movePress: movePress, endPress: endPress))
         }
     }
 
     private func refreshHover() {
-        switch allowed ? tracker.lastLocation : nil {
-        case let location?: presentHover(at: location)
-        case nil: withdrawHover()
+        switch (allowed, tracksPrimaryPress) {
+        case (true, true): break
+        default: clearPress()
         }
+        receive(allowed ? tracker.trackingView?.synchronizePointer() : nil, modifiers: EventModifiers(appKitFlags: NSEvent.modifierFlags), timestamp: nil)
     }
 }
 
 private struct TrackingHoverRepresentable: NSViewRepresentable {
-    let isEnabled: Bool
+    // A nil gate leaves the native probe active while its owner controls delivery.
+    let isEnabled: Bool?
     let options: NSTrackingArea.Options
+    var trackingPath: Path?
     let perform: @MainActor (TrackingHoverSample) -> Void
+    var attach: (@MainActor (TrackingHoverView) -> Void)?
 
     func makeNSView(context: Context) -> TrackingHoverView {
         let view = TrackingHoverView(options: options, onHover: perform)
-        view.isTrackingEnabled = isEnabled && context.environment.isEnabled && !context.environment.suppressesPointerHover
+        updateNSView(view, context: context)
+        attach?(view)
         return view
     }
 
     func updateNSView(_ view: TrackingHoverView, context: Context) {
         view.options = options
         view.onHover = perform
-        view.isTrackingEnabled = isEnabled && context.environment.isEnabled && !context.environment.suppressesPointerHover
+        view.trackingPath = trackingPath
+        view.isTrackingEnabled = isEnabled.map { $0 && context.environment.isEnabled && !context.environment.suppressesPointerHover } ?? true
     }
 
     static func dismantleNSView(_ view: TrackingHoverView, coordinator _: Void) { view.resetTracking() }

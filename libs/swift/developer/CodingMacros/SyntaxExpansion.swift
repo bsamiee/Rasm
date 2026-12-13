@@ -16,7 +16,7 @@ func whereClause(for types: [TypeSyntax], conformingTo protocolType: TypeSyntax,
     let spellings = types.map(\.trimmedDescription)
     let payloads = types.enumerated().filter { index, type in
         !spellings[..<index].contains(spellings[index]) && references(type, names: dependentNames, aliases: aliases) && !references(type, names: recursiveNames, aliases: aliases)
-    }.map { $0.element.trimmed }
+    }.map(\.element.trimmed)
     return payloads.isEmpty
         ? nil
         : GenericWhereClauseSyntax(

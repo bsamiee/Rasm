@@ -9,6 +9,7 @@ from email.parser import BytesParser
 from functools import partial
 from itertools import starmap
 from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
 import sys
 from typing import override
 from zipfile import ZipFile
@@ -48,19 +49,21 @@ class _Imports(cst.CSTTransformer):
 
     @override
     def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
-        module = get_full_name_for_node_or_raise(original_node.module) if original_node.module is not None else ""
-        if original_node.relative or module.partition(".")[0] not in self._roots:
+        if original_node.relative or original_node.module is None:
+            return updated_node
+        module = get_full_name_for_node_or_raise(original_node.module)
+        if module.partition(".")[0] not in self._roots:
             return updated_node
         if not self._owned(module):
             names = original_node.names
-            imports = ("*",) if isinstance(names, cst.ImportStar) else tuple(get_full_name_for_node_or_raise(alias.name) for alias in names)
+            imports = ("*",) if isinstance(names, cst.ImportStar) else tuple(alias.evaluated_name for alias in names)
             if (missing := next((name for leaf in imports if not self._available(name := f"{module}.{leaf}")), None)) is not None:
                 raise ValueError(f"import {missing} is outside the vendored portions")
         return updated_node.with_changes(relative=self._relative)
 
     @override
     def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import | cst.FlattenSentinel[cst.BaseSmallStatement]:
-        entries = tuple((alias, get_full_name_for_node_or_raise(alias.name)) for alias in updated_node.names)
+        entries = tuple((alias, alias.evaluated_name) for alias in updated_node.names)
         if all(name.partition(".")[0] not in self._roots for _, name in entries):
             return updated_node
         return cst.FlattenSentinel(starmap(self._import, entries))
@@ -70,22 +73,21 @@ class _Imports(cst.CSTTransformer):
             return cst.Import((alias.with_changes(comma=cst.MaybeSentinel.DEFAULT),))
         if not self._available(name):
             raise ValueError(f"import {name} is outside the vendored portions")
-        if alias.asname is None:
-            return cst.Assign((cst.AssignTarget(cst.Name(root)),), cst.parse_expression(f"__import__({name!r}, globals(), level={len(self._relative)})"))
-        match alias.name:
-            case cst.Name() as leaf:
-                return cst.ImportFrom(None, (cst.ImportAlias(leaf, alias.asname),), relative=self._relative)
-            case cst.Attribute(value=(cst.Name() | cst.Attribute()) as parent, attr=leaf):
-                return cst.ImportFrom(parent, (cst.ImportAlias(leaf, alias.asname),), relative=self._relative)
-            case _:
-                raise ValueError(f"invalid import name {name}")
+        binding = alias.evaluated_alias
+        # A nonempty fromlist returns the named module even when its parent already exports a same-named attribute.
+        fromlist = ', fromlist=("__name__",)' if binding is not None else ""
+        imported = cst.parse_expression(f"__import__({name!r}, globals(){fromlist}, level={len(self._relative)})")
+        return cst.Assign((cst.AssignTarget(cst.Name(binding or root)),), imported)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _import_fields(values: Sequence[str], /) -> dict[str, str]:
-    return {name.strip(): annotation.strip() for value in values for name, _, annotation in (value.partition(";"),)}
+    fields = {name.strip(): annotation.strip() for value in values for name, _, annotation in (value.partition(";"),)}
+    if len(fields) != len(values):
+        raise ValueError(f"duplicate import declarations: {values}")
+    return fields
 
 
 def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, str]:
@@ -97,7 +99,10 @@ def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, 
             raise ValueError(f"{wheel}: expected {local.name}=={local.version} with py3-none-any wheel tags")
 
         with ZipFile(wheel) as archive:
-            entries = frozenset(archive.namelist())
+            members = archive.infolist()
+            entries = {entry.filename for entry in members}
+            if len(entries) != len(members):
+                raise ValueError(f"{wheel}: duplicate archive members")
             (metadata_file,) = (entry for entry in entries if entry.endswith(".dist-info/METADATA"))
             dist_info = metadata_file.removesuffix("/METADATA")
             metadata = Metadata.from_email(archive.read(metadata_file))
@@ -111,14 +116,12 @@ def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, 
             roots = {PurePosixPath(*portion.split(".")): portion for portion in portions}
             parents = {parent for root in roots for parent in root.parents if parent.parts}
             fields = ((portions, local.imports), (namespaces, local.namespaces))
-            if any(len(found) != len(expected) or found != _import_fields(expected) for found, expected in fields):
+            if any(found != _import_fields(expected) for found, expected in fields):
                 raise ValueError(f"{wheel}: import metadata disagrees with the manifest")
             if namespaces.keys() != {".".join(parent.parts) for parent in parents} or any((parent / "__init__.py").as_posix() in entries or parent in roots for parent in parents):
                 raise ValueError(f"{wheel}: invalid implicit namespace")
             if any(left == right or left.startswith(f"{right}.") or right.startswith(f"{left}.") for left in portions for right in origins):
                 raise ValueError(f"{wheel}: overlapping import ownership")
-            if len(entries) != len(archive.infolist()):
-                raise ValueError(f"{wheel}: duplicate archive members")
             for root, portion in roots.items():
                 (origin,) = (entry for entry in ((root / "__init__.py").as_posix(), root.with_suffix(".py").as_posix()) if entry in entries)
                 origins[portion] = origin
@@ -127,7 +130,7 @@ def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, 
             missing = notices.keys() - entries
             if missing:
                 raise ValueError(f"{wheel}: missing license files {sorted(missing)}")
-            for entry in archive.infolist():
+            for entry in members:
                 member = PurePosixPath(entry.filename)
                 if entry.is_dir():
                     continue
@@ -143,8 +146,8 @@ def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, 
                 if destination.is_absolute() or ".." in destination.parts or "\\" in entry.filename or not target.resolve().is_relative_to(stage) or target.exists():
                     raise ValueError(f"{wheel}: invalid or overlapping file {entry.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                with target.open("xb") as stream:
-                    stream.write(archive.read(entry))
+                with archive.open(entry) as source, target.open("xb") as stream:
+                    copyfileobj(source, stream)
     return origins
 
 

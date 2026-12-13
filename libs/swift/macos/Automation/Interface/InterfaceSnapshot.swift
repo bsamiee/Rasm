@@ -65,9 +65,9 @@ public struct InterfaceSnapshot: Encodable, Sendable {
 
     init(
         _ container: Container, in open: OrderedDictionary<Int, Container>, build: String?, opener: (control: Control, container: Int)?, after last: Self?, at: Date, locator: (Int) -> Locator
-    ) throws(DomainError<AutomationReason>) {
+    ) throws(AutomationError) {
         let keyed: [String: Control] = try Dictionary(
-            container.controls.filter { control in control.kind != .row && control.kind != .label }.map { control throws(DomainError<AutomationReason>) in (try control.locator.text(), control) }
+            container.controls.filter { control in control.kind != .row && control.kind != .label }.map { control throws(AutomationError) in (try control.locator.text(), control) }
         ) { first, _ in first }
         let held: [URL] = open.values.compactMap(\.document)
         self.build = build

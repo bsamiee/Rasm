@@ -1,7 +1,6 @@
 internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
-internal import Encoding
 internal import Desktop
 internal import Keyboard
 internal import PropertyBased
@@ -105,7 +104,7 @@ private func input(_ shape: Shape, _ draw: Draw, edges: Set<ActionStep.Edge> = [
     }
 }
 
-private func timeline(of input: Input, _ host: Host) throws(DomainError<AutomationReason>) -> [Input.TimedEvent] {
+private func timeline(of input: Input, _ host: Host) throws(AutomationError) -> [Input.TimedEvent] {
     var generator = Xoshiro(seed: (host.seed, 1, 2, 3))
     return try input.timeline(doubleClick: host.interval, keyRepeat: (host.delay, host.repeatInterval), frame: { _ in host.frame }, layout: layout, clickState: 1, using: &generator)
 }
@@ -161,11 +160,12 @@ private let edgeSets: [Set<ActionStep.Edge>] = [[], [.down], [.up], [.down, .up]
             let states: [Int64] =
                 [Int64(1)]
                 + Array(
-                    Swift.sequence(state: (index: gaps.startIndex, current: Int64(1))) { state in
-                        guard state.index < gaps.endIndex else { return nil }
-                        let next: Int64 = gaps[state.index] < host.interval ? state.current + 1 : 1
-                        state = (gaps.index(after: state.index), next)
-                        return next
+                    Swift.sequence(state: (gaps: gaps.makeIterator(), current: Int64(1))) { state in
+                        let gap = state.gaps.next()
+                        return gap.map { gap in
+                            state.current = gap < host.interval ? state.current + 1 : 1
+                            return state.current
+                        }
                     })
             expectNoDifference(field(.mouseEventClickState, of: pressed.map(\.event)), states)
             expectNoDifference(field(.mouseEventClickState, of: released), states)
@@ -182,8 +182,7 @@ private let edgeSets: [Set<ActionStep.Edge>] = [[], [.down], [.up], [.down, .up]
             let held: [Duration] = zip(released, pressed).map { (up: Duration, down: Duration) -> Duration in up - down }
             let (hold, jitter): (Duration, Duration) = (clicks.hold, clicks.schedule.jitter)
             let scheduled: Bool = gaps.allSatisfy { (gap: Duration) -> Bool in
-                guard let every = clicks.schedule.every else { return gap >= hold && (hold >= host.interval || gap < host.interval) }
-                return gap >= every - jitter && gap <= every + jitter
+                clicks.schedule.every.map { every in gap >= every - jitter && gap <= every + jitter } ?? (gap >= hold && (hold >= host.interval || gap < host.interval))
             }
             #expect(scheduled)
             expectNoDifference(held, Array(repeating: hold, count: pressed.count))

@@ -1,6 +1,10 @@
 ---
 Name: ImagingLayout
+Functions:
+- {Name: pixel_block_layout, SwiftName: "PixelBlock.init(format:options:)"}
 Tags:
+- {Name: Pixel_block, SwiftName: PixelBlock}
+
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
 - {Name: Fog_layer, SwiftName: FogLayer}
 - Name: Starfield_layer
@@ -71,7 +75,7 @@ Tags:
 - {Name: Channels_parameters, SwiftName: ChannelsParameters}
 - {Name: Signal_color, SwiftName: SignalColor}
 - {Name: Lut_interpolation_code, SwiftName: LUTInterpolation, EnumKind: CFClosedEnum}
-- {Name: Channel_curve_flags, SwiftName: ChannelCurveFlags, EnumKind: CFOptions}
+- {Name: Channel_curve_flags, SwiftName: ChannelCurveFlags}
 - Name: Cube_parameters
   SwiftName: CubeLUTParameters
   Fields:

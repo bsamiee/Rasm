@@ -112,16 +112,25 @@ public static class Edits {
     // --- [APPLICATION]
 
     public static IO<T> Apply<T>(Stage<T> stage, T live, Seq<Step<T>> steps) where T : class =>
+        Staged(stage, live, staged => steps.Map(static (step, index) => (Step: step, Index: index))
+            .FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
+                from next in Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [], IO.pure(edit.Current).Bind(entry.Step.Run))
+                    | @catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index))))
+                select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next))).As()
+            .Map(static edited => (edited.Current, edited.Versions, unit)))
+            .Map(static edited => edited.Value);
+
+    internal static IO<(T Value, TResult Result)> Apply<T, TResult>(T live, Func<T, IO<TResult>> edit) where T : GeometryBase =>
+        Staged(Stage.Geometry<T>(), live, staged => edit(staged).Map(result => (staged, Seq(staged), result)));
+
+    private static IO<(T Value, TResult Result)> Staged<T, TResult>(Stage<T> stage, T live, Func<T, IO<(T Current, Seq<T> Versions, TResult Result)>> edit) where T : class =>
         (from staged in Retained(live, Products.OnGeometry(live is GeometryBase source ? [source] : [], IO.pure(live).Bind(stage.Copy)))
-         from edited in steps.Map(static (step, index) => (Step: step, Index: index)).FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
-             from next in Retained(live, Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [], IO.pure(edit.Current).Bind(entry.Step.Run))
-                 | @catch(static error => !error.Is(Errors.Cancelled), error => IO.fail<T>(Indexed(error, entry.Step.Subject, entry.Index))))
-             select (Current: next, Versions: ReferenceEquals(edit.Current, next) ? edit.Versions : edit.Versions.Add(next))).As()
+         from edited in edit(staged)
          from committed in Retained(live, Products.OnGeometry(toSeq(new[] { live, edited.Current }.OfType<GeometryBase>()),
              IO.lift(() => stage.Unchanged(live, edited.Current)).Bind(unchanged => unchanged ? IO.pure(live) : stage.Commit(live, edited.Current))))
          from released in Products.Each(toSeq(edited.Versions.Reverse().DistinctBy(static value => value, ReferenceEqualityComparer.Instance))
              .Filter(value => value is IDisposable && !ReferenceEquals(value, committed) && !ReferenceEquals(value, live)).Map(static value => release(value)))
-         select committed).BracketFail();
+         select (committed, edited.Result)).BracketFail();
 
     internal static IO<T> Retained<T>(T live, IO<T> acquire) where T : class =>
         IO.env.Bind(environment => acquire.Scoped(environment).Bind(value =>

@@ -30,21 +30,21 @@ nonisolated struct FileLocations: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 nonisolated extension URL {
-    func contents() throws(DomainError<AccountReason>) -> Data? { try DomainError<AccountReason>.catching(subject: lastPathComponent) { try self.ifPresent { try Data(contentsOf: self) } } }
+    func contents() throws(AccountError) -> Data? { try AccountError.catching(subject: lastPathComponent) { try self.ifPresent { try Data(contentsOf: self) } } }
 
-    func createDirectory(permissions: FilePermissions? = nil) throws(DomainError<AccountReason>) {
-        try DomainError<AccountReason>.catching(subject: lastPathComponent) {
+    func createDirectory(permissions: FilePermissions? = nil) throws(AccountError) {
+        try AccountError.catching(subject: lastPathComponent) {
             try FileManager.default.createDirectory(at: self, withIntermediateDirectories: true, attributes: permissions.map { permissions in [.posixPermissions: Int(permissions.rawValue)] })
         }
     }
 
-    func remove() throws(DomainError<AccountReason>) { _ = try DomainError<AccountReason>.catching(subject: lastPathComponent) { try self.ifPresent { try FileManager.default.removeItem(at: self) } } }
+    func remove() throws(AccountError) { _ = try AccountError.catching(subject: lastPathComponent) { try self.ifPresent { try FileManager.default.removeItem(at: self) } } }
 }
 
 nonisolated extension Data {
-    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(DomainError<AccountReason>) { try writeAtomically(to: file, permissions: permissions) }
+    @concurrent func write(to file: URL, permissions: FilePermissions = .ownerReadWrite) async throws(AccountError) { try writeAtomically(to: file, permissions: permissions) }
 
-    func writeAtomically(to file: URL, permissions: FilePermissions) throws(DomainError<AccountReason>) {
-        try DomainError<AccountReason>.catching(subject: file.lastPathComponent) { try file.writeAtomically(self, permissions: permissions) }
+    func writeAtomically(to file: URL, permissions: FilePermissions) throws(AccountError) {
+        try AccountError.catching(subject: file.lastPathComponent) { try file.writeAtomically(self, permissions: permissions) }
     }
 }

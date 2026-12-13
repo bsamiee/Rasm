@@ -1,5 +1,4 @@
 internal import AppKit
-internal import Encoding
 @testable import Interface
 internal import SwiftUI
 internal import Testing

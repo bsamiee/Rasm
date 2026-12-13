@@ -1,7 +1,8 @@
 """Wheel build hook generating the PyOpenColorIO stubs with pybind11-stubgen from the OpenColorIO the build environment holds."""
 
+from dataclasses import replace
 import inspect
-from itertools import accumulate, pairwise
+from itertools import accumulate, takewhile
 import logging
 from pathlib import Path
 import re
@@ -25,7 +26,6 @@ from pybind11_stubgen.parser.mixins.fix import (
     FixBuiltinTypes,
     FixCurrentModulePrefixInTypeNames,
     FixMissing__all__Attribute,
-    FixMissing__future__AnnotationsImport,
     FixMissingEnumMembersAnnotation,
     FixMissingFieldDocString,
     FixMissingFixedSizeImport,
@@ -47,7 +47,7 @@ from pybind11_stubgen.parser.mixins.fix import (
 )
 from pybind11_stubgen.parser.mixins.parse import BaseParser, ExtractSignaturesFromPybind11Docstrings, ParserDispatchMixin
 from pybind11_stubgen.printer import Printer
-from pybind11_stubgen.structs import Argument, InvalidExpression, Module, QualifiedName, ResolvedType, Value
+from pybind11_stubgen.structs import Argument, Function, InvalidExpression, Module, QualifiedName, ResolvedType, Value
 from pybind11_stubgen.writer import Writer
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -136,7 +136,6 @@ class _Parser(
     _FixObjectReprDefaults,
     _FixModuleNames,
     LoggerData,
-    FixMissing__future__AnnotationsImport,
     FixMissing__all__Attribute,
     FixMissingNoneHashFieldAnnotation,
     FixMissingImports,
@@ -170,7 +169,20 @@ class _Parser(
     LogErrors,
     SuggestCxxSignatureFix,
 ):
-    """The mixins `stub_parser_from_args` composes with no option set, led by the two fixes this hook adds."""
+    """Default stubgen mixins with fixes for OpenColorIO's names and opaque defaults."""
+
+
+# --- [PRINTER] --------------------------------------------------------------------------
+
+
+class _Printer(Printer):
+    @override
+    def print_function(self, func: Function) -> list[str]:
+        """Drops defaults before a required positional argument, preserving keyword-only defaults."""
+        positional = takewhile(lambda arg: not (arg.kw_only or arg.variadic or arg.kw_variadic), func.args)
+        required = max((index for index, arg in enumerate(positional) if arg.default is None), default=-1)
+        args = [replace(arg, default=None) if index < required and arg.default is not None else arg for index, arg in enumerate(func.args)]
+        return super().print_function(replace(func, args=args))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -181,19 +193,6 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        def ordered(line: str, /) -> str:
-            """Drops the default of each parameter a required one follows, the order pybind11 binds and Python refuses."""
-            head, opened, rest = line.partition("(")
-            depths = tuple(accumulate(1 if char in "([{" else -1 if char in ")]}" else 0 for char in rest))
-            if not (head.lstrip().startswith("def ") and opened and -1 in depths):
-                return line
-            close = depths.index(-1)
-            cuts = (-1, *(index for index, (char, depth) in enumerate(zip(rest[:close], depths, strict=False)) if char == "," and depth == 0), close)
-            parameters = tuple(rest[start + 1 : end].strip() for start, end in pairwise(cuts))
-            last = max((index for index, parameter in enumerate(parameters) if "=" not in parameter and not parameter.startswith(("*", "/"))), default=-1)
-            required = tuple(parameter.partition("=")[0].rstrip() if index < last else parameter for index, parameter in enumerate(parameters))
-            return line if required == parameters else f"{head}({', '.join(required)}{rest[close:]}"
-
         self.generated = TemporaryDirectory()
         parser = _Parser()  # type: ignore[no-untyped-call]
         parser.set_pybind11_enum_locations({re.compile(r".*"): f"{_MODULE}.{_MODULE}"})
@@ -201,12 +200,10 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
         records.setFormatter(logging.Formatter("%(name)s - [%(levelname)7s] %(message)s"))
         logger.addHandler(records)
         try:
-            run(parser, Printer(invalid_expr_as_ellipses=True, print_value_comments=False), [_MODULE], self.generated.name, root_suffix=_SUFFIX, dry_run=False, writer=Writer())
+            run(parser, _Printer(invalid_expr_as_ellipses=True), [_MODULE], self.generated.name, root_suffix=_SUFFIX, dry_run=False, writer=Writer())
         finally:
             logger.removeHandler(records)
         root = Path(self.generated.name, f"{_MODULE}{_SUFFIX}")
-        for stub in root.rglob("*.pyi"):
-            stub.write_text("".join(ordered(line) for line in stub.read_text(encoding="utf-8").splitlines(keepends=True) if line.strip() != "from __future__ import annotations"), encoding="utf-8")
         placed = {str(root): root.name}
         build_data.update(force_include=placed, force_include_editable=placed)
 

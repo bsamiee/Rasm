@@ -7,6 +7,7 @@ using Rhino.Display;
 using Rhino.UI;
 using Rhino.UI.Controls;
 using Rhino.UI.Theme;
+using SuperLinq;
 
 namespace Rasm.Rhino.UI.Inputs;
 
@@ -88,7 +89,7 @@ internal sealed record RampShown(ColorRamp Ramp) {
         graphics.FillRectangle(Ramp.Stops[0].Color.ToEto(), new RectangleF(0f, 0f, (float)Ramp.Stops[0].Position * band.Width, band.Height));
         Ramp.Stops.Last.Iter(last => graphics.FillRectangle(last.Color.ToEto(), new RectangleF((float)last.Position * band.Width, 0f, (float)(1d - last.Position) * band.Width, band.Height)));
         graphics.DrawRectangle(zone.Entry.Enabled.Border, band);
-        Ramp.Stops.Iter((index, stop) => {
+        Ramp.Stops.ForEach((stop, index) => {
             float x = (float)stop.Position * band.Width;
             PointF[] tip = [new(x, band.Bottom), new(x - marker, band.Bottom + (marker * 2f)), new(x + marker, band.Bottom + (marker * 2f))];
             graphics.FillPolygon(Picked.Map(static picked => picked.Current) == Some(index) ? zone.Highlight : zone.Text.Enabled, tip);

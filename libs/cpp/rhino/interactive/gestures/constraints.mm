@@ -338,14 +338,33 @@ auto settings_of(const scene::Reader& reader, std::span<const Rail_path> rails, 
 
 // --- [GETTERS]
 
+Snap_exclusions::Snap_exclusions(const Settings& settings) {
+    const auto exclude = [&](const CRhinoObjRef& object) {
+        const ON_UUID id = object.ObjectUuid();
+        id == ON_nil_uuid ? static_cast<void>(0) : static_cast<void>(objects_[object.DocumentRuntimeSerialNumber()].AddUuid(id));
+    };
+    std::ranges::for_each(settings.excluded, exclude);
+    std::ranges::for_each(settings.previews, exclude);
+}
+
+auto Snap_exclusions::allows(const CRhinoGetPoint& getter) const -> bool {
+    const CRhinoSnapEvent& snap = getter.SnapEvent();
+    const auto excludes = [&](const CRhinoObjRef& reference) {
+        const auto document = objects_.find(reference.DocumentRuntimeSerialNumber());
+        return document != objects_.end() && document->second.FindUuid(reference.ObjectUuid());
+    };
+    return objects_.empty() || (snap.m_snap_mode == CRhinoAppSettings::os_none && !snap.m_bInferred) || !(excludes(snap.m_objref) || excludes(snap.m_second_objref));
+}
+
 namespace {
 
 auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> void {
     const auto flag = [mask = settings.flags](rasm_rhino_drag_flags bit) { return magic_enum::enum_flags_test(mask, bit); };
     const auto permit = [&flag](rasm_rhino_drag_flags bit) { return static_cast<BOOL32>(flag(bit)); };
     std::ranges::for_each(settings.base_object, [&](const CRhinoObjRef& object) { getter.SetBaseObjRef(object); });
-    const auto excluded = settings.excluded.or_else([&] -> std::optional<CRhinoObjRef> { return settings.previews.size() == 1U ? std::optional{settings.previews.front()} : std::nullopt; });
-    std::ranges::for_each(excluded, [&](const CRhinoObjRef& object) { getter.ProhibitObjectSnap(object.Object()); });
+    auto previews = settings.previews | std::views::transform(&CRhinoObjRef::Object) | std::views::filter([](const CRhinoObject* object) { return object != nullptr; });
+    const auto primary = settings.excluded.and_then([](const CRhinoObjRef& object) { return borrowed(object.Object()); });
+    getter.ProhibitObjectSnap(primary ? &*primary : previews.empty() ? nullptr : *previews.begin());
     std::ranges::for_each(settings.distance, [&](double distance) { getter.ConstrainDistanceFromBasePoint(distance); });
     std::ranges::for_each(settings.draw_bounds, [&](const ON_BoundingBox& bounds) { getter.SetDynamicDrawBounds(bounds); });
     getter.SetDrawsShadedMeshes(flag(rasm_rhino_drag_flags_shaded_meshes));
@@ -362,11 +381,6 @@ auto configure_point_aids(const Settings& settings, CRhinoGetPoint& getter) -> v
     getter.EnableCurveSnapPerpBar(curve_marks);
     getter.EnableCurveSnapArrow(curve_marks);
     getter.PermitElevatorMode(settings.elevator);
-}
-
-auto configure(const Settings& settings, auto& getter) -> std::expected<void, Refusal> {
-    std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
-    return apply_constraint(settings, getter).transform([&] { configure_point_aids(settings, getter); });
 }
 
 auto settings_of(const rasm_rhino_point_guide& guide) -> std::expected<Settings, Refusal> {
@@ -410,23 +424,22 @@ Defined_drag::Defined_drag(Subject& subject)
     SetCommandPrompt(subject.prompt());
 }
 
-auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, Refusal> { return configure(settings, getter); }
+auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, Refusal> {
+    std::ranges::for_each(settings.base, [&](const ON_3dPoint& base) { getter.SetBasePoint(base, true); });
+    return apply_constraint(settings, getter).transform([&] { configure_point_aids(settings, getter); });
+}
 
-auto apply(const Settings& settings, CRhinoGetXform& getter) -> std::expected<void, Refusal> {
-    return configure(settings, getter).transform([&] {
+auto Defined_drag::configure(const Settings& settings) -> std::expected<void, Refusal> {
+    return apply(settings, *this).transform([&] {
+        exclusions_ = Snap_exclusions{settings};
         std::ranges::for_each(settings.previews | std::views::transform([](const CRhinoObjRef& preview) { return borrowed(preview.Object()); }) | std::views::join,
-            [&](const CRhinoObject& object) { getter.AppendObject(&object); });
+            [&](const CRhinoObject& object) { AppendObject(&object); });
     });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_input_point_guide(void* getter, const rasm_rhino_point_guide* guide) noexcept {
     return boundary(
-        [](CRhinoGetPoint& point, const rasm_rhino_point_guide& description) {
-            return settings_of(description).and_then([&point](const Settings& settings) {
-                auto* const transform = dynamic_cast<CRhinoGetXform*>(&point);
-                return transform == nullptr ? apply(settings, point) : apply(settings, *transform);
-            });
-        },
+        [](CRhinoGetPoint& point, const rasm_rhino_point_guide& description) { return settings_of(description).and_then([&point](const Settings& settings) { return apply(settings, point); }); },
         borrowed(static_cast<CRhinoGetPoint*>(getter)),
         borrowed(guide));
 }

@@ -27,7 +27,7 @@ private struct AddAccountMenu: View {
     let store: AccountStore
 
     var body: some View {
-        Menu("Add Account") {
+        Menu("Add Account", systemImage: "person.badge.plus") {
             ForEach(Provider.allCases, id: \.self) { provider in
                 Button {
                     store.addAccount(provider)
@@ -61,8 +61,8 @@ private struct AccountMenuItems: View {
     var body: some View {
         switch store.accounts.index(id: model.id) {
         case let index?:
-            Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(index == store.accounts.startIndex)
-            Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(index == store.accounts.endIndex - 1)
+            Button("Move Up") { store.moveAccount(model, toward: .top) }.disabled(!store.canReorderAccounts || index == store.accounts.startIndex)
+            Button("Move Down") { store.moveAccount(model, toward: .bottom) }.disabled(!store.canReorderAccounts || index == store.accounts.endIndex - 1)
         case nil: EmptyView()
         }
         Divider()
@@ -77,34 +77,39 @@ struct MenuBarExtraContent: View {
     @Environment(\.panelAvailableSize) private var available
     @ScaledMetric(relativeTo: .body) var preferredWidth: CGFloat = 384
 
-    let store: @MainActor () -> Result<AccountStore, DomainError<ProcessReason>>?
+    let scroll = ScrollToken()
+    let store: @MainActor () -> Result<AccountStore, ProcessError>?
+    var signInObservedAt: @MainActor () -> Date = { .now }
 
     var body: some View {
         let current = store()
         let activeStore = current?[case: \.success]
-        let hasStatus = activeStore.map { active in active.authentication != nil || active.antigravityNotice != nil } == true
-        let limit = available.map { max(0, $0.height - 2 * theme.spacing.lg) }
+        let hasFooter = activeStore.map { active in !active.accounts.isEmpty || active.authentication != nil || active.antigravityNotice != nil } == true
+        let limit = available.map { max(0, $0.height - theme.spacing.lg) }
+        let observedAt = signInObservedAt()
         ActivityTimelineView(.everyMinute) { context in
             ScrollHost(
                 style: ScrollViewportStyle(
-                    scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(maxHeight: limit), edgeFadeStyle: .soft, floatingAccessories: hasStatus ? .bottomFooter : [])
+                    scrollerChrome: .overlayNoSlot, elasticity: .clamped, sizing: .fitted(maxHeight: limit), edgeFadeStyle: .soft, floatingAccessories: hasFooter ? .bottomFooter : []), token: scroll
             ) {
-                accounts(current, at: context.date).padding(.horizontal, theme.spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
+                accounts(current, at: context.date, signInObservedAt: observedAt).padding([.horizontal, .top], theme.spacing.lg).frame(maxWidth: .infinity, alignment: .leading)
             } footer: {
                 switch activeStore {
-                case let store? where hasStatus: StatusRow(store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item)
+                case let store? where hasFooter: StatusRow(store: store).padding(.horizontal, theme.spacing.lg).padding(.top, theme.spacing.item)
                 default: EmptyView()
                 }
             }
-        }.padding(.vertical, theme.spacing.lg).frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(store: { activeStore }) }
+        }.padding(.bottom, theme.spacing.lg).frame(width: min(preferredWidth, available?.width ?? preferredWidth)).contentShape(.interaction, .rect).contextMenu {
+            RelayMenuItems(store: { activeStore })
+        }
     }
 
-    @ContentBuilder private func accounts(_ store: Result<AccountStore, DomainError<ProcessReason>>?, at now: Date) -> some View {
+    @ContentBuilder private func accounts(_ store: Result<AccountStore, ProcessError>?, at now: Date, signInObservedAt: Date) -> some View {
         switch store {
         case .success(let store):
             switch store.storageState {
             case .available where store.accounts.isEmpty: AddAccountMenu(store: store).fixedSize().frame(maxWidth: .infinity).padding(.vertical, theme.spacing.item)
-            case .available: AccountCards(accounts: store.accounts, store: store, now: now)
+            case .available: AccountCards(accounts: store.accounts, store: store, now: now, signInObservedAt: signInObservedAt)
             case .loading: loading
             case .unavailable(let error): ContentUnavailableView("Accounts Could Not Be Loaded", systemImage: "exclamationmark.triangle", description: Text(error.localizedDescription))
             }
@@ -127,39 +132,41 @@ private struct StatusRow: View {
             case (let pending?, _):
                 HStack(spacing: theme.spacing.item) {
                     switch pending.phase {
-                    case .pending, .cancelling: ProgressView().controlSize(.small)
+                    case .pending, .cancelling: ProgressView().controlSize(.small).accessibilityHidden(true)
                     case .refused: Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+                    case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
                     }
                     Text(description(of: pending)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: theme.spacing.item)
                     let help: LocalizedStringKey =
                         switch pending.phase {
-                        case .refused: "Dismiss"
+                        case .refused, .connected: "Dismiss"
                         case .pending, .cancelling: "Cancel sign-in"
                         }
                     Button {
                         switch pending.phase {
-                        case .refused: store.dismissAuthentication()
+                        case .refused, .connected: store.dismissAuthentication()
                         case .pending, .cancelling: store.cancelAuthentication()
                         }
                     } label: {
-                        Image(systemName: "xmark")
-                    }.buttonStyle(.accessoryBar).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
+                        Image(systemName: "xmark").accessibilityHidden(true)
+                    }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).disabled(pending.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
                 }
             case (nil, let notice?): Label(notice, systemImage: "exclamationmark.circle").fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-            case (nil, nil): EmptyView()
+            case (nil, nil):
+                AddAccountMenu(store: store).menuStyle(.button).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .capsule)).fixedSize().frame(
+                    maxWidth: .infinity, alignment: .trailing)
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
     }
 
     private func description(of pending: AuthenticationPresentation) -> String {
         switch pending.phase {
-        case .pending:
-            store.accounts[id: pending.id].map { model in "Sign in as \(model.identity.email) in browser" }
-                ?? "Sign in to \(pending.provider.name) in browser"
+        case .pending: store.accounts[id: pending.id].map { model in "Sign in to \(model.account.identifyingName) in your browser" } ?? "Sign in to \(pending.provider.name) in your browser"
         case .cancelling: "Canceling sign-in"
-        case .refused(.differentAccount(let email, .none)): "Signed-in account is not \(email)"
-        case .refused(.differentAccount(let email, let actual?)): "Signed in as \(actual), not \(email)"
+        case .connected: "Connected \(store.accounts[id: pending.id]?.account.identifyingName ?? pending.provider.name)"
+        case .refused(.differentAccount(let email, .none)): "Choose \(email) when signing in"
+        case .refused(.differentAccount(let email, let actual?)): "Signed in to \(actual). Choose \(email) when signing in."
         case .refused(.alreadyConnected(let email)): "\(email) is already connected"
         case .refused(.failure(let error)): error.localizedDescription
         }
@@ -174,22 +181,24 @@ struct AccountCards: View {
     let accounts: IdentifiedArrayOf<AccountModel>
     let store: AccountStore
     let now: Date
+    var signInObservedAt: Date?
 
     var body: some View {
-        VStack(spacing: theme.spacing.xl) { ForEach(accounts) { model in AccountCard(model: model, store: store, now: now, remove: { confirmRemoval(of: model) }) }.reorderable() }
-            .reorderContainer(for: AccountModel.self, isEnabled: accounts.count > 1, move: store.moveAccounts)
-            .onDisappear { removalTask?.cancel() }
+        VStack(spacing: theme.spacing.xl) {
+            ForEach(accounts) { model in AccountCard(model: model, store: store, now: now, signInObservedAt: signInObservedAt, remove: { confirmRemoval(of: model) }) }.reorderable()
+        }.reorderContainer(for: AccountModel.self, isEnabled: store.canReorderAccounts, move: store.moveAccounts).onDisappear { removalTask?.cancel() }
     }
 
     private func confirmRemoval(of model: AccountModel) {
-        let email = model.identity.email
+        let account = model.account
+        let name = account.identifyingName
         let tool = model.provider.tool
         let wasActive = model.isActive
         let message: LocalizedStringResource =
             switch (model.provider, wasActive) {
-            case (.antigravity, _): "Relay stops tracking \(email)."
-            case (.claude, true), (.openAI, true): "Relay deletes the credential for \(email) and signs \(tool) out."
-            case (.claude, false), (.openAI, false): "Relay deletes the credential for \(email)."
+            case (.antigravity, _): "Relay stops tracking \(name)."
+            case (.claude, true), (.openAI, true): "Relay deletes the credential for \(name) and signs \(tool) out."
+            case (.claude, false), (.openAI, false): "Relay deletes the credential for \(name)."
             }
         let configuration = OverlayConfirmConfiguration("Remove Account", message: message, confirmLabel: "Remove Account", cancelLabel: "Cancel", isDestructive: true)
         switch (removalTask, overlays) {
@@ -197,7 +206,8 @@ struct AccountCards: View {
             removalTask = Task(name: "Confirm Account Removal") {
                 defer { removalTask = nil }
                 switch await Result(catching: { () async throws(CancellationError) in try await controller.confirm(configuration) }) {
-                case .success(true) where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.email == email
+                case .success(true)
+                where !Task.isCancelled && store.accounts[id: model.id] === model && store.canRemove(model) && model.identity.isSameAccount(as: account.identity)
                     && (model.provider == .antigravity || model.isActive == wasActive):
                     store.remove(model.id)
                 default: break
@@ -209,115 +219,140 @@ struct AccountCards: View {
 }
 
 struct AccountCard: View {
-    @FocusState private var glyphFocused: Bool
+    @Environment(\.buttonMetrics) private var metrics
     @Environment(\.controlSize) private var controlSize
     @Environment(\.theme) private var theme
 
     let model: AccountModel
     let store: AccountStore
     let now: Date
+    var signInObservedAt: Date?
     let remove: () -> Void
 
-    private var glyphExtent: CGFloat {
-        switch controlSize {
-        case .mini: 20
-        case .small: 24
-        case .regular: 28
-        case .large: 32
-        case .extraLarge: 36
-        @unknown default: 28
-        }
-    }
-
-    private var expiredSignIn: Date? { model.usage.usage?.signInExpiresAt.flatMap { expiry in expiry <= now ? expiry : nil } }
-
-    private var note: String? {
+    private func note(for signIn: SignInCause?) -> String? {
         let parts: [String?] =
-            switch (model.signIn, model.usage.usage, expiredSignIn) {
-            case (_, _, .some(let expiry)), (.expired(let expiry), _, .none): ["Sign-in expired \(expiry.formatted(.monthDay))"]
-            case (.missing, _, .none): ["Signed out"]
-            case (.ended, _, .none): ["Signed out by \(model.provider.tool)"]
-            case (.otherAccount, _, .none): ["Signed in to another account"]
-            case (.none, _, .none) where model.failure?.operation == .activate: [model.failure?.cause.localizedDescription]
-            case (.none, .none, .none): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.localizedDescription ?? "Usage unavailable"]
-            case (.none, .some(let reading), .none) where reading.windows.isEmpty: [reading.isBlocked(at: now) ? "Blocked" : "Usage unavailable"]
-            case (.none, .some(let reading), .none):
-                (reading.isBlocked(at: now) ? ["Blocked", reading.blockingReset(at: now)?.resetText(at: now)] : []) + [
-                    model.usage.is(\.stale) ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
-                ]
+            switch (signIn, model.usage.usage) {
+            case (.expired(let expiry), _): ["Sign-in expired \(expiry.formatted(.monthDay))"]
+            case (.missing, _) where model.provider == .openAI && !model.isActive: ["Sign in here to refresh this account"]
+            case (.missing, _): ["Signed out"]
+            case (.ended, _): ["Signed out by \(model.provider.tool)"]
+            case (.otherAccount, _): ["Signed in to another account"]
+            case (nil, _) where model.failure?.operation == .activate: [model.failure?.cause.localizedDescription]
+            case (nil, nil): [model.running?.kind == .refresh ? "Checking usage…" : model.failure?.cause.localizedDescription ?? "Usage unavailable"]
+            case (nil, let reading?): usageNotes(reading)
             }
         let text = parts.compactMap(\.self)
         return text.isEmpty ? nil : text.joined(separator: readingSeparator)
     }
 
-    var body: some View {
-        let role = MeterStyle.labelRole(for: controlSize)
-        VStack(alignment: .leading, spacing: theme.spacing.item) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("\(model.identity.email) \(Text(model.provider.name).foregroundStyle(theme.colors.secondary))").fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: theme.spacing.md)
-                switch model.usage.usage?.signInExpiresAt {
-                case let expiry? where expiry > now:
-                    let tooltip = "Sign-in expires \(expiry.formatted(.detail))"
-                    Text(expiry, format: .monthDay).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).help(tooltip).accessibilityLabel(tooltip)
-                default: EmptyView()
-                }
-            }
-            HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
-                providerGlyph
-                VStack(alignment: .leading, spacing: theme.spacing.item) {
-                    gauges
-                    note.map { Text($0).font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true) }
-                }.frame(maxWidth: .infinity, alignment: .leading).firstTextMidlineGuide(role: role)
-            }
-        }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }
+    private func usageNotes(_ reading: AccountUsage) -> [String?] {
+        let stale = model.usage.is(\.stale)
+        let reported = reading.reportedRestriction?.label
+        let prior = (stale ? reported : nil) ?? reading.retainedRestriction?.label
+        let unavailable = reading.windows.keys.allSatisfy { reading.retainedWindows.contains($0) }
+        return [
+            stale ? nil : reported, prior.map { "Last report showed \($0.lowercased())" },
+            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label,
+            unavailable && reported == nil && reading.unlimitedSpend == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
+            stale ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
+        ]
     }
 
-    @ContentBuilder private var providerGlyph: some View {
-        let needsLogin = model.signIn != nil || expiredSignIn != nil
-        ZStack {
+    var body: some View {
+        let role = MeterStyle.labelRole(for: controlSize)
+        let account = model.account
+        let plan = model.provider == .openAI ? model.identity.plan.flatMap(CodexProtocol.planLabel) : nil
+        let detail = [model.provider.name, plan].compactMap(\.self).joined(separator: readingSeparator)
+        let accountLabel = Text([account.identifyingName, model.provider.name, plan].compactMap(\.self).joined(separator: readingSeparator))
+        let signIn = model.signInPresentation(at: signInObservedAt ?? now)
+        let needsLogin = signIn.cause != nil
+        let operationStatus: Text? =
+            switch model.running?.kind {
+            case .activate: Text("Switching accounts…")
+            case .signIn: Text("Signing in…")
+            case .refresh, .remove, nil: nil
+            }
+        VStack(alignment: .leading, spacing: theme.spacing.item) {
+            HStack(spacing: theme.spacing.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.xs) {
+                    HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+                        Text(account.personLabel).font(theme.typography.headline).truncationMode(.middle)
+                        Text(detail).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).layoutPriority(1)
+                    }.lineLimit(1).allowsTightening(true).accessibilityElement(children: .ignore).accessibilityLabel(accountLabel).accessibilityValue(operationStatus ?? Text("Active account"), isEnabled: model.isActive && !needsLogin)
+                        .accessibilityAddTraits(.isHeader).help(accountLabel)
+                    Spacer(minLength: 0)
+                    switch signIn.expiresAt {
+                    case let expiry?:
+                        let tooltip = Text("Sign-in expires \(expiry, format: .detail)")
+                        Text(expiry, format: .monthDay).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).help(tooltip).accessibilityLabel(tooltip)
+                    default: EmptyView()
+                    }
+                }
+                Menu {
+                    AccountMenuItems(store: store, model: model, remove: remove)
+                } label: {
+                    Image(systemName: "ellipsis").accessibilityHidden(true)
+                }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).controlSize(.small).fixedSize().accessibilityLabel(
+                    Text("Actions for \(accountLabel)")
+                ).help("Account actions")
+            }
+            HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {
+                providerGlyph(for: accountLabel, needsLogin: needsLogin, operationStatus: operationStatus)
+                VStack(alignment: .leading, spacing: theme.spacing.item) {
+                    let status = note(for: signIn.cause).map { Text($0).font(theme.typography.font(for: role)).foregroundStyle(theme.colors.secondary).fixedSize(horizontal: false, vertical: true) }
+                    switch model.usage.usage {
+                    case let usage? where !usage.windows.isEmpty:
+                        gauges(usage).firstTextMidlineGuide(role: role)
+                        status
+                    default: status?.firstTextMidlineGuide(role: role)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }.contentShape(.interaction, .rect).contextMenu { AccountMenuItems(store: store, model: model, remove: remove) }.accessibilityElement(children: .contain)
+    }
+
+    private func providerGlyph(for account: Text, needsLogin: Bool, operationStatus: Text?) -> some View {
+        let extent = metrics.minimumDimension
+        let size = max(0, extent - 2 * metrics.padding.height)
+        let mark = (needsLogin ? Image(systemName: "person.crop.circle") : Image(model.provider.symbol)).resizable().scaledToFit().accessibilityHidden(true).frame(width: size, height: size)
+        return ZStack {
             switch (needsLogin, model.isActive) {
-            case (false, true):
-                Image(model.provider.symbol).accessibilityLabel(model.provider.name).accessibilityValue("Active account").help("Active account")
+            case (false, true): mark.foregroundStyle(theme.colors.accent).help("Active account")
             default:
                 let title: LocalizedStringKey = needsLogin ? "Sign in" : "Switch account"
+                let enabled = needsLogin ? store.canSignIn(model) : store.canActivate(model)
                 Button {
                     needsLogin ? store.signIn(model.id) : store.activate(model.id)
                 } label: {
-                    switch needsLogin {
-                    case true: Image(systemName: "person.crop.circle").imageScale(.large)
-                    case false: Image(model.provider.symbol)
-                    }
-                }.buttonStyle(.plain).focused($glyphFocused).focusEffectDisabled()
-                    .frame(width: glyphExtent, height: glyphExtent).contentShape(.interaction, Circle())
-                    .focusVisibleRing(isFocused: glyphFocused, in: Circle()).interactiveControl(cursor: .link, in: Circle())
-                    .disabled(needsLogin ? !store.canSignIn(model) : !store.canActivate(model))
-                    .accessibilityLabel(Text(title)).accessibilityHint(Text(model.identity.email)).help(Text(title))
+                    mark
+                }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .circle)).cursorStyle(enabled ? .link : nil).disabled(!enabled).accessibilityLabel(
+                    Text("\(Text(title)) for \(account)")
+                ).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
             }
-            switch model.running?.kind {
-            case .activate, .signIn: ProgressView().controlSize(.mini)
-            case .refresh, .remove, nil: EmptyView()
-            }
-        }.foregroundStyle(theme.colors[model.isActive ? .accent : .secondary]).frame(width: glyphExtent, height: glyphExtent)
+            operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
+        }.frame(width: extent, height: extent)
     }
 
-    @ContentBuilder private var gauges: some View {
-        switch model.usage.usage {
-        case let usage? where !usage.windows.isEmpty:
-            let isCurrent = model.usage.is(\.current)
-            VStack(alignment: .leading, spacing: theme.spacing.item) {
-                ForEach(usage.windows.values, id: \.kind) { window in
-                    let hasReset = window.hasReset(at: now)
-                    let activeReading = isCurrent && !hasReset
-                    Gauge(value: hasReset ? 0 : window.fraction) {
-                        Text(window.kind.name).lineLimit(1).foregroundStyle(theme.colors[activeReading ? .primary : .secondary])
-                    } currentValueLabel: {
-                        Text(window.reading(at: now)).lineLimit(1).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).layoutPriority(1)
-                    }.gaugeStyle(.meter(tone: activeReading ? .accent : .muted)).frame(maxWidth: .infinity, alignment: .leading).help(
-                        window.resetsAt.map { reset in reset.formatted(.detail) } ?? "No reset")
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        default: EmptyView()
-        }
+    private func gauges(_ usage: AccountUsage) -> some View {
+        let isCurrent = model.usage.is(\.current)
+        return VStack(alignment: .leading, spacing: theme.spacing.item) {
+            ForEach(usage.displayedWindows(at: isCurrent ? now : usage.observedAt), id: \.kind) { window in
+                let fresh = isCurrent && !usage.retainedWindows.contains(window.kind)
+                let hasReset = fresh && window.hasReset(at: now)
+                let activeReading = fresh && !hasReset
+                let reset: Text =
+                    switch (fresh, window.resetsAt) {
+                    case (false, _): Text("Previous reading")
+                    case (true, let time?) where hasReset: Text("Reset \(time, format: .detail)")
+                    case (true, let time?): Text("Resets \(time, format: .detail)")
+                    case (true, nil): Text("No reset scheduled")
+                    }
+                Gauge(value: hasReset ? 0 : window.fraction) {
+                    Text(window.name).foregroundStyle(theme.colors[activeReading ? .primary : .secondary]).fixedSize(horizontal: false, vertical: true)
+                } currentValueLabel: {
+                    Text(window.reading(at: fresh ? now : nil)).foregroundStyle(theme.colors[activeReading ? .secondary : .muted]).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
+                }.gaugeStyle(.meter(tone: activeReading ? .accent : .muted)).frame(maxWidth: .infinity, alignment: .leading).help(reset).accessibilityHint(reset)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

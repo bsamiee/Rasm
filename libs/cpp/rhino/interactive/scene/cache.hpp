@@ -23,6 +23,8 @@ namespace rasm::rhino::scene {
 // --- [TYPES] ----------------------------------------------------------------------------
 
 struct Clock : std::chrono::steady_clock {
+    static auto at_uptime(time_point boot, double seconds) noexcept -> time_point { return boot + std::chrono::duration_cast<duration>(std::chrono::duration<double>{seconds}); }
+
     static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
 };
 
@@ -82,6 +84,11 @@ struct Shaft {
     std::optional<ON_Interval> span;
 };
 
+struct Dashes {
+    ON_SHA1_Hash digest;
+    std::vector<ON_Line> lines;
+};
+
 struct Stroke {
     std::unique_ptr<ON_Curve> curve;
     std::optional<ON_NurbsCurve> nurbs{};
@@ -90,6 +97,7 @@ struct Stroke {
     CRhinoCacheHandle cache{};
     std::vector<Pen> pens{};
     std::optional<Shaft> shaft{};
+    std::optional<Dashes> dashes{};
     std::array<CRhinoCacheHandle, 2> head_caches{};
     std::array<ON_Arrowhead::arrow_type, 2> heads{};
     bool inked{};
@@ -117,17 +125,18 @@ struct Marks {
 };
 
 struct Primitive_cache {
+    std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
+    std::shared_ptr<const ON_Brep> form{};
     std::vector<Stroke> strokes{};
     std::vector<Run> runs{};
-    std::optional<ON_Hatch> fill{};
-    std::shared_ptr<const ON_Brep> form{};
     std::vector<ON_NurbsCurve> edges{};
-    std::unique_ptr<ON_Annotation, std::default_delete<ON_Object>> annotation{};
     CRhinoSubDDisplay subd{};
-    std::optional<CDisplayPipelineMaterial> material{};
     CRhinoCacheHandle filled{};
     CRhinoCacheHandle wires{};
     Marks marks{};
+    std::optional<ON_Hatch> fill{};
+    std::optional<CDisplayPipelineMaterial> material{};
+    bool meshed{};
     ON_SHA1_Hash digest{};
 };
 
@@ -324,6 +333,10 @@ inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
 
 inline auto visible(const ON_Color& color) -> bool { return color.FractionAlpha() < 1.0; }
 
+inline auto shades(const CDisplayPipelineMaterial& material, const ON_Color& fill, const ON_Xform& model) -> bool {
+    return visible(fill) && (material.m_FrontMaterial.m_textures.Count() == 0 || model.IsSimilarity() != 0);
+}
+
 auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rasm_rhino_range;
 
 auto is_selected(const Reader& reader, const Selection& selection) -> bool;
@@ -359,6 +372,8 @@ auto fit_to_port(const List& list, Evaluation& evaluation, const Selection& sele
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> void;
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
+
+auto frame_serial(const CRhinoDisplayPipeline& pipeline) -> unsigned int;
 
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::optional<Evaluation&>;
 
@@ -416,7 +431,9 @@ auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rh
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void;
 
-auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> std::expected<void, Refusal>;
+auto render_form(Primitive_cache& built [[clang::lifetimebound]]) -> std::optional<const ON_Brep&>;
+
+auto draw(List& list, State& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

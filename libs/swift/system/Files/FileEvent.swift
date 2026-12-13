@@ -2,7 +2,7 @@ public import CasePaths
 public import CoreServices.FSEvents
 internal import Darwin
 public import Dispatch
-public import Encoding
+internal import Encoding
 public import Foundation
 public import System
 
@@ -81,9 +81,9 @@ public struct FileEvent: Equatable, Sendable {
             fileprivate var deliveries: AsyncStream<Stream.Batch>.Iterator
             fileprivate var nextOrdinal: UInt64 = 0
 
-            public mutating func next() async -> Result<Delivery, DomainError<FileReason>>? { await next(isolation: #isolation) }
+            public mutating func next() async -> Result<Delivery, FileError>? { await next(isolation: #isolation) }
 
-            public mutating func next(isolation actor: isolated (any Actor)?) async -> Result<Delivery, DomainError<FileReason>>? {
+            public mutating func next(isolation actor: isolated (any Actor)?) async -> Result<Delivery, FileError>? {
                 (await deliveries.next(isolation: actor)).map { batch in
                     defer { nextOrdinal = batch.ordinal &+ 1 }
                     return batch.result.map { delivery in
@@ -143,18 +143,14 @@ public struct FileEvent: Equatable, Sendable {
         return events
     }
 
-    public static func presence(of file: URL) -> some AsyncSequence<Result<Bool, DomainError<FileReason>>, Never> & Sendable {
-        events(of: [file]).map { delivery in
-            delivery.flatMap { _ in Result { () throws(DomainError<FileReason>) in try DomainError<FileReason>.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } }
-        }
+    public static func presence(of file: URL) -> some AsyncSequence<Result<Bool, FileError>, Never> & Sendable {
+        events(of: [file]).map { delivery in delivery.flatMap { _ in Result { () throws(FileError) in try FileError.ifPresent(file) { try file.filePath.stat(followTargetSymlink: false) } != nil } } }
     }
 
-    public static func written<Value, Failure: Error>(
-        _ files: [URL], during work: () async throws(Failure) -> Value
-    ) async throws(Failure) -> (value: Value, written: Result<[URL], DomainError<FileReason>>) {
-        let before = Result { () throws(DomainError<FileReason>) in try files.map(modifications(of:)) }
+    public static func written<Value, Failure: Error>(_ files: [URL], during work: () async throws(Failure) -> Value) async throws(Failure) -> (value: Value, written: Result<[URL], FileError>) {
+        let before = Result { () throws(FileError) in try files.map(modifications(of:)) }
         let value = try await work()
-        let written = before.flatMap { before in Result { () throws(DomainError<FileReason>) in try diffModifications(before: before, after: files.map(modifications(of:)), files: files) } }
+        let written = before.flatMap { before in Result { () throws(FileError) in try diffModifications(before: before, after: files.map(modifications(of:)), files: files) } }
         return (value, written)
     }
 
@@ -202,10 +198,10 @@ public struct FileEvent: Equatable, Sendable {
         init(_ stat: Stat) { (inode, device, size, modified) = (stat.inode, stat.deviceID, stat.size, Duration(stat.st_mtim)) }
     }
 
-    private static func modifications(of document: URL) throws(DomainError<FileReason>) -> [FilePath: FileStamp] {
+    private static func modifications(of document: URL) throws(FileError) -> [FilePath: FileStamp] {
         var document = document
         document.removeAllCachedResourceValues()
-        return try DomainError<FileReason>.ifPresent(document) { () throws -> [FilePath: FileStamp] in
+        return try FileError.ifPresent(document) { () throws -> [FilePath: FileStamp] in
             let root = try document.resourceValues(forKeys: [.isPackageKey])
             var failure: (any Error)?
             let enumerator =
@@ -234,7 +230,7 @@ public struct FileEvent: Equatable, Sendable {
 
         struct Batch: Sendable {
             let ordinal: UInt64
-            let result: Result<Delivery, DomainError<FileReason>>
+            let result: Result<Delivery, FileError>
             let rescan: FileEvent
         }
 
@@ -269,7 +265,7 @@ public struct FileEvent: Equatable, Sendable {
                 }
             }
 
-            init(_ target: Target) throws(DomainError<FileReason>) {
+            init(_ target: Target) throws(FileError) {
                 switch target {
                 case let .host(files, excluding: excluded):
                     paths = try files.map(Self.absolutePath)
@@ -290,10 +286,10 @@ public struct FileEvent: Equatable, Sendable {
                     }
                     scope = bindings.contains { $0.1 == nil } ? nil : .host(Dictionary(uniqueKeysWithValues: bindings.compactMap { path, database in database.map { (path, $0) } }))
                 case let .volume(path, mountedAt: mountURL, excluding: excluded):
-                    let mount = try DomainError<FileReason>.catching(subject: mountURL.path(percentEncoded: false)) { try mountURL.canonical().filePath }
+                    let mount = try FileError.catching(subject: mountURL.path(percentEncoded: false)) { try mountURL.canonical().filePath }
                     paths = [try Self.relativePath(path, at: mount)]
-                    exclusions = try excluded.map { (path: FilePath) throws(DomainError<FileReason>) in try Self.relativePath(path, at: mount) }
-                    let metadata = try DomainError<FileReason>.catching(subject: mount.string) { () throws(Errno) in
+                    exclusions = try excluded.map { (path: FilePath) throws(FileError) in try Self.relativePath(path, at: mount) }
+                    let metadata = try FileError.catching(subject: mount.string) { () throws(Errno) in
                         switch try VolumeInfo(at: mount).mountPoint {
                         case mount: try mount.stat(followTargetSymlink: false)
                         default: throw .invalidArgument
@@ -311,14 +307,14 @@ public struct FileEvent: Equatable, Sendable {
                 }
             }
 
-            private static func absolutePath(_ url: URL) throws(DomainError<FileReason>) -> FilePath {
+            private static func absolutePath(_ url: URL) throws(FileError) -> FilePath {
                 switch FilePath(url) {
                 case let path? where path.isAbsolute && FilePath(path.string) == path: path
                 default: throw .init(file: url, reason: .system(.invalidArgument))
                 }
             }
 
-            private static func relativePath(_ path: FilePath, at mount: FilePath) throws(DomainError<FileReason>) -> FilePath {
+            private static func relativePath(_ path: FilePath, at mount: FilePath) throws(FileError) -> FilePath {
                 switch (path.isRelative, path.isLexicallyNormal, path.components.first?.kind, FilePath(path.string)) {
                 case (_, _, .parentDirectory, _): throw .init(subject: mount.string, reason: .system(.invalidArgument))
                 case (true, true, _, path): path
@@ -349,7 +345,7 @@ public struct FileEvent: Equatable, Sendable {
         nonisolated func enqueue(_ work: @escaping @Sendable (isolated Stream) -> Void) { queue.async { [self] in assumeIsolated(work) } }
 
         func start(_ target: Target, since previous: History?, selfEvents: SelfEvents, latency: Duration) {
-            do throws(DomainError<FileReason>) {
+            do throws(FileError) {
                 let watch = try Watch(target)
                 self.watch = watch
                 switch (watch.paths.isEmpty, latency < .zero) {
@@ -390,7 +386,7 @@ public struct FileEvent: Equatable, Sendable {
             }
         }
 
-        private func deliver(_ result: Result<Delivery, DomainError<FileReason>>) {
+        private func deliver(_ result: Result<Delivery, FileError>) {
             let rescan = FileEvent(url: watch?.rescanRoot ?? URL(filePath: "/", directoryHint: .isDirectory), flags: [.mustScanSubDirs, .userDropped], id: 0, inode: nil, documentIdentifier: nil)
             continuation.yield(Batch(ordinal: ordinal, result: result, rescan: rescan))
             ordinal &+= 1
@@ -459,7 +455,7 @@ public struct FileEvent: Equatable, Sendable {
         @safe struct Handle: ~Copyable {
             let stream: FSEventStreamRef
 
-            init(watching watch: Watch, since: FSEventStreamEventId?, selfEvents: SelfEvents, latency: Duration, for owner: Stream) throws(DomainError<FileReason>) {
+            init(watching watch: Watch, since: FSEventStreamEventId?, selfEvents: SelfEvents, latency: Duration, for owner: Stream) throws(FileError) {
                 let extended: Int = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData | kFSEventStreamCreateWithDocID
                 let watched: Int = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagMarkSelf
                 let own: Int =
@@ -488,14 +484,13 @@ public struct FileEvent: Equatable, Sendable {
                     case nil: unsafe FSEventStreamCreate(nil, callback, &context, paths, cursor, interval, options)
                     case let volume?: unsafe FSEventStreamCreateRelativeToDevice(nil, callback, &context, volume.device, paths, cursor, interval, options)
                     }
-                let watchFailure = DomainError<FileReason>(
-                    subject: watch.volume == nil ? watch.paths.map(\.string).joined(separator: ", ") : watch.rescanRoot.path(percentEncoded: false), reason: .watchFailed)
+                let watchFailure = FileError(subject: watch.volume == nil ? watch.paths.map(\.string).joined(separator: ", ") : watch.rescanRoot.path(percentEncoded: false), reason: .watchFailed)
                 switch unsafe created {
                 case nil: throw watchFailure
                 case let created?:
                     unsafe FSEventStreamSetDispatchQueue(created, owner.queue)
                     let excluded = watch.exclusions.isEmpty || (unsafe FSEventStreamSetExclusionPaths(created, watch.exclusions.map(\.string) as CFArray))
-                    let failure: DomainError<FileReason>? =
+                    let failure: FileError? =
                         excluded ? ((unsafe FSEventStreamStart(created)) ? nil : watchFailure) : .init(subject: watch.exclusions.map(\.string).joined(separator: ", "), reason: .exclusionFailed)
                     switch failure {
                     case nil: unsafe stream = created

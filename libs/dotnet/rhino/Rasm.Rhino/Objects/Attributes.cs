@@ -77,7 +77,9 @@ public static class AttributeEdits {
         Step.Of<ObjectAttributes>(staged => {
             HashSet<Guid> held = toHashSet(staged.GetHideInDetailOverrides());
             HashSet<Guid> wanted = toHashSet(details);
-            return toSeq(held - wanted).ForAll(staged.RemoveHideInDetailOverride) && toSeq(wanted - held).ForAll(staged.AddHideInDetailOverride);
+            toSeq(held - wanted).Iter(detail => staged.RemoveHideInDetailOverride(detail));
+            toSeq(wanted - toHashSet(staged.GetHideInDetailOverrides())).Iter(detail => staged.AddHideInDetailOverride(detail));
+            return toHashSet(staged.GetHideInDetailOverrides()) == wanted;
         });
 
     public static Step<ObjectAttributes> AddDecal(DecalCreateParams decal) =>
@@ -87,11 +89,11 @@ public static class AttributeEdits {
         });
 
     [SupportedOSPlatform("macos")]
-    internal static unsafe IO<Unit> ClearOverride(ObjectAttributes staged, Guid viewport) =>
+    internal static unsafe IO<Unit> WriteOverride(ObjectAttributes staged, Guid viewport, Option<Guid> mode) =>
         IO.lift(() => {
-            rasm_rhino_status status = NativeMethods.rasm_rhino_document_override_clear((void*)NonConstPointer(staged), viewport);
+            rasm_rhino_status status = NativeMethods.rasm_rhino_document_override_write((void*)NonConstPointer(staged), viewport, Conversions.Unset(mode));
             GC.KeepAlive(staged);
-            return status.ToFin(viewport, unit);
+            return status.ToFin((viewport, mode), unit);
         });
 
     [SupportedOSPlatform("macos")]

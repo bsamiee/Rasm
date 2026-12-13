@@ -15,12 +15,13 @@ let linkChecks: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-let cTargets: [Target] = [
+let nativeLibraries: [Target] = [
     .systemLibrary(name: "DarwinC", path: "libs/swift/system/DarwinC/include"), .systemLibrary(name: "DarwinExportsABI", path: "libs/swift/macos/DarwinExports/include"),
-    .systemLibrary(name: "ImagingLayout", path: "libs/cpp/graphics/imaging"),
-    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
-    .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector"),
     .target(
+        name: "ImagingLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/imaging", exclude: ["analysis", "color", "finish", "optics", "present", "procedural"], publicHeadersPath: "."),
+    .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"), .systemLibrary(name: "VectorLayout", path: "libs/cpp/graphics/vector")
+]
+let privateSPI = Target.target(
         name: "PrivateSPI", path: "libs/swift/macos/PrivateSPI", cxxSettings: [.unsafeFlags(["-std=c++26"])],
         linkerSettings: [
             .linkedFramework("AppKit"), .linkedFramework("ApplicationServices"), .linkedFramework("CoreServices"), .linkedFramework("IOKit"), .linkedFramework("QuartzCore"),
@@ -30,8 +31,12 @@ let cTargets: [Target] = [
                 "-weak_framework", "-Xlinker", "MultitouchSupport", "-Xlinker", "-weak_framework", "-Xlinker", "WindowManagement"
             ])
         ])
+let metalCompiler = Target.executableTarget(
+    name: "MetalCompiler", dependencies: ["Concurrency", .product(name: "Subprocess", package: "swift-subprocess")], path: "libs/swift/developer/MetalShaderPlugin/Driver",
+    swiftSettings: checkedSettings, linkerSettings: linkChecks)
+let plugins: [Target] = [
+    .plugin(name: "MetalShaderPlugin", capability: .buildTool(), dependencies: [.target(name: metalCompiler.name)], path: "libs/swift/developer/MetalShaderPlugin", exclude: ["Driver"])
 ]
-let plugins: [Target] = [.plugin(name: "MetalShaderPlugin", capability: .buildTool(), path: "libs/swift/developer/MetalShaderPlugin")]
 let macros: [Target] = [
     .macro(
         name: "CodingMacros",
@@ -46,8 +51,7 @@ let libraries: [Target] = [
     .target(name: "Pointer", dependencies: [], path: "libs/swift/hid/Pointer", swiftSettings: checkedSettings),
     .target(
         name: "Keyboard", dependencies: ["Caching", "Encoding", "Host", .product(name: "Algorithms", package: "swift-algorithms")], path: "libs/swift/hid/Keyboard", swiftSettings: checkedSettings),
-    .target(
-        name: "Caching", dependencies: [.product(name: "OrderedCollections", package: "swift-collections")], path: "libs/swift/storage/Caching", swiftSettings: checkedSettings),
+    .target(name: "Caching", dependencies: [.product(name: "OrderedCollections", package: "swift-collections")], path: "libs/swift/storage/Caching", swiftSettings: checkedSettings),
     .target(
         name: "Search", dependencies: ["Encoding", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "HeapModule", package: "swift-collections")],
         path: "libs/swift/text/Search", swiftSettings: checkedSettings),
@@ -61,8 +65,7 @@ let libraries: [Target] = [
             "Caching", "Color", "Concurrency", "Encoding", "Host", "ImagingLayout", "ShaderLayout", "ShadingLayout", "VectorLayout", .product(name: "Algorithms", package: "swift-algorithms"),
             .product(name: "DequeModule", package: "swift-collections"), .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/graphics/Rendering", exclude: ["Metal"], swiftSettings: swiftSettings, plugins: ["MetalShaderPlugin"]),
-    .target(
-        name: "Concurrency", dependencies: [.product(name: "DequeModule", package: "swift-collections")], path: "libs/swift/system/Concurrency", swiftSettings: checkedSettings),
+    .target(name: "Concurrency", dependencies: [.product(name: "DequeModule", package: "swift-collections")], path: "libs/swift/system/Concurrency", swiftSettings: checkedSettings),
     .target(
         name: "Files",
         dependencies: [
@@ -112,6 +115,14 @@ let libraries: [Target] = [
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/macos/Desktop", swiftSettings: checkedSettings),
     .target(
+        name: "WindowServer",
+        dependencies: [
+            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "PrivateSPI", "Processes", "Rendering", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "IdentifiedCollections", package: "swift-identified-collections"), .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "Tagged", package: "swift-tagged")
+        ], path: "libs/swift/macos/WindowServer", swiftSettings: checkedSettings, linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")]),
+    .target(
         name: "Automation",
         dependencies: [
             "Applications", "Concurrency", "DarwinExports", "Desktop", "Encoding", "Files", "Host", "Hosting", "Keyboard", "Pointer", "Processes", "RPC", "Rendering", "Search", "WindowServer",
@@ -123,10 +134,11 @@ let libraries: [Target] = [
     .target(
         name: "WindowControl",
         dependencies: [
-            "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "RPC", "Rendering", "Search", "ShaderLayout", "WindowServer",
-            .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePaths", package: "swift-case-paths"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "IdentifiedCollections", package: "swift-identified-collections"),
-            .product(name: "Logging", package: "swift-log"), .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+            "Applications", "Color", "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "Keyboard", "Pointer", "Processes", "RPC", "Rendering", "Search", "ShaderLayout",
+            "WindowServer", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
+            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
+            .product(name: "IdentifiedCollections", package: "swift-identified-collections"), .product(name: "Logging", package: "swift-log"),
+            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             .product(name: "Subprocess", package: "swift-subprocess"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/macos/WindowControl", swiftSettings: checkedSettings),
     .target(
@@ -139,24 +151,14 @@ let libraries: [Target] = [
             .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "Tagged", package: "swift-tagged")
         ], path: "libs/swift/ui/Interface", resources: [.process("Localizable.xcstrings")], swiftSettings: swiftSettings),
     .target(
-        name: "Effects", dependencies: ["Encoding", "Interface", "Rendering", "ShaderLayout", "ShadingLayout", .product(name: "Algorithms", package: "swift-algorithms")], path: "libs/swift/ui/Effects",
-        exclude: ["Metal"], swiftSettings: swiftSettings, plugins: ["MetalShaderPlugin"]),
+        name: "Effects", dependencies: ["Encoding", "Interface", "Rendering", "ShaderLayout", "ShadingLayout", .product(name: "Algorithms", package: "swift-algorithms"), .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras")],
+        path: "libs/swift/ui/Effects", exclude: ["Metal"], swiftSettings: swiftSettings, plugins: ["MetalShaderPlugin"]),
     .target(
         name: "Canvas",
         dependencies: [
             "Color", "Desktop", "Effects", "Encoding", "Interface", "Pointer", "Rendering", .product(name: "Algorithms", package: "swift-algorithms"),
             .product(name: "OrderedCollections", package: "swift-collections")
         ], path: "libs/swift/ui/Canvas", resources: [.process("Localizable.xcstrings")], swiftSettings: swiftSettings)
-]
-let internalModules: [Target] = [
-    .target(
-        name: "WindowServer",
-        dependencies: [
-            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "PrivateSPI", "Processes", "Rendering", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePaths", package: "swift-case-paths"), .product(name: "CasePathsCore", package: "swift-case-paths"),
-            .product(name: "IdentifiedCollections", package: "swift-identified-collections"), .product(name: "OrderedCollections", package: "swift-collections"),
-            .product(name: "Tagged", package: "swift-tagged")
-        ], path: "libs/swift/macos/WindowServer", swiftSettings: checkedSettings, linkerSettings: [.linkedFramework("ScreenCaptureKit"), .linkedFramework("IOSurface")])
 ]
 let sharedLibraries: [Target] = [
     .target(
@@ -208,8 +210,8 @@ let tests: [Target] = [
     .testTarget(
         name: "RenderingTests",
         dependencies: [
-            "Encoding", "Rendering", "ShaderLayout", "ShadingLayout", "TestSupport", "VectorLayout", .product(name: "Clocks", package: "swift-clocks"), .product(name: "CustomDump", package: "swift-custom-dump"),
-            .product(name: "Tagged", package: "swift-tagged"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
+            "Encoding", "Rendering", "ShaderLayout", "ShadingLayout", "TestSupport", "VectorLayout", .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "Tagged", package: "swift-tagged"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
         ], path: "tests/libs/swift/graphics/Rendering", swiftSettings: checkedSettings, linkerSettings: linkChecks),
     .testTarget(
         name: "ConcurrencyTests",
@@ -231,8 +233,9 @@ let tests: [Target] = [
         ], path: "tests/libs/swift/system/Processes", swiftSettings: checkedSettings, linkerSettings: linkChecks),
     .testTarget(
         name: "HostTests",
-        dependencies: ["DarwinC", "Encoding", "Host", "Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")],
-        path: "tests/libs/swift/system/Host", swiftSettings: checkedSettings, linkerSettings: linkChecks),
+        dependencies: [
+            "DarwinC", "Encoding", "Host", "Processes", .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
+        ], path: "tests/libs/swift/system/Host", swiftSettings: checkedSettings, linkerSettings: linkChecks),
     .testTarget(
         name: "RPCTests",
         dependencies: [
@@ -289,11 +292,11 @@ let tests: [Target] = [
     .testTarget(
         name: "InterfaceTests",
         dependencies: [
-            "Caching", "Color", "Desktop", "Encoding", "Interface", "Keyboard", "Pointer", "Search", "SnapshotTestSupport", "TestSupport", .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"),
-            .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Clocks", package: "swift-clocks"), .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras"),
-            .product(name: "CustomDump", package: "swift-custom-dump"), .product(name: "IdentifiedCollections", package: "swift-identified-collections"),
-            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
-            .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
+            "Caching", "Color", "Desktop", "Encoding", "Interface", "Keyboard", "Pointer", "Search", "SnapshotTestSupport", "TestSupport",
+            .product(name: "AsyncAlgorithms", package: "swift-async-algorithms"), .product(name: "CasePathsCore", package: "swift-case-paths"), .product(name: "Clocks", package: "swift-clocks"),
+            .product(name: "ConcurrencyExtras", package: "swift-concurrency-extras"), .product(name: "CustomDump", package: "swift-custom-dump"),
+            .product(name: "IdentifiedCollections", package: "swift-identified-collections"), .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SnapshotTesting", package: "swift-snapshot-testing"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
         ], path: "tests/libs/swift/ui/Interface", swiftSettings: checkedSettings, linkerSettings: linkChecks),
     .testTarget(
         name: "EffectsTests",
@@ -311,9 +314,8 @@ let tests: [Target] = [
         name: "RelayTests",
         dependencies: [
             "Encoding", "Interface", "Relay", "SnapshotTestSupport", "TestSupport", .product(name: "CustomDump", package: "swift-custom-dump"),
-            .product(name: "IdentifiedCollections", package: "swift-identified-collections"),
-            .product(name: "OrderedCollections", package: "swift-collections"), .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
-            .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
+            .product(name: "IdentifiedCollections", package: "swift-identified-collections"), .product(name: "OrderedCollections", package: "swift-collections"),
+            .product(name: "SnapshotTesting", package: "swift-snapshot-testing"), .product(name: "IssueReportingTestSupport", package: "swift-issue-reporting")
         ], path: "tests/products/macos/relay", swiftSettings: checkedSettings, linkerSettings: linkChecks)
 ]
 
@@ -321,7 +323,7 @@ let tests: [Target] = [
 
 let package = Package(
     name: "Rasm", defaultLocalization: "en", platforms: [.macOS(.v27)],
-    products: (libraries + applications + supportTargets).map { module in .library(name: module.name, targets: [module.name]) }
+    products: (nativeLibraries + libraries + applications + supportTargets).map { module in .library(name: module.name, targets: [module.name]) }
         + sharedLibraries.map { module in .library(name: module.name, type: .dynamic, targets: [module.name]) } + plugins.map { plugin in .plugin(name: plugin.name, targets: [plugin.name]) },
     dependencies: [
 
@@ -353,4 +355,4 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-clocks", from: "1.1.1"), .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"),
         .package(url: "https://github.com/pointfreeco/swift-issue-reporting", from: "2.1.2"), .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.7"),
         .package(url: "https://github.com/x-sheep/swift-property-based", from: "2.1.0")
-    ], targets: cTargets + macros + plugins + libraries + internalModules + sharedLibraries + applications + supportTargets + unexportedSupportTargets + tests, cLanguageStandard: .c2x)
+    ], targets: nativeLibraries + macros + [privateSPI, metalCompiler] + plugins + libraries + sharedLibraries + applications + supportTargets + unexportedSupportTargets + tests, cLanguageStandard: .c2x)

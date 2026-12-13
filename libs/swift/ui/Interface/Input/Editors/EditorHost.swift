@@ -560,25 +560,27 @@ public import SwiftUI
 
     private func settleViewport() {
         let clip = scrollView.insetClipView
-        guard unsafe scrollView.window != nil, !clip.bounds.isEmpty, updatePhase == nil, !isEditingTransaction, !parking.isParked else { return }
-        switch pendingRestoration {
-        case let origin?:
-            pendingRestoration = nil
-            scrollView.layoutSubtreeIfNeeded()
-            let target = CGRect(origin: origin, size: clip.bounds.size)
-            switch origin {
-            case .zero: break
-            default: textView.textLayoutManager?.ensureLayout(for: target)
+        switch (unsafe scrollView.window, updatePhase) {
+        case (.some, nil) where !clip.bounds.isEmpty && !isEditingTransaction && !parking.isParked:
+            switch pendingRestoration.take() {
+            case let origin?:
+                scrollView.layoutSubtreeIfNeeded()
+                let target = CGRect(origin: origin, size: clip.bounds.size)
+                switch origin {
+                case .zero: break
+                default: textView.textLayoutManager?.ensureLayout(for: target)
+                }
+                clip.scroll(to: clip.constrainBoundsRect(target).origin)
+                scrollView.reflectScrolledClipView(clip)
+            case nil: break
             }
-            clip.scroll(to: clip.constrainBoundsRect(target).origin)
-            scrollView.reflectScrolledClipView(clip)
-        default: break
-        }
-        switch mounted?.find?.active {
-        case let range? where range != lastFindTarget:
-            lastFindTarget = range
-            textView.scrollRangeToVisible(range)
-        case nil: lastFindTarget = nil
+            switch mounted?.find?.active {
+            case let range? where range != lastFindTarget:
+                lastFindTarget = range
+                textView.scrollRangeToVisible(range)
+            case nil: lastFindTarget = nil
+            default: break
+            }
         default: break
         }
     }

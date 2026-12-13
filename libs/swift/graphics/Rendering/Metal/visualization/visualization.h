@@ -2,6 +2,7 @@
 
 #include <metal_stdlib>
 
+#include "graphics/shading/fields.h"
 #include "graphics/shading/sampling.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -17,3 +18,17 @@ struct Visualization_ramp {
 static inline auto visualization_ramp(const constant float4* const colors, const uint count, const float value) -> float4 { return ramp_sample(Visualization_ramp{colors}, 0U, count, 0.0F, value); }
 
 static inline auto viz_size(const metal::texture2d<float, metal::access::write> output) -> float2 { return float2(output.get_width(), output.get_height()); }
+
+static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float grain) -> float {
+    const auto printed = [&]() {
+        const float noise = ign_dither(metal::floor(position / grain));
+        return smootherstep(noise - 0.16F, noise + 0.16F, phase);
+    };
+    return phase <= 0.0F || phase >= 1.0F || grain <= 0.0F ? phase : printed();
+}
+
+template <typename Weight, typename Sample>
+static inline auto glyph_reveal_sample(const Sample tap, const float radius) -> decltype(tap(0.0F)) {
+    const auto center = tap(0.0F);
+    return radius > 0.0F ? center * Weight(0.4F) + (tap(-radius) + tap(radius)) * Weight(0.3F) : center;
+}

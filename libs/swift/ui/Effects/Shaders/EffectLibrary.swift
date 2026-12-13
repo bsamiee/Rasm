@@ -1,30 +1,23 @@
 internal import CoreGraphics
-public import Encoding
+internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import SwiftUI
-internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public enum EffectLibrary: Sendable {
-    private struct PipelineKey: Hashable {
-        let device: ObjectIdentifier
-        let functions: [String]
-        let constants: FunctionConstants
-        let pixelFormat: MTLPixelFormat
+    public enum Pipeline: Hashable, Sendable {
+        case compute(String, constants: FunctionConstants = [:])
+        case render(vertex: String, fragment: String, blend: PipelineBlendMode = .disabled, vertexConstants: FunctionConstants = [:])
     }
-
-    fileprivate final class Compilation<Value: Sendable>: Sendable { let result = Mutex<Value?>(nil) }
 
     // --- [STATE]
 
     internal static let bundle = Bundle.module
     internal static let shaderLibrary = ShaderLibrary.bundle(bundle)
-    private static let compilers = Mutex<[ObjectIdentifier: Compilation<(library: any MTLLibrary, compiler: any MTL4Compiler)>]>([:])
-    private static let computePipelines = Mutex<[PipelineKey: Compilation<any MTLComputePipelineState>]>([:])
-    private static let renderPipelines = Mutex<[PipelineKey: Compilation<any MTLRenderPipelineState>]>([:])
+    @TaskLocal internal static var prepared: PipelineLibrary?
 
     // --- [PIPELINES]
 
@@ -56,21 +49,21 @@ public enum EffectLibrary: Sendable {
                 GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25), RadialGaugeEffect(value: 0.4, range: 0...1, width: 6, ramp: [.white]),
                 ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
             ] + paired.flatMap { transition in [transition.frame(at: 0.5), transition.frame(at: 0.5, to: image)] }
-        return EffectShaderID.allCases.map { ($0.zeroed, $0.traits.usage) }
+        return EffectShaderID.allCases.map { ($0.zeroed, $0.traits.usage) } + [(GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false), .layerEffect)]
             + effects.map { effect in
                 let native = effect.inlinePass(in: bounds.size, context: .idle, budget: .full).configuration
                 return (native.shader, native.usage)
             }
     }
 
-    public static func prewarm() async -> [DomainError<MetalPipelineReason>] {
-        await withTaskGroup(of: DomainError<MetalPipelineReason>?.self) { group in
+    public static func prewarm() async -> [MetalPipelineError] {
+        await withTaskGroup(of: MetalPipelineError?.self) { group in
             stitchableDescriptors(image: Image(systemName: "square.fill")).forEach { shader, usage in
                 group.addTask {
                     switch await Result(catching: { try await shader.compile(as: usage) }) {
                     case .failure(let error):
                         let name = shader.function.name
-                        return DomainError(subject: name, reason: .pipelineCompilationFailed(name, error as NSError))
+                        return MetalPipelineError(subject: name, reason: .pipelineCompilationFailed(error as NSError))
                     case .success: return nil
                     }
                 }
@@ -79,59 +72,53 @@ public enum EffectLibrary: Sendable {
         }
     }
 
-    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(DomainError<MetalPipelineReason>) -> any MTLComputePipelineState {
-        try pipeline([kernel], constants: constants, pixelFormat: .invalid, device: device, in: computePipelines) { compiler, functions in
-            let descriptor = MTL4ComputePipelineDescriptor()
-            descriptor.label = kernel
-            descriptor.computeFunctionDescriptor = functions[0]
-            return try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil)
+    @concurrent internal static func prepare(
+        _ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat
+    ) async throws(MetalPipelineError) -> (renderer: Renderer, library: PipelineLibrary?) {
+        let renderer = try Renderer.shared(for: device)
+        switch pipelines.first {
+        case nil: return (renderer, nil)
+        case .some:
+            let library = try renderer.pipelineLibrary()
+            let failure = await withTaskGroup(of: MetalPipelineError?.self) { group in
+                pipelines.forEach { pipeline in
+                    _ = group.addTaskUnlessCancelled {
+                        do throws(MetalPipelineError) {
+                            switch pipeline {
+                            case .compute(let function, let constants): _ = try await library.computePipeline(functionName: function, constantValues: constants)
+                            case .render(let vertex, let fragment, let blend, let constants):
+                                _ = try await library.renderPipeline(vertexFunction: vertex, fragmentFunction: fragment, colorPixelFormats: [format], blendModes: [blend], vertexConstants: constants)
+                            }
+                            return nil
+                        } catch { return error }
+                    }
+                }
+                return await group.compactMap(\.self).first { _ in true }
+            }
+            switch failure {
+            case let failure?: throw failure
+            case nil: return (renderer, library)
+            }
         }
+    }
+
+    internal static func computePipeline(_ kernel: String, device: any MTLDevice, constants: FunctionConstants = [:]) throws(MetalPipelineError) -> any MTLComputePipelineState {
+        let owner = try pipelineLibrary(on: device)
+        return try owner.directComputePipeline(functionName: kernel, constants: constants, prepared: prepared != nil)
     }
 
     internal static func additivePipeline(
         vertex: String, fragment: String, pixelFormat: MTLPixelFormat, device: any MTLDevice, constants: FunctionConstants = [:]
-    ) throws(DomainError<MetalPipelineReason>) -> any MTLRenderPipelineState {
-        try pipeline([vertex, fragment], constants: constants, pixelFormat: pixelFormat, device: device, in: renderPipelines) { compiler, functions in
-            let descriptor = MTL4RenderPipelineDescriptor()
-            descriptor.label = "\(vertex)+\(fragment)"
-            descriptor.vertexFunctionDescriptor = functions[0]
-            descriptor.fragmentFunctionDescriptor = functions[1]
-            descriptor.colorAttachments[0].pixelFormat = pixelFormat
-            PipelineBlendMode.additive.apply(to: descriptor.colorAttachments[0])
-            return try compiler.makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
-        }
+    ) throws(MetalPipelineError) -> any MTLRenderPipelineState {
+        let owner = try pipelineLibrary(on: device)
+        return try owner.directRenderPipeline(vertex: vertex, fragment: fragment, format: pixelFormat, blend: .additive, vertexConstants: constants, prepared: prepared != nil)
     }
 
-    private static func pipeline<State: Sendable>(
-        _ names: [String], constants: FunctionConstants, pixelFormat: MTLPixelFormat, device: any MTLDevice, in states: borrowing Mutex<[PipelineKey: Compilation<State>]>,
-        compile: (any MTL4Compiler, [MTL4FunctionDescriptor]) throws -> State
-    ) throws(DomainError<MetalPipelineReason>) -> State {
-        let key = PipelineKey(device: ObjectIdentifier(device), functions: names, constants: constants, pixelFormat: pixelFormat)
-        return try states.value(for: key) { () throws(DomainError<MetalPipelineReason>) in
-            let (library, compiler) = try compilers.value(for: key.device) { () throws(DomainError<MetalPipelineReason>) in
-                let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-                let compiler = try DomainError<MetalPipelineReason>.catching(subject: "Effects.MTL4Compiler", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
-                    try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-                }
-                return (library, compiler)
-            }
-            let functions = names.enumerated().map { index, name -> MTL4FunctionDescriptor in
-                let function = MTL4LibraryFunctionDescriptor()
-                function.library = library
-                function.name = name
-                let descriptor: MTL4FunctionDescriptor
-                switch index {
-                case 0 where !constants.isEmpty:
-                    let specialized = MTL4SpecializedFunctionDescriptor()
-                    specialized.functionDescriptor = function
-                    specialized.constantValues = constants.makeMTLFunctionConstantValues()
-                    descriptor = specialized
-                default: descriptor = function
-                }
-                return descriptor
-            }
-            let name = names.joined(separator: "+")
-            return try DomainError<MetalPipelineReason>.catching(subject: name, as: { (error: any Error) in .pipelineCompilationFailed(name, error as NSError) }) { try compile(compiler, functions) }
+    private static func pipelineLibrary(on device: any MTLDevice) throws(MetalPipelineError) -> PipelineLibrary {
+        switch prepared {
+        case let library? where library.device === device: library
+        case .some: throw .init(subject: "EffectLibrary", reason: .invalidPassUsage("The surface pipeline belongs to another Metal device"))
+        case nil: try Renderer.shared(for: device).pipelineLibrary()
         }
     }
 
@@ -140,33 +127,9 @@ public enum EffectLibrary: Sendable {
     internal static func dispatchCompute(
         label: String, uniforms: some BitwiseCopyable, steps: [(kernel: String, source: (any MTLTexture)?, destination: any MTLTexture)], into graph: inout PassGraph,
         constants: FunctionConstants = [:]
-    ) throws(DomainError<MetalPipelineReason>) {
-        let buffer = try BufferBinding.address(graph.scratch.allocate(uniforms).gpuAddress)
+    ) throws(MetalPipelineError) {
+        let buffer = try graph.scratch.allocate(uniforms).binding
         let dispatches = steps.map { step in ProceduralDispatch(step.kernel, output: step.destination, inputs: [step.source].compactMap(\.self), buffers: [buffer]) }
         try ProceduralDispatch.encode(dispatches, into: &graph, label: label, constants: constants)
-    }
-}
-
-extension Mutex {
-    fileprivate borrowing func value<Key: Hashable & Sendable, Stored: Sendable, Failure: Error>(for key: Key, make: () throws(Failure) -> Stored) throws(Failure) -> Stored
-    where Value == [Key: EffectLibrary.Compilation<Stored>] {
-        let entry = withLock { entries in
-            switch entries[key] {
-            case let entry?: return entry
-            case nil:
-                let entry = EffectLibrary.Compilation<Stored>()
-                entries[key] = entry
-                return entry
-            }
-        }
-        return try entry.result.withLock { entry throws(Failure) in
-            switch entry {
-            case let value?: return value
-            case nil:
-                let value = try make()
-                entry = value
-                return value
-            }
-        }
     }
 }

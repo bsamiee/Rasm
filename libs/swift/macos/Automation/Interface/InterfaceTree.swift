@@ -24,11 +24,21 @@ public struct InterfaceTree: Encodable, Sendable {
     }
 
     public struct CachedContainers: Decodable, Sendable {
+        private enum CodingKeys: CodingKey { case build, containers, labels }
+
         let build: String?
         let containers: Set<Locator>
         let labels: Set<String>
 
-        public init(build: String? = nil, containers: Set<Locator> = [], labels: Set<String> = []) { (self.build, self.containers, self.labels) = (build, containers, labels) }
+        public init(build: String? = nil, containers: Set<Locator> = [], labels: Set<String> = []) { (self.build, self.containers, self.labels) = (build, Set(containers.map(\.stored)), labels) }
+
+        public init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let keys = try fields.decode([String].self, forKey: .containers)
+            try self.init(
+                build: fields.decodeIfPresent(String.self, forKey: .build), containers: Set(keys.compactMap { key in try? Locator(text: key) }),
+                labels: fields.decode(Set<String>.self, forKey: .labels))
+        }
     }
 
     struct Pointer: Encodable, Sendable {

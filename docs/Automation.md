@@ -40,7 +40,7 @@ One tool call:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
-4. `libs/swift/macos/Automation/Server/AutomationServer.swift` maps the request to the `Automation` module
+4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
 6. Tool returns the reply as a typed structured result, with captures as image blocks
 
@@ -48,39 +48,38 @@ Swift also pushes a stream the Node server keeps current: installed applications
 
 ## [03]-[SWIFT_LIBRARIES]
 
-`libs/swift/macos` holds the Swift server and its macOS calls:
+`libs/swift/macos` holds the Swift server and its macOS calls.
 
-| [INDEX] | [FOLDER]                   | [HOLDS]                                                                                     |
-| :-----: | :------------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | `Automation/Accessibility` | Accessibility element bridging and attribute value decoding                                 |
-|  [02]   | `Automation/Actions`       | Action step decoding, route planning, execution, and read-back verification                 |
-|  [03]   | `Automation/Input`         | Keystrokes from the active keyboard layout, Unicode text, pointer paths, and event delivery |
-|  [04]   | `Automation/Interface`     | Interface tree, locators, pointer placement, `InterfaceSnapshot` records                    |
-|  [05]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text, barcode, and table recognition                    |
-|  [06]   | `Automation/Session`       | One session per running instance, registry, quit flows, launches, events, and pasteboard    |
-|  [07]   | `Automation/WindowServer`  | Window changes and hangs of every application, `ForegroundGrant` holds                      |
-|  [08]   | `Automation/Server`        | Entry point and request table (`AutomationServer.swift`)                                    |
-|  [09]   | `AppleEvents`              | Apple Events, scripting dictionaries, Automation consent                                    |
-|  [10]   | `Applications`             | Installations, running instances, launches, pasteboard, and update checks                   |
-|  [11]   | `CodeSigning`              | Static and running code signature inspection and requirement checks                         |
-|  [12]   | `DocumentRecognition`      | Vision document recognition (`RecognizedDocument`) encoded via `FiniteFloatEncoder`         |
-|  [13]   | `Keychain`                 | Keychain item queries and storage                                                           |
-|  [14]   | `Launchd`                  | Launchd property lists and `SMAppService` registration of bundled agents and daemons        |
-|  [15]   | `Privacy`                  | Privacy grants (Accessibility, Screen Recording, Post Event)                                |
-|  [16]   | `SPI`                      | Private declarations, one submodule per exporting image, SkyLight and TCC linked            |
+| [INDEX] | [FOLDER]                   | [HOLDS]                                                                              |
+| :-----: | :------------------------- | :----------------------------------------------------------------------------------- |
+|  [01]   | `Automation/Actions`       | Action step decoding, route planning, execution, and read-back verification          |
+|  [02]   | `Automation/Input`         | Layout-aware keys, Unicode text, pointer and scroll events, and delivery routes      |
+|  [03]   | `Automation/Interface`     | Interface tree, locators, pointer placement, and `InterfaceSnapshot` records         |
+|  [04]   | `Automation/ScreenCapture` | Screenshots, recordings, and Vision text, barcode, and table recognition             |
+|  [05]   | `Automation/Session`       | Instance sessions, launches, quits, events, pasteboard, and foreground grants        |
+|  [06]   | `Automation/Server`        | Server entry point and request dispatch                                              |
+|  [07]   | `Applications`             | Installations, running instances, and launches                                       |
+|  [08]   | `Applications/AppleEvents` | Apple Events, scripting dictionaries, and Automation consent                         |
+|  [09]   | `Applications/Trust`       | Code signatures, requirements, Keychain items, and quarantine                        |
+|  [10]   | `DarwinExports`            | Native C exports including Vision document recognition                               |
+|  [11]   | `Hosting/Launchd`          | Launchd property lists and `SMAppService` registration of bundled agents and daemons |
+|  [12]   | `WindowServer`             | Accessibility elements and attributes, window events, and capture                    |
+|  [13]   | `WindowServer/Privacy`     | System privacy grants including Accessibility, Screen Recording, and Post Event      |
+|  [14]   | `PrivateSPI`               | Private macOS declarations used by `WindowServer`                                    |
 
-Key files and shared Swift modules (`libs/swift/data/Encoding`, `libs/swift/network/RPC`, `Package.swift`):
-- `Automation/AutomationReason.swift` defines `AutomationReason` (`@CasePathable @ErrorReason`), thrown as `DomainError<AutomationReason>` and encoded with `SearchError`
-- `Errors` holds `DomainError`, `ModuleError`, and `SearchError`, every `ModuleError` encoding its `cause` chain to depth `2`
-- `Encoding` holds `EncodedResult` (`$error` envelope), `EncodedError` (any error, hoisting a `SearchError` cause by default), and `FiniteFloatEncoder`
-- `Encoding` `@TaggedCodable` codes an enum under its `_tag` key, `tag:` and `cases:` renaming both; `JSONLines` builds every configured JSON coder and streams newline-delimited JSON
-- `RPCServer.serve` reads standard input through `DispatchIO.chunks(on:)` via `JSONLines.chunks` and emits `Response.{value,stream,chunks}` (`ChunkValues`)
-- `Automation/Session/ApplicationSession.swift` watches one instance's windows, dialogs, controls, status, and exit; `SessionQuit.swift` quits
+- `Automation/AutomationError.swift` defines each action's typed failure, and undelivered input keeps every attempted route and failure in order
+- `libs/swift/serialization/Encoding` owns `DomainError` and `ModuleError`, and `EncodedResult` wraps failures in `$error`
+- `EncodedError` can hoist an encodable cause (`SearchError` from `libs/swift/text/Search`)
+- `Encoding` supplies `@TaggedCodable` and `@TaggedEncodable`, which use `_tag` by default, and `JSONLines`, which frames newline-delimited JSON
+- `RPCServer` in `libs/swift/network/RPC` serves the framed requests through `RPCTransport` and returns single values or streamed chunks
+- `Automation/Session/ApplicationSession.swift` tracks one instance's windows, dialogs, controls, status, and exit
+- `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
-- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps on an instance
+- `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
+- `Automation/Input/InputRoute.swift` bounds allowed routes with `from` and `through`
 - `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into interface tree records
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
-- `Automation/WindowServer/WindowConnection.swift` reports window creation, closing, moves, order, and hangs for every application on screen
+- `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events used by the session registry
 - `Package.swift` defines `AutomationTests` (`tests/libs/swift/macos/Automation`, including `ProtocolTests.swift`), `EncodingTests`, and `RPCTests`
 
 ## [04]-[TYPESCRIPT_LIBRARIES]
@@ -153,15 +152,16 @@ Handles keep each agent's state apart:
 
 ## [07]-[TARGET_AND_ATTACHMENT]
 
-Target and attachment decide what an agent hears:
-- Target is the app `inspect`, `act`, `execute_script`, and `view` act on; `view` of a document captures every application showing it
+Target and attachment decide what an agent hears.
+
+- Target is the app `inspect`, `act`, `execute_script`, and `view` act on. `view` of a document captures every application showing it
 - `view` of `all` without a target captures every display, menu bar and Dock included
 - `applications open` sets the target
 - Attached applications are every unclaimed app a call names (`open`, single-app `list`, `close`, `diagnostics`)
 - Attachments last for the handle's life, by bundle, through target changes, quits, crashes, and relaunches by any route
-- Target instances and instances a running call holds use active observation mode: their session registers the full set of Accessibility notifications
+- Target instances and instances a running call holds use active observation, which registers the session's supported Accessibility notifications
 - `act` and `inspect` use active observation on any instance they reach
-- Other attached instances use passive observation mode: their session registers only window, sheet, and drawer creation, so it stays cheap while idle
+- Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
 - `Watches` in `target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
@@ -194,5 +194,4 @@ Each kind of change has one place:
 - New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`
 
-Builds and installs:
-- `nx install Rasad` and `nx install Atelier` rebuild the app and re-register its server; Claude Code reconnects, keeping handles in `handles.sqlite`
+`nx install Rasad` and `nx install Atelier` rebuild the app and re-register its server. Handles persist in `handles.sqlite` across server restarts.

@@ -44,11 +44,14 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 
     // --- [QUERIES]
 
-    func destination(from index: Int, count: Int) -> Int {
+    func destination(from index: Int, count: Int, columns: Int) -> Int {
         let size = max(1, count)
+        let stride = min(size, max(1, columns))
         return switch self {
-        case .next, .right, .down: (index + 1) % size
-        case .previous, .left, .up: (index + size - 1) % size
+        case .down: min(size - 1, index + stride)
+        case .up: max(0, index - stride)
+        case .next, .right: (index + 1) % size
+        case .previous, .left: (index + size - 1) % size
         case .first: 0
         case .last: size - 1
         }
@@ -75,6 +78,12 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case cycleTab(surface: ZoneSurfaceKey, zoneIndex: Int, reverse: Bool)
 }
 
+@TaggedCodable public enum WorkspaceTarget: Hashable, Sendable {
+    case active
+    case space(id: Tagged<Space, UInt64>)
+    case logical(key: LogicalWorkspaceKey)
+}
+
 @TaggedCodable public enum WorkspaceCommand: Hashable, Sendable {
     case capture(name: String, id: WorkspaceLayoutSnapshot.ID)
     case editCapture(name: String, id: WorkspaceLayoutSnapshot.ID)
@@ -84,9 +93,10 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
     case delete(id: WorkspaceLayoutSnapshot.ID)
     case undoLayout
     case redoLayout
-    case switchTo(slot: Tagged<VirtualWorkspace, Int>)
+    case switchTo(slot: Tagged<VirtualWorkspace, Int>, on: ZoneSurfaceKey? = nil)
     case toggleScratchpad(name: String)
-    case setLayoutMode(spaceID: Tagged<Space, UInt64>?, mode: LayoutMode)
+    case setLayoutMode(on: WorkspaceTarget = .active, mode: LayoutMode)
+    case moveWindow(workspace: LogicalWorkspaceKey)
 
     public static func capture(named name: String, reviewing: Bool = false) -> Self {
         let id = WorkspaceLayoutSnapshot.ID(UUID())
@@ -148,6 +158,7 @@ extension CustomAnchor {
     public func requiresTargetWindow(shiftHeld: Bool = false) -> Bool {
         switch self {
         case .paired(let primary, let opposite): (shiftHeld ? opposite : primary).requiresTargetWindow()
+        case .workspace(.moveWindow): true
         case .space, .unstash, .switcherMove, .switcherAction, .switcherOpen, .editZones, .zones, .workspace, .tileBalance, .tileFlatten, .tileLayout, .tileAll, .cascadeAll, .stripMove, .stripResize,
             .stripCenter, .stripToggleTabbed, .stripConsume, .stripExpel:
             false

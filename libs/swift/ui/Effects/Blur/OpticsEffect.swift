@@ -49,8 +49,9 @@ public enum OpticsEffect: InlineSurfaceEffect {
         case .nonLocalMeansDenoise(let sigma, let stepPixels):
             EffectShaderID.nonLocalMeansDenoise.pass(SIMD4(max(0.02, sigma), simd_clamp(stepPixels, 0.5, 3), 0, 0)) { parameters in SIMD2(repeating: parameters.y) }
         case .diffractionPSF(let radius, let blades, let threshold, let intensity, let rotation):
-            EffectShaderID.diffractionPSF.pass(SIMD4(max(0, radius) * scale, Double(min(max(blades, 4), 8)), simd_clamp(threshold, 0.1, 1.5), max(0, intensity)), SIMD4(rotation.radians, 0, 0, 0))
-            { parameters in SIMD2(repeating: parameters.x) }
+            EffectShaderID.diffractionPSF.pass(SIMD4(max(0, radius) * scale, Double(min(max(blades, 4), 8)), simd_clamp(threshold, 0.1, 1.5), max(0, intensity)), SIMD4(rotation.radians, 0, 0, 0)) {
+                parameters in SIMD2(repeating: parameters.x)
+            }
         case .chromaticFringe(let separation, let angle, let mode):
             EffectShaderID.chromaticFringe.pass(SIMD4(separation * scale, angle.radians, 0, 0), mode: mode.rawValue) { parameters in
                 parameters.x * (mode == .radial ? .one : SIMD2(cos(parameters.y), sin(parameters.y)))

@@ -1,4 +1,3 @@
-public import Encoding
 public import Rendering
 @unsafe @preconcurrency public import Metal
 internal import Interface
@@ -15,7 +14,7 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         public var drift: SIMD2<Float>
         public var color: Color
 
-        public init(position: SIMD2<Float>, drift: SIMD2<Float> = .zero, color: Color) {
+        public init(position: SIMD2<Float>, color: Color, drift: SIMD2<Float> = .zero) {
             self.position = position
             self.drift = drift
             self.color = color
@@ -87,18 +86,20 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
         }
     }
 
+    fileprivate static let backdropFunction = "generate_backdrop"
+
     public func inlinePass(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> InlinePass {
         .color(parameters(context, size: size).shader("generated_backdrop", arguments: VisualShaderParameters.destinationColorArguments))
     }
 
-    public func encode(to output: any MTLTexture, context: EffectContext = .idle, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(MetalPipelineError) {
         let size = CGSize(width: CGFloat(output.width) * context.pixelLength, height: CGFloat(output.height) * context.pixelLength)
-        try parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)).encode("generate_backdrop", output: output, into: &graph)
+        try parameters(context, size: size, encoding: context.destination.textureEncoding(output.pixelFormat)).encode(Self.backdropFunction, output: output, into: &graph)
     }
 
-    public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    public func encodeGirihRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) {
         switch self {
-        case .girih: try parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true).encode("generate_backdrop", output: output, into: &graph)
+        case .girih: try parameters(.idle, size: CGSize(width: output.width, height: output.height), relief: true).encode(Self.backdropFunction, output: output, into: &graph)
         default: throw .init(subject: "BackgroundEffect", reason: .invalidPassUsage("Height is available for Girih strapwork"))
         }
     }
@@ -134,7 +135,7 @@ public enum BackgroundEffect: InlineSurfaceEffect, FiniteSurfaceEffect {
             let pointer =
                 interaction.isActive && strength > 0
                 ? [Pulse(origin: SIMD2(Float(interaction.normalizedLocation.x), Float(interaction.normalizedLocation.y)), time: context.time, strength: strength)] : []
-            let liveEvents = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay)?.contains(context.time) == true }.sorted { $0.time > $1.time }
+            let liveEvents = events.filter { $0.window(in: size, cell: cell, speed: speed, decay: decay)?.contains(context.time) == true }.sorted { first, second in first.time > second.time }
             let payload = (pointer + liveEvents).prefix(32).map { SIMD4($0.origin.x, $0.origin.y, Float($0.time - context.time), max($0.strength, 0)) }
             return build(6, SIMD4(max(cell, 1), max(speed, minimum), max(decay, minimum), max(gap, 0)), SIMD4(Float(payload.count), min(max(idle, 0), 1), 0, 0), [ground, active], 0, payload)
         case .truchet(let cell, let width, let phase, let speed, let bands, let ground, let path, let crossings, let gap, let seed):
@@ -156,9 +157,9 @@ private struct BackdropSurface: FiniteSurfaceEffect {
 
     func passes(context: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand) { graph, drawable, _, _, liveContext, _, _ throws(DomainError<MetalPipelineReason>) in
+            .surface(configuration: configuration, cadence: .demand, pipelines: [.compute(BackgroundEffect.backdropFunction)]) { graph, drawable, _, _, liveContext, _, _ throws(MetalPipelineError) in
                 let destination = context.withTime(context.time, destination: liveContext.destination, pixelLength: liveContext.pixelLength)
-                try effect.encode(to: drawable.texture, context: destination, into: &graph)
+                try effect.encode(to: drawable.texture, into: &graph, context: destination)
             }
         ]
     }

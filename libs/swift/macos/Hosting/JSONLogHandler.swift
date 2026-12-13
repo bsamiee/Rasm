@@ -5,6 +5,7 @@ package import Logging
 package import OTel
 internal import OTelSemanticConventions
 internal import Runtime
+internal import Subprocess
 internal import System
 package import os
 
@@ -161,6 +162,17 @@ package struct JSONLogHandler: LogHandler {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EncodedError {
+    var diagnosticCauses: [Cause] {
+        causes(underlying: { node in
+            switch node.original {
+            case let failure as SubprocessError: [failure.underlyingError].compactMap(\.self)
+            default: node.bridged.underlyingErrors
+            }
+        })
+    }
+}
+
 extension Logging.Logger.Level {
     var severity: (text: String, number: Int) {
         switch self {
@@ -203,7 +215,7 @@ extension LogEvent {
                 OTelAttribute.code.line.number: .stringConvertible(line)
             ] : [:]
         return error.map { error in
-            let nodes = EncodedError(error: error).causes()
+            let nodes = EncodedError(error: error).diagnosticCauses
             let causes = nodes.dropFirst().map { node in "Caused by \(node.bridged.domain) \(node.bridged.code): \(node.bridged.localizedDescription)" }
             let stack = causes + (level >= .error ? backtraceDescriptions() : [])
             let exception: [String: Logging.Logger.MetadataValue?] = [

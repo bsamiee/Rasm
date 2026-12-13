@@ -6,7 +6,7 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreServices.AE
-public import Encoding
+internal import Encoding
 internal import Files
 internal import Foundation
 internal import OrderedCollections
@@ -20,9 +20,7 @@ internal import WindowServer
 
 extension RunningApplication {
     static var front: Self? {
-        get throws(DomainError<AutomationReason>) {
-            try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess().flatMap { pid in try all { application in application.processIdentifier == pid }.first } }
-        }
+        get throws(AutomationError) { try AutomationError.catching { try ProcessSerial.frontProcess().flatMap { pid in try all { application in application.processIdentifier == pid }.first } } }
     }
 }
 
@@ -45,9 +43,7 @@ extension ApplicationSession {
         return reports.map { reports in (reports, answered.contains(.mainThreadIdle)) }
     }
 
-    nonisolated func delivered(
-        _ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>
-    ) async throws(DomainError<AutomationReason>) -> Bool {
+    nonisolated func delivered(_ proving: (userData: ClosedRange<Int64>, stateID: Int64)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>) async throws(AutomationError) -> Bool {
         try await heard(
             proving.map { proving -> @Sendable (Processed) -> Bool in
                 { report in
@@ -59,19 +55,19 @@ extension ApplicationSession {
             }, in: reports, clock: clock, within: policy.messagingTimeout, subject: "events delivered to \(instance.displayName)", expiring: .unansweredMayHaveRun)
     }
 
-    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(DomainError<AutomationReason>) -> Bool {
+    nonisolated func drained(_ reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration) async throws(AutomationError) -> Bool {
         try await heard({ report in report == .idle }, in: reports, clock: clock, within: limit, subject: "main thread of \(instance.displayName)", expiring: nil)
     }
 
     private nonisolated func heard(
-        _ wanted: (@Sendable (Processed) -> Bool)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration, subject: String, expiring expired: AutomationReason?
-    ) async throws(DomainError<AutomationReason>) -> Bool {
+        _ wanted: (@Sendable (Processed) -> Bool)?, in reports: AsyncStream<Processed>?, clock: some Clock<Duration>, within limit: Duration, subject: String, expiring expired: AutomationError.Reason?
+    ) async throws(AutomationError) -> Bool {
         switch (wanted, reports) {
         case let (wanted?, reports?):
             switch (await Task.withTimeout(limit, clock: clock, { () async -> Processed? in await reports.first(where: wanted) }), expired) {
             case (.some(.some), _): true
-            case (.some(nil), _): throw DomainError<AutomationReason>(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
-            case (nil, let expired?): throw DomainError<AutomationReason>(subject: subject, reason: expired)
+            case (.some(nil), _): throw AutomationError(subject: subject, reason: Task.isCancelled ? .cancelled : .system(.noSuchProcess))
+            case (nil, let expired?): throw AutomationError(subject: subject, reason: expired)
             case (nil, nil): false
             }
         case (nil, _), (_, nil): false
@@ -82,9 +78,9 @@ extension ApplicationSession {
 
     nonisolated func next<Matched: Sendable>(
         _ match: @escaping @Sendable (InstanceEvent.Change) async -> Matched?, in stream: some AsyncSequence<Message, Never> & Sendable, clock: some Clock<Duration>, within timeout: Duration? = nil
-    ) async throws(DomainError<AutomationReason>) -> Matched? {
-        let exited = DomainError<AutomationReason>(subject: "waiting on \(instance.displayName)", reason: .system(.noSuchProcess))
-        return try await Task.withTimeout(timeout ?? policy.messagingTimeout, clock: clock) { () async throws(DomainError<AutomationReason>) -> Matched? in
+    ) async throws(AutomationError) -> Matched? {
+        let exited = AutomationError(subject: "waiting on \(instance.displayName)", reason: .system(.noSuchProcess))
+        return try await Task.withTimeout(timeout ?? policy.messagingTimeout, clock: clock) { () async throws(AutomationError) -> Matched? in
             let fresh = stream.reductions((newest: Int.min, message: Message?.none)) { (held: (newest: Int, message: Message?), message: Message) -> (newest: Int, message: Message?) in
                 switch message.event?.sequence {
                 case let replayed? where replayed <= held.newest: (held.newest, nil)
@@ -92,7 +88,7 @@ extension ApplicationSession {
                 case nil: (held.newest, message)
                 }
             }
-            let verdicts = fresh.compactMap { (held: (newest: Int, message: Message?)) async -> Result<Matched, DomainError<AutomationReason>>? in
+            let verdicts = fresh.compactMap { (held: (newest: Int, message: Message?)) async -> Result<Matched, AutomationError>? in
                 switch held.message {
                 case .event(let event): await match(event.change).map { matched in .success(matched) }
                 case .failure(let failure), .state(.failed(let failure)): .failure(failure)
@@ -188,7 +184,7 @@ extension ApplicationSession {
 
     // --- [RECONCILIATION]
 
-    func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(DomainError<AutomationReason>) {
+    func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(AutomationError) {
         let noticed = { (names: Set<NSAccessibility.Notification>) -> [AXUIElement] in marked.filter { _, held in !held.isDisjoint(with: names) }.map(\.key) }
         let referenced = { (names: Set<NSAccessibility.Notification>) in noticed(names).compactMap { element in self.reference(of: element).map { ref in (element: element, ref: ref) } } }
         register()
@@ -200,14 +196,13 @@ extension ApplicationSession {
             open[ref].flatMap { container in element.frame.map { frame in InstanceEvent.Change.moved(container: ref, kind: container.kind, frame: frame) } }
         }.forEach(emit)
         shut(referenced([.menuClosed]).compactMap { _, ref in open[ref] }.filter { menu in menu.kind == .menu })
-        _ = try noticed([.menuOpened]).map { element throws(DomainError<AutomationReason>) in try track(element) }
+        _ = try noticed([.menuOpened]).map { element throws(AutomationError) in try track(element) }
         referenced([.selectedTextChanged]).compactMap { _, ref in handleStore.controls[ref].map { held in InstanceEvent.Change.selection(control: ref, kind: held.control.kind, evidence: .attribute) }
         }.forEach(emit)
         let changed: [AXUIElement] = marked.filter { (_: AXUIElement, names: Set<NSAccessibility.Notification>) -> Bool in
             names.contains(.valueChanged) && names.isDisjoint(with: invalidatingNotifications)
         }.map(\.key)
-        let read: [(element: AXUIElement, shown: AccessibilityElement)?] = try changed.map {
-            (element: AXUIElement) throws(DomainError<AutomationReason>) -> (element: AXUIElement, shown: AccessibilityElement)? in
+        let read: [(element: AXUIElement, shown: AccessibilityElement)?] = try changed.map { (element: AXUIElement) throws(AutomationError) -> (element: AXUIElement, shown: AccessibilityElement)? in
             try readAvailable(element).map { (shown: AccessibilityElement) -> (element: AXUIElement, shown: AccessibilityElement) in (element: element, shown: shown) }
         }
         let (values, bars) = read.compactMap(\.self).partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement)) -> Bool in entry.shown.role == .scrollBar }
@@ -233,11 +228,11 @@ extension ApplicationSession {
             open[entry.held.container]?.controls[entry.index].numberOfCharacters = entry.characters
         }
         updates.compactMap { entry in entry.value.map { value in InstanceEvent.Change.value(control: entry.held.control.ref, kind: entry.held.control.kind, value: value) } }.forEach(emit)
-        _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(DomainError<AutomationReason>) in try observe(container, opener: nil) }
+        _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(AutomationError) in try observe(container, opener: nil) }
         let settled: Set<AXUIElement> = Set(bars.map(\.element) + restated.map(\.element))
         let rewalked: [AXUIElement] = marked.filter { element, names in !names.isDisjoint(with: invalidatingNotifications) || (names.contains(.valueChanged) && !settled.contains(element)) }.map(\.key)
         let touched: Set<AccessibilityElement.ID> = Set(
-            try rewalked.map { element throws(DomainError<AutomationReason>) -> AccessibilityElement.ID? in
+            try rewalked.map { element throws(AutomationError) -> AccessibilityElement.ID? in
                 switch reference(of: element).flatMap({ ref in handleStore.locator(ref) }).flatMap({ locator in root(of: locator) }) {
                 case let rooted?: rooted
                 case nil: try readAvailable(element).flatMap { read in read.values[.window]?.element ?? read.values[.topLevelUIElement]?.element }
@@ -245,7 +240,7 @@ extension ApplicationSession {
             }.compactMap(\.self))
         let selecting: Bool = marked.values.contains { names in !names.isDisjoint(with: windowSelectionNotifications) }
         let rereading: Bool = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { names in names.contains(.focusedUIElementChanged) }
-        _ = try (rereading ? application() : nil).map { app throws(DomainError<AutomationReason>) in
+        _ = try (rereading ? application() : nil).map { app throws(AutomationError) in
             let focus: AccessibilityElement.ID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
             reconciliation.windowsChanged = false
             focused = focus ?? focused
@@ -278,18 +273,18 @@ extension ApplicationSession {
 
     // --- [ACTIVATION]
 
-    public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(DomainError<AutomationReason>) -> ActivationState {
+    public func activate(clock: some Clock<Duration> = SuspendingClock()) async throws(AutomationError) -> ActivationState {
         try requireOpen()
         let subject = "activating \(instance.displayName)"
         let activations: AsyncStream<Message>? = instance.isActive ? nil : messages()
         let behind: RunningApplication? = try RunningApplication.front.flatMap { application in application == instance ? nil : application }
         return switch (activations, activations.flatMap { activations in instance.application.activate() ? activations : nil }) {
         case (nil, _): .foreground
-        case (_?, nil): throw DomainError<AutomationReason>(subject: subject, reason: .refused)
+        case (_?, nil): throw AutomationError(subject: subject, reason: .refused)
         case (_?, let raised?):
             switch try await next({ change in change[case: \.frontmost] == true ? ActivationState.foreground : nil }, in: raised, clock: clock) {
             case .some: .restored(back: behind?.application.activate() ?? false)
-            case nil: throw DomainError<AutomationReason>(subject: subject, reason: .unanswered)
+            case nil: throw AutomationError(subject: subject, reason: .unanswered)
             }
         }
     }
@@ -302,13 +297,13 @@ extension ApplicationSession {
 
     // --- [EXECUTION]
 
-    func press(_ element: AXUIElement, action: NSAccessibility.Action) async throws(DomainError<AutomationReason>) -> AXError {
+    func press(_ element: AXUIElement, action: NSAccessibility.Action) async throws(AutomationError) -> AXError {
         let worker = try worker(for: element)
         let result = await worker.access(element) { target in target.performAction(action) }
-        return try DomainError<AutomationReason>.catching { try result.value(for: instance.process.pid) }
+        return try AutomationError.catching { try result.value(for: instance.process.pid) }
     }
 
-    func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(DomainError<AutomationReason>) -> Value) async throws(DomainError<AutomationReason>) -> Value {
+    func step<Value: Sendable>(_ body: @concurrent @Sendable () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         try requireOpen()
         steps += 1
         reconciliation.stepWindows = []
@@ -316,17 +311,14 @@ extension ApplicationSession {
         updates.continuation.yield()
         defer {
             steps -= 1
-            switch closed {
-            case false: watch(mode)
-            case true: break
-            }
+            _ = (closed ? nil : mode).map(watch)
             stepped.yield(())
         }
         let result = await Self.$stepping.withValue(true) { await Result(catching: body) }
         return try result.get()
     }
 
-    func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(DomainError<AutomationReason>) -> Value) async throws(DomainError<AutomationReason>) -> Value {
+    func perform<Value: Sendable>(on ref: Int?, _ body: @Sendable (AXUIElement?) throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let element: AXUIElement? =
             switch ref {
             case let ref?: try await resolve(ref)
@@ -343,32 +335,29 @@ extension ApplicationSession {
 
     var documentFiles: [URL] { openCommandDocuments.union(open.values.compactMap(\.document)).elements.filter(\.isFileURL) }
 
-    nonisolated func execute(
-        arguments: [String: AppleEventValue]
-    ) async throws(DomainError<AutomationReason>) -> (reply: AppleEventValue, written: Result<[URL], DomainError<AutomationReason>>, released: DomainError<AutomationReason>?) {
+    nonisolated func execute(arguments: [String: AppleEventValue]) async throws(AutomationError) -> (reply: AppleEventValue, written: Result<[URL], AutomationError>, released: AutomationError?) {
         let (subject, pid) = (instance.displayName, instance.process.pid)
         let url: URL =
             switch instance.bundleURL {
             case let url?: url
-            case nil: throw DomainError<AutomationReason>(subject: subject, reason: .absent)
+            case nil: throw AutomationError(subject: subject, reason: .absent)
             }
-        let dictionary = try await dictionaries.dictionary(of: DomainError<AutomationReason>.catching { try Installation(at: url) })
-        let lift = { (failures: AggregateError<DomainError<AppleEventReason>>) in
-            DomainError<AutomationReason>(
-                subject: subject,
-                reason: failures.remaining.isEmpty ? .event(failures.first) : .attempts(failures.errors.map { error in DomainError<AutomationReason>(subject: subject, reason: .event(error)) }))
+        let dictionary = try await dictionaries.dictionary(of: AutomationError.catching { try Installation(at: url) })
+        let lift = { (failures: AggregateError<AppleEventError>) in
+            AutomationError(
+                subject: subject, reason: failures.remaining.isEmpty ? .event(failures.first) : .attempts(failures.errors.map { error in AutomationError(subject: subject, reason: .event(error)) }))
         }
         let command = try dictionary.command(.script, taking: Set(arguments.keys)).mapError(lift).get()
         await [false, true].async.map { asking in (asking: asking, status: await NSAppleEventDescriptor(processIdentifier: pid).consent(to: command.eventClass, command.eventID, asking: asking)) }
             .prefix { answer in answer.asking || answer.status == OSStatus(errAEEventWouldRequireUserConsent) }.forEach { answer in
                 await emit(.consenting(granted: answer.asking ? answer.status == OSStatus(noErr) : nil))
             }
-        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(DomainError<AutomationReason>) in
-            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<DomainError<AppleEventReason>>) in
+        let (hold, written) = try await FileEvent.written(await documentFiles) { () async throws(AutomationError) in
+            try await foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }) { () async throws(AggregateError<AppleEventError>) in
                 try await dictionary.send(command, arguments: arguments, target: NSAppleEventDescriptor(processIdentifier: pid))
             }
         }
         let reply = hold.value.mapError(lift)
-        return (try reply.get(), written.mapError { error in DomainError<AutomationReason>(subject: subject, error) }, hold.released)
+        return (try reply.get(), written.mapError { error in AutomationError(subject: subject, error) }, hold.released)
     }
 }

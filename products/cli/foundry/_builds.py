@@ -2,12 +2,12 @@
 
 from datetime import timedelta
 from enum import auto, StrEnum
+from functools import cache, partial
 from pathlib import Path
 import sys
 from typing import Annotated, Final, get_args, Self
 lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable
-lazy from functools import partial
 lazy import hashlib
 lazy from importlib import metadata
 lazy from io import BytesIO
@@ -24,6 +24,7 @@ lazy from fontTools.ttLib import TTFont, TTLibError
 lazy from fontTools.ufoLib import UFOReader
 lazy from fontTools.ufoLib.errors import UFOLibError
 lazy import ots
+lazy from packaging.markers import prepare_environment
 lazy from packaging.requirements import Requirement
 lazy from packaging.utils import canonicalize_name
 lazy import ufoLib2
@@ -457,20 +458,28 @@ async def performed(
         or feature code the compiler refuses, `UNWRITABLE` for an output.
     """
     package = canonicalize_name(DISTRIBUTION.name)
-    closure = catch(
-        lambda: frozendict({
-            distribution: metadata.version(distribution)
-            for distribution, _ in reached(
-                ((package, frozenset[str]()),),
-                lambda held: (
-                    (canonicalize_name(requirement.name), frozenset(requirement.extras))
-                    for requirement in map(Requirement, metadata.requires(held[0]) or ())
-                    if requirement.marker is None or requirement.marker.evaluate({"extra": held[1]})
-                ),
-            )
-        }),
-        exception=metadata.PackageNotFoundError,
-    )().map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure"))
+
+    @cache
+    def installed(name: str, /) -> tuple[str, tuple[Requirement, ...]]:
+        distribution = DISTRIBUTION if name == package else metadata.distribution(name)
+        return distribution.version, tuple(map(Requirement, distribution.requires or ()))
+
+    def dependencies(held: tuple[str, frozenset[str]], /) -> Iterable[tuple[str, frozenset[str]]]:
+        distribution, extras = held
+        _, requirements = installed(distribution)
+        environment = prepare_environment({"extra": extras})
+        return (
+            (canonicalize_name(requirement.name), frozenset(requirement.extras))
+            for requirement in requirements
+            if requirement.marker is None or requirement.marker.evaluate_prepared(environment)
+        )
+
+    @catch(exception=metadata.PackageNotFoundError)
+    def versions() -> frozendict[str, str]:
+        names = {name for name, _ in reached(((package, frozenset[str]()),), dependencies)}
+        return frozendict({name: installed(name)[0] for name in names})
+
+    closure = versions().map_error(partial(Fault.of, Reason.UNREADABLE, f"{package} dependency closure"))
     selected = (
         RecordFile(path=declaration, decoder=_FONT_SET_DECODER)
         .read()
@@ -489,6 +498,15 @@ async def performed(
     return await selected.abind(lambda held: _Builds.opened(*held[:3], cache).acted(action, held[3], destination))
 
 
+# --- [COMMANDS] -------------------------------------------------------------------------
+
+source = partial(performed, Action.SOURCE)
+build = partial(performed, Action.BUILD)
+check = partial(performed, Action.CHECK)
+approve = partial(performed, Action.APPROVE)
+run = partial(performed, Action.RUN)
+publish = partial(performed, Action.PUBLISH)
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Action", "Built", "Report", "performed"]
+__all__ = ["Action", "Built", "Report", "approve", "build", "check", "performed", "publish", "run", "source"]

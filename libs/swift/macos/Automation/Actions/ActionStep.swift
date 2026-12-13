@@ -171,7 +171,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
 
         var contact: Input.Contact {
-            get throws(DomainError<AutomationReason>) {
+            get throws(AutomationError) {
                 switch self {
                 case .hover: .hover
                 case .mouse(let button):
@@ -242,9 +242,16 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             public let sessionTapReceipt: Bool
         }
 
-        public struct Attempt: Encodable, Equatable, Sendable {
+        public struct Attempt: Encodable, Equatable, Sendable, ErrorFactFormattable {
             public let route: InputRoute.Kind
-            public let failure: DomainError<AutomationReason>
+            public let failure: AutomationError
+
+            public init(route: InputRoute.Kind, failure: AutomationError) {
+                self.route = route
+                self.failure = failure
+            }
+
+            public func formattedFact() -> String? { [route.rawValue, formatErrorFact(failure.reason)].compactMap(\.self).joined(separator: " ") }
         }
 
         public struct PopUp: Encodable, Equatable, Sendable {
@@ -291,7 +298,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public internal(set) var resolved: Resolved?
         public internal(set) var evidence: Evidence?
         public internal(set) var openedContainer: Int?
-        public internal(set) var restored: DomainError<AutomationReason>?
+        public internal(set) var restored: AutomationError?
         public internal(set) var blockedBy: Int?
 
         consuming func with(_ edit: (inout Self) -> Void) -> Self {
@@ -330,11 +337,13 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var tried: [StepOutcome.Attempt] = []
         var focusRef: Int?
         var frame: CGRect?
+        var restored: AutomationError?
 
         func reading(_ readBack: ReadBack, after earlier: [StepOutcome.Attempt]) -> Self? {
             switch plan {
-            case .posting(let route, let inputs, _): Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef)
-            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried)
+            case .posting(let route, let inputs, _):
+                Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, frame: frame, restored: restored)
+            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, frame: frame, restored: restored)
             case .opening: nil
             }
         }
@@ -423,7 +432,7 @@ extension ActionStep {
         Self(action: .arrange(ref: ref, arrangement: arrangement, motion: motion), from: .accessibility)
     }
 
-    public static func press(_ ref: Int, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self {
+    public static func press(_ ref: Int, action: NSAccessibility.Action = .press, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         switch action {
         case .raise: throw .init(subject: "press of ref \(ref)", reason: .invalidStep(field: .action, rules: ["\(NSAccessibility.Action.raise.rawValue) takes focus and is not allowed in press"]))
         case let action: Self(action: .press(ref: ref, action: action), from: route)
@@ -432,34 +441,33 @@ extension ActionStep {
 
     public static func set(_ ref: Int, to value: AttributeValue.Scalar, from route: InputRoute.Kind? = nil) -> Self { Self(action: .set(ref: ref, value: value), from: route) }
 
-    public static func select(_ range: TextRange, in ref: Int, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self {
+    public static func select(_ range: TextRange, in ref: Int, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         Self(action: .select(ref: ref, range: try checked(range, ref: ref)), from: route)
     }
 
-    public static func replace(_ range: TextRange, in ref: Int, with text: String, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self {
+    public static func replace(_ range: TextRange, in ref: Int, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         Self(action: .replace(ref: ref, range: try checked(range, ref: ref), text: text), from: route)
     }
 
-    public static func key(_ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into ref: Int? = nil, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self
-    { Self(action: try input(.key(key), modifiers: modifiers, pacing: pacing, focus: ref), from: route) }
+    public static func key(_ key: Key, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into ref: Int? = nil, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(action: try input(.key(key), modifiers: modifiers, pacing: pacing, focus: ref), from: route)
+    }
 
-    public static func type(
-        _ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into ref: Int? = nil, from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self { Self(action: try input(.text(text), modifiers: modifiers, pacing: pacing, focus: ref), from: route) }
+    public static func type(_ text: String, _ modifiers: Set<Modifier> = [], pacing: Pacing = .once, into ref: Int? = nil, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(action: try input(.text(text), modifiers: modifiers, pacing: pacing, focus: ref), from: route)
+    }
 
     public static func pointer(
         at target: PointerTarget, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
         from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self { Self(action: try input(button.contact, modifiers: modifiers, pacing: pacing, path: [target] + path, windows: windows), from: route) }
+    ) throws(AutomationError) -> Self { Self(action: try input(button.contact, modifiers: modifiers, pacing: pacing, path: [target] + path, windows: windows), from: route) }
 
     public static func scroll(
         by distance: SIMD2<Double>, at target: PointerTarget, unit: CGScrollEventUnit = .pixel, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once,
         windows: [CGWindowID] = [], from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self {
-        Self(action: try input(.wheel(by: distance, unit: unit), modifiers: modifiers, pacing: pacing, path: [target] + path, windows: windows), from: route)
-    }
+    ) throws(AutomationError) -> Self { Self(action: try input(.wheel(by: distance, unit: unit), modifiers: modifiers, pacing: pacing, path: [target] + path, windows: windows), from: route) }
 
-    public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(DomainError<AutomationReason>) -> Self {
+    public static func hold(_ modifiers: Set<Modifier>, for duration: Duration) throws(AutomationError) -> Self {
         Self(action: try input(.modifiers, modifiers: modifiers, pacing: Pacing(hold: duration)), from: nil)
     }
 
@@ -467,29 +475,29 @@ extension ActionStep {
         Self(action: .arrange(ref: ref.binding, arrangement: arrangement, motion: motion), from: .accessibility, reference: ref)
     }
 
-    public static func key(
-        _ key: Key, into ref: ElementReference, modifiers: Set<Modifier> = [], pacing: Pacing = .once, from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self { Self(action: try input(.key(key), modifiers: modifiers, pacing: pacing, focus: ref.binding), from: route, reference: ref) }
+    public static func key(_ key: Key, into ref: ElementReference, modifiers: Set<Modifier> = [], pacing: Pacing = .once, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(action: try input(.key(key), modifiers: modifiers, pacing: pacing, focus: ref.binding), from: route, reference: ref)
+    }
 
-    public static func type(
-        _ text: String, into ref: ElementReference, modifiers: Set<Modifier> = [], pacing: Pacing = .once, from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self { Self(action: try input(.text(text), modifiers: modifiers, pacing: pacing, focus: ref.binding), from: route, reference: ref) }
+    public static func type(_ text: String, into ref: ElementReference, modifiers: Set<Modifier> = [], pacing: Pacing = .once, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
+        Self(action: try input(.text(text), modifiers: modifiers, pacing: pacing, focus: ref.binding), from: route, reference: ref)
+    }
 
     public static func pointer(
         at target: ElementReference, button: Button = .left, through path: [PointerTarget] = [], modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
         from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self {
+    ) throws(AutomationError) -> Self {
         Self(action: try input(button.contact, modifiers: modifiers, pacing: pacing, path: [.element(ref: target.binding)] + path, windows: windows), from: route, reference: target)
     }
 
     public static func scroll(
         by distance: SIMD2<Double>, at target: ElementReference, unit: CGScrollEventUnit = .pixel, modifiers: Set<Modifier> = [], pacing: Pacing = .once, windows: [CGWindowID] = [],
         from route: InputRoute.Kind? = nil
-    ) throws(DomainError<AutomationReason>) -> Self {
+    ) throws(AutomationError) -> Self {
         Self(action: try input(.wheel(by: distance, unit: unit), modifiers: modifiers, pacing: pacing, path: [.element(ref: target.binding)], windows: windows), from: route, reference: target)
     }
 
-    public static func press(_ ref: ElementReference, action: NSAccessibility.Action = .press) throws(DomainError<AutomationReason>) -> Self {
+    public static func press(_ ref: ElementReference, action: NSAccessibility.Action = .press) throws(AutomationError) -> Self {
         let step = try press(ref.binding, action: action, from: .accessibility)
         return Self(action: step.action, from: step.from, reference: ref)
     }
@@ -498,11 +506,11 @@ extension ActionStep {
         Self(action: .set(ref: ref.binding, value: value), from: route, reference: ref)
     }
 
-    public static func select(_ range: TextRange, in ref: ElementReference, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self {
+    public static func select(_ range: TextRange, in ref: ElementReference, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         Self(action: .select(ref: ref.binding, range: try checked(range, ref: ref.binding)), from: route, reference: ref)
     }
 
-    public static func replace(_ range: TextRange, in ref: ElementReference, with text: String, from route: InputRoute.Kind? = nil) throws(DomainError<AutomationReason>) -> Self {
+    public static func replace(_ range: TextRange, in ref: ElementReference, with text: String, from route: InputRoute.Kind? = nil) throws(AutomationError) -> Self {
         Self(action: .replace(ref: ref.binding, range: try checked(range, ref: ref.binding), text: text), from: route, reference: ref)
     }
 
@@ -518,31 +526,31 @@ extension ActionStep {
             case .key(_?, _?, _, _, _, _, _, _, _, _): throw Field.text.refusal("key and text cannot both be set", at: at)
             case .key(nil, nil, _, _, _, _, _, _, _, _): throw DecodingError.keyNotFound(Field.key, DecodingError.Context(codingPath: at, debugDescription: "No value associated with key key"))
             case .key(let key?, nil, let ref, let modifiers, let hold, let count, let every, let jitter, let edge, let route):
-                try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in
+                try Self.decoded(at: at) { () throws(AutomationError) in
                     let step = try Self.key(key, modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), into: ref?.binding, from: route)
                     return ref?.scope(step) ?? step
                 }
             case .key(nil, let text?, let ref, let modifiers, let hold, let count, let every, let jitter, let edge, let route):
-                try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in
+                try Self.decoded(at: at) { () throws(AutomationError) in
                     let step = try Self.type(text, modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), into: ref?.binding, from: route)
                     return ref?.scope(step) ?? step
                 }
             case .pointer(let head, let tail, let distance?, _, let unit, let modifiers, let windows, let hold, let count, let every, let jitter, let edge, let route):
-                try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in
+                try Self.decoded(at: at) { () throws(AutomationError) in
                     head.scope(
                         try .scroll(
                             by: distance, at: head.target, unit: unit?.unit ?? .pixel, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge),
                             windows: windows ?? [], from: route))
                 }
             case .pointer(let head, let tail, nil, let button, _, let modifiers, let windows, let hold, let count, let every, let jitter, let edge, let route):
-                try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in
+                try Self.decoded(at: at) { () throws(AutomationError) in
                     head.scope(
                         try .pointer(
                             at: head.target, button: button ?? .left, through: tail ?? [], modifiers: modifiers ?? [], pacing: paced(hold, count, every, jitter, edge), windows: windows ?? [],
                             from: route))
                 }
             case .press(let ref, let name, let value, let range, let route):
-                try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in
+                try Self.decoded(at: at) { () throws(AutomationError) in
                     let action = name.map(NSAccessibility.Action.init(rawValue:)) ?? .press
                     let step: Self =
                         switch (action, value, range) {
@@ -555,12 +563,12 @@ extension ActionStep {
                         }
                     return ref.scope(step)
                 }
-            case .hold(let modifiers, let hold): try Self.decoded(at: at) { () throws(DomainError<AutomationReason>) in try .hold(modifiers, for: hold.duration) }
+            case .hold(let modifiers, let hold): try Self.decoded(at: at) { () throws(AutomationError) in try .hold(modifiers, for: hold.duration) }
             }
     }
 
-    private static func decoded(at codingPath: [any CodingKey], _ build: () throws(DomainError<AutomationReason>) -> Self) throws(DecodingError) -> Self {
-        try Result(catching: build).mapError { (failure: DomainError<AutomationReason>) -> DecodingError in
+    private static func decoded(at codingPath: [any CodingKey], _ build: () throws(AutomationError) -> Self) throws(DecodingError) -> Self {
+        try Result(catching: build).mapError { (failure: AutomationError) -> DecodingError in
             failure.reason[case: \.invalidStep].map { field, rules in field.refusal(rules.joined(separator: "; "), at: codingPath) }
                 ?? .dataCorrupted(DecodingError.Context(codingPath: codingPath, debugDescription: failure.localizedDescription, underlyingError: failure))
         }.get()
@@ -568,7 +576,7 @@ extension ActionStep {
 
     // --- [RULES]
 
-    private static func checked(_ range: TextRange, ref: Int) throws(DomainError<AutomationReason>) -> TextRange {
+    private static func checked(_ range: TextRange, ref: Int) throws(AutomationError) -> TextRange {
         switch range {
         case .characters(let span) where span.lowerBound < 0:
             throw .init(subject: "text of ref \(ref)", reason: .invalidStep(field: .range, rules: ["the start of the character range must be nonnegative"]))
@@ -578,7 +586,7 @@ extension ActionStep {
 
     private static func input(
         _ contact: Input.Contact, modifiers held: Set<Modifier>, pacing: Pacing, path: [PointerTarget] = [], focus: Int? = nil, windows: [CGWindowID] = []
-    ) throws(DomainError<AutomationReason>) -> Action {
+    ) throws(AutomationError) -> Action {
         let schedule = Input.Schedule(count: pacing.count, every: pacing.every, jitter: pacing.jitter)
         let edges = pacing.edge.map { edge in [edge] } ?? everyEdge
         let keyed = pacing.edge != nil || pacing.hold > .zero || !held.isDisjoint(with: [.command, .control])

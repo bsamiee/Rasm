@@ -73,7 +73,7 @@ public struct LaunchdService: Sendable {
                         try file.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .propertyList) == true
                     }.sorted { first, second in first.lastPathComponent < second.lastPathComponent }
                 } ?? []
-            return try files.map { file throws(DomainError<ApplicationReason>) -> Self in
+            return try files.map { file throws(ApplicationError) -> Self in
                 let plist = try LaunchdPlist(contentsOf: file)
                 return switch plist.resolveExecutable(in: root) {
                 case let executable?: Self(kind: folder.kind(file.lastPathComponent), label: plist.label, declaration: (file, plist, executable))
@@ -99,7 +99,7 @@ public struct LaunchdService: Sendable {
 
     public func unregister() async throws { try await Self.turns.perform(for: kind, cancellation: .shield) { try await unregister(kind.service) } }
 
-    private func register(_ service: SMAppService) async throws(DomainError<ApplicationReason>) -> Registration {
+    private func register(_ service: SMAppService) async throws(ApplicationError) -> Registration {
         let initial = service.status
         let key = "launchd.registered.\(label)"
         let defaults = UserDefaults.standard
@@ -107,7 +107,7 @@ public struct LaunchdService: Sendable {
             switch initial {
             case .requiresApproval: nil
             case .enabled, .notRegistered, .notFound:
-                try DomainError<ApplicationReason>.catching(subject: label) {
+                try ApplicationError.catching(subject: label) {
                     try declaration.map { declared in
                         let executable = try declared.executable.url.canonical()
                         let code = try CodeSignature.of(executable.filePath)?.uniqueHash ?? Data(SHA256.hash(data: Data(contentsOf: executable, options: .mappedIfSafe)))
@@ -128,12 +128,12 @@ public struct LaunchdService: Sendable {
         return result
     }
 
-    private func unregister(_ service: SMAppService) async throws(DomainError<ApplicationReason>) {
+    private func unregister(_ service: SMAppService) async throws(ApplicationError) {
         Self.logger.info("Unregistering launchd service", metadata: ["label": .string(label)])
-        try await DomainError<ApplicationReason>.catching(subject: label, as: { failure in Self.refusal(service.status, failure) }) { try await service.unregister() }
+        try await ApplicationError.catching(subject: label, as: { failure in Self.refusal(service.status, failure) }) { try await service.unregister() }
     }
 
-    private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(DomainError<ApplicationReason>) -> Registration {
+    private func reconcileRegistration(of service: SMAppService, replacing: Bool) async throws(ApplicationError) -> Registration {
         switch replacing ? service : nil {
         case let previous?: try await unregister(previous)
         case nil: break
@@ -147,7 +147,7 @@ public struct LaunchdService: Sendable {
         }
     }
 
-    private static func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> ApplicationReason {
+    private static func refusal(_ status: SMAppService.Status, _ failure: (any Error)? = nil) -> ApplicationError.Reason {
         let underlying = failure.map { failure in failure as NSError }
         return switch status {
         case .requiresApproval: .requiresApproval(underlying)

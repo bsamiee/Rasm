@@ -2,6 +2,7 @@
 
 #import <Metal/MTLBuffer.h>
 #import <Metal/MTLCommandQueue.h>
+#import <Metal/MTLDataType.h>
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLLibrary.h>
 #import <Metal/MTLTexture.h>
@@ -14,7 +15,6 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
-#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -97,20 +97,59 @@ public:
 
     template <typename T>
         requires std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>)
-    auto read_texture(id<MTLTexture> _Nullable texture) const -> std::expected<std::vector<T>, Compute_error> {
-        const bool valid = texture != nil && texture.device == device_ && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D && texture.width != 0
-                           && texture.height != 0 && texture.width <= std::numeric_limits<std::size_t>::max() / sizeof(T) / texture.height;
+    auto read_texture(id<MTLTexture> _Nullable texture, MTLPixelFormat format) const -> std::expected<std::vector<T>, Compute_error> {
+        const auto layout = footprint(MTLSizeMake(texture.width, texture.height, 1), format);
+        const bool valid = texture != nil && texture.pixelFormat == format && texture.device == device_ && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D
+                           && !texture.framebufferOnly && layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
             @autoreleasepool {
-                std::vector<T> output(texture.width * texture.height);
-                [texture getBytes:output.data() bytesPerRow:texture.width * sizeof(T) fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
+                std::vector<T> output(layout->required_bytes / sizeof(T));
+                [texture getBytes:output.data() bytesPerRow:layout->row_bytes fromRegion:MTLRegionMake2D(0, 0, texture.width, texture.height) mipmapLevel:0];
                 return output;
             }
         }()
-                     : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a 2D shared texture with representable output elements"}};
+                     : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared 2D texture of the requested format and element layout"}};
     }
 
 private:
+    struct Footprint {
+        NSUInteger row_bytes;
+        NSUInteger required_bytes;
+        NSUInteger block_bytes;
+        MTLDataType component;
+        NSUInteger channels;
+    };
+
+    template <typename T>
+    static consteval auto pixel_component() -> MTLDataType {
+        constexpr std::array components{
+            std::pair{std::same_as<T, std::int8_t>, MTLDataTypeChar},
+            std::pair{std::same_as<T, std::uint8_t>, MTLDataTypeUChar},
+            std::pair{std::same_as<T, std::int16_t>, MTLDataTypeShort},
+            std::pair{std::same_as<T, std::uint16_t>, MTLDataTypeUShort},
+            std::pair{std::same_as<T, std::int32_t>, MTLDataTypeInt},
+            std::pair{std::same_as<T, std::uint32_t>, MTLDataTypeUInt},
+            std::pair{std::same_as<T, _Float16>, MTLDataTypeHalf},
+            std::pair{std::same_as<T, float>, MTLDataTypeFloat},
+        };
+        const auto match = std::ranges::find(components, true, [](const auto& entry) { return entry.first; });
+        return match != components.end() ? match->second : MTLDataTypeNone;
+    }
+
+    template <typename T>
+    static constexpr auto pixel_matches(std::type_identity<T>, Footprint layout) -> bool {
+        constexpr auto component = pixel_component<T>();
+        return component != MTLDataTypeNone && layout.component == component && layout.channels == 1 && layout.block_bytes == sizeof(T);
+    }
+
+    template <typename T, std::size_t N>
+    static constexpr auto pixel_matches(std::type_identity<std::array<T, N>>, Footprint layout) -> bool {
+        constexpr auto component = pixel_component<T>();
+        return component != MTLDataTypeNone && layout.component == component && layout.channels == N && layout.block_bytes == sizeof(std::array<T, N>);
+    }
+
+    auto footprint(MTLSize extent, MTLPixelFormat format, NSUInteger pitch = 0) const -> std::optional<Footprint>;
+
     Compute_harness(id<MTLDevice> _Nonnull device, id<MTLCommandQueue> _Nonnull queue, id<MTLLibrary> _Nonnull library)
         : device_{device}, queue_{queue}, library_{library} {}
 

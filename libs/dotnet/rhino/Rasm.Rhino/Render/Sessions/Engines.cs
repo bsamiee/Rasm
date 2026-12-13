@@ -37,8 +37,10 @@ public sealed record RenderEngine(
 
     // --- [CHANNELS]
 
+    internal Seq<RenderChannel> RenderChannels => toSeq((Channels + InitialChannel.ToSeq()).DistinctBy(static channel => channel.Id));
+
     internal Seq<Guid> SupportedChannels =>
-        Channels.Bind(static channel => channel.Switch(
+        RenderChannels.Bind(static channel => channel.Switch(
             standard: static value => Effects.Channels.Components(value.Channel).Map(RenderWindow.ChannelId),
             custom: static value => Seq(value.Id))).Distinct();
 

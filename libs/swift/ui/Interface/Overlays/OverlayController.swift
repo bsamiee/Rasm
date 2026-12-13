@@ -6,6 +6,7 @@ internal import ConcurrencyExtras
 public import Foundation
 internal import IdentifiedCollections
 internal import Observation
+internal import OrderedCollections
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,6 +27,52 @@ public enum OverlayControllerEvent: Equatable, Sendable {
     case leaseAcquired(id: UUID, lane: OverlayLane, priority: Int)
     case leaseReleased(id: UUID, lane: OverlayLane)
     case invalidated
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+@MainActor public struct OverlayGroup<Recipient: Hashable & Sendable> {
+    // --- [SELECTION]
+
+    public enum Selection: Equatable, Sendable {
+        case all
+        case only(Set<Recipient>)
+        case allExcept(Set<Recipient>)
+
+        fileprivate func contains(_ recipient: Recipient) -> Bool {
+            switch self {
+            case .all: true
+            case .only(let ids): ids.contains(recipient)
+            case .allExcept(let ids): !ids.contains(recipient)
+            }
+        }
+    }
+
+    // --- [RECIPIENTS]
+
+    private let controllers: OrderedDictionary<Recipient, OverlayController>
+
+    public init(_ recipients: some Sequence<Recipient>, makeController: @MainActor (Recipient) -> OverlayController = { _ in OverlayController() }) {
+        let ids = OrderedSet(recipients)
+        let controllers = ids.map { makeController($0) }
+        precondition(Set(controllers.map(ObjectIdentifier.init)).count == controllers.count, "Each overlay recipient requires a separate controller")
+        self.controllers = OrderedDictionary(uniqueKeysWithValues: zip(ids, controllers))
+    }
+
+    public subscript(_ recipient: Recipient) -> OverlayController? { controllers[recipient] }
+
+    public func recipients(matching selection: Selection = .all) -> [(id: Recipient, controller: OverlayController)] {
+        controllers.compactMap { id, controller in selection.contains(id) ? (id, controller) : nil }
+    }
+
+    @discardableResult public func present<Output: Sendable, Content: View>(
+        _ descriptor: OverlayDescriptor<Output>, in selection: Selection = .all,
+        @ContentBuilder content: @escaping @MainActor (Recipient, OverlayHandle<Output>) -> Content
+    ) -> [(id: Recipient, handle: OverlayHandle<Output>)] {
+        recipients(matching: selection).map { id, controller in
+            (id, controller.presentResult(descriptor) { handle in content(id, handle) })
+        }
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -166,8 +213,8 @@ public struct SurfaceLease: ~Copyable, Sendable {
     }
 
     private enum PanelSession {
-        case headless(onDismiss: (@MainActor @Sendable (UUID, Bool) -> Void)?)
-        case native(SurfacePanel<OverlayEntryHostView>, descendants: OverlayController, generation: UUID)
+        case headless(present: @MainActor () -> Void, onDismiss: (@MainActor @Sendable (UUID, Bool) -> Void)?)
+        case native(SurfacePanel<OverlayEntryHostView>, generation: UUID)
     }
 
     // --- [STATE]
@@ -180,6 +227,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
     @ObservationIgnored private var registrations: [UUID: Registration] = [:]
     @ObservationIgnored private var panels: [UUID: PanelSession] = [:]
     @ObservationIgnored weak var windowScope: WindowScope?
+    @ObservationIgnored weak var hostWindow: NSWindow?
     @ObservationIgnored private var laneRegistrars: [OverlayLane: ObservationRegistrar] = [:]
     @ObservationIgnored private var bandRegistrars: [OverlayBand: ObservationRegistrar] = [:]
     @ObservationIgnored private var canvasVersion: UInt64 = 0
@@ -242,9 +290,9 @@ public struct SurfaceLease: ~Copyable, Sendable {
         return reducerState.currentModal?.id
     }
 
-    var topEntryID: UUID? {
+    var consumesEscape: Bool {
         access(keyPath: \.canvasVersion)
-        return reducerState.topInteractiveEntry?.id
+        return reducerState.currentModal != nil || reducerState.topInteractiveEntry?.request.allowsInteractiveDismissal == true
     }
 
     func slots(in lane: OverlayLane) -> [OverlaySlotEntry] {
@@ -266,16 +314,6 @@ public struct SurfaceLease: ~Copyable, Sendable {
     func isBlocked(_ id: UUID, by modalID: UUID?) -> Bool { reducerState.isBlocked(id, by: modalID) }
 
     var canAttach: Bool { reducerState.mountID == nil && !reducerState.isInvalidated }
-
-    package var hasInteractivePresentation: Bool {
-        reducerState.topInteractiveEntry != nil
-            || panels.contains { id, session in
-                switch (session, entry(for: id)) {
-                case (.native, let entry?): entry.interaction.acceptsInput
-                case (.headless, _), (_, nil): false
-                }
-            }
-    }
 
     private func laneRegistrar(for lane: OverlayLane) -> ObservationRegistrar {
         switch laneRegistrars[lane] {
@@ -384,7 +422,9 @@ public struct SurfaceLease: ~Copyable, Sendable {
         return SurfaceLease(lane: lane, priority: priority, id: leaseID) { [weak self] id in self?.releaseLease(id: id) }
     }
 
-    public func dismissAll(in lane: OverlayLane? = nil) { dispatch(.dismissAll(lane: lane, now: clock.now)) }
+    public func dismissAll(in lane: OverlayLane? = nil) { dismissAll(in: lane, animated: true) }
+
+    func dismissAll(in lane: OverlayLane?, animated: Bool) { dispatch(.dismissAll(lane: lane, disablesAnimations: !animated, now: clock.now)) }
 
     private func submit<Output: Sendable, Content: View>(
         _ descriptor: OverlayDescriptor<Output>, replacing previous: OverlayHandle<Output>?, parentID: UUID?, disablesAnimations: Bool,
@@ -441,10 +481,27 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     func handleEscape(mountID: UUID) { dispatch(.escapePressed(mountID: mountID, now: clock.now)) }
 
+    func handleHostedEscape(in window: NSWindow) -> Bool {
+        switch (hostWindow === window, mountID, reducerState.acceptsInput) {
+        case (true, let mount?, true) where consumesEscape:
+            handleEscape(mountID: mount)
+            return true
+        case (true, .some, true):
+            return reducerState.orderedEntries.reversed().contains { entry in
+                switch panels[entry.id] {
+                case .native(let panel, _) where entry.phase.isLive && entry.request.interaction.acceptsInput && panel.isPresented:
+                    panel.panelWindow?.handleEscape() == true || entry.request.interaction.isModal
+                default: false
+                }
+            }
+        default: return false
+        }
+    }
+
     func handlePanelEscape(id: UUID) {
         switch panels[id] {
-        case .native(_, let descendants, _) where descendants.topEntryID != nil: descendants.mountID.map { descendants.handleEscape(mountID: $0) }
-        default: dispatch(.panelEscapePressed(id: id, now: clock.now))
+        case .native(let panel, _): _ = panel.panelWindow?.handleEscape()
+        case .headless, nil: dispatch(.panelEscapePressed(id: id, now: clock.now))
         }
     }
 
@@ -454,14 +511,14 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     func panelHover(_ isHovered: Bool, over entry: OverlayEntry, generation: UUID) {
         switch (panels[entry.id], mountID) {
-        case (.native(_, _, let current), let mount?) where current == generation: hover(isHovered, over: entry, mountID: mount)
+        case (.native(_, let current), let mount?) where current == generation: hover(isHovered, over: entry, mountID: mount)
         default: break
         }
     }
 
     func panelExposure(_ exposure: OverlayPanelExposure, for id: UUID, generation: UUID) {
         switch panels[id] {
-        case .native(_, _, let current) where current == generation: dispatch(.panelExposure(id: id, exposure, now: clock.now))
+        case .native(_, let current) where current == generation: dispatch(.panelExposure(id: id, exposure, now: clock.now))
         default: break
         }
     }
@@ -570,20 +627,23 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     private func presentPanelBackend(id: UUID, backend: OverlayBackend, placement: OverlayPlacement) {
         switch (backend, entry(for: id), mountID, panels[id]) {
+        case (_, _, _, .headless(let present, _)): present()
+        case (.panel(_, let explicit), let entry?, _?, .native(let panel, _)): panel.show(at: explicit ?? placement.defaultPanelPlacement, size: entry.layout.panelSize)
         case (.panel(let profile, let explicit), let entry?, let mount?, nil):
             let panelPlacement = explicit ?? placement.defaultPanelPlacement
             switch panelHost {
             case .headless(let onPresent, let onDismiss):
-                panels[id] = .headless(onDismiss: onDismiss)
-                onPresent?(id, profile.archetype, panelPlacement)
+                let present = { @MainActor () -> Void in onPresent?(id, profile.archetype, panelPlacement) }
+                panels[id] = .headless(present: present, onDismiss: onDismiss)
+                present()
                 install(entry, mountID: mount)
                 didPresent(entry, mountID: mount)
             case .live:
-                let (panel, descendants, generation) = makePanel(for: entry, profile: profile, placement: panelPlacement)
-                panels[id] = .native(panel, descendants: descendants, generation: generation)
+                let (panel, generation) = makePanel(for: entry, profile: profile, placement: panelPlacement)
+                panels[id] = .native(panel, generation: generation)
                 panel.onPresented = { [weak self] in
                     switch (self, self?.panels[id]) {
-                    case (let owner?, .native(_, _, let current)) where current == generation: owner.didPresent(entry, mountID: mount)
+                    case (let owner?, .native(_, let current)) where current == generation: owner.didPresent(entry, mountID: mount)
                     default: break
                     }
                 }
@@ -594,7 +654,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
         }
     }
 
-    private func makePanel(for entry: OverlayEntry, profile base: PanelProfile, placement: PanelPlacement) -> (SurfacePanel<OverlayEntryHostView>, OverlayController, UUID) {
+    private func makePanel(for entry: OverlayEntry, profile base: PanelProfile, placement: PanelPlacement) -> (SurfacePanel<OverlayEntryHostView>, UUID) {
         let id = entry.id
         let generation = UUID()
         let descendants = OverlayController(defaultQueue: reducerState.defaultQueue, refillDelay: reducerState.defaultRefillDelay, clock: clock, windowSpaceBinder: windowSpaceBinder)
@@ -614,58 +674,65 @@ public struct SurfaceLease: ~Copyable, Sendable {
             case .notch(let geometry, _): NotchBehavior(expandedSize: geometry.expandedSize)
             default: nil
             }
-        let panel = SurfacePanel(profile: profile, transitionConfiguration: transition, notchBehavior: notch, spaceBinder: windowSpaceBinder) { [weak self] in
+        let panel = SurfacePanel(profile: profile, transitionConfiguration: transition, notchBehavior: notch, overlays: descendants, spaceBinder: windowSpaceBinder) { [weak self] in
             OverlayEntryHostView(entry: entry, controller: self, generation: generation)
         }
-        panel.root = .detached(windowScope, overlays: descendants)
-        panel.onInteractiveDismissRequest = { [weak self, weak descendants] reason in
+        panel.inheritedScope = windowScope
+        panel.focusOwner = hostWindow.flatMap { host in NSApp.keyWindow.flatMap { key in key.isKeyWindow && (key === host || containsNativeWindow(key, hostedBy: host)) ? key : nil } }
+        panel.onInteractiveDismissRequest = { [weak self, clock] reason in
             switch reason {
-            case .escapeKey: self?.handlePanelEscape(id: id)
-            case .resignedKey where descendants?.hasInteractivePresentation != true: self?.dismiss(id: id, reason: .resignedKey)
+            case .escapeKey: self?.dispatch(.panelEscapePressed(id: id, now: clock.now))
+            case .resignedKey: self?.dismiss(id: id, reason: .resignedKey)
             case .outsideClick: self?.dismiss(id: id, reason: .outsideClick)
-            case .closed, .programmatic, .resignedKey: break
+            case .closed, .programmatic: break
             }
         }
-        panel.ignoresOutsideClick = { [weak descendants] event in descendants?.containsNativeWindow(event.window) ?? false }
         panel.onDismiss = { [weak self] reason in
             switch (self, self?.panels[id]) {
-            case (let owner?, .native(_, let children, let current)) where current == generation:
+            case (let owner?, .native(let presented, let current)) where current == generation:
                 owner.panels[id] = nil
-                children.invalidate()
+                presented.overlays.invalidate()
                 owner.dismiss(id: id, reason: reason == .closed ? .invalidated : .programmatic)
                 owner.completePanelRemoval(id: id)
             default: break
             }
         }
-        return (panel, descendants, generation)
+        return (panel, generation)
     }
 
-    private func containsNativeWindow(_ window: NSWindow?) -> Bool {
-        window.map { target in
-            panels.values.contains { session in
+    func containsNativeWindow(_ target: NSWindow, hostedBy host: NSWindow) -> Bool {
+        hostWindow === host
+            && panels.values.contains { session in
                 switch session {
-                case .native(let panel, let descendants, _): panel.panelWindow === target || descendants.containsNativeWindow(target)
+                case .native(let panel, _): panel.panelWindow.map { window in window.owns(target) || panel.overlays.containsNativeWindow(target, hostedBy: window) } == true
                 case .headless: false
                 }
             }
-        } ?? false
     }
 
     private func completePanelRemoval(id: UUID) { mountID.map { dispatch(.didRemove(id: id, mountID: $0, now: clock.now)) } }
 
     private func dismissPanelBackend(id: UUID, animated: Bool) {
-        switch (panels[id], reducerState.entry(id: id)?.phase) {
-        case (.headless(let onDismiss), _):
+        let entry = reducerState.entry(id: id)
+        switch (panels[id], entry?.phase) {
+        case (.headless(_, let onDismiss), _):
             panels[id] = nil
             onDismiss?(id, animated)
             completePanelRemoval(id: id)
-        case (.native(let panel, let descendants, _), .dismissing):
-            descendants.invalidate()
+        case (.native(let panel, _), .dismissing):
+            panel.overlays.invalidate()
             panel.onPresented = nil
-            panel.dismiss(reason: .programmatic, animated: animated)
-        case (.native(let panel, let descendants, _), _):
+            let reason: PanelDismissReason =
+                switch entry?.closeRequest {
+                case .escape: .escapeKey
+                case .outsideClick: .outsideClick
+                case .resignedKey: .resignedKey
+                default: .programmatic
+                }
+            panel.dismiss(reason: reason, animated: animated)
+        case (.native(let panel, _), _):
             panels[id] = nil
-            descendants.invalidate()
+            panel.overlays.invalidate()
             panel.onPresented = nil
             panel.onDismiss = nil
             panel.dismiss(reason: .programmatic, animated: false)
@@ -675,7 +742,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     func repositionPanel(id: UUID, at placement: PanelPlacement) {
         switch panels[id] {
-        case .native(let panel, _, _): panel.updateFrame(at: placement, size: entry(for: id)?.layout.panelSize)
+        case .native(let panel, _): panel.updateFrame(at: placement, size: entry(for: id)?.layout.panelSize)
         case nil, .headless: break
         }
     }

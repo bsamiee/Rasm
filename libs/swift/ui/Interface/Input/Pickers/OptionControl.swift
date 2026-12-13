@@ -233,14 +233,16 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             case .radioGroup: radioGroup
             case .inlineList(let searchable, let maxHeight): list(searchable: searchable, maxHeight: maxHeight, dismiss: false)
             case .popover(let searchable, let maxHeight):
+                let shape = theme.surfaceShape(.control)
                 Button {
                     dropdown = .open
                 } label: {
                     dropdownLabel(symbol: "chevron.down")
-                }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused).surface(.control(), in: theme.radii.concentricShape(tier: .control))
-                    .accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
-                        list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: 220).padding(theme.spacing.xs)
-                    }
+                }.buttonStyle(.plain).focused($triggerFocused).focusEffectDisabled().focusVisibleRing(isFocused: triggerFocused, in: shape).surface(.control(), in: shape).accessibilityLabel(
+                    Text(title)
+                ).accessibilityValue(selectedSummary(selectedItems)).popover(isPresented: dropdownPresentation, arrowEdge: .bottom) {
+                    list(searchable: searchable, maxHeight: maxHeight, dismiss: true).frame(minWidth: 220).padding(theme.spacing.xs)
+                }
             case .comboBox(let maxHeight): comboBox(maxHeight: maxHeight)
             }
         }.onChange(of: dropdown) { _, state in
@@ -271,7 +273,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
             }
         } label: {
             dropdownLabel(symbol: "chevron.up.chevron.down")
-        }.menuStyle(.borderlessButton).surface(.control(), in: theme.radii.concentricShape(tier: .control)).accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems))
+        }.menuStyle(.borderlessButton).surface(.control(), in: theme.surfaceShape(.control)).accessibilityLabel(Text(title)).accessibilityValue(selectedSummary(selectedItems))
     }
 
     private func dropdownLabel(symbol: String) -> some View {
@@ -284,7 +286,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
     }
 
     @ContentBuilder private var segmented: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         switch selection {
         case .single(let binding) where hierarchy.rows[binding.wrappedValue]?.isBranch == false:
             Picker(selection: Binding(get: { binding.wrappedValue }, set: { id, transaction in activate(id, transaction: transaction) })) {
@@ -314,7 +316,7 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
                         }.font(theme.typography.callout).lineLimit(1).foregroundStyle(selected ? theme.colors.primary : theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(
                             .vertical, theme.spacing.xs
                         ).surface(selected ? .selection(strength: .selected) : previewed ? .selection(strength: .highlight) : .opaque(.canvas), in: shape).focusVisibleRing(
-                            isFocused: focusedSegment == item.id)
+                            isFocused: focusedSegment == item.id, in: shape)
                     }.buttonStyle(.plain).focused($focusedSegment, equals: item.id).focusEffectDisabled().disabled(!canActivate(item)).accessibilityAddTraits(selected ? .isSelected : [])
                         .onGeometryChange(for: CGRect.self) { proxy in
                             proxy.frame(in: .named(track))
@@ -494,30 +496,26 @@ public struct OptionControl<ID: Hashable & Sendable, Accessory: View>: View {
         let bulk = selection.bulkSelection(in: available)
         let selected = selection.selectedIDs
         let clearLabel = selection.allowsEmpty && !selected.isEmpty ? LocalizedStringResource("Clear Selection", bundle: .module) : nil
+        let search =
+            searchable
+            ? FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss).onKeyPress(
+                keys: [.upArrow, .downArrow], phases: [.down, .repeat]
+            ) { moveHighlight($0, query: query.wrappedValue, opens: false) }.onKeyPress(.delete) { query.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored } : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
-            if searchable {
-                FieldControl(.search, mode: .search(query, onSubmit: { activateHighlighted(query: query.wrappedValue, dismiss: dismiss) }), chrome: .inset, initiallyFocused: dismiss).onKeyPress(
-                    keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-                ) { moveHighlight($0, query: query.wrappedValue, opens: false) }.onKeyPress(.delete) { query.wrappedValue.isEmpty && !fieldHasMarkedText && removeLastToken() ? .handled : .ignored }
-            }
-
+            search
             showsTokens ? tokenStrip : nil
 
             SelectableList(
-                matches ?? items, selection: .activation(selected: selected), children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
+                matches ?? items, selection: .activation(selected: selected), selectionKey: \.id, children: matches == nil ? \.children : nil, expanded: $expanded, isSelectable: canActivate,
                 isExpandable: isEnabledInHierarchy, maxFittedHeight: maxHeight, highlightedID: $highlightedID, onActivate: { activate($0.id, dismiss: dismiss) }
             ) { item, selected, highlighted in
-                HStack(spacing: 0) {
-                    CollectionRow(
-                        Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted,
-                        isEnabled: isEnabled && (canActivate(item) || item.children != nil && isEnabledInHierarchy(item))
-                    ) {
-                        HStack(spacing: theme.spacing.xs) {
-                            Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected ? 1 : 0).frame(width: 14).accessibilityHidden(true)
-                            item.systemImage.map { Image(systemName: $0).font(theme.typography.callout).accessibilityHidden(true) }
-                        }
+                CollectionRow(Text(item.title), subtitle: item.subtitle.map { Text($0) }, isSelected: selected, isHighlighted: highlighted) {
+                    HStack(spacing: theme.spacing.xs) {
+                        Image(systemName: "checkmark").font(theme.typography.caption).foregroundStyle(theme.colors.accent).opacity(selected ? 1 : 0).accessibilityHidden(true)
+                        item.systemImage.map { Image(systemName: $0).font(theme.typography.callout).accessibilityHidden(true) }
                     }
+                } accessory: {
                     accessory(item)
                 }
             }.onKeyPress(characters: CharacterSet(charactersIn: "aA"), phases: .down) { press in

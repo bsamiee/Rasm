@@ -50,7 +50,7 @@ public struct SoftwareUpdate: Service {
             let application = NSApplication.shared
             switch (driverWillShow, application.activationPolicy()) {
             case (true, .accessory):
-                do throws(DomainError<ApplicationReason>) {
+                do throws(ApplicationError) {
                     try activate(.regular)
                     restore = .accessory
                     let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
@@ -64,8 +64,9 @@ public struct SoftwareUpdate: Service {
 
         func standardUserDriverWillFinishUpdateSession() {
             dismissBadge()
-            do throws(DomainError<ApplicationReason>) { try exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }.map(activate) } catch
-            { logger.warning("Could not restore the application activation policy after showing a software update", error: error) }
+            do throws(ApplicationError) { try exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }.map(activate) } catch {
+                logger.warning("Could not restore the application activation policy after showing a software update", error: error)
+            }
         }
 
         private func dismissBadge() {
@@ -73,9 +74,9 @@ public struct SoftwareUpdate: Service {
             exchange(&badge, with: nil).flatMap { badge in tile.badgeLabel == badge.label ? tile : nil }?.badgeLabel = nil
         }
 
-        private func activate(_ policy: NSApplication.ActivationPolicy) throws(DomainError<ApplicationReason>) {
-            let refusal: DomainError<ApplicationReason>? = NSApplication.shared.setActivationPolicy(policy) ? nil : .init(file: bundle.bundleURL, reason: .refused)
-            _ = try refusal.map { error throws(DomainError<ApplicationReason>) in throw error }
+        private func activate(_ policy: NSApplication.ActivationPolicy) throws(ApplicationError) {
+            let refusal: ApplicationError? = NSApplication.shared.setActivationPolicy(policy) ? nil : .init(file: bundle.bundleURL, reason: .refused)
+            _ = try refusal.map { error throws(ApplicationError) in throw error }
         }
     }
 
@@ -103,10 +104,8 @@ public struct SoftwareUpdate: Service {
             withExtendedLifetime((updater, delegate)) {}
         }
         configure(updater)
-        switch startsWithoutFeed || updater.feedURL != nil {
-        case true: do { try updater.start() } catch { logger.error("Software update service could not start", error: DomainError<ApplicationReason>(file: bundle.bundleURL, error)) }
-        case false: break
-        }
+        let eligible = startsWithoutFeed || updater.feedURL != nil ? updater : nil
+        do { try eligible?.start() } catch { logger.error("Software update service could not start", error: ApplicationError(file: bundle.bundleURL, error)) }
         try await gracefulShutdown()
     }
 }

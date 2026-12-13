@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import CoreGraphics
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import SwiftUI
@@ -25,9 +24,7 @@ public struct PlotStroke: Sendable {
 
     public var length: Float { vertices.last?.w ?? 0 }
 
-    public init(_ points: [Point]) {
-        self.init(points, location: \.location) { point, _ in point.radius }
-    }
+    public init(_ points: [Point]) { self.init(points, location: \.location) { point, _ in point.radius } }
 
     public init(bezier: VectorSegment, startRadius: Float, endRadius: Float, tolerance: Float = 0.25) {
         let point = { (position: SIMD2<Float>) in CGPoint(x: CGFloat(position.x), y: CGFloat(position.y)) }
@@ -112,21 +109,22 @@ public enum PathVisualization: Sendable {
         }
     }
 
-    public static func draw(_ tracks: [Track], into target: any MTLTexture, load: MTLLoadAction = .load) throws(DomainError<MetalPipelineReason>) -> Pass {
-        try VisualizationStorage.check(target, reading: [], usage: .renderTarget)
+    public static func draw(_ tracks: [Track], into target: any MTLTexture, substrate: DryMedium.Substrate? = nil, load: MTLLoadAction = .load) throws(MetalPipelineError) -> Pass {
+        try VisualizationStorage.check(target, reading: [substrate?.height].compactMap(\.self), usage: .renderTarget)
         let active = tracks.filter { track in !track.geometry.vertices.isEmpty && track.geometry.length.isFinite }
         let count = active.map { track in UInt64(track.geometry.vertices.count) }.reduce(UInt64(0), +)
-        try VisualizationStorage.require(count <= UInt64(UInt32.max), "Stroke vertices exceed the GPU index range")
+        try PassGraph.require(count <= UInt64(UInt32.max), message: "Stroke vertices exceed the GPU index range")
         let layout = active.reduce(into: (offset: UInt32(0), table: [SIMD4<Float>]())) { state, track in
             let end = state.offset + UInt32(track.geometry.vertices.count)
             state.table.append(contentsOf: track.packed(with: SIMD2(state.offset, end)))
             state.offset = end
         }
+        let arguments: [String: Pass.Argument] = [
+            "paths": .buffer(try VisualizationStorage.shared(layout.table, on: target.device, label: "StrokeStyles")), "extent": .value(VisualizationStorage.extent(target)),
+            "vertices": .buffer(try VisualizationStorage.shared(active.flatMap(\.geometry.vertices), on: target.device, label: "StrokeVertices"))
+        ]
         return Pass(
             vertex: "path_strip_vertex", fragment: "stroke_draw", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            [
-                "paths": .buffer(try VisualizationStorage.shared(layout.table, on: target.device, label: "StrokeStyles")), "extent": .value(VisualizationStorage.extent(target)),
-                "vertices": .buffer(try VisualizationStorage.shared(active.flatMap(\.geometry.vertices), on: target.device, label: "StrokeVertices"))
-            ])
+            constants: [0: .bool(substrate != nil)], fragmentArguments: substrate?.arguments ?? [:], arguments)
     }
 }

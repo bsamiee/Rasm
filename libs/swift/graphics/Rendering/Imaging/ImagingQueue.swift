@@ -2,11 +2,12 @@ internal import Concurrency
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 @unsafe @preconcurrency public import CoreVideo
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Host
 @unsafe @preconcurrency public import IOSurface
 public import ImageIO
+internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
@@ -45,7 +46,7 @@ public struct ImageTexture: Sendable {
         self.alpha = alpha
     }
 
-    func image() throws(DomainError<ImagingReason>) -> CIImage {
+    func image() throws(ImagingError) -> CIImage {
         let options: [CIImageOption: Any] = [.colorSpace: colorSpace.map { $0 as Any } ?? NSNull()]
         switch CIImage(mtlTexture: texture, options: options)?.oriented(orientation) {
         case let source?:
@@ -83,7 +84,7 @@ actor PixelBufferTextureCache {
 
     nonisolated static func makeContext(
         queue: any MTLCommandQueue, device: any MTLDevice, workingSpace: CGColorSpace?, label: String
-    ) throws(DomainError<ImagingReason>) -> (context: CIContext, cache: PixelBufferTextureCache) {
+    ) throws(ImagingError) -> (context: CIContext, cache: PixelBufferTextureCache) {
         var textureCache: CVMetalTextureCache?
         let status = unsafe CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &textureCache)
         switch (status, textureCache) {
@@ -97,7 +98,7 @@ actor PixelBufferTextureCache {
 
     func makeTexture(
         from pixelBuffer: sending CVPixelBuffer, pixelFormat: MTLPixelFormat?, planeIndex: Int, fallback: MTLPixelFormat
-    ) throws(DomainError<ImagingReason>) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
+    ) throws(ImagingError) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
         let isPlanar = CVPixelBufferIsPlanar(pixelBuffer)
         let planeCount = isPlanar ? CVPixelBufferGetPlaneCount(pixelBuffer) : 1
         let (width, height): (Int, Int) =
@@ -113,7 +114,7 @@ actor PixelBufferTextureCache {
         let status =
             switch (width, height) {
             case (1..., 1...): unsafe CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, pixelBuffer, nil, format, width, height, planeIndex, &textureHandle)
-            default: throw DomainError<ImagingReason>(subject: "CVPixelBuffer", reason: .invalidInput("invalid dimensions \(width)x\(height)"))
+            default: throw ImagingError(subject: "CVPixelBuffer", reason: .invalidInput("invalid dimensions \(width)x\(height)"))
             }
         switch (status, textureHandle, textureHandle.flatMap(CVMetalTextureGetTexture)) {
         case (kCVReturnSuccess, let handle?, let texture?): return (texture, handle)
@@ -130,7 +131,7 @@ final class ImageResources: Sendable {
     let textureCache: PixelBufferTextureCache
     private let pressure = PressureSubscription()
 
-    init(device: any MTLDevice, color: PixelContract, label: String) throws(DomainError<ImagingReason>) {
+    init(device: any MTLDevice, color: PixelContract, label: String) throws(ImagingError) {
         let queue: any MTLCommandQueue =
             switch device.makeCommandQueue() {
             case let queue?: queue
@@ -173,7 +174,7 @@ public final class ImagingQueue: Sendable {
         self.resources = resources
     }
 
-    public convenience init(ring: FrameRing, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue") throws(DomainError<ImagingReason>) {
+    public convenience init(ring: FrameRing, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue") throws(ImagingError) {
         let resources = try ImageResources(device: ring.device, color: colorContract, label: label)
         self.init(ring: ring, colorContract: colorContract, resources: resources)
         switch pressurePolicy {
@@ -184,8 +185,8 @@ public final class ImagingQueue: Sendable {
 
     public convenience init(
         device: any MTLDevice, depth: RingDepth = .triple, colorContract: PixelContract = .sdr, pressurePolicy: PressurePolicy = .manual, label: String = "Imaging.ImagingQueue"
-    ) throws(DomainError<ImagingReason>) {
-        let ring = try DomainError<ImagingReason>.catching(subject: "\(label).FrameRing", as: ImagingReason.metalPipeline) { () throws(DomainError<MetalPipelineReason>) in
+    ) throws(ImagingError) {
+        let ring = try ImagingError.catching(subject: "\(label).FrameRing", as: ImagingError.Reason.metalPipeline) { () throws(MetalPipelineError) in
             try FrameRing(device: device, depth: depth, label: "\(label).FrameRing")
         }
         try self.init(ring: ring, colorContract: colorContract, pressurePolicy: pressurePolicy, label: label)
@@ -196,48 +197,51 @@ public final class ImagingQueue: Sendable {
     public func render(
         _ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect? = nil, role: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
         dithered: Bool = true
-    ) async throws(DomainError<ImagingReason>) {
-        switch producer {
-        case let producer?: _ = try await DomainError<ImagingReason>.catching(as: ImagingReason.metalPipeline, producer.completion)
-        case nil: ()
-        }
-        try await commit(renderCommandBuffer(image, to: destinationTexture, bounds: bounds, role: role, gpuWaits: gpuWaits, dithered: dithered))
+    ) async throws(ImagingError) {
+        try await waitForInput(producer, gpuWaits: gpuWaits)
+        try await commit(renderCommandBuffer(image, to: destinationTexture, bounds: bounds, role: role, dithered: dithered))
     }
 
-    private func renderCommandBuffer(
-        _ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect?, role: ColorRole, gpuWaits: [QueueEventWait], dithered: Bool
-    ) throws(DomainError<ImagingReason>) -> any MTLCommandBuffer {
-        try checkImagingCancellation(subject: "CoreImage.Render")
-        let _: Void =
-            switch destinationTexture {
-            case let texture where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && texture.storageMode != .memoryless: ()
-            default: throw .init(subject: "RenderTarget", reason: .invalidInput("Invalid device or dimensions for Core Image destination"))
+    fileprivate func waitForInput(_ producer: GPUSubmission?, gpuWaits: [QueueEventWait]) async throws(ImagingError) {
+        try await ImagingError.catching(as: ImagingError.Reason.metalPipeline) { () async throws(MetalPipelineError) in
+            switch producer {
+            case let producer?: _ = try await producer.completion()
+            case nil: ()
             }
+            try await ring.waitForEvents(gpuWaits)
+        }
+    }
+
+    private func renderCommandBuffer(_ image: CIImage, to destinationTexture: any MTLTexture, bounds: CGRect?, role: ColorRole, dithered: Bool) throws(ImagingError) -> any MTLCommandBuffer {
+        try checkImagingCancellation(subject: "CoreImage.Render")
+        switch destinationTexture {
+        case let texture where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && texture.storageMode != .memoryless: ()
+        default: throw .init(subject: "RenderTarget", reason: .invalidInput("Invalid device or dimensions for Core Image destination"))
+        }
         let targetBounds = CGRect(x: 0, y: 0, width: destinationTexture.width, height: destinationTexture.height)
         let sourceRegion = bounds ?? (image.extent.hasFinitePixels ? CGRect(origin: image.extent.integral.origin, size: targetBounds.size) : targetBounds)
         let sourceBounds = try sourceRegion.finitePixelExtent(subject: "RenderBounds").integral
-        switch sourceBounds.width <= targetBounds.width && sourceBounds.height <= targetBounds.height {
-        case true: ()
-        case false: throw .init(subject: "RenderTarget", reason: .invalidInput("The region exceeds the destination"))
+        switch (sourceBounds.width, sourceBounds.height) {
+        case (...targetBounds.width, ...targetBounds.height): ()
+        default: throw .init(subject: "RenderTarget", reason: .invalidInput("The region exceeds the destination"))
         }
         let commandBuffer: any MTLCommandBuffer =
             switch classicQueue.makeCommandBuffer() {
             case let buffer?: buffer
             case nil: throw .init(subject: "MTLCommandBuffer", reason: .renderFailed(nil))
             }
-        gpuWaits.forEach { commandBuffer.encodeWaitForEvent($0.event, value: $0.value) }
         let destination = CIRenderDestination(mtlTexture: destinationTexture, commandBuffer: commandBuffer)
         try colorContract.configureDestination(destination, for: role, dithered: dithered)
-        _ = try DomainError<ImagingReason>.catching(subject: "CIRenderTask", as: { (error: any Error) in .renderFailed(error as NSError) }) {
+        _ = try ImagingError.catching(subject: "CIRenderTask", as: { (error: any Error) in .renderFailed(error as NSError) }) {
             try ciContext.startTask(toRender: image, from: sourceBounds, to: destination, at: .zero)
         }
         return commandBuffer
     }
 
-    private func commit(_ commandBuffer: any MTLCommandBuffer) async throws(DomainError<ImagingReason>) {
-        let result: Result<Void, DomainError<ImagingReason>> = await withCheckedContinuation { continuation in
+    private func commit(_ commandBuffer: any MTLCommandBuffer) async throws(ImagingError) {
+        let result: Result<Void, ImagingError> = await withCheckedContinuation { continuation in
             commandBuffer.addCompletedHandler { completed in
-                let result: Result<Void, DomainError<ImagingReason>> =
+                let result: Result<Void, ImagingError> =
                     switch completed.status {
                     case .completed: .success(())
                     default: .failure(.init(subject: "CoreImage.Render", reason: .renderFailed(completed.error as NSError?)))
@@ -252,11 +256,11 @@ public final class ImagingQueue: Sendable {
 
     public func stageTile(
         bytes: RawSpan, bytesPerRow: Int, region: MTLRegion, to destinationTexture: any MTLTexture, slice: Int = 0, level: Int = 0, options: MTLBlitOption = [], label: String? = nil
-    ) async throws(DomainError<ImagingReason>) -> GPUSubmission {
+    ) async throws(ImagingError) -> GPUSubmission {
         let upload = try TextureUpload(
             device: device, destination: destinationTexture, region: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow, byteCount: bytes.byteCount)
-        return try await DomainError<ImagingReason>.catching(subject: label ?? "StageTile", as: ImagingReason.metalPipeline) { () async throws(DomainError<MetalPipelineReason>) in
-            let submission = try await ring.submit(label: label ?? "Imaging.StageTile") { graph throws(DomainError<MetalPipelineReason>) in
+        return try await ImagingError.catching(subject: label ?? "StageTile", as: ImagingError.Reason.metalPipeline) { () async throws(MetalPipelineError) in
+            let submission = try await ring.submit(label: label ?? "Imaging.StageTile") { graph throws(MetalPipelineError) in
                 let payload = bytes.extracting(first: upload.requiredBytes)
                 let staging: (buffer: any MTLBuffer, offset: Int)
                 switch upload.block.bytes.nonzeroBitCount {
@@ -288,16 +292,16 @@ public final class ImagingQueue: Sendable {
     }
 
     public func submitMetal4(
-        label: String? = nil, waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(DomainError<MetalPipelineReason>) -> Void
-    ) async throws(DomainError<ImagingReason>) -> GPUSubmission {
-        try await DomainError<ImagingReason>.catching(subject: label ?? "Metal4", as: ImagingReason.metalPipeline) { () async throws(DomainError<MetalPipelineReason>) in
-            let submission = try await ring.submit(label: label, waitingFor: waitingFor, signaling: signaling, encode: encode)
+        label: String? = nil, after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], encode: (inout PassGraph) throws(MetalPipelineError) -> Void
+    ) async throws(ImagingError) -> GPUSubmission {
+        try await ImagingError.catching(subject: label ?? "Metal4", as: ImagingError.Reason.metalPipeline) { () async throws(MetalPipelineError) in
+            let submission = try await ring.submit(label: label, after: producers, waitingFor: waitingFor, signaling: signaling, encode: encode)
             _ = try await ring.awaitCompletion(submission)
             return submission
         }
     }
 
-    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working) throws(DomainError<ImagingReason>) -> CGImage {
+    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working) throws(ImagingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent(subject: "CreateCGImage")
         switch role {
         case .mask: return try maskImage(image, bounds: extent.integral, width: extent.width, height: extent.height)
@@ -313,7 +317,7 @@ public final class ImagingQueue: Sendable {
         }
     }
 
-    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int) throws(DomainError<ImagingReason>) -> CGImage {
+    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int) throws(ImagingError) -> CGImage {
         let subject = "CreateCGImage"
         let length: Int =
             switch width.multipliedFullWidth(by: height) {
@@ -321,14 +325,14 @@ public final class ImagingQueue: Sendable {
             default: throw .init(subject: subject, reason: .invalidInput("unrepresentable mask storage for \(width)x\(height) pixels"))
             }
         var bytes = Data(count: length)
-        try DomainError<ImagingReason>.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
+        try ImagingError.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
             try unsafe bytes.withUnsafeMutableBytes { storage in
                 switch storage.baseAddress {
                 case let base?:
                     let destination = unsafe CIRenderDestination(bitmapData: base, width: width, height: height, bytesPerRow: width, format: colorContract.ciFormat(for: .mask))
                     try colorContract.configureDestination(destination, for: .mask)
                     _ = try ciContext.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
-                case nil: throw DomainError<ImagingReason>(subject: subject, reason: .allocationFailed("8-bit mask"))
+                case nil: throw ImagingError(subject: subject, reason: .allocationFailed("8-bit mask"))
                 }
             }
         }
@@ -347,20 +351,16 @@ public final class ImagingQueue: Sendable {
 
     public func makeTexture(
         width: Int, height: Int, role: ColorRole = .working, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .private
-    ) throws(DomainError<ImagingReason>) -> any MTLTexture {
-        try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil)
-    }
+    ) throws(ImagingError) -> any MTLTexture { try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil) }
 
-    public func makeTexture(from surface: IOSurfaceRef, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) throws(DomainError<ImagingReason>) -> any MTLTexture {
+    public func makeTexture(from surface: IOSurfaceRef, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]) throws(ImagingError) -> any MTLTexture {
         let (width, height) =
             IOSurfaceGetPlaneCount(surface) > 0 ? (IOSurfaceGetWidthOfPlane(surface, 0), IOSurfaceGetHeightOfPlane(surface, 0)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
         let format = pixelFormat ?? metalFormat(for: IOSurfaceGetPixelFormat(surface), plane: 0) ?? colorContract.pixelFormat(for: .working)
         return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface)
     }
 
-    private func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?
-    ) throws(DomainError<ImagingReason>) -> any MTLTexture {
+    private func makeTexture(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?) throws(ImagingError) -> any MTLTexture {
         let subject = surface == nil ? "MTLTexture" : "IOSurface"
         switch (width, height) {
         case (1...16_384, 1...16_384): ()
@@ -382,7 +382,7 @@ public final class ImagingQueue: Sendable {
 
     public func makeMetalTexture(
         from pixelBuffer: sending CVPixelBuffer, pixelFormat: MTLPixelFormat? = nil, planeIndex: Int = 0
-    ) async throws(DomainError<ImagingReason>) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
+    ) async throws(ImagingError) -> sending (texture: any MTLTexture, handle: CVMetalTexture) {
         try await resources.textureCache.makeTexture(from: pixelBuffer, pixelFormat: pixelFormat, planeIndex: planeIndex, fallback: colorContract.pixelFormat(for: .working))
     }
 
@@ -406,7 +406,7 @@ public final class ImagingQueue: Sendable {
 
     // --- [VALIDATION]
 
-    public static func validateProcessorLibrary(_ library: any MTLLibrary, requiredFunctions: [String]) throws(DomainError<ImagingReason>) {
+    public static func validateProcessorLibrary(_ library: any MTLLibrary, requiredFunctions: [String]) throws(ImagingError) {
         let available = Set(library.functionNames)
         switch requiredFunctions.filter({ !available.contains($0) }) {
         case []: ()
@@ -421,7 +421,7 @@ extension Renderer {
     public func image(
         from image: CIImage, bounds: CGRect? = nil, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working,
         program: ((ImageTexture, ImagingQueue) throws -> (output: ImageTexture, passes: [Pass]))? = nil
-    ) async throws(DomainError<ImagingReason>) -> CGImage {
+    ) async throws(ImagingError) -> CGImage {
         let queue = try imageContext(color: color)
         let extent = try (bounds ?? image.extent).finitePixelExtent(subject: "Renderer.image")
         switch program {
@@ -429,40 +429,41 @@ extension Renderer {
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
             let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
-            let evaluated = try DomainError<ImagingReason>.catching(as: Self.imageProgramFailure) { try program(source, queue) }
+            let evaluated = try ImagingError.catching(as: Self.imageProgramFailure) { try program(source, queue) }
             try await queue.render(image, to: texture, bounds: extent.integral, role: .working)
-            return try await complete(evaluated, using: queue, bundle: bundle, waitingFor: [], outputRole: outputRole)
+            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole)
         }
     }
 
     public func image(
         from image: CGImage, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working,
         program: ((ImageTexture, ImagingQueue) throws -> (output: ImageTexture, passes: [Pass]))? = nil
-    ) async throws(DomainError<ImagingReason>) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, program: program) }
+    ) async throws(ImagingError) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, program: program) }
 
     public func image(
-        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor: [QueueEventWait] = [],
+        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
         program: ((ImageTexture, ImagingQueue) throws -> (output: ImageTexture, passes: [Pass]))? = nil
-    ) async throws(DomainError<ImagingReason>) -> CGImage {
+    ) async throws(ImagingError) -> CGImage {
         switch ObjectIdentifier(source.texture.device) {
         case ObjectIdentifier(device):
             let queue = try imageContext(color: color)
-            let evaluated = try DomainError<ImagingReason>.catching(as: Self.imageProgramFailure) { try program?(source, queue) ?? (source, []) }
-            return try await complete(evaluated, using: queue, bundle: bundle, waitingFor: waitingFor, outputRole: outputRole)
+            try await queue.waitForInput(producer, gpuWaits: gpuWaits)
+            let evaluated = try ImagingError.catching(as: Self.imageProgramFailure) { try program?(source, queue) ?? (source, []) }
+            return try await complete(evaluated, using: queue, bundle: bundle, outputRole: outputRole)
         default: throw .init(subject: "Renderer.image", reason: .invalidInput("Source belongs to another Metal device"))
         }
     }
 
-    private static func imageProgramFailure(_ error: any Error) -> ImagingReason {
+    private static func imageProgramFailure(_ error: any Error) -> ImagingError.Reason {
         switch error {
-        case let failure as DomainError<MetalPipelineReason>: .metalPipeline(failure)
-        case let failure as DomainError<ImagingReason>: failure.reason
+        case let failure as MetalPipelineError: .metalPipeline(failure)
+        case let failure as ImagingError: failure.reason
         default: .renderFailed(error as NSError)
         }
     }
 
-    public func imageContext(color: PixelContract = .sdr) throws(DomainError<ImagingReason>) -> ImagingQueue {
-        let resources = try imageContexts.withLock { contexts throws(DomainError<ImagingReason>) in
+    public func imageContext(color: PixelContract = .sdr) throws(ImagingError) -> ImagingQueue {
+        let resources = try imageContexts.withLock { contexts throws(ImagingError) in
             let key = color.prefersDisplayP3
             switch contexts[key] {
             case let context?: return context
@@ -476,19 +477,17 @@ extension Renderer {
         return ImagingQueue(ring: offscreen, colorContract: color, resources: resources)
     }
 
-    private func complete(
-        _ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: Bundle?, waitingFor: [QueueEventWait], outputRole: ColorRole
-    ) async throws(DomainError<ImagingReason>) -> CGImage {
+    private func complete(_ program: (output: ImageTexture, passes: [Pass]), using queue: ImagingQueue, bundle: Bundle?, outputRole: ColorRole) async throws(ImagingError) -> CGImage {
         let result: CIImage =
             switch ObjectIdentifier(program.output.texture.device) {
             case ObjectIdentifier(device): try program.output.image()
             default: throw .init(subject: "Renderer.image", reason: .invalidInput("Output belongs to another Metal device"))
             }
-        switch (program.passes.isEmpty, waitingFor.isEmpty) {
-        case (true, true): ()
+        switch program.passes.count {
+        case 0: ()
         default:
-            try await DomainError<ImagingReason>.catching(subject: "Renderer.image", as: ImagingReason.metalPipeline) { () async throws(DomainError<MetalPipelineReason>) in
-                let ticket = try await submit(program.passes, bundle: bundle, waitingFor: waitingFor)
+            try await ImagingError.catching(subject: "Renderer.image", as: ImagingError.Reason.metalPipeline) { () async throws(MetalPipelineError) in
+                let ticket = try await submit(program.passes, bundle: bundle)
                 _ = try await ticket.completion()
             }
         }
@@ -524,7 +523,7 @@ private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
 }
 
 private extension ImagingQueue {
-    @concurrent func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil) async throws(DomainError<ImagingReason>) -> CGImage {
+    @concurrent func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil) async throws(ImagingError) -> CGImage {
         try checkImagingCancellation(subject: "Renderer.image")
         return try createCGImage(from: image, bounds: bounds, role: role)
     }

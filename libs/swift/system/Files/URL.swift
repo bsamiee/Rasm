@@ -1,5 +1,5 @@
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 public import System
 
@@ -36,8 +36,8 @@ extension URL {
         }
     }
 
-    public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: ReplacementDurability = .content) throws(DomainError<FileReason>) {
-        try DomainError<FileReason>.catching(subject: path(percentEncoded: false)) {
+    public func writeAtomically(_ data: Data, permissions: FilePermissions = .ownerReadWrite, durability: ReplacementDurability = .content) throws(FileError) {
+        try FileError.catching(subject: path(percentEncoded: false)) {
             let path = FilePath(self)
             switch (path, path?.lastComponent) {
             case let (target?, name?) where name.kind == .regular:
@@ -76,7 +76,7 @@ extension URL {
                             }
                         }
                     }
-                } catch  where committed { throw DomainError<FileReason>(file: self, reason: .replacementCommitted(error as NSError)) }
+                } catch  where committed { throw FileError(file: self, reason: .replacementCommitted(error as NSError)) }
             default: throw Errno.invalidArgument
             }
         }
@@ -85,16 +85,15 @@ extension URL {
     public static func withTemporaryDirectory<Value>(prefix: String? = nil, _ body: (URL) async throws -> Value) async throws -> Value {
         let name = prefix.map { prefix in "\(prefix)-\(UUID().uuidString)" } ?? UUID().uuidString
         let directory = Self.temporaryDirectory.appending(component: name, directoryHint: .isDirectory)
-        try DomainError<FileReason>.catching(subject: directory.path(percentEncoded: false)) {
+        try FileError.catching(subject: directory.path(percentEncoded: false)) {
             try FileManager.default.createDirectory(at: Self.temporaryDirectory, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: FilePermissions.ownerReadWriteExecute.rawValue])
         }
-        return try await AggregateError.withCleanup(
-            { try await body(directory) }, cleanup: { _ = try DomainError<FileReason>.ifPresent(directory) { try FileManager.default.removeItem(at: directory) } })
+        return try await AggregateError.withCleanup({ try await body(directory) }, cleanup: { _ = try FileError.ifPresent(directory) { try FileManager.default.removeItem(at: directory) } })
     }
 
-    @discardableResult public func trash() throws(DomainError<FileReason>) -> URL? {
-        try DomainError<FileReason>.catching(subject: path(percentEncoded: false)) {
+    @discardableResult public func trash() throws(FileError) -> URL? {
+        try FileError.catching(subject: path(percentEncoded: false)) {
             var resulting: NSURL?
             try unsafe FileManager.default.trashItem(at: self, resultingItemURL: &resulting)
             return resulting as URL?

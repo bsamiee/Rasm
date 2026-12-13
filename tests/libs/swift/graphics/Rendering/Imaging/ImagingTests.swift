@@ -2,7 +2,6 @@ internal import Clocks
 internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Rendering
 @unsafe @preconcurrency internal import Metal
@@ -31,27 +30,28 @@ internal import UniformTypeIdentifiers
         expectNoDifference(edr.colorSpaceName(for: .working), CGColorSpace.extendedLinearSRGB)
         expectNoDifference(edr.colorSpaceName(for: .drawable), CGColorSpace.extendedLinearSRGB)
 
-        for invalidHeadroom: Float in [.nan, .infinity, -5.0, 0.25] {
+        let invalidHeadrooms: [Float] = [.nan, .infinity, -5.0, 0.25]
+        invalidHeadrooms.forEach { invalidHeadroom in
             let clamped = PixelContract(dynamicRange: .edr(headroom: invalidHeadroom))
             expectNoDifference(clamped.dynamicRange.effectiveHeadroom, 1.0)
         }
-        for role in ColorRole.allCases {
+        try ColorRole.allCases.forEach { role in
             _ = try sdr.colorSpace(for: role)
             _ = try edr.colorSpace(for: role)
         }
 
         var pixel = [UInt8](repeating: 0, count: 16)
         try pixel.withUnsafeMutableBytes { buffer in
-            guard let base = buffer.baseAddress else {
-                Issue.record("Expected non-nil staging buffer base address")
-                return
+            switch buffer.baseAddress {
+            case let base?:
+                let destination = unsafe CIRenderDestination(bitmapData: base, width: 2, height: 2, bytesPerRow: 8, format: .RGBA8)
+                try sdr.configureDestination(destination, for: .drawable, dithered: true)
+                expectNoDifference(destination.isFlipped, true)
+                expectNoDifference(destination.isDithered, true)
+                expectNoDifference(destination.isClamped, true)
+                expectNoDifference(destination.alphaMode, .premultiplied)
+            case nil: Issue.record("Expected non-nil staging buffer base address")
             }
-            let destination = unsafe CIRenderDestination(bitmapData: base, width: 2, height: 2, bytesPerRow: 8, format: .RGBA8)
-            try sdr.configureDestination(destination, for: .drawable, dithered: true)
-            expectNoDifference(destination.isFlipped, true)
-            expectNoDifference(destination.isDithered, true)
-            expectNoDifference(destination.isClamped, true)
-            expectNoDifference(destination.alphaMode, .premultiplied)
         }
 
         let resolvedSpace = try edr.colorSpace(for: .working)
@@ -63,10 +63,8 @@ internal import UniformTypeIdentifiers
         expectNoDifference(dithered.extent, overbright.extent)
 
         let context = CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false])
-        var rgba = [Float](repeating: 0, count: 4)
-        rgba.withUnsafeMutableBytes { buffer in
-            if let base = buffer.baseAddress { unsafe context.render(normalized, toBitmap: base, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space) }
-        }
+        var rgba = SIMD4<Float>.zero
+        unsafe context.render(normalized, toBitmap: &rgba, rowBytes: MemoryLayout<SIMD4<Float>>.size, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: space)
         let deltaR: Float = abs(rgba[0] - 3.0)
         let deltaG: Float = abs(rgba[1] - 2.0)
         let deltaB: Float = abs(rgba[2] - 1.5)
@@ -114,7 +112,7 @@ internal import UniformTypeIdentifiers
 
         let maxTileBytes = RasterSnapshot.tileDimension * RasterSnapshot.tileDimension * 4
         let oversized = Data(repeating: 1, count: maxTileBytes + 1)
-        #expect(throws: DomainError<ImagingReason>(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(maxTileBytes + 1) bytes exceeds \(maxTileBytes) bytes"))) {
+        #expect(throws: ImagingError(subject: "RasterSnapshot", reason: .invalidInput("tile payload of \(maxTileBytes + 1) bytes exceeds \(maxTileBytes) bytes"))) {
             _ = try snapshot.applying([originTile: .replace(oversized)])
         }
     }
@@ -139,25 +137,25 @@ internal import UniformTypeIdentifiers
         let fileThumb = try await fileSource.decode(maximumPixelDimension: 32)
         expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
 
-        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
-        await #expect(throws: DomainError<ImagingReason>.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
-        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImageThumbnail.data(Data()).properties() }
+        await #expect(throws: ImagingError.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
+        await #expect(throws: ImagingError.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
+        #expect(throws: ImagingError.self) { _ = try ImageThumbnail.data(Data()).properties() }
         let remoteURL = try #require(URL(string: "https://example.com/image.png"))
-        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImageThumbnail.file(remoteURL).properties() }
+        #expect(throws: ImagingError.self) { _ = try ImageThumbnail.file(remoteURL).properties() }
 
         let (entered, markEntered) = AsyncStream<Void>.makeStream()
         let (release, markRelease) = AsyncStream<Void>.makeStream()
         let cancelledTask = Task { () async throws -> CGImage in
             markEntered.yield()
             markEntered.finish()
-            for await _ in release { break }
+            _ = await release.first { _ in true }
             return try await dataSource.decode(maximumPixelDimension: 32)
         }
-        for await _ in entered { break }
+        _ = await entered.first { _ in true }
         cancelledTask.cancel()
         markRelease.yield()
         markRelease.finish()
-        await #expect(throws: DomainError<ImagingReason>(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) { _ = try await cancelledTask.value }
+        await #expect(throws: ImagingError(subject: "Data(\(pngData.count) bytes)", reason: .cancelled)) { _ = try await cancelledTask.value }
     }
 
     @Test func extractsVariableCountImagePaletteWithDominantAndDistinctAccents() async throws {
@@ -198,7 +196,7 @@ internal import UniformTypeIdentifiers
         let transparent = CIImage(color: CIColor(red: 0, green: 0, blue: 0, alpha: 0)).cropped(to: extent)
         expectNoDifference(try ImagePalette.extract(from: transparent), nil)
         expectNoDifference(try ImagePalette.extract(from: CIImage.empty()), nil)
-        #expect(throws: DomainError<ImagingReason>.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
+        #expect(throws: ImagingError.self) { _ = try ImagePalette.extract(from: CIImage(color: CIColor.red)) }
 
         let spec = OffscreenCanvas.Spec(preset: .tile256, gamut: .sRGB, layout: .bgra32Little)
         let bandData = try OffscreenCanvas.makeBandsImage(spec, bands: 4).encodedData(as: .png)
@@ -259,14 +257,14 @@ internal import UniformTypeIdentifiers
         expectNoDifference(tiffProps.pixelWidth, 32)
         expectNoDifference(tiffProps.pixelHeight, 300)
 
-        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
-        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
-        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
-        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
-        #expect(throws: DomainError<ImagingReason>.self) { _ = try decodedPNG.encodedData(as: .plainText) }
+        #expect(throws: ImagingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
+        #expect(throws: ImagingError.self) { try ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
+        #expect(throws: ImagingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
+        #expect(throws: ImagingError.self) { try ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
+        #expect(throws: ImagingError.self) { _ = try decodedPNG.encodedData(as: .plainText) }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        #expect(throws: DomainError<ImagingReason>.self) { try ImageStreamExporter.export(revision, to: remoteURL) }
+        #expect(throws: ImagingError.self) { try ImageStreamExporter.export(revision, to: remoteURL) }
 
         let tempFiles = try FileManager.default.contentsOfDirectory(at: URL.temporaryDirectory, includingPropertiesForKeys: nil)
         expectNoDifference(tempFiles.map(\.lastPathComponent).filter { name in name.hasPrefix("imaging-export-") }, [])
@@ -346,17 +344,15 @@ internal import UniformTypeIdentifiers
         let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
         let (releaseStream, releaseContinuation) = AsyncStream<Void>.makeStream()
         let prepareTask = Task { () async throws -> Int in
-            let committed = try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in
+            let committed = try await cache.prepare(raceKey) { () async throws(ImagingError) in
                 enteredContinuation.yield()
-                for await _ in releaseStream { break }
+                _ = await releaseStream.first { _ in true }
                 return texture
             }
             return committed.width
         }
-        for await _ in enteredStream { break }
-        let coalesced = Task.immediate {
-            try await cache.prepare(raceKey) { () async throws(DomainError<ImagingReason>) in throw DomainError<ImagingReason>(subject: "Duplicate prepare", reason: .renderFailed(nil)) }.width
-        }
+        _ = await enteredStream.first { _ in true }
+        let coalesced = Task.immediate { try await cache.prepare(raceKey) { () async throws(ImagingError) in throw ImagingError(subject: "Duplicate prepare", reason: .renderFailed(nil)) }.width }
         cache.invalidate(raceRevision)
         releaseContinuation.yield()
         releaseContinuation.finish()

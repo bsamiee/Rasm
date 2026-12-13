@@ -39,7 +39,7 @@ struct FieldChromeModifier: ViewModifier {
     func body(content: Content) -> some View {
         let (status, caption, role) = (validation ?? .valid).merging(with: inheritedValidation).traits
         let chrome = self.chrome ?? inheritedChrome
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let error = status == .invalid ? caption : nil
         let border: (role: Palette.Role, width: CGFloat) =
             switch (chrome, role) {
@@ -58,7 +58,7 @@ struct FieldChromeModifier: ViewModifier {
                 case .plain: field
                 }
             }.hairlineBorder(theme.colors[border.role], in: shape, widthMultiplier: border.width).interactiveControl(validation: status, cursor: cursor, in: shape).focusVisibleRing(
-                isFocused: isFocused ?? inheritedFocus, alwaysVisible: alwaysShowsFocus
+                isFocused: isFocused ?? inheritedFocus, in: shape, alwaysVisible: alwaysShowsFocus
             ).accessibilityCustomContent(AccessibilityCustomContentKey(LocalizedStringResource("Error", bundle: .module)), error, importance: .high)
 
             caption.map { text in text.font(theme.typography.caption).foregroundStyle(theme.colors[role ?? .secondary]).transition(.opacity) }

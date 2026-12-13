@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use average::{Mean, Variance};
 use itertools::{Either, Itertools as _};
-use nalgebra::{DMatrix, DMatrixView, DVector, DVectorView};
+use nalgebra::{DMatrix, DMatrixView, DVector};
 use nonempty_collections::{NEBTreeMap, NEVec, NonEmptyIterator as _};
 use num_complex::Complex64;
 use num_dual::DualNum;
@@ -75,10 +75,10 @@ where F: Fn(&[f64], &mut [f64]) -> f64
         }));
         let (constrained, slopes) = &self.scratch;
         let density = (self.density)(constrained, gradient);
-        for (slope, &(rising, bending, _)) in iter::zip(&mut *gradient, slopes) {
+        let jacobian = iter::zip(gradient, slopes).try_fold(0.0_f64, |total, (slope, &(rising, bending, jacobian))| {
             *slope = slope.mul_add(rising, bending);
-        }
-        let jacobian = iter::zip(&*gradient, slopes).try_fold(0.0_f64, |total, (slope, (_, _, jacobian))| slope.is_finite().then_some(total + jacobian));
+            slope.is_finite().then_some(total + jacobian)
+        });
         jacobian.map(|jacobian| density + jacobian).filter(|logp| logp.is_finite()).ok_or(StatsError::NotFinite)
     }
 
@@ -119,8 +119,7 @@ where
             let failed = |source| StatsError::Sampler { chain, source };
             let mut rng = ChaCha8Rng::seed_from_u64(settings.seed());
             rng.set_stream(chain);
-            let posterior = Posterior { space, density: &density, scratch: (Vec::new(), Vec::new()) };
-            let mut sampler = settings.new_chain(chain, CpuMath::new(posterior), &mut rng).map_err(failed)?;
+            let mut sampler = settings.new_chain(chain, CpuMath::new(Posterior { space, density: &density, scratch: (Vec::new(), Vec::new()) }), &mut rng).map_err(failed)?;
             sampler.set_position(&position).map_err(failed)?;
             let (draws, progress): (Vec<_>, Vec<_>) = iter::repeat_with(|| sampler.draw().map_err(failed))
                 .take(settings.hint_num_tune().saturating_add(settings.hint_num_draws()))
@@ -145,8 +144,10 @@ where D: DualNum<Primitive = f64> + Copy {
 pub fn convergence<'space, K>(space: &'space Space<K>, traces: &[Trace]) -> Result<NEBTreeMap<&'space K, Convergence>, StatsError>
 where K: Ord {
     let dimensions = space.len().get();
-    traces.iter().try_for_each(|trace| (trace.draws.nrows() == dimensions).ok_or(StatsError::Shape { expected: dimensions, found: trace.draws.nrows() }))?;
-    let length = traces.iter().map(|trace| trace.draws.ncols()).min().unwrap_or_default();
+    let length = traces
+        .iter()
+        .map(|Trace { draws, .. }| (draws.nrows() == dimensions).then_some(draws.ncols()).ok_or(StatsError::Shape { expected: dimensions, found: draws.nrows() }))
+        .process_results(|lengths| lengths.min().unwrap_or_default())?;
     let half = length / 2;
     (half >= 2).ok_or(StatsError::Degenerate { found: length, sample: Sample::Draws })?;
     let chains = traces.len() * 2;
@@ -159,31 +160,19 @@ where K: Ord {
         let moments = values.chunks_exact(half).map(|chain| chain.iter().collect::<Variance>()).collect::<Vec<_>>();
         let within = moments.iter().map(Variance::sample_variance).collect::<Mean>().mean();
         let plus = within.mul_add((split_length - 1.0) / split_length, moments.iter().map(Variance::mean).collect::<Variance>().sample_variance());
-        let rhat = match (within, plus) {
-            (0.0, 0.0) => None,
-            (0.0, _) => Some(f64::INFINITY),
-            _ => Some((plus / within).sqrt()),
-        };
-        (rhat, (values, moments, within, plus))
+        let rhat = (plus / within).sqrt();
+        (Some(rhat).filter(|rhat| !rhat.is_nan()), (within > 0.0).then_some((values, moments, within, plus)))
     };
     let transform = LazyCell::new(|| FftPlanner::<f64>::new().plan_fft_forward(padded));
     let (mut buffer, mut scratch) = (Vec::new(), Vec::new());
     let mut ess = |(values, moments, within, plus): (Vec<f64>, Vec<Variance>, f64, f64)| {
-        if within == 0.0 {
-            return 0.0;
-        }
-        let means = moments.iter().flat_map(|chain| iter::repeat_n(chain.mean(), half));
-        let centered = DMatrix::from_vec(half, chains, iter::zip(values, means).map(|(value, mean)| value - mean).collect());
+        let centered = DMatrix::from_iterator(half, chains, iter::zip(values.chunks_exact(half), &moments).flat_map(|(chain, moment)| chain.iter().map(move |value| value - moment.mean())));
         let spectrum = LazyCell::new(|| {
+            buffer.clear();
+            buffer.extend(centered.column_iter().flat_map(|chain| chain.into_iter().copied().map(Complex64::from).chain(iter::repeat_n(Complex64::ZERO, padded - half))));
             scratch.resize(transform.get_inplace_scratch_len(), Complex64::ZERO);
-            let mut power = DVector::<Complex64>::zeros(padded);
-            for chain in centered.column_iter() {
-                buffer.clear();
-                buffer.extend(chain.iter().copied().map(Complex64::from));
-                buffer.resize(padded, Complex64::ZERO);
-                transform.process_with_scratch(&mut buffer, &mut scratch);
-                power.zip_apply(&DVectorView::from_slice(&buffer, padded), |total, value| *total += value.norm_sqr());
-            }
+            transform.process_with_scratch(&mut buffer, &mut scratch);
+            let mut power = DVector::from_iterator(padded, DMatrixView::from_slice(&buffer, padded, chains).row_iter().map(|row| Complex64::from(row.iter().map(Complex64::norm_sqr).sum::<f64>())));
             transform.process_with_scratch(power.as_mut_slice(), &mut scratch);
             power
         });
@@ -211,9 +200,8 @@ where K: Ord {
             let (rhat, bulk) = split(scores(&mut ordered));
             let [low, median, high] = [0.05, 0.5, 0.95].map(|tail| ordered.quantile(tail));
             let (folded, _) = split(scores(&mut Data::new(values.iter().map(|value| (value - median).abs()).collect())));
-            let [below, above] = [low, high].map(|quantile| ess(split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1));
-            let rhat = rhat.unwrap_or(f64::INFINITY);
-            Ok((key, Convergence { rhat: folded.map_or(rhat, |folded| rhat.max(folded)), ess_bulk: ess(bulk), ess_tail: below.min(above) }))
+            let [below, above] = [low, high].map(|quantile| split(values.iter().map(|&value| f64::from(value <= quantile)).collect()).1.map_or(0.0, &mut ess));
+            Ok((key, Convergence { rhat: rhat.map_or(f64::INFINITY, |rhat| folded.map_or(rhat, |folded| rhat.max(folded))), ess_bulk: bulk.map_or(0.0, &mut ess), ess_tail: below.min(above) }))
         })
         .collect()
 }

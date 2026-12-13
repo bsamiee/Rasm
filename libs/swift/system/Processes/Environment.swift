@@ -1,5 +1,4 @@
 internal import Darwin
-public import Encoding
 internal import Foundation
 public import Subprocess
 internal import System
@@ -9,9 +8,9 @@ internal import System
 extension Environment {
     public static func loginShell<Value>(
         within timeout: Duration, shutDownWithin grace: Duration = .zero, outputLimit: Int? = nil, as snapshot: ([Key: String]) -> Value = Self.custom
-    ) async throws(DomainError<ProcessReason>) -> Value {
+    ) async throws(ProcessError) -> Value {
         let uid = getuid()
-        let cancelled = DomainError<ProcessReason>(subject: "Login shell of uid \(uid)", reason: .cancelled)
+        let cancelled = ProcessError(subject: "Login shell of uid \(uid)", reason: .cancelled)
         switch (Task.isCancelled, timeout) {
         case (true, _): throw cancelled
         case (false, let duration) where duration <= .zero: throw .init(subject: cancelled.subject, reason: .timedOut(duration))
@@ -45,11 +44,11 @@ extension Environment {
             }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func account(of uid: uid_t, capacity: Int) throws(DomainError<ProcessReason>) -> (user: String, home: String, shell: String) {
+    private static func account(of uid: uid_t, capacity: Int) throws(ProcessError) -> (user: String, home: String, shell: String) {
         let subject = "User database entry of uid \(uid)"
-        do throws(DomainError<ProcessReason>) {
+        do throws(ProcessError) {
             return try withUnsafeTemporaryAllocation(of: CChar.self, capacity: capacity) {
-                (buffer: UnsafeMutableBufferPointer<CChar>) throws(DomainError<ProcessReason>) -> (user: String, home: String, shell: String) in
+                (buffer: UnsafeMutableBufferPointer<CChar>) throws(ProcessError) -> (user: String, home: String, shell: String) in
                 var record = unsafe passwd()
                 var found: UnsafeMutablePointer<passwd>?
                 let status = unsafe getpwuid_r(uid, &record, buffer.baseAddress, buffer.count, &found)

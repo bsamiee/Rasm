@@ -78,7 +78,7 @@ internal sealed partial class PackageFile {
     private static readonly JsonTypeInfo<JsonNode> s_node = ArchivableDictionaries.Info<JsonNode>();
 
     public static readonly PackageFile Copy = new(FileExtension.Create(".3dm"), None, static (doc, _, path, _) =>
-        Exchange.WriteFile(doc, path, static options => (options.IncludeBitmapTable, options.IncludeRenderMeshes) = (true, true)));
+        Exchange.WriteFile(doc, path, static options => (options.IncludeBitmapTable, options.IncludeRenderMeshes) = (true, true)).Map(unit));
     public static readonly PackageFile Job = new(FileExtension.Create(".json"), None, static (_, batch, path, copy) =>
         FilePublication.Write(path, QueueJob.Of(batch, copy), QueueJob.s_info));
     public static readonly PackageFile Schema = new(FileExtension.Create(".json"), Some(NamePart.Create(nameof(Schema))), static (_, _, path, _) =>

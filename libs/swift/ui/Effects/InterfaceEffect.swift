@@ -1,6 +1,5 @@
 internal import Interface
 public import CoreGraphics
-public import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -102,7 +101,7 @@ public struct SelectionAnts: Equatable, Sendable {
     public func encode(
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         try dispatchEffectKernel(
             "interface_selection_ants_kernel", uniforms: uniforms(phase: phase, pixel: 1, distance: encoding, context: context), output: output, reads: [distance, source], graph: &graph)
     }
@@ -334,23 +333,22 @@ extension VisualEffect {
     }
 }
 
-internal func dispatchEffectKernel(
-    _ function: String, uniforms: some BitwiseCopyable, output: any MTLTexture, reads: [(any MTLTexture)?], graph: inout PassGraph
-) throws(DomainError<MetalPipelineReason>) {
+internal func dispatchEffectKernel(_ function: String, uniforms: some BitwiseCopyable, output: any MTLTexture, reads: [(any MTLTexture)?], graph: inout PassGraph) throws(MetalPipelineError) {
     let inputs = reads.compactMap(\.self)
-    let allocation = output.parent ?? output
     let invalid = inputs.first { input in
         input.device !== output.device || input.textureType != .type2D || input.isFramebufferOnly || (!input.usage.isEmpty && !input.usage.contains(.shaderRead))
-            || (input.parent ?? input) === allocation
+            || StorageIdentity.overlaps(input, output)
     }
     switch (output.textureType, invalid) {
     case (.type2D, nil) where !output.isFramebufferOnly && (output.usage.isEmpty || output.usage.contains(.shaderWrite)) && graph.commandQueue.device === output.device: break
     default: throw .init(subject: function, reason: .invalidPassUsage("Expected sampleable 2D inputs and a distinct writable 2D output on the graph device"))
     }
     let pipeline = try EffectLibrary.computePipeline(function, device: output.device)
-    let address = try graph.scratch.allocate(uniforms)
-    let table = try graph.argumentTable(buffers: [.buffer(address.buffer, offset: address.offset)], textures: [output] + reads)
-    let usages = [PassResourceUsage(resource: output, access: .write(stages: .dispatch))] + inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
+    let constants = try graph.scratch.allocate(uniforms)
+    let table = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset)], textures: [output] + reads)
+    let usages =
+        [PassResourceUsage(resource: output, access: .write(stages: .dispatch)), PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))]
+        + inputs.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
     let grid = MTLSize(width: output.width, height: output.height, depth: 1)
     let width = pipeline.threadExecutionWidth
     let threads = MTLSize(width: width, height: min(max(1, output.height), pipeline.maxTotalThreadsPerThreadgroup / width), depth: 1)

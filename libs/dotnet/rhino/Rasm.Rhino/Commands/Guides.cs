@@ -1,6 +1,4 @@
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Microsoft.Win32.SafeHandles;
 using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Viewport;
 using Rhino;
@@ -166,33 +164,39 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     public bool ConstructionPoint { get; init; }
 
     internal static IO<Option<PointSnap>> Read(GetPoint getter, Point3d point) =>
-        OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? ReadNative(getter)
-            : IO.lift(() => getter.OsnapEventType is OsnapModes.None
-                ? Option<PointSnap>.None
-                : Some(new PointSnap(getter.OsnapEventType, OsnapModes.None) { At = Conversions.Present(point) }));
+        IO.lift(Fin<Option<PointSnap>> () => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native is Fin<NativeSession>.Succ { Value: var session }
+            ? ReadNative(session, getter, point)
+            : ReadManaged(getter, point));
+
+    private static Option<PointSnap> ReadManaged(GetPoint getter, Point3d point) =>
+        getter.OsnapEventType switch {
+            OsnapModes.None => None,
+            var mode => Some(new PointSnap(mode, OsnapModes.None) { At = Conversions.Present(point) }),
+        };
 
     [SupportedOSPlatform("macos27.0")]
-    private static unsafe IO<Option<PointSnap>> ReadNative(GetPoint getter) =>
-        IO.lift(() => Session.Native.Bind(session => session.Invoke<rasm_rhino_snap, Option<rasm_rhino_snap>>((_, found) => {
+    private static unsafe Fin<Option<PointSnap>> ReadNative(NativeSession session, GetPoint getter, Point3d point) =>
+        session.Invoke<rasm_rhino_snap, Option<PointSnap>>((_, found) => {
             try {
                 return NativeMethods.rasm_rhino_input_snap_read((void*)Interop.NativeNonConstPointer(getter), found);
             } finally {
                 GC.KeepAlive(getter);
             }
-        }, (status, snap) => status is rasm_rhino_status.declined ? Option<rasm_rhino_snap>.None : status.ToFin(getter.GetType(), Some(snap)))))
-        .Map(static found => found.Map(static snap => new PointSnap((OsnapModes)snap.mode, (OsnapModes)snap.secondary) {
-            At = Conversions.Present(snap.point),
-            Near = Conversions.Present(snap.near_point),
-            Parameter = Conversions.Present(snap.parameter),
-            NearParameter = Conversions.Present(snap.near_parameter),
-            On = Reference(snap.on),
-            Across = Reference(snap.across),
-            AddedPoint = Conversions.Present(snap.added_point >= 0, snap.added_point),
-            Locked = Conversions.Present(snap.tab_locked, snap.locked),
-            SmartTrack = Conversions.Present(snap.inferred, (snap.smart_point, (SmartTrackKind)snap.smart_kind)),
-            ConstructionPoint = snap.construction,
-        }));
+        }, (status, snap) =>
+            status is rasm_rhino_status.declined ? Option<PointSnap>.None
+            : status is rasm_rhino_status.missing ? ReadManaged(getter, point)
+            : status.ToFin(getter.GetType(), snap).Map(static seen => Some(new PointSnap((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
+                At = Conversions.Present(seen.point),
+                Near = Conversions.Present(seen.near_point),
+                Parameter = Conversions.Present(seen.parameter),
+                NearParameter = Conversions.Present(seen.near_parameter),
+                On = Reference(seen.on),
+                Across = Reference(seen.across),
+                AddedPoint = Conversions.Present(seen.added_point >= 0, seen.added_point),
+                Locked = Conversions.Present(seen.tab_locked, seen.locked),
+                SmartTrack = Conversions.Present(seen.inferred, (seen.smart_point, (SmartTrackKind)seen.smart_kind)),
+                ConstructionPoint = seen.construction,
+            })));
 
     private static Option<SnapReference> Reference(rasm_rhino_point_reference value) =>
         Conversions.Present(value.target.id)
@@ -201,55 +205,48 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
 
 // --- [NUMBER OPTIONS]
 
-[SupportedOSPlatform("macos27.0")]
-public static class PointOptions {
+public sealed class PointOption {
+    private readonly Func<GetPoint, IO<Unit>> _attach;
+
+    private PointOption(Func<GetPoint, IO<Unit>> attach) => _attach = attach;
+
+    internal IO<Unit> Attach(GetPoint getter) => _attach(getter);
+
+    [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Distance<TResult>(
-        RhinoDoc document, string caption, Length initial, Option<Length> lower, Option<Length> upper, Func<Func<GetPoint, IO<Unit>>, IO<Length>, IO<TResult>> body) =>
+        RhinoDoc document, string caption, Length initial, Option<Length> lower, Option<Length> upper, Func<PointOption, IO<Length>, IO<TResult>> body) =>
         IO.lift(() => Viewports.Units(document, Optional(document.Views.ActiveView).Map(static view => view.ActiveViewport)))
             .Bind(documentUnit => With(caption, Quantities.As(initial, documentUnit), lower.Map(value => Quantities.As(value, documentUnit)), upper.Map(value => Quantities.As(value, documentUnit)),
-                rasm_rhino_number_format.distance, (attach, read) => body(attach, read.Map(value => Quantities.From(value, documentUnit)))));
+                rasm_rhino_number_format.distance, (option, read) => body(option, read.Map(value => Quantities.From(value, documentUnit)))));
 
+    [SupportedOSPlatform("macos27.0")]
     public static IO<TResult> Angle<TResult>(
         string caption, Angle initial, bool radians, Option<Angle> lower, Option<Angle> upper,
-        Func<Func<GetPoint, IO<Unit>>, IO<Angle>, IO<TResult>> body) {
+        Func<PointOption, IO<Angle>, IO<TResult>> body) {
         double Measured(Angle value) => (radians ? value.Radians : value.Degrees).ToDouble();
         return With(caption, Measured(initial), lower.Map(Measured), upper.Map(Measured),
             radians ? rasm_rhino_number_format.radians : rasm_rhino_number_format.degrees,
-            (attach, read) => body(attach, read.Map(value => radians ? UnitsNet.Angle.FromRadians(Quantities.Exact(value)) : UnitsNet.Angle.FromDegrees(Quantities.Exact(value)))));
+            (option, read) => body(option, read.Map(value => radians ? UnitsNet.Angle.FromRadians(Quantities.Exact(value)) : UnitsNet.Angle.FromDegrees(Quantities.Exact(value)))));
     }
 
+    [SupportedOSPlatform("macos27.0")]
     private static unsafe IO<TResult> With<TResult>(
-        string caption, double initial, Option<double> lower, Option<double> upper, rasm_rhino_number_format format, Func<Func<GetPoint, IO<Unit>>, IO<double>, IO<TResult>> body) =>
-        (from name in OptionType.Named(caption)
-         from value in use(() => new NumberValue(initial))
-         from result in body(getter => Native.Call<int>(caption, (_, index) => {
-             fixed (char* english = name.English, localized = name.Local) {
-                 rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
-                     (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, value.Pointer,
-                     Conversions.Unset(lower), Conversions.Unset(upper), format, index);
-                 GC.KeepAlive(getter);
-                 GC.KeepAlive(value);
-                 return status;
-             }
-         }).Map(unit), IO.lift(() => *value.Pointer).OnUiThread())
-         select result).Bracket();
-
-    private sealed unsafe class NumberValue : SafeHandleZeroOrMinusOneIsInvalid {
-        internal NumberValue(double initial) : base(ownsHandle: true) {
-            SetHandle((nint)NativeMemory.Alloc(sizeof(double)));
-            *Pointer = initial;
-        }
-
-        internal double* Pointer {
-            get {
-                ObjectDisposedException.ThrowIf(IsClosed, this);
-                return (double*)handle;
+        string caption, double initial, Option<double> lower, Option<double> upper, rasm_rhino_number_format format, Func<PointOption, IO<double>, IO<TResult>> body) =>
+        from name in OptionType.Named(caption)
+        from value in IO.lift(() => {
+            double[] pinned = GC.AllocateArray<double>(1, pinned: true);
+            pinned[0] = initial;
+            return pinned;
+        })
+        from result in body(new PointOption(getter => Native.Call<int>(caption, (_, index) => {
+            fixed (double* held = value)
+            fixed (char* english = name.English, localized = name.Local) {
+                rasm_rhino_status status = NativeMethods.rasm_rhino_input_option_number((void*)Interop.NativeNonConstPointer(getter),
+                    (ushort*)english, (nuint)name.English.Length, (ushort*)localized, (nuint)name.Local.Length, held,
+                    Conversions.Unset(lower), Conversions.Unset(upper), format, index);
+                GC.KeepAlive(getter);
+                return status;
             }
-        }
-
-        protected override bool ReleaseHandle() {
-            NativeMemory.Free((void*)handle);
-            return true;
-        }
-    }
+        }).Map(unit)), IO.lift(() => value[0]).OnUiThread())
+        select result;
 }

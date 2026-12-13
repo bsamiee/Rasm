@@ -12,6 +12,7 @@ package struct DisplayTopology: Equatable, Sendable {
     package let workAreas: [Display.WorkArea]
     package let spacesByDisplay: [UUID: UInt64]
     package let activeDisplayID: UInt32?
+    package var managedSpaces: [UUID: [UInt64]] = [:]
 
     // --- [OBSERVATION]
 
@@ -32,19 +33,22 @@ package struct DisplayTopology: Equatable, Sendable {
             }
             return merge(quartz, appKit, merge(LoginSession.changes().map { _ in () }, connection.transport.spaceChanges()))
         } read: {
-            let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.transport.spaceLayout()) }
+            let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.spaceLayout) }
             let activeIDs = Set(areas.map(\.id))
             let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
-            let observed = connection.currentSpacesByDisplay()
-            let entries = areas.compactMap { area in
-                let current =
-                    switch layout {
-                    case .separate: observed[area.uuid]
-                    case .shared(let primary): primary.flatMap { observed[$0] } ?? (observed.count == 1 ? observed.values.first : nil)
-                    }
-                return current.map { (area.uuid, $0) }
-            }
-            return Self(workAreas: areas, spacesByDisplay: Dictionary(entries, uniquingKeysWith: { first, _ in first }), activeDisplayID: selected)
+            let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })
+            let surfaces = Dictionary(
+                areas.compactMap { area -> (UUID, ManagedDisplayRecord)? in
+                    let record =
+                        switch layout {
+                        case .separate: observed[area.uuid]
+                        case .shared(let primary): primary.flatMap { observed[$0] } ?? (observed.count == 1 ? observed.values.first : nil)
+                        }
+                    return record.map { (area.uuid, $0) }
+                }, uniquingKeysWith: { first, _ in first })
+            return Self(
+                workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected,
+                managedSpaces: surfaces.mapValues { display in display.spaces.filter(\.isManaged).map(\.id) })
         }
     }
 

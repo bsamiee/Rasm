@@ -127,11 +127,11 @@ public:
     }
 
     auto OnDisplayUpdateBegin() -> void override {
-        deliver_guarded(rasm_rhino_event_kind_display_update_begin, [] { return Event{}; }, Delivery::opening);
+        deliver_guarded(rasm_rhino_event_kind_display_update_begin, [] { return Event{}; }, Delivery::inline_observers);
     }
 
     auto OnDisplayUpdateEnded() -> void override {
-        deliver_guarded(rasm_rhino_event_kind_display_update_ended, [] { return Event{}; });
+        deliver_guarded(rasm_rhino_event_kind_display_update_ended, [] { return Event{}; }, Delivery::inline_observers);
     }
 
     // --- [CONTENTS]
@@ -173,11 +173,11 @@ public:
     }
 
     auto OnContentBlossomBegin(const CRhRdkBasicMaterial& material) -> void override {
-        deliver_guarded(rasm_rhino_event_kind_content_blossom_begin, [&] { return content_event(material); }, Delivery::opening);
+        deliver_guarded(rasm_rhino_event_kind_content_blossom_begin, [&] { return content_event(material); }, Delivery::inline_observers);
     }
 
     auto OnContentBlossomEnd(const CRhRdkBasicMaterial* blossom) -> void override {
-        deliver_guarded(rasm_rhino_event_kind_content_blossom_end, [&] { return content_event(borrowed(blossom)); });
+        deliver_guarded(rasm_rhino_event_kind_content_blossom_end, [&] { return content_event(borrowed(blossom)); }, Delivery::inline_observers);
     }
 
     auto OnContentGroupIdChanged(const CRhRdkContent& content, const UUID& group, const UUID& previous) -> void override {
@@ -199,12 +199,14 @@ public:
     }
 
     auto OnFactoryDeleting(const CRhRdkContentFactory& factory) -> void override {
-        deliver_guarded(rasm_rhino_event_kind_factory_deleting, [&] { return factory_event(factory); }, Delivery::opening);
+        deliver_guarded(rasm_rhino_event_kind_factory_deleting, [&] { return factory_event(factory); }, Delivery::inline_observers);
     }
 
     auto OnFactoryDeleted(CRhRdkContent::Kinds deleted) -> void override {
-        deliver_guarded(rasm_rhino_event_kind_factory_deleted,
-            [&] { return content_kinds.encode(deleted).transform([](rasm_rhino_content_kind encoded) { return Event{.value = static_cast<std::uint32_t>(encoded)}; }); });
+        deliver_guarded(
+            rasm_rhino_event_kind_factory_deleted,
+            [&] { return content_kinds.encode(deleted).transform([](rasm_rhino_content_kind encoded) { return Event{.value = static_cast<std::uint32_t>(encoded)}; }); },
+            Delivery::inline_observers);
     }
 
     // --- [RENDERING]

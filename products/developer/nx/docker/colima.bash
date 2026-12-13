@@ -48,34 +48,33 @@ readonly -a engine=(env -u DOCKER_CONTEXT docker --host "${host}")
 # --- [REAPER] ---------------------------------------------------------------------------
 
 reap() {
-    local gate lease labels leftovers
+    local gate lease
+    trap 'exec {watch}>&-' EXIT
     exec {gate}>>"${state}/gate.lock" {lease}>>"${state}/lease.lock"
     while :; do
-        flock "${lease}"
-        flock --unlock "${lease}"
+        flock "${state}/lease.lock" true
         flock "${gate}"
         flock --nonblock -E 75 "${lease}" && break
         case $? in 75) flock --unlock "${gate}" ;; *) return "$?" ;; esac
     done
 
-    if [[ -e ${state}/started ]]; then
-        local label=org.testcontainers
-        local -a filters=(--filter "label=${label}=true")
+    [[ -e ${state}/started ]] || return 0
+    local label=org.testcontainers labels leftovers
+    local -a filters=(--filter "label=${label}=true") ids
+    {
         labels=$("${engine[@]}" container ls --format "{{eq (.Label \"${label}\") \"true\"}}")
         if [[ ${labels} != *false* ]]; then
             leftovers=$("${engine[@]}" container ls --all --quiet "${filters[@]}")
-            if [[ -n ${leftovers} ]]; then
-                local -a ids
+            [[ -z ${leftovers} ]] || {
                 mapfile -t ids <<<"${leftovers}"
                 "${engine[@]}" container rm --force --volumes "${ids[@]}"
-            fi
+            }
             "${engine[@]}" network prune --force "${filters[@]}"
             "${engine[@]}" volume prune --all --force "${filters[@]}"
             "${vm[@]}" stop "${profile_arg}"
         fi
-        rm -- "${state}/started"
-    fi
-    exec {watch}>&- {lease}>&- {gate}>&-
+    } {gate}>&- {lease}>&- {watch}>&-
+    rm -- "${state}/started"
 }
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -95,11 +94,13 @@ case ${action} in
 esac
 
 if [[ ${action} == reset ]]; then
-    "${vm[@]}" delete --data --force "${profile_arg}"
-    rm -f -- "${state}/started"
-    if [[ -n ${COLIMA_CACHE_HOME-} ]]; then
-        "${vm[@]}" prune --force
-    fi
+    {
+        "${vm[@]}" delete --data --force "${profile_arg}"
+        rm -f -- "${state}/started"
+        if [[ -n ${COLIMA_CACHE_HOME-} ]]; then
+            "${vm[@]}" prune --force
+        fi
+    } {gate}>&- {lease}>&-
     exit
 fi
 
@@ -115,12 +116,15 @@ else
 fi
 exec {watch}>&-
 
-if ! "${vm[@]}" status "${profile_arg}" &>/dev/null; then
-    : >"${state}/started"
-    cpus=$(getconf _NPROCESSORS_ONLN)
-    "${vm[@]}" start --mount none --port-forwarder grpc --cpus "$((cpus / 2 + (cpus < 2)))" "$@" --activate=false --ssh-config=false --foreground=false --runtime=docker "${profile_arg}"
-fi
-"${engine[@]}" version --format '{{.Server.Version}}' >/dev/null
+{
+    if ! "${vm[@]}" status "${profile_arg}" &>/dev/null; then
+        : >"${state}/started"
+        cpus=$(getconf _NPROCESSORS_ONLN)
+        "${vm[@]}" start --mount none --port-forwarder grpc --cpus "$((cpus / 2 + (cpus < 2)))" "$@" \
+            --activate=false --ssh-config=false --foreground=false --runtime=docker "${profile_arg}"
+    fi
+    "${engine[@]}" version --format '{{.Server.Version}}' >/dev/null
+} {gate}>&- {lease}>&-
 exec {gate}>&-
 case ${action} in
     serve)
@@ -128,9 +132,11 @@ case ${action} in
         printf 'Docker Engine ready at %s\n' "${host}"
         exec "${waiter}" --follow --pid="${owners##*,}" /dev/null
         ;;
-    upgrade) "${vm[@]}" update "${profile_arg}" ;;
+    upgrade) "${vm[@]}" update "${profile_arg}" {lease}>&- ;;
     clean)
-        "${engine[@]}" image prune --all --force
-        "${engine[@]}" builder prune --force
+        {
+            "${engine[@]}" image prune --all --force
+            "${engine[@]}" builder prune --force
+        } {lease}>&-
         ;;
 esac

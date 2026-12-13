@@ -1,4 +1,4 @@
-public import Encoding
+internal import Encoding
 internal import Algorithms
 internal import AppKit
 internal import Applications
@@ -59,7 +59,7 @@ extension ApplicationSession {
         let asked: ContinuousClock.Instant = .now
         let id = intern(element)
         let (answer, read): (AXError, AccessibilityElement) =
-            switch Result(catching: { () throws(DomainError<AutomationReason>) in try worker(for: element) }) {
+            switch Result(catching: { () throws(AutomationError) in try worker(for: element) }) {
             case .success(let worker):
                 switch worker.readElementSync(of: element) {
                 case .success(let observation): remap(observation.element, source: observation.handles, to: id)
@@ -93,12 +93,12 @@ extension ApplicationSession {
         )
     }
 
-    func readAvailable(_ element: AXUIElement) throws(DomainError<AutomationReason>) -> AccessibilityElement? {
+    func readAvailable(_ element: AXUIElement) throws(AutomationError) -> AccessibilityElement? {
         let (answer, shown) = read(element)
         return answer == .invalidUIElement ? nil : try element.answered(answer, shown, reading: "element")
     }
 
-    func application() throws(DomainError<AutomationReason>) -> AccessibilityElement {
+    func application() throws(AutomationError) -> AccessibilityElement {
         let (answer, app) = read(applicationElement)
         return switch answer {
         case .success:
@@ -113,13 +113,13 @@ extension ApplicationSession {
 
     func walk(
         _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?
-    ) throws(DomainError<AutomationReason>) -> (elements: [AccessibilityElement.ID: AccessibilityElement], truncated: [AccessibilityElement.ID]) {
+    ) throws(AutomationError) -> (elements: [AccessibilityElement.ID: AccessibilityElement], truncated: [AccessibilityElement.ID]) {
         let top: AccessibilityElement.ID = intern(applicationElement)
         let shared: Set<CGWindowID> = Set(reconciliation.rows.filter(\.shared).map(\.number))
         let pending = starts.reversed().map { start in (id: start.id, parent: AccessibilityElement.ID?.none, reach: start.reach, depth: start.depth) }
         let visits = Swift.sequence(state: (read: Set<AccessibilityElement.ID>(), expanded: [AccessibilityElement.ID: Int](), pending: pending)) {
-            [self] state -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), DomainError<AutomationReason>>? in
-            state.pending.popLast().map { next -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), DomainError<AutomationReason>> in
+            [self] state -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), AutomationError>? in
+            state.pending.popLast().map { next -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), AutomationError> in
                 let room: Bool = state.read.count < policy.walkBudget && !Task.isCancelled
                 let element: AXUIElement? =
                     room && (!state.read.contains(next.id) || (next.reach != .application && (state.expanded[next.id].map { $0 < next.depth } ?? true))) ? handleStore.handles[next.id] : nil
@@ -136,7 +136,7 @@ extension ApplicationSession {
                         node.window.map(shared.contains) == true && element.isRemoteWebContent && reach == .window ? element.nativeSearch([.anyTypeSearchKey], limit: capacity, visibleOnly: true) : nil
                     }
                 }
-                let grown = Result { () throws(DomainError<AutomationReason>) -> AccessibilityElement? in
+                let grown = Result { () throws(AutomationError) -> AccessibilityElement? in
                     let expansion: (node: AccessibilityElement, children: [AccessibilityElement.ID], below: Reach)? =
                         switch (element, node, reach) {
                         case let (_, node?, .window) where next.parent != nil && node.role == .menu: nil
@@ -166,14 +166,14 @@ extension ApplicationSession {
                 }
             }
         }
-        let visited = try visits.map { visit throws(DomainError<AutomationReason>) in try visit.get() }
+        let visited = try visits.map { visit throws(AutomationError) in try visit.get() }
         return (visited.compactMap(\.node).keyed(by: \.id), visited.flatMap(\.cut))
     }
 
     func snapshot(
         of app: AccessibilityElement, full: Set<AccessibilityElement.ID>, reaching target: AccessibilityElement.ID? = nil, page: AccessibilitySnapshot.Page? = nil,
         runs: [AccessibilityElement.ID: [Control.Run]] = [:]
-    ) throws(DomainError<AutomationReason>) -> AccessibilitySnapshot {
+    ) throws(AutomationError) -> AccessibilitySnapshot {
         let windows: [AccessibilityElement.ID] = app.values[.windows]?.elements ?? []
         let bars: [AccessibilityElement.ID] = app.menuBars.filter(full.contains)
         let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
@@ -186,9 +186,8 @@ extension ApplicationSession {
         let (described, hosts, _) = read.coverage
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) }
         let records: [WindowRecord] = remote.isEmpty ? [] : connection.windows()
-        let served: [(id: AccessibilityElement.ID, host: AccessibilityElement.ID?)] = try remote.map {
-            row throws(DomainError<AutomationReason>) -> (id: AccessibilityElement.ID, host: AccessibilityElement.ID?)? in
-            try row.remote.flatMap { number in InstanceState.Window.described(number, in: connection)?.owner }.map { owner throws(DomainError<AutomationReason>) in
+        let served: [(id: AccessibilityElement.ID, host: AccessibilityElement.ID?)] = try remote.map { row throws(AutomationError) -> (id: AccessibilityElement.ID, host: AccessibilityElement.ID?)? in
+            try row.remote.flatMap { number in InstanceState.Window.described(number, in: connection)?.owner }.map { owner throws(AutomationError) in
                 try AXUIElementCreateApplication(owner).elements(.windows)
             }?.first { element in element.drawingWindow(using: records) == row.number }.map { element in (id: intern(element), host: hosts[row.number]) }
         }.compactMap(\.self)
@@ -209,7 +208,7 @@ extension ApplicationSession {
 
     // --- [CONTAINERS]
 
-    func merged(_ snapshot: AccessibilitySnapshot) throws(DomainError<AutomationReason>) -> InterfaceTree {
+    func merged(_ snapshot: AccessibilitySnapshot) throws(AutomationError) -> InterfaceTree {
         reconciliation.scrolled.subtract(snapshot.full)
         let read = InterfaceTree(snapshot, sequence: sequence, ref: intern)
         let changes: [InstanceEvent.Change] = read.containers.flatMap(\.controls).flatMap { (control: Control) -> [InstanceEvent.Change] in
@@ -237,9 +236,9 @@ extension ApplicationSession {
                 container.kind != .menu && fresh[container.ref] == nil && root(of: container.locator).map { root in snapshot.full.contains(root) || !roots.contains(root) } != false
             })
         let answers: [(Int, InstanceEvent.Answer)?] = try fresh.values.filter { container in container.prompting && secured[container.ref] == nil }.map {
-            container throws(DomainError<AutomationReason>) -> (Int, InstanceEvent.Answer)? in
-            let locked: Result<Control?, DomainError<AutomationReason>>? = container.controls.first { control in control.subrole == .secureTextField }.flatMap { field in
-                handleStore.element(field.ref).map { element in Result { () throws(DomainError<AutomationReason>) -> Control? in try element.settable(.value) ? nil : field } }
+            container throws(AutomationError) -> (Int, InstanceEvent.Answer)? in
+            let locked: Result<Control?, AutomationError>? = container.controls.first { control in control.subrole == .secureTextField }.flatMap { field in
+                handleStore.element(field.ref).map { element in Result { () throws(AutomationError) -> Control? in try element.settable(.value) ? nil : field } }
             }
             return switch locked {
             case let .success(field?)?: (container.ref, InstanceEvent.Answer(ref: field.ref, label: field.label?.text))
@@ -255,13 +254,13 @@ extension ApplicationSession {
         secured.merge(entered) { _, read in read }
         open.merge(fresh) { _, read in read }
         bars = menuBars.isEmpty ? bars : menuBars
-        _ = try (fresh.values.filter { container in container.kind != .menu || opened.contains(container.ref) } + menuBars).map { container throws(DomainError<AutomationReason>) in
+        _ = try (fresh.values.filter { container in container.kind != .menu || opened.contains(container.ref) } + menuBars).map { container throws(AutomationError) in
             try observe(container, opener: openedBy[container.ref])
         }
         return read
     }
 
-    func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(DomainError<AutomationReason>) {
+    func observe(_ container: Container, opener: (control: Control, container: Int)?) throws(AutomationError) {
         let observation = try InterfaceSnapshot(container, in: open, build: build, opener: opener, after: sent[container.ref], at: .now, locator: { ref in handleStore.locators[ref] })
         sent[container.ref] = observation
         send(.observation(SessionSnapshot(instance: instance.process, identifier: instance.bundleIdentifier, language: language.minimalIdentifier, observation: observation)))
@@ -269,12 +268,9 @@ extension ApplicationSession {
 
     func shut(_ containers: [Container]) {
         let refs = Set(containers.map(\.ref))
-        let front: Result<String?, DomainError<AutomationReason>> =
+        let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
-            ? .success(nil)
-            : Result { () throws(DomainError<AutomationReason>) -> String? in
-                try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }.flatMap(ServerConnection.processDisplayName(of:))
-            }
+            ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap(ServerConnection.processDisplayName(of:)) }
         _ = front.error.map { failure in send(.failure(failure)) }
         containers.forEach { container in emit(.closed(container: container.ref, kind: container.kind, title: container.title, front: front[case: \.success].flatMap(\.self))) }
         open.removeAll { ref, _ in refs.contains(ref) }
@@ -294,7 +290,7 @@ extension ApplicationSession {
 
     // --- [INTERFACE]
 
-    public func interfaceChanges() throws(DomainError<AutomationReason>) -> some AsyncSequence<InterfaceSnapshot, Never> & Sendable {
+    public func interfaceChanges() throws(AutomationError) -> some AsyncSequence<InterfaceSnapshot, Never> & Sendable {
         try requireOpen()
         let reports = live.stream(
             initial: sent.keys.sorted().compactMap { ref in
@@ -306,10 +302,13 @@ extension ApplicationSession {
         return reports.compactMap { message in message.observation?.observation }
     }
 
-    public func locate(_ locator: Locator) async throws(DomainError<AutomationReason>) -> ElementReference {
+    public func locate(_ locator: Locator) async throws(AutomationError) -> ElementReference {
         try requireOpen()
         let element = try await resolve(intern(locator.stored))
-        return switch bind(element) {
+        try requireOpen()
+        let reference = bind(element)
+        pruneHandles()
+        return switch reference {
         case let reference?: reference
         case nil: throw .init(subject: "locator of \(instance.displayName)", reason: .absent)
         }
@@ -317,7 +316,7 @@ extension ApplicationSession {
 
     private var interfaceReady: Bool { closed || steps == 0 }
 
-    public func interface(_ scope: InterfaceTree.ReadScope = .application, known: InterfaceTree.CachedContainers? = nil) async throws(DomainError<AutomationReason>) -> InterfaceTree {
+    public func interface(_ scope: InterfaceTree.ReadScope = .application, known: InterfaceTree.CachedContainers? = nil) async throws(AutomationError) -> InterfaceTree {
         _ = await stepped.stream(initial: [()]).first { @Sendable _ in Self.stepping ? true : await self.interfaceReady }
         try requireOpen()
         watch(.active)
@@ -360,18 +359,18 @@ extension ApplicationSession {
                 }
             let (collection, element, control, container, root) = try held(ref)
             let positions: [(bar: AXUIElement, before: Double)] = try Array(
-                element.ancestors.prefix(policy.lineageLimit).prefix { ancestor in ancestor != applicationElement }.map { ancestor throws(DomainError<AutomationReason>) in
+                element.ancestors.prefix(policy.lineageLimit).prefix { ancestor in ancestor != applicationElement }.map { ancestor throws(AutomationError) in
                     try ancestor.elements(.verticalScrollBar) + ancestor.elements(.horizontalScrollBar)
                 }.joined()
-            ).map { bar throws(DomainError<AutomationReason>) in try bar.value(.value)?.number.map { before in (bar: bar, before: before) } }.compactMap(\.self)
+            ).map { bar throws(AutomationError) in try bar.value(.value)?.number.map { before in (bar: bar, before: before) } }.compactMap(\.self)
             let source: (rows: [AXUIElement], members: Range<Int>?) = try control.role == .outline ? (element.elements(.children), window) : (element.elements(.rows, in: window), nil)
             let read = try snapshot(of: application(), full: [root], page: AccessibilitySnapshot.Page(collection: collection, rows: source.rows.map { row in intern(row) }))
             let tree = InterfaceTree(read, sequence: sequence, ref: intern)
             locate(tree)
-            positions.compactMap { bar, before -> DomainError<AutomationReason>? in
-                switch Result(catching: { () throws(DomainError<AutomationReason>) -> Double? in try bar.value(.value)?.number == before ? before : bar.scroll(to: before) }) {
+            positions.compactMap { bar, before -> AutomationError? in
+                switch Result(catching: { () throws(AutomationError) -> Double? in try bar.value(.value)?.number == before ? before : bar.scroll(to: before) }) {
                 case .success(before): nil
-                case .success(let after): DomainError<AutomationReason>(subject: "scroll bar of \(bar.diagnosticName)", reason: .readBack(after.map(AttributeValue.Scalar.number)))
+                case .success(let after): AutomationError(subject: "scroll bar of \(bar.diagnosticName)", reason: .readBack(after.map(AttributeValue.Scalar.number)))
                 case .failure(let failure): failure
                 }
             }.forEach { failure in send(.failure(failure)) }
@@ -393,7 +392,7 @@ extension ApplicationSession {
         }
     }
 
-    private func held(_ ref: Int) throws(DomainError<AutomationReason>) -> (id: AccessibilityElement.ID, element: AXUIElement, control: Control, container: Int, root: AccessibilityElement.ID) {
+    private func held(_ ref: Int) throws(AutomationError) -> (id: AccessibilityElement.ID, element: AXUIElement, control: Control, container: Int, root: AccessibilityElement.ID) {
         let held: (control: Control, container: Int)? = handleStore.controls[ref]
         return switch (handleStore.located[ref], handleStore.element(ref), held, held.flatMap { held in root(of: held.control.locator) }) {
         case let (id?, element?, held?, root?): (id, element, held.control, held.container, root)

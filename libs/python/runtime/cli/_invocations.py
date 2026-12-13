@@ -140,6 +140,7 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generat
         Invocation of the command line.
     """
     tool, module = app.name[0], inspect.getmodule(app.meta.default_command)
+    spec = module.__spec__ if module is not None else None
     sinks = {"file": settings.folder(Folder.LOG, tool), "stderr": sys.stderr}
     unrecognized = (*((("target", settings.log_target, " ".join(sinks)),) if settings.log_target not in sinks else ()), *settings.log.unrecognized)
     with ExitStack() as stack:
@@ -150,7 +151,7 @@ def invoked(app: App, tokens: tuple[str, ...], settings: Settings, /) -> Generat
                     service=tool,
                     version=app.version if isinstance(app.version, str) else "",
                     settings=settings.log,
-                    scopes=(tool, *(() if module is None or module.__package__ is None else (module.__package__,))),
+                    scopes=(tool, spec.parent) if spec is not None and spec.parent else (tool,),
                 )
             )
         except OSError as error:

@@ -18,7 +18,10 @@ public sealed partial class AscendingParameters {
 public sealed partial class CurveMeasure {
     public static readonly CurveMeasure Parameter = new(static (curve, t) => Conversions.Within(curve.Domain, t));
     public static readonly CurveMeasure Length = new(static (curve, length) => Fault.Unless(curve.LengthParameter(length, out double t), RhinoReason.OutOfRange, length).Map(_ => t));
-    public static readonly CurveMeasure NormalizedLength = new(static (curve, length) => Fault.Unless(curve.NormalizedLengthParameter(length, out double t), RhinoReason.OutOfRange, length).Map(_ => t));
+    public static readonly CurveMeasure NormalizedLength = new(static (curve, fraction) =>
+        fraction is >= 0d and <= 1d && curve.NormalizedLengthParameter(fraction, out double t)
+            ? t
+            : Fault.Of(RhinoReason.OutOfRange, fraction));
     public static readonly CurveMeasure NurbsForm = new(static (curve, parameter) =>
         Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(parameter, out double t), RhinoReason.OutOfRange, parameter).Map(_ => t));
 

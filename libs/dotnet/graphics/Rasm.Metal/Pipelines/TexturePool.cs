@@ -32,6 +32,7 @@ internal enum LeaseState {
 internal sealed class TextureLease(TexturePool textures) {
     private HashMap<TextureKey, IMTLTexture> _held = [];
     private HashMap<TextureKey, IMTLTexture> _made = [];
+    private Option<IMTLTexture> _transient;
     private LeaseState _state;
 
     // --- [TEXTURES]
@@ -39,8 +40,10 @@ internal sealed class TextureLease(TexturePool textures) {
     internal Option<IMTLTexture> Found(TextureKey key) =>
         _made.Find(key) || _held.Find(key) || textures.Held(key).Do(texture => _held = _held.AddOrUpdate(key, texture));
 
-    internal IMTLTexture Made(TextureKey key, IMTLTexture texture) {
-        _made = _made.AddOrUpdate(key, texture);
+    internal IMTLTexture Made(Option<TextureKey> key, IMTLTexture texture) {
+        key.Match(
+            Some: id => _made = _made.AddOrUpdate(id, texture),
+            None: () => _transient = Some(texture));
         return texture;
     }
 
@@ -51,13 +54,13 @@ internal sealed class TextureLease(TexturePool textures) {
     internal Unit Completed(bool succeeded) =>
         (Interlocked.Exchange(ref _state, LeaseState.Released), succeeded) switch {
             (LeaseState.Released, _) => unit,
-            (_, true) => textures.Released(toSeq(_held.Keys), kept: _made, dropped: []),
-            (_, false) => textures.Released(toSeq(_held.Keys), kept: [], dropped: toSeq(_made.Values)),
+            (_, true) => textures.Released(toSeq(_held.Keys), kept: _made, dropped: _transient.ToSeq()),
+            (_, false) => textures.Released(toSeq(_held.Keys), kept: [], dropped: _transient.ToSeq() + toSeq(_made.Values)),
         };
 
     internal bool Dropped(bool joined) =>
         Some(Interlocked.CompareExchange(ref _state, LeaseState.Released, LeaseState.Open)).Filter(static prior => prior is LeaseState.Open)
-            .Do(_ => textures.Released(toSeq(_held.Keys), kept: [], dropped: joined ? toSeq(_made.Values) : [])).IsSome;
+            .Do(_ => textures.Released(toSeq(_held.Keys), kept: [], dropped: joined ? _transient.ToSeq() + toSeq(_made.Values) : [])).IsSome;
 }
 
 internal sealed class TexturePool(IMTLDevice device) : IDisposable {

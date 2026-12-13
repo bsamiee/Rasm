@@ -158,8 +158,9 @@ public struct NoticeBanner: View {
             }
             details
             action
-        }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.radii.concentricShape(tier: .card))
-            .onChange(of: isReading, initial: true) { overlayContext?.setReadingHeld(isReading) }.onDisappear { overlayContext?.setReadingHeld(false) }.accessibilityElement(children: .contain)
+        }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(.card)).onChange(
+            of: isReading, initial: true
+        ) { overlayContext?.setReadingHeld(isReading) }.onDisappear { overlayContext?.setReadingHeld(false) }.accessibilityElement(children: .contain)
     }
 
     private func reading(_ target: ReadingTarget, @ContentBuilder content: () -> some View) -> some View {

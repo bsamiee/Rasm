@@ -1,5 +1,5 @@
 import CustomDump
-import Encoding
+internal import Encoding
 import Foundation
 import Metal
 import MetalFX
@@ -38,14 +38,11 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
     func asUnownedTaskExecutor() -> UnownedTaskExecutor { unsafe UnownedTaskExecutor(ordinary: self) }
 
-    func runNext() -> Bool {
-        let next: UnownedJob? = jobs.withLock { queue in queue.isEmpty ? nil : queue.removeFirst() }
-        guard let next else { return false }
-        unsafe next.runSynchronously(isolatedTo: asUnownedSerialExecutor(), taskExecutor: asUnownedTaskExecutor())
-        return true
+    func drain() {
+        sequence(state: ()) { _ in self.jobs.withLock { queue in queue.isEmpty ? nil : queue.removeFirst() } }.forEach { job in
+            unsafe job.runSynchronously(isolatedTo: asUnownedSerialExecutor(), taskExecutor: asUnownedTaskExecutor())
+        }
     }
-
-    func drain() { while runNext() {} }
 }
 
 // --- [SUITES] --------------------------------------------------------------------------
@@ -141,9 +138,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
     @Test func deduplicatesAdjacentAndZeroTimestampsAndComputesDuration() {
         let rawTicks: [UInt64] = [0, 100, 100, 250, 0, 250, 410, 410]
-        var payload = Data(count: rawTicks.count * MemoryLayout<UInt64>.stride)
-        var bytes = payload.mutableBytes
-        for (index, tick) in rawTicks.enumerated() { bytes.storeBytes(of: tick, toByteOffset: index * MemoryLayout<UInt64>.stride, as: UInt64.self, .littleEndian) }
+        let payload = rawTicks.map(\.littleEndian).withUnsafeBytes { buffer in unsafe Data(buffer) }
         expectNoDifference(TimestampPrimer.deduplicatedTicks(from: payload), [100, 250, 410])
 
         let sample = TimestampSample(startTicks: 1_000, endTicks: 25_001_000)
@@ -250,7 +245,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             layer.device = oracle.device
             return layer
         }
-        for layer in layers {
+        try layers.forEach { layer in
             try ring.residency.attachLayer(layer, to: ring.commandQueue)
             #expect(ring.residency.activeQueueSetCount <= ResidencyLedger.maximumQueueResidencySets)
         }
@@ -259,7 +254,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         ring.residency.detachLayer(layers[35], from: ring.commandQueue)
         expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets - 1)
 
-        for layer in layers.dropLast() { ring.residency.detachLayer(layer, from: ring.commandQueue) }
+        layers.dropLast().forEach { layer in ring.residency.detachLayer(layer, from: ring.commandQueue) }
         expectNoDifference(ring.residency.activeQueueSetCount, 2)
 
         do {
@@ -278,23 +273,22 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         expectNoDifference(ring.residency.activeQueueSetCount, 3)
         ring.residency.detachLayer(replacementLayer, from: ring.commandQueue)
 
-        var pinnedSets: [any MTLResidencySet] = []
-        for index in 0..<30 {
+        let pinnedSets = try (0..<30).map { index in
             let descriptor = MTLResidencySetDescriptor()
             descriptor.label = "Pinned.\(index)"
             descriptor.initialCapacity = 1
             let set = try oracle.device.makeResidencySet(descriptor: descriptor)
             try ring.residency.attachSet(set, to: ring.commandQueue, evictable: false)
-            pinnedSets.append(set)
+            return set
         }
         expectNoDifference(ring.residency.activeQueueSetCount, ResidencyLedger.maximumQueueResidencySets)
 
         let overflowLayer = CAMetalLayer()
         overflowLayer.device = oracle.device
-        #expect(throws: DomainError<MetalPipelineReason>(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (32) exceeded"))) {
+        #expect(throws: MetalPipelineError(subject: "ResidencyLedger", reason: .invalidPassUsage("MTL4CommandQueue residency set limit (32) exceeded"))) {
             try ring.residency.attachLayer(overflowLayer, to: ring.commandQueue)
         }
-        for set in pinnedSets { ring.residency.detachSet(set, from: ring.commandQueue) }
+        pinnedSets.forEach { set in ring.residency.detachSet(set, from: ring.commandQueue) }
         expectNoDifference(ring.residency.activeQueueSetCount, 2)
     }
 
@@ -310,8 +304,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let executor = ManualTaskExecutor()
         let (grants, grantContinuation) = AsyncStream<Int>.makeStream()
         let waiters = (0..<3).map { marker in
-            let waiter = Task<Result<Int, DomainError<MetalPipelineReason>>, Never>(executorPreference: executor) {
-                do throws(DomainError<MetalPipelineReason>) {
+            let waiter = Task<Result<Int, MetalPipelineError>, Never>(executorPreference: executor) {
+                do throws(MetalPipelineError) {
                     let slot = try await ring.acquireSlot()
                     let index = slot.index
                     grantContinuation.yield(marker)
@@ -328,7 +322,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         waiters[0].cancel()
         executor.drain()
         let cancelledOutcome = await waiters[0].value
-        #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .cancelled)) { _ = try cancelledOutcome.get() }
+        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .cancelled)) { _ = try cancelledOutcome.get() }
         let firstGrant = try await waiters[1].value.get()
         let secondGrant = try await waiters[2].value.get()
         expectNoDifference([firstGrant, secondGrant], [0, 0])
@@ -349,16 +343,17 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 
         let gate = try #require(oracle.device.makeSharedEvent())
         let drained = try #require(oracle.device.makeSharedEvent())
-        let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", waitingFor: [QueueEventWait(event: gate, value: 1)], signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
+        ring.commandQueue.waitForEvent(gate, value: 1)
+        let secondTicket = try await ring.submit(label: "FaultQuarantineCheck", signaling: [QueueEventSignal(event: drained, value: 1)]) { _ in }
         let syntheticError = NSError(domain: "MetalPipelineTest", code: 42)
         ring.recordFeedback(ticket: secondTicket.id, gpuStartTime: 1, gpuEndTime: 2, error: syntheticError)
         gate.signaledValue = 1
 
-        await #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
+        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .submissionFailed(secondTicket.id, syntheticError))) { _ = try await ring.awaitCompletion(secondTicket) }
         expectNoDifference(ring.faultedSubmissionID, secondTicket.id)
-        #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .ringFaulted(secondTicket.id))) { _ = try ring.tryAcquireSlot() }
+        #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .ringFaulted(secondTicket.id))) { _ = try ring.tryAcquireSlot() }
 
-        await drained.valueSignaled(1)
+        expectNoDifference(drained.signaledValue, 0)
         try await ring.recoverFromFault()
         expectNoDifference(ring.faultedSubmissionID, nil)
 
@@ -367,9 +362,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         expectNoDifference(recoveredMetrics.error, nil)
 
         let otherRing = try FrameRing(device: oracle.device)
-        await #expect(throws: DomainError<MetalPipelineReason>(subject: "FrameRing", reason: .invalidPassUsage("Submission belongs to another ring"))) {
-            _ = try await otherRing.awaitCompletion(recoveredTicket)
-        }
+        await #expect(throws: MetalPipelineError(subject: "FrameRing", reason: .invalidPassUsage("Submission belongs to another ring"))) { _ = try await otherRing.awaitCompletion(recoveredTicket) }
     }
 
     @Test func queueHandoffWaitsBeforeReadingAndSignalsOnlyAfterGPUWrites() async throws {
@@ -381,16 +374,16 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let destination = try oracle.makeBuffer(copying: UInt32(0))
         let readback = try oracle.makeBuffer(copying: UInt32(0))
 
-        let ticket = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) {
-            graph throws(DomainError<MetalPipelineReason>) in try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
-        }
-
         let producer = try #require(producerQueue.makeCommandBuffer())
         let writer = try #require(producer.makeBlitCommandEncoder())
         writer.fill(buffer: source, range: 0..<4, value: 0xA7)
         writer.endEncoding()
         producer.encodeSignalEvent(event, value: 1)
         producer.commit()
+
+        let ticket = try await ring.submit(waitingFor: [QueueEventWait(event: event, value: 1)], signaling: [QueueEventSignal(event: event, value: 2)]) { graph throws(MetalPipelineError) in
+            try graph.computePass { pass in pass.copy(from: source, sourceOffset: 0, to: destination, destinationOffset: 0, size: 4) }
+        }
 
         let consumer = try #require(producerQueue.makeCommandBuffer())
         consumer.encodeWaitForEvent(event, value: 2)
@@ -406,7 +399,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         _ = try await ring.awaitCompletion(ticket)
         let signaled = event.signaledValue
         expectNoDifference(signaled, 2)
-        if signaled < 2 { event.signaledValue = 2 }
+        switch signaled {
+        case ..<2: event.signaledValue = 2
+        default: break
+        }
         var completionIterator = completion.makeAsyncIterator()
         _ = await completionIterator.next()
         expectNoDifference(consumer.status, .completed)
@@ -435,7 +431,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
 
-        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(DomainError<MetalPipelineReason>) in
+        let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(MetalPipelineError) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
             try graph.computePass(label: "WarmReadPass", usages: [PassResourceUsage(resource: targetTexture, access: .read(stages: .dispatch))]) { pass in
                 primer.prime(pass.encoder)
@@ -475,9 +471,9 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         descriptor.colorAttachments[0].texture = renderTargetTexture
         descriptor.colorAttachments[0].loadAction = .dontCare
         descriptor.colorAttachments[0].storeAction = .dontCare
-        await #expect(throws: DomainError<MetalPipelineReason>(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))) {
-            _ = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
-                try graph.renderPass(descriptor: descriptor) { pass throws(DomainError<MetalPipelineReason>) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
+        await #expect(throws: MetalPipelineError(subject: "RenderPassScope", reason: .invalidPassUsage("TBDR forbids .fragment or .tile in afterEncoderStages"))) {
+            _ = try await ring.submit { graph throws(MetalPipelineError) in
+                try graph.renderPass(descriptor: descriptor) { pass throws(MetalPipelineError) in try pass.barrier(afterEncoderStages: .fragment, beforeEncoderStages: .fragment) }
             }
         }
         expectNoDifference(ring.inFlightCount, 0)
@@ -503,7 +499,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             ], viewportWidth: UInt32(width), viewportHeight: UInt32(height), tileSize: 8)
         let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
         let texture = try oracle.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
-        let ticket = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
+        let ticket = try await ring.submit { graph throws(MetalPipelineError) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
             try graph.computePass { pass in
                 pass.setComputePipelineState(pipeline)
@@ -519,7 +515,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             let backdrop = (2..<35).contains(x) && (2..<25).contains(y)
             let clipIntersection = (9..<27).contains(x) && (6..<20).contains(y)
             let hole = (12..<21).contains(x) && (8..<16).contains(y)
-            return if !backdrop { [0, 0, 0, 0] } else if clipIntersection, !hole { [166, 121, 56, 255] } else { [204, 128, 64, 255] }
+            return backdrop ? (clipIntersection && !hole ? [166, 121, 56, 255] : [204, 128, 64, 255]) : [0, 0, 0, 0]
         }
         let maxError = zip(actual, expected).map { actualChannel, expectedChannel in abs(Int(actualChannel) - Int(expectedChannel)) }.max() ?? Int.max
         #expect(maxError <= 2, "Nested 50% clips multiply to 25% coverage; source-over multiply changes only the clipped non-hole pixels")
@@ -537,34 +533,30 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
         let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library, captureBinariesForArchive: true)
 
-        let concurrentCompute = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
-            for _ in 0..<8 { group.addTask { try await pipelineLibrary.computePipeline(functionName: "clear_glass_effect") } }
-            var collected: [any MTLComputePipelineState] = []
-            for try await state in group { collected.append(state) }
-            return collected
+        let concurrentCompute: [any MTLComputePipelineState] = try await withThrowingTaskGroup(of: (any MTLComputePipelineState).self) { group in
+            (0..<8).forEach { _ in group.addTask { try await pipelineLibrary.computePipeline(functionName: "clear_glass_effect") } }
+            return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
         expectNoDifference(concurrentCompute.count, 8)
         let firstCompute = concurrentCompute[0]
-        for state in concurrentCompute { #expect(state === firstCompute) }
+        concurrentCompute.forEach { state in #expect(state === firstCompute) }
 
         let directParticles = try await pipelineLibrary.computePipeline(functionName: "particle_step", supportIndirectCommandBuffers: false)
         let indirectParticles = try await pipelineLibrary.computePipeline(functionName: "particle_step", supportIndirectCommandBuffers: true)
         #expect(directParticles !== indirectParticles)
 
-        let concurrentRender = try await withThrowingTaskGroup(of: (any MTLRenderPipelineState).self) { group in
-            for _ in 0..<8 {
+        let concurrentRender: [any MTLRenderPipelineState] = try await withThrowingTaskGroup(of: (any MTLRenderPipelineState).self) { group in
+            (0..<8).forEach { _ in
                 group.addTask {
                     try await pipelineLibrary.renderPipeline(
                         vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.premultipliedAlpha], unspecialized: true)
                 }
             }
-            var collected: [any MTLRenderPipelineState] = []
-            for try await state in group { collected.append(state) }
-            return collected
+            return try await group.reduce(into: []) { collected, state in collected.append(state) }
         }
         expectNoDifference(concurrentRender.count, 8)
         let unspecialized = concurrentRender[0]
-        for state in concurrentRender { #expect(state === unspecialized) }
+        concurrentRender.forEach { state in #expect(state === unspecialized) }
 
         let specializedDescriptor = MTL4RenderPipelineDescriptor()
         let attachment = try #require(specializedDescriptor.colorAttachments[0])
@@ -591,17 +583,17 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.bgra8Unorm], blendModes: [.max])
         #expect(additiveRender !== maxBlendRender)
 
-        await #expect(throws: DomainError<MetalPipelineReason>(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
+        await #expect(throws: MetalPipelineError(subject: "missing_kernel", reason: .functionNotFound("missing_kernel"))) {
             _ = try await pipelineLibrary.computePipeline(functionName: "missing_kernel")
         }
-        await #expect(throws: DomainError<MetalPipelineReason>(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) {
-            _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml")
-        }
+        await #expect(throws: MetalPipelineError(subject: "missing_ml", reason: .functionNotFound("missing_ml"))) { _ = try await pipelineLibrary.machineLearningPipeline(functionName: "missing_ml") }
 
         let archiveURL = try #require(TemporaryDirectory.current).appending(path: "captured.metallib")
         try await pipelineLibrary.serializeArchive(to: archiveURL)
         #expect(FileManager.default.fileExists(atPath: archiveURL.path(percentEncoded: false)))
-        if ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1" {
+        switch ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] {
+        case "1": break
+        default:
             let archiveReader = try PipelineLibrary(device: oracle.device, library: library)
             try await archiveReader.loadArchive(at: archiveURL)
             let reloadedCompute = try await archiveReader.computePipeline(functionName: "clear_glass_effect")
@@ -612,19 +604,18 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
     @Test func counterHeapPoolRejectsDoubleReleaseAtHardwareCap() throws {
         let oracle = try MetalOracleHarness()
         let pool = CounterHeapPool(device: oracle.device)
-        var acquired: [any MTL4CounterHeap] = []
-        for _ in 0..<CounterHeapPool.maxLiveHeaps { acquired.append(try pool.acquire()) }
+        var acquired = try (0..<CounterHeapPool.maxLiveHeaps).map { _ in try pool.acquire() }
         expectNoDifference(pool.liveCount, CounterHeapPool.maxLiveHeaps)
-        #expect(throws: DomainError<MetalPipelineReason>.self) { _ = try pool.acquire() }
+        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
         let popped = acquired.popLast()
         let first = try #require(popped)
         pool.release(first)
         pool.release(first)
         let recycled = try pool.acquire()
         #expect(recycled === first)
-        #expect(throws: DomainError<MetalPipelineReason>.self) { _ = try pool.acquire() }
+        #expect(throws: MetalPipelineError.self) { _ = try pool.acquire() }
         pool.release(recycled)
-        for heap in acquired { pool.release(heap) }
+        acquired.forEach(pool.release)
     }
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice().map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) ?? false)) func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
@@ -657,7 +648,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         scaler.inputContentWidth = 32
         scaler.inputContentHeight = 32
 
-        let ticket = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
+        let ticket = try await ring.submit { graph throws(MetalPipelineError) in
             graph.residency.retain(input)
             graph.residency.retain(output)
             try graph.computePass(usages: [PassResourceUsage(resource: input, access: .write(stages: .blit))]) { pass in pass.copy(from: source, to: input) }
@@ -696,7 +687,8 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         #expect(visibleTexels[centerOffset] >= 245)
         #expect(visibleTexels[centerOffset + 3] >= 250)
 
-        for mode: ShaderWindowProxyMode in [.dissolve, .burn, .wipe, .circle, .edgePeek] {
+        let modes: [ShaderWindowProxyMode] = [.dissolve, .burn, .wipe, .circle, .edgePeek]
+        try await verifyCases(modes[...]) { mode in
             let dissolvedTarget = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             var modeUniforms = uniforms
             modeUniforms.mode = mode
@@ -742,7 +734,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             ("West", SIMD2<Float>(14, 32), SIMD2<Float>(-1, 0))
         ]
 
-        for entry in directions {
+        try await verifyCases(directions[...]) { entry in
             let uniforms = RadialMenuUniforms(
                 viewport: makeOverlayViewport(width: width, height: height), primaryColor: SIMD4<Float>(0, 1, 0, 1), secondaryColor: SIMD4<Float>(0, 0, 1, 1), borderColor: SIMD4<Float>(0, 0, 0, 0),
                 glowColor: SIMD4<Float>(0, 0, 0, 0), center: center, pointer: entry.pointer, sectorAxis: entry.axis, sectorCosine: sectorHalfCos, commitRadius: 6, time: 0, progress: 1,
@@ -752,16 +744,17 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             let target = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
             try await renderOverlay(ring: ring, pipeline: pipeline, target: target, uniforms: uniforms, instances: [UInt32](), texture: nil, vertexCount: vertexCount, instanceCount: 1)
             let texels = MetalOracleHarness.readTexels(from: target)
-            for sample in directions {
+            directions.forEach { sample in
                 let idx = (Int(sample.pointer.y) * width + Int(sample.pointer.x)) * 4
                 let green = texels[idx + 1]
                 let blue = texels[idx + 2]
                 let alpha = texels[idx + 3]
                 #expect(alpha >= 245)
-                if sample.label == entry.label {
+                switch sample.label {
+                case entry.label:
                     #expect(green >= 250)
                     #expect(blue <= 5)
-                } else {
+                default:
                     let texelCenter = SIMD2<Float>(Float(Int(sample.pointer.x)) + 0.5, Float(Int(sample.pointer.y)) + 0.5)
                     let offset = texelCenter - center
                     let diagT = min(max(0.5 + 0.5 * Float(0.5).squareRoot() * ((offset.x + offset.y) / 26.0), 0), 1)
@@ -916,7 +909,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             (.right, SIMD4<Float>(54, 28, 8, 8), (58, 30), (0, 255, 0))
         ]
 
-        for edgeCase in edgeCases {
+        try await verifyCases(edgeCases[...]) { edgeCase in
             let midInstance = WindowProxyInstance(
                 bounds: SIMD4<Float>(16, 16, 32, 32), targetBounds: edgeCase.targetBounds, uvBounds: SIMD4<Float>(0, 0, 1, 1), cornerRadii: SIMD4<Float>(2, 2, 2, 2), progress: 0.45, opacity: 1,
                 pixelBlockSize: 2, edgePeekExtent: 6, feather: 0.2, shadowPad: 0, edge: edgeCase.edge, flags: [])
@@ -927,7 +920,10 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             #expect(midTexels[probeIdx + 3] >= 240)
             let expected = [edgeCase.expectedRGB.0, edgeCase.expectedRGB.1, edgeCase.expectedRGB.2]
             let actual = Array(midTexels[probeIdx..<(probeIdx + 3)])
-            for (channel, (got, want)) in zip(actual, expected).enumerated() { #expect(abs(Int(got) - Int(want)) <= 75, "Edge \(edgeCase.edge) channel \(channel)") }
+            zip(actual, expected).enumerated().forEach { channel, colors in
+                let (got, want) = colors
+                #expect(abs(Int(got) - Int(want)) <= 75, "Edge \(edgeCase.edge) channel \(channel)")
+            }
 
             var endInstance = midInstance
             endInstance.progress = 1
@@ -1073,7 +1069,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
             dropShadowOffset: .zero, innerShadowOffset: .zero, dropShadowRadius: 0, innerShadowRadius: 0, outerGlowRadius: 0, innerGlowRadius: 0, strokeWidth: 4, bevelDepth: 0,
             strokePosition: .outside, flags: LayerEffectFlags(rawValue: 1 << 4))
 
-        let ticket = try await ring.submit(label: "LayerEffectsEDT") { graph throws(DomainError<MetalPipelineReason>) in
+        let ticket = try await ring.submit(label: "LayerEffectsEDT") { graph throws(MetalPipelineError) in
             let edtSlice = try graph.scratch.allocate(edtUniforms)
             let layerSlice = try graph.scratch.allocate(layerUniforms)
 
@@ -1121,7 +1117,7 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         #expect(withinDistanceTolerance, "Every pixel must agree with the signed brute-force Euclidean distance")
         #expect(fieldValues.allSatisfy { sample in abs(hypot(sample.y, sample.z) - 1) < tolerance })
         let normalProbes: [(x: Int, y: Int, expected: SIMD2<Float>)] = [(9, 2, SIMD2(0, -1)), (4, 7, SIMD2(-1, 0)), (12, 10, SIMD2(1, 0)), (6, 16, SIMD2(-1, 0)), (25, 12, SIMD2(0, 1))]
-        for probe in normalProbes {
+        normalProbes.forEach { probe in
             let actual = fieldValues[probe.y * width + probe.x]
             let normalWithinTolerance = simd_distance(SIMD2(actual.y, actual.z), probe.expected) < tolerance
             #expect(normalWithinTolerance, "Normal at (\(probe.x), \(probe.y))")
@@ -1144,11 +1140,12 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
         let radialPipeline = try await pipelineLibrary.renderPipeline(
             vertexFunction: "radial_menu_vertex", fragmentFunction: "radial_menu_fragment", colorPixelFormats: [.rgba8Unorm], blendModes: [.premultipliedAlpha])
         let radialTarget = try oracle.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm, usage: [.renderTarget, .shaderRead])
+        let viewport = makeOverlayViewport(width: 64, height: 64)
         let radialUniforms = RadialMenuUniforms(
-            viewport: makeOverlayViewport(width: 64, height: 64), primaryColor: SIMD4<Float>(0, 0, 1, 1), secondaryColor: SIMD4<Float>(0, 0, 1, 1), borderColor: SIMD4<Float>(0, 0, 0, 0),
-            glowColor: SIMD4<Float>(0, 1, 0, 1), center: SIMD2<Float>(32, 32), pointer: SIMD2<Float>(32, 12), sectorAxis: SIMD2<Float>(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1,
-            innerRadius: 10, outerRadius: 28, cornerRadius: 28, borderWidth: 0, deadzoneRadius: 5, ringStepWidth: 8, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 0.84, ringIndex: 1,
-            maxVisitedRing: 2, segmentCount: 32, flags: RadialMenuFlags(rawValue: 1 << 2), ringOrigin: 6, reserved: (0, 0, 0))
+            viewport: viewport, primaryColor: SIMD4<Float>(0, 0, 1, 1), secondaryColor: SIMD4<Float>(0, 0, 1, 1), borderColor: SIMD4<Float>(0, 0, 0, 0), glowColor: SIMD4<Float>(0, 1, 0, 1),
+            center: SIMD2<Float>(32, 32), pointer: SIMD2<Float>(32, 12), sectorAxis: SIMD2<Float>(0, -1), sectorCosine: 0.96, commitRadius: 5, time: 0, progress: 1, innerRadius: 10, outerRadius: 28,
+            cornerRadius: 28, borderWidth: 0, deadzoneRadius: 5, ringStepWidth: 8, rimIntensity: 0, rippleAmplitude: 0, hdrBoost: 0, entryScale: 0.84, ringIndex: 1, maxVisitedRing: 2,
+            segmentCount: 32, flags: RadialMenuFlags(rawValue: 1 << 2), ringOrigin: 6, reserved: (0, 0, 0))
         try await renderOverlay(ring: ring, pipeline: radialPipeline, target: radialTarget, uniforms: radialUniforms, instances: [UInt32](), texture: nil, vertexCount: 66, instanceCount: 1)
         let radialTexels = MetalOracleHarness.readTexels(from: radialTarget)
         let activeRingIdx = (16 * 64 + 32) * 4
@@ -1158,6 +1155,15 @@ private final class ManualTaskExecutor: TaskExecutor, SerialExecutor, Sendable {
 }
 
 // --- [OPERATIONS] -------------------------------------------------------------------------
+
+private func verifyCases<Scenario>(_ scenarios: ArraySlice<Scenario>, perform: (Scenario) async throws -> Void) async throws {
+    switch scenarios.first {
+    case let scenario?:
+        try await perform(scenario)
+        try await verifyCases(scenarios.dropFirst(), perform: perform)
+    case nil: break
+    }
+}
 
 private func rectangleSegments(x: Float, y: Float, width: Float, height: Float) -> [VectorSegment] {
     let corners = [SIMD2(x, y), SIMD2(x + width, y), SIMD2(x + width, y + height), SIMD2(x, y + height)]
@@ -1170,14 +1176,14 @@ private func makeOverlayViewport(width: Int, height: Int, pixelScale: Float = 1)
 
 private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>(
     ring: FrameRing, pipeline: any MTLRenderPipelineState, target: any MTLTexture, uniforms: Uniforms, instances: [Instance], texture: (any MTLTexture)?, vertexCount: Int, instanceCount: Int
-) async throws(DomainError<MetalPipelineReason>) {
+) async throws(MetalPipelineError) {
     let descriptor = MTL4RenderPassDescriptor()
     descriptor.colorAttachments[0].texture = target
     descriptor.colorAttachments[0].loadAction = .clear
     descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
     descriptor.colorAttachments[0].storeAction = .store
 
-    let submission = try await ring.submit(label: "OverlayOracleRender") { graph throws(DomainError<MetalPipelineReason>) in
+    let submission = try await ring.submit(label: "OverlayOracleRender") { graph throws(MetalPipelineError) in
         let uniformSlice = try graph.scratch.allocate(uniforms)
         let instanceSlice = try graph.scratch.allocate(instances.span)
         graph.residency.retain(target)
@@ -1191,5 +1197,8 @@ private func renderOverlay<Uniforms: BitwiseCopyable, Instance: BitwiseCopyable>
         }
     }
     let metrics = try await ring.awaitCompletion(submission)
-    if let gpuError = metrics.error { throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submission.id, gpuError)) }
+    switch metrics.error {
+    case let gpuError?: throw .init(subject: "OverlayOracleRender", reason: .submissionFailed(submission.id, gpuError))
+    case nil: break
+    }
 }

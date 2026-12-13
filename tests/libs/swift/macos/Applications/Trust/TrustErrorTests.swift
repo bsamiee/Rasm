@@ -1,6 +1,6 @@
 import CustomDump
 import Darwin
-import Encoding
+internal import Encoding
 import Foundation
 import Processes
 import Security
@@ -11,7 +11,7 @@ import Testing
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
+private let mappedStatusCases: [(status: OSStatus, expected: TrustError.Reason)] = [
     (errSecItemNotFound, .itemNotFound), (errSecDuplicateItem, .duplicateItem), (errSecAuthFailed, .authenticationFailed), (errSecUserCanceled, .userCanceled),
     (errSecInteractionNotAllowed, .interactionNotAllowed), (errSecCSStaticCodeNotFound, .security(SecurityStatus(errSecCSStaticCodeNotFound), nil))
 ]
@@ -27,29 +27,29 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
         expectNoDifference(status.errorDescription, status.name)
     }
 
-    @Test(arguments: mappedStatusCases) func trustErrorMapsOSStatusIntoSpecificReason(status: OSStatus, expected: TrustReason) {
-        let error = DomainError<TrustReason>(subject: "item", status: status)
+    @Test(arguments: mappedStatusCases) func trustErrorMapsOSStatusIntoSpecificReason(status: OSStatus, expected: TrustError.Reason) {
+        let error = TrustError(subject: "item", status: status)
         expectNoDifference(error.reason, expected)
     }
 
     @Test func trustErrorMapsCFErrorDomainsAndBridgesUnderlyingError() throws {
         let posixError = CFErrorCreate(nil, kCFErrorDomainPOSIX, CFIndex(ENOENT), nil)
-        let mappedPosix = DomainError<TrustReason>(subject: "path", try #require(posixError))
+        let mappedPosix = TrustError(subject: "path", try #require(posixError))
         expectNoDifference(mappedPosix.reason, .system(.noSuchFileOrDirectory))
 
         let osStatusError = CFErrorCreate(nil, kCFErrorDomainOSStatus, CFIndex(errSecCSUnsigned), nil)
-        let mappedStatus = DomainError<TrustReason>(subject: "binary", try #require(osStatusError))
+        let mappedStatus = TrustError(subject: "binary", try #require(osStatusError))
         expectNoDifference(mappedStatus.reason, .security(SecurityStatus(errSecCSUnsigned), try #require(osStatusError) as NSError))
 
         let customDomainError = CFErrorCreate(nil, "com.example.custom" as CFString, 42, nil)
-        let mappedCustom = DomainError<TrustReason>(subject: "custom", try #require(customDomainError))
+        let mappedCustom = TrustError(subject: "custom", try #require(customDomainError))
         expectNoDifference(mappedCustom.reason, .foundation(try #require(customDomainError) as NSError))
 
-        let selfError = DomainError<TrustReason>(subject: "original", reason: .invalidData)
-        expectNoDifference(DomainError<TrustReason>(subject: "ignored", selfError), selfError)
-        expectNoDifference(DomainError<TrustReason>(subject: "posix", Errno.permissionDenied).reason, .system(.permissionDenied))
+        let selfError = TrustError(subject: "original", reason: .invalidData)
+        expectNoDifference(TrustError(subject: "ignored", selfError), selfError)
+        expectNoDifference(TrustError(subject: "posix", Errno.permissionDenied).reason, .system(.permissionDenied))
 
-        let customError = DomainError<TrustReason>(subject: "binary", status: errSecCSStaticCodeNotFound) as NSError
+        let customError = TrustError(subject: "binary", status: errSecCSStaticCodeNotFound) as NSError
         let underlying = customError.userInfo[NSUnderlyingErrorKey] as? SecurityStatus
         expectNoDifference(underlying, SecurityStatus(errSecCSStaticCodeNotFound))
     }
@@ -85,7 +85,7 @@ private let mappedStatusCases: [(status: OSStatus, expected: TrustReason)] = [
     @Test(.temporaryDirectory) func codeSignatureRejectsMissingExecutablePathWithSecurityError() throws {
         let folder = try #require(TemporaryDirectory.current)
         let missing = FilePath(folder.appending(component: "missing-binary").path(percentEncoded: false))
-        let thrown = #expect(throws: DomainError<TrustReason>.self) { _ = try CodeSignature.of(missing) }
+        let thrown = #expect(throws: TrustError.self) { _ = try CodeSignature.of(missing) }
         expectNoDifference(thrown?.subject, missing.string)
         let isSecurity: Bool =
             switch thrown?.reason {

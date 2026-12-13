@@ -57,11 +57,11 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
         std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), rasm_rhino_range{.first = first, .count = static_cast<std::uint32_t>(values.size())}), Refusal::out_of_range)
         .and_then([&] { return require(std::ranges::all_of(values, [](double value) { return std::isfinite(value); }), Refusal::invalid); })
         .transform([&] {
-            const std::span<const std::uint32_t> written = written_by(list);
-            const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter([&list, written](const auto& entry) {
+            const auto edit = list.editing.lock();
+            const auto moved = std::views::zip(std::views::iota(first), values) | std::views::filter([&list, &edit](const auto& entry) {
                 const auto [component, target] = entry;
                 const Value& value = list.values[component];
-                return !std::ranges::binary_search(written, component) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
+                return (!edit || !edit->components.contains(component)) && !(equal(value.current, target) && equal(value.requested, target) && equal(value.initial, target));
             }) | std::ranges::to<std::vector>();
             std::ranges::for_each(moved, [&](const auto& entry) {
                 const auto [component, target] = entry;

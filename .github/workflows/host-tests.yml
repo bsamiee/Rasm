@@ -80,14 +80,14 @@ jobs:
               uses: $/.github/actions/apple-toolchain
               with:
                   metal: true
-            - name: Setup Nix environment ci-dotnet-macos
+            - name: Setup Nix environment ci-dotnet
               if: ${{ inputs.suite != 'rhino-windows' }}
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   install: skip
-                  dev-shell: ci-dotnet-macos
+                  dev-shell: ci-dotnet
             - name: Set up a writable SDK for the Metal workload
               if: ${{ inputs.suite == 'metal' }}
               uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -102,7 +102,7 @@ jobs:
               if: ${{ inputs.suite != 'rhino-windows' }}
               env:
                   ANALYZER: ${{ case(inputs.suite == 'metal', '', 'msbuild-analyzer') }}
-              run: nix run .#ci-dotnet-macos-setup -- pnpm vcpkg ${ANALYZER:+"${ANALYZER}"}
+              run: dev-setup pnpm vcpkg ${ANALYZER:+"${ANALYZER}"}
             - name: Build the graph analyzer with the writable SDK
               if: ${{ inputs.suite == 'metal' }}
               run: dotnet publish products/developer/nx/dotnet/analyzer --output products/developer/nx/dotnet/analyzer/dist
@@ -216,15 +216,15 @@ jobs:
                   fi
                   [[ -x "${binary}" ]] || { echo '::error::No Blender executable on the UI runner'; exit 1; }
                   printf 'BLENDER_BIN=%s\n' "${binary}" >> "${GITHUB_ENV}"
-            - name: Setup Nix environment ci-blender
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+            - name: Setup Nix environment blender
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   install: ${{ case(inputs.suite == 'blender-ui', 'skip', 'auto') }}
-                  dev-shell: ci-blender
+                  dev-shell: blender
             - name: Prepare Blender host test workspace
-              run: nix run .#ci-blender-setup -- pnpm blender
+              run: dev-setup pnpm
             - name: Report the Blender runtime
               run: '"${BLENDER_BIN:-blender}" --version'
             - *suites

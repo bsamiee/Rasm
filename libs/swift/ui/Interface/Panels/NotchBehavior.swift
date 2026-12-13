@@ -49,7 +49,7 @@ public struct NotchIslandShape: Shape, Sendable {
         let rect = viewport ?? bounds
         let bottomRadius = min(max(0, bottomCornerRadius), rect.height * 0.5, rect.width * 0.5)
         return switch topCornerRadius {
-        case _ where !rect.size.isPositiveFinite: Path()
+        case _ where !rect.isFiniteNonEmpty: Path()
         case ..<0: concaveNotchPath(in: rect, flareRadius: min(-topCornerRadius, rect.width * 0.25, rect.height * 0.5), bottomRadius: bottomRadius)
         default: convexIslandPath(in: rect, topRadius: min(topCornerRadius, rect.width * 0.5, rect.height * 0.5), bottomRadius: bottomRadius)
         }
@@ -59,13 +59,14 @@ public struct NotchIslandShape: Shape, Sendable {
         var path = Path()
         let wallLeft = rect.minX + flareRadius
         let wallRight = rect.maxX - flareRadius
+        let floorRadius = min(bottomRadius, (wallRight - wallLeft) * 0.5)
 
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addQuadCurve(to: CGPoint(x: wallLeft, y: rect.minY + flareRadius), control: CGPoint(x: wallLeft, y: rect.minY))
-        path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - bottomRadius))
-        path.addQuadCurve(to: CGPoint(x: wallLeft + bottomRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
-        path.addLine(to: CGPoint(x: wallRight - bottomRadius, y: rect.maxY))
-        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - bottomRadius), control: CGPoint(x: wallRight, y: rect.maxY))
+        path.addLine(to: CGPoint(x: wallLeft, y: rect.maxY - floorRadius))
+        path.addQuadCurve(to: CGPoint(x: wallLeft + floorRadius, y: rect.maxY), control: CGPoint(x: wallLeft, y: rect.maxY))
+        path.addLine(to: CGPoint(x: wallRight - floorRadius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: wallRight, y: rect.maxY - floorRadius), control: CGPoint(x: wallRight, y: rect.maxY))
         path.addLine(to: CGPoint(x: wallRight, y: rect.minY + flareRadius))
         path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: wallRight, y: rect.minY))
         path.closeSubpath()
@@ -300,11 +301,10 @@ private struct NotchSlotKey: LayoutValueKey { static let defaultValue: NotchComp
         let screens = NSScreen.screens
         let source = attachment?.source ?? state.geometry
         let size = attachment?.size ?? state.geometry.expandedSize
-        let fallback = attachment?.fallback.flatMap { previous in screens.first { $0.cgDirectDisplayID == previous.cgDirectDisplayID } }
-        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: screens, fallback: fallback)
+        let screen = PanelPlacementResolver.matchedScreen(uuid: source.displayUUID, displayID: source.displayID, in: screens, fallback: attachment?.fallback)
         let geometry =
             screen.map { screen in
-                let supplied = source.clearance.flatMap { $0.displayID == screen.cgDirectDisplayID ? $0 : nil }
+                let supplied = source.clearance.flatMap { $0.displayID == screen.cgDirectDisplayID && source.screenFrame == screen.frame ? $0 : nil }
                 return NotchGeometry.resolve(for: screen, expandedSize: size, clearance: supplied ?? clearanceProvider(screen))
             } ?? source.sized(size)
         let hitRect = Self.hoverHitRect(for: geometry, isExpanded: isExpanded, bleed: attachment?.bleed ?? 0)

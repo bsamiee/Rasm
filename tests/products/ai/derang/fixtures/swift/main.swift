@@ -1,33 +1,37 @@
 import Foundation
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-let pacedFlag = "--paced"
+enum Pacing: String { case paced = "--paced" }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 func nextLine() -> String? {
     errno = 0
     let line = readLine()
-    guard line == nil, errno == EINTR else { return line }
-    clearerr(stdin)
-    return nextLine()
+    switch (line, errno) {
+    case (nil, EINTR):
+        clearerr(stdin)
+        return nextLine()
+    default: return line
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 func run() {
     let names = ["ada", "grace", "linus"]
-    let paced = CommandLine.arguments.contains(pacedFlag)
-    if paced {
-        print(ProcessInfo.processInfo.processIdentifier)
+    func report(_ value: Int) {
+        print(value)
         fflush(stdout)
     }
-    for value in 0... {
-        guard !paced || nextLine() != nil else { break }
-        let following = value + names.count
-        print(following)
-        fflush(stdout)
+    let counts = 0...
+    let pacing = CommandLine.arguments.lazy.compactMap(Pacing.init(rawValue:)).first
+    switch pacing {
+    case .paced:
+        report(Int(ProcessInfo.processInfo.processIdentifier))
+        counts.lazy.prefix { _ in nextLine() != nil }.forEach { value in report(value + names.count) }
+    case nil: counts.forEach { value in report(value + names.count) }
     }
 }
 

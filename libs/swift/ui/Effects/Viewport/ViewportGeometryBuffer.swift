@@ -1,5 +1,4 @@
 internal import Algorithms
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -19,7 +18,7 @@ public struct ViewportGeometryBuffer<Element: BitwiseCopyable & Sendable>: Senda
         }
     }
 
-    public init(_ elements: [Element], device: any MTLDevice) throws(DomainError<MetalPipelineReason>) {
+    public init(_ elements: [Element], device: any MTLDevice) throws(MetalPipelineError) {
         let stride = MemoryLayout<Element>.stride
         let maximum = min(device.maxBufferLength / stride, Int(UInt32.max / 16))
         let uploaded: (any MTLBuffer)? =

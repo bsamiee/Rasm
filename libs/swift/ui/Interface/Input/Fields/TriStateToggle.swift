@@ -67,10 +67,12 @@ private struct ControlToggleBody<Label: View>: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        Button(action: action) { content }.buttonStyle(.plain).focused($isFocused).focusEffectDisabled().focusVisibleRing(isFocused: isFocused, tier: controlTier).interactiveControl(
-            selection: presentation == .card || presentation == .pill ? selectionState : .unselected, in: theme.radii.concentricShape(tier: controlTier)
-        ).opacity(isEnabled ? 1 : 0.45).motionAnimation(.micro, value: selectionState).accessibilityValue(accessibilityValueText).accessibilityAddTraits(
-            presentation == .radio ? (selectionState == .selected ? .isSelected : []) : .isToggle)
+        let selection = presentation == .card || presentation == .pill ? selectionState : .unselected
+        let traits: AccessibilityTraits = presentation == .radio ? [] : .isToggle
+        let isSelected = selection == .selected || (presentation == .radio && selectionState == .selected)
+        return Button(action: action) { content }.buttonStyle(ControlToggleButtonStyle(selection: selection, outline: theme.surfaceShape(controlTier))).focused($isFocused).focusEffectDisabled()
+            .focusVisibleRing(isFocused: isFocused, tier: controlTier).opacity(isEnabled ? 1 : 0.45).motionAnimation(.micro, value: selectionState).accessibilityValue(accessibilityValueText)
+            .accessibilityAddTraits(isSelected ? traits.union(.isSelected) : traits)
     }
 
     private var indicatorSize: CGFloat {
@@ -121,13 +123,13 @@ private struct ControlToggleBody<Label: View>: View {
             }
 
         case .pill:
-            let pillShape = theme.radii.concentricShape(tier: .pill)
+            let pillShape = theme.surfaceShape(.pill)
             label.font(theme.typography.callout).foregroundStyle(selectionState == .unselected ? theme.colors.primary : theme.colors.accent).padding(.horizontal, theme.spacing.md).padding(
                 .vertical, theme.spacing.xs
             ).surface(selectionState == .unselected ? .control() : .selection(strength: .selected), in: pillShape)
 
         case .card:
-            let cardShape = theme.radii.concentricShape(tier: .card)
+            let cardShape = theme.surfaceShape(.card)
             HStack(spacing: theme.spacing.sm) {
                 indicator(in: RoundedRectangle(cornerRadius: indicatorSize / 4, style: .continuous))
                 label.foregroundStyle(isEnabled ? theme.colors.primary : theme.colors.disabled)
@@ -176,6 +178,13 @@ private struct ControlToggleBody<Label: View>: View {
             }.frame(width: indicatorSize * 0.875, height: indicatorSize * 0.875).padding(indicatorSize / 8)
         }
     }
+}
+
+private struct ControlToggleButtonStyle: ButtonStyle {
+    let selection: SelectionState
+    let outline: ConcentricRectangle
+
+    func makeBody(configuration: Configuration) -> some View { configuration.label.interactiveControl(selection: selection, isPressed: configuration.isPressed, in: outline) }
 }
 
 public struct TriStateToggle<Label: View>: View {

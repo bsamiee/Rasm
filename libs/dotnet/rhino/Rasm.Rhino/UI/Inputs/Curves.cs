@@ -8,6 +8,7 @@ using Rhino.Resources;
 using Rhino.UI;
 using Rhino.UI.Controls;
 using Rhino.UI.Theme;
+using SuperLinq;
 
 namespace Rasm.Rhino.UI.Inputs;
 
@@ -23,13 +24,12 @@ public sealed record CurveChannel(string Name, string Caption, Seq<Vector2> Poin
     public Vector2 Clamped(Vector2 point) => new((float)Across.Clamped(point.X), (float)Along.Clamped(point.Y));
 
     public Seq<Vector2> Moved(int index, Vector2 entered) =>
-        (Before: Points.At(index - 1), After: Points.At(index + 1)) switch {
-            var near => Points.Map((point, at) => at == index
-                ? new Vector2(
-                    float.Clamp(entered.X, near.Before.Map(static held => float.BitIncrement(held.X)).IfNone((float)Across.Low), near.After.Map(static held => float.BitDecrement(held.X)).IfNone((float)Across.High)),
-                    (float)Along.Clamped(entered.Y))
-                : point),
-        };
+        Points.Map((point, at) => at == index
+            ? new Vector2(
+                float.Clamp(entered.X, at is 0 ? (float)Across.Low : float.BitIncrement(Points[at - 1].X),
+                    at == Points.Count - 1 ? (float)Across.High : float.BitDecrement(Points[at + 1].X)),
+                (float)Along.Clamped(entered.Y))
+            : point);
 
     public Option<(Seq<Vector2> Points, int At)> Placed(float input) =>
         (float)Across.Clamped(input) switch {
@@ -39,7 +39,9 @@ public sealed record CurveChannel(string Name, string Caption, Seq<Vector2> Poin
             },
         };
 
-    public Option<Seq<Vector2>> Removed(int index) => Conversions.Present(Points.Count > 2, Points.Take(index) + Points.Skip(index + 1));
+    public Option<Seq<Vector2>> Removed(int index) => Points.Count > 2 && index >= 0 && index < Points.Count
+        ? Some(Points.Take(index) + Points.Skip(index + 1))
+        : None;
 }
 
 internal sealed record CurvePlot(CurveChannel Channel) {
@@ -78,12 +80,12 @@ internal sealed record CurvePlot(CurveChannel Channel) {
             using SolidBrush brush = new(new Color(zone.Text.Secondary, 0.35f));
             float width = frame.Width / bins.Count;
             float peak = float.Max(bins.Fold(0f, float.Max), float.Epsilon);
-            bins.Iter((index, bin) => graphics.FillRectangle(brush, new RectangleF(index * width, frame.Bottom - (bin / peak * frame.Height), width, bin / peak * frame.Height)));
+            bins.ForEach((bin, index) => graphics.FillRectangle(brush, new RectangleF(index * width, frame.Bottom - (bin / peak * frame.Height), width, bin / peak * frame.Height)));
         });
         graphics.DrawRectangle(zone.Entry.Enabled.Border, frame);
         References.Iter(reference => Traced(graphics, reference, zone.Text.Disabled, bounds.Size));
         Traced(graphics, Channel.Fit, zone.Text.Enabled, bounds.Size);
-        Channel.Points.Iter((index, point) => {
+        Channel.Points.ForEach((point, index) => {
             PointF at = Placed(point, bounds.Size);
             RectangleF handle = new(at.X - Handle, at.Y - Handle, Handle * 2f, Handle * 2f);
             graphics.FillEllipse(Picked == Some(index) ? zone.Highlight : zone.Entry.Enabled.Background, handle);

@@ -78,24 +78,14 @@ impl Chart {
 
 struct Piece<'chart, T> {
     chart: &'chart Chart,
-    lower: NEVec<f64>,
-    upper: NEVec<f64>,
+    bounds: NEVec<RangeInclusive<f64>>,
     depth: usize,
     estimate: DVector<T>,
 }
 
-struct Subdivision<'chart, T> {
-    halves: [Piece<'chart, T>; 2],
-    error: f64,
-    evaluations: usize,
-}
-
 struct Refinement<'chart, T> {
-    pieces: BTreeMap<(NotNan<f64>, usize), Piece<'chart, T>>,
-    next: usize,
-    estimate: DVector<T>,
-    error: f64,
-    evaluations: usize,
+    pieces: BTreeMap<(NotNan<f64>, usize, usize), Piece<'chart, T>>,
+    integral: Integral<T>,
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,15 +109,15 @@ where T: DualNum<Primitive = f64> {
     values.iter().map(norm).fold(0.0, f64::maximum)
 }
 
-fn converged<T>(estimate: &DVector<T>, error: f64, settings: Settings, norm: &impl Fn(&T) -> f64) -> bool
+fn converged<T>(Integral { estimate, error, .. }: &Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> bool
 where T: DualNum<Primitive = f64> {
     let size = magnitude(estimate, norm);
-    size.is_finite() && error <= settings.absolute.map_or_default(f64::from).max(settings.relative.get() * size)
+    size.is_finite() && *error <= settings.absolute.map_or_default(f64::from).max(settings.relative.get() * size)
 }
 
 fn accepted<T>(integral: Integral<T>, settings: Settings, norm: &impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
 where T: DualNum<Primitive = f64> {
-    if converged(&integral.estimate, integral.error, settings, norm) { Ok(integral) } else { Err(AnalysisError::Integral { estimate: magnitude(&integral.estimate, norm), error: integral.error }) }
+    converged(&integral, settings, norm).ok_or_else(|| AnalysisError::Integral { estimate: magnitude(&integral.estimate, norm), error: integral.error }).map(|()| integral)
 }
 
 fn summed<T>(
@@ -141,16 +131,9 @@ where
 {
     fn scaled<T>(values: DVector<T>, (mantissa, exponent): (f64, isize)) -> DVector<T>
     where T: DualNum<Primitive = f64> {
-        let extent = if exponent > 0 { f64::MAX_EXP - 1 } else { f64::MIN_EXP }.strict_cast::<isize>();
-        let first = if exponent > 0 { exponent.min(extent) } else { exponent.max(extent) };
-        let values = {
-            let factor = mantissa * convert::<isize, f64>(first).exp2();
-            values.apply_into(|value| *value *= factor)
-        };
-        let remaining = (exponent - first).unsigned_abs();
-        let chunk = extent.unsigned_abs();
-        (0..remaining.div_ceil(chunk)).fold(values, |values, index| {
-            let factor = (convert::<usize, f64>((remaining - index * chunk).min(chunk)) * convert::<isize, f64>(extent.signum())).exp2();
+        let (low, high) = (f64::MIN_EXP.strict_cast::<isize>(), (f64::MAX_EXP - 1).strict_cast::<isize>());
+        iter::successors(Some((mantissa, exponent)), |&(_, rest)| Some((1.0, rest - rest.clamp(low, high))).filter(|&(_, next)| next != 0)).fold(values, |values, (mantissa, rest)| {
+            let factor = mantissa * convert::<isize, f64>(rest.clamp(low, high)).exp2();
             values.apply_into(|value| *value *= factor)
         })
     }
@@ -171,61 +154,48 @@ where
 {
     fn split<'chart, T>(
         piece: &Piece<'chart, T>,
-        measured: &impl Fn(&Chart, &NEVec<f64>, &NEVec<f64>) -> Result<(DVector<T>, usize), AnalysisError>,
+        measured: &impl Fn(&Chart, &NEVec<RangeInclusive<f64>>) -> Result<(DVector<T>, usize), AnalysisError>,
         norm: &impl Fn(&T) -> f64,
-    ) -> Result<Subdivision<'chart, T>, NEVec<AnalysisError>>
+    ) -> Result<([Piece<'chart, T>; 2], Integral<T>), NEVec<AnalysisError>>
     where
         T: DualNum<Primitive = f64>,
     {
-        let axis = piece.depth % piece.lower.len();
-        let (left_upper, right_lower) = piece
-            .lower
+        let axis = piece.depth % piece.bounds.len();
+        let (left, right) = piece
+            .bounds
             .nonempty_iter()
-            .zip(&piece.upper)
             .enumerate()
-            .map(|(index, (&start, &last))| {
-                let middle = f64::midpoint(start, last);
-                if index == axis { (middle, middle) } else { (last, start) }
+            .map(|(index, &bounds)| {
+                let middle = f64::midpoint(bounds.start, bounds.last);
+                if index == axis { (RangeInclusive { last: middle, ..bounds }, RangeInclusive { start: middle, ..bounds }) } else { (bounds, bounds) }
             })
             .unzip();
-        Validated::from(measured(piece.chart, &piece.lower, &left_upper))
-            .map2(Validated::from(measured(piece.chart, &right_lower, &piece.upper)), |(left_integral, left_count), (right_integral, right_count)| {
-                let error = magnitude(&(&piece.estimate - (&left_integral + &right_integral)), norm);
-                let child = |lower: NEVec<f64>, upper: NEVec<f64>, estimate: DVector<T>| Piece { chart: piece.chart, lower, upper, depth: piece.depth + 1, estimate };
-                Subdivision {
-                    halves: [child(piece.lower.clone(), left_upper, left_integral), child(right_lower, piece.upper.clone(), right_integral)],
-                    error,
-                    evaluations: left_count.saturating_add(right_count),
-                }
+        Validated::from(measured(piece.chart, &left))
+            .map2(Validated::from(measured(piece.chart, &right)), |(left_estimate, left_count), (right_estimate, right_count)| {
+                let total = &left_estimate + &right_estimate;
+                let error = magnitude(&(&piece.estimate - &total), norm);
+                let child = |bounds, estimate| Piece { chart: piece.chart, bounds, depth: piece.depth + 1, estimate };
+                ([child(left, left_estimate), child(right, right_estimate)], Integral { estimate: total, error, evaluations: left_count.saturating_add(right_count) })
             })
             .ok()
     }
     fn insert<'chart, T>(
-        state: &mut Refinement<'chart, T>,
-        Subdivision { halves, error, evaluations }: Subdivision<'chart, T>,
-        parent: Option<(NotNan<f64>, &Piece<'chart, T>)>,
+        Refinement { mut pieces, integral: Integral { estimate, error, evaluations } }: Refinement<'chart, T>,
+        index: usize,
+        (halves, part): ([Piece<'chart, T>; 2], Integral<T>),
+        parent: Option<(NotNan<f64>, Piece<'chart, T>)>,
         norm: &impl Fn(&T) -> f64,
-    ) -> Result<(), AnalysisError>
+    ) -> Result<Refinement<'chart, T>, AnalysisError>
     where
         T: DualNum<Primitive = f64>,
     {
-        let share = NotNan::new(error / 2.0).map_err(|FloatIsNan| AnalysisError::Integral { estimate: magnitude(&state.estimate, norm), error })?;
-        let released = match parent {
-            Some((held, piece)) => {
-                state.estimate -= &piece.estimate;
-                held.into_inner()
-            }
-            None => 0.0,
+        let share = NotNan::new(part.error / 2.0).map_err(|FloatIsNan| AnalysisError::Integral { estimate: magnitude(&estimate, norm), error: part.error })?;
+        let (released, estimate) = match parent {
+            Some((held, piece)) => (held.into_inner(), estimate - piece.estimate),
+            None => (0.0, estimate),
         };
-        for half in &halves {
-            state.estimate += &half.estimate;
-        }
-        state.error = state.error - released + error;
-        state.evaluations = state.evaluations.saturating_add(evaluations);
-        let next = state.next + halves.len();
-        state.pieces.extend(halves.into_iter().enumerate().map(|(offset, piece)| ((share, state.next + offset), piece)));
-        state.next = next;
-        Ok(())
+        pieces.extend(iter::zip(0.., halves).map(|(side, piece)| ((share, index, side), piece)));
+        Ok(Refinement { pieces, integral: Integral { estimate: estimate + part.estimate, error: error - released + part.error, evaluations: evaluations.saturating_add(part.evaluations) } })
     }
     let exact = |value: f64| {
         let (mantissa, exponent, sign) = value.integer_decode();
@@ -233,7 +203,7 @@ where
     };
     let chart = |chart: &Chart, nodes: &[(f64, (f64, isize))], point: &mut DVector<f64>| match (chart, nodes) {
         (Chart::Cartesian, _) => {
-            iter::zip(point.iter_mut(), nodes).for_each(|(coordinate, &(node, _))| *coordinate = node);
+            point.iter_mut().set_from(nodes.iter().map(|&(node, _)| node));
             Ok((1.0, 0))
         }
         (Chart::Triangle { affine, area }, &[(along, _), (across, _)]) => {
@@ -261,16 +231,17 @@ where
     let parts = parts.into_nonempty_iter().collect::<NEVec<_>>();
     parts
         .iter()
-        .flat_map(|part| match part {
-            Domain::Triangle(vertices) => Either::Left(refused_sites(vertices, |coordinate: &f64| coordinate.is_finite())),
-            Domain::Box(_) | Domain::Hemisphere(_) | Domain::Sphere => Either::Right(iter::empty()),
+        .filter_map(|part| match part {
+            Domain::Triangle(vertices) => Some(vertices),
+            Domain::Box(_) | Domain::Hemisphere(_) | Domain::Sphere => None,
         })
+        .flat_map(|vertices| refused_sites(vertices, |coordinate: &f64| coordinate.is_finite()))
         .collect::<Validated<(), _>>()
         .ok()?;
-    let parts = parts
+    let (charts, spans): (NEVec<_>, NEVec<_>) = parts
         .into_nonempty_iter()
         .map(|domain| match domain {
-            Domain::Box(bounds) => (Chart::Cartesian, bounds.into_nonempty_iter().map(|bounds| (bounds.start, bounds.last)).collect::<NEVec<_>>()),
+            Domain::Box(bounds) => (Chart::Cartesian, bounds.into_nonempty_iter().map(Bounds::into_inner).collect::<NEVec<_>>()),
             Domain::Triangle(vertices) => {
                 let mut affine = vertices.map(exact);
                 let (origin, mut edges) = affine.columns_range_pair_mut(0, 1..);
@@ -283,58 +254,59 @@ where
                 let area = ((area >> exponent).to_f64().value(), exponent);
                 let coordinates = affine.map(|coordinate| coordinate.to_f64().value());
                 let affine = if coordinates.iter().all(|coordinate| coordinate.is_finite()) { Either::Left(coordinates) } else { Either::Right(affine) };
-                (Chart::Triangle { affine, area }, nev![(0.0, 1.0), (0.0, 1.0)])
+                (Chart::Triangle { affine, area }, nev![RangeInclusive { start: 0.0, last: 1.0 }; 2])
             }
             Domain::Hemisphere(axis) => (
                 Chart::Spherical(Some(Rotation3::rotation_between(&Vector3::z(), &axis.into_inner()).unwrap_or_else(|| Rotation3::from_axis_angle(&Vector3::x_axis(), PI)))),
-                nev![(0.0, FRAC_PI_2), (0.0, TAU)],
+                nev![RangeInclusive { start: 0.0, last: FRAC_PI_2 }, RangeInclusive { start: 0.0, last: TAU }],
             ),
-            Domain::Sphere => (Chart::Spherical(None), nev![(0.0, PI), (0.0, TAU)]),
+            Domain::Sphere => (Chart::Spherical(None), nev![RangeInclusive { start: 0.0, last: PI }, RangeInclusive { start: 0.0, last: TAU }]),
         })
-        .collect::<NEVec<_>>();
+        .unzip();
     let rule = GaussLegendre::new(settings.degree.get()).map_err(|source| NEVec::new(source.into()))?;
     let outputs = {
-        let (mapping, bounds) = parts.first();
-        let nodes = bounds.iter().map(|&(start, last)| (f64::midpoint(start, last), (1.0, 0))).collect::<Vec<_>>();
+        let (mapping, bounds) = (charts.first(), spans.first());
+        let nodes = bounds.iter().map(|range| (f64::midpoint(range.start, range.last), (1.0, 0))).collect::<Vec<_>>();
         let mut origin = mapping.buffer(nodes.len());
         chart(mapping, &nodes, &mut origin).map_err(NEVec::new)?;
         let probe = integrand(origin.column(0));
-        magnitude(&probe, &norm).is_finite().ok_or_else(|| NEVec::new(AnalysisError::Function { interval: bounds.iter().map(|&(start, last)| RangeInclusive { start, last }).collect() }))?;
+        magnitude(&probe, &norm).is_finite().ok_or_else(|| NEVec::new(AnalysisError::Function { interval: bounds.iter().copied().collect() }))?;
         probe.len()
     };
-    let measured = |mapping: &Chart, lower: &NEVec<f64>, upper: &NEVec<f64>| -> Result<(DVector<T>, usize), AnalysisError> {
-        let mut point = mapping.buffer(lower.len().get());
-        let nodes = iter::zip(lower.iter(), upper.iter())
-            .map(|(&start, &last)| {
+    let measured = |mapping: &Chart, bounds: &NEVec<RangeInclusive<f64>>| -> Result<(DVector<T>, usize), AnalysisError> {
+        let mut point = mapping.buffer(bounds.len().get());
+        let nodes = bounds
+            .iter()
+            .map(|&RangeInclusive { start, last }| {
                 let (middle, (half, width)) = (f64::midpoint(start, last), half_width(start, last));
                 iter::zip(rule.nodes(), rule.weights()).map(move |(&node, &weight)| (half.mul_add(node, middle), mass([(weight, 0), width])))
             })
             .multi_cartesian_product()
             .map(|nodes| chart(mapping, &nodes, &mut point).map(|jacobian| (integrand(point.column(0)), mass(nodes.iter().map(|&(_, weight)| weight).chain(iter::once(jacobian))))));
-        let interval = || iter::zip(lower.iter(), upper.iter()).map(|(&start, &last)| RangeInclusive { start, last }).collect();
-        nodes.process_results(|evaluated| summed(outputs, evaluated, interval, &norm))?.map(|sum| (sum, iter::repeat_n(rule.order(), lower.len().get()).fold(1, usize::saturating_mul)))
+        nodes
+            .process_results(|evaluated| summed(outputs, evaluated, || bounds.iter().copied().collect(), &norm))?
+            .map(|sum| (sum, iter::repeat_n(rule.order(), bounds.len().get()).fold(1, usize::saturating_mul)))
     };
-    let seeded = joined(parts.iter().map(|(mapping, bounds)| {
-        let (lower, upper) = bounds.nonempty_iter().copied().unzip();
-        let (estimate, whole) = measured(mapping, &lower, &upper).map_err(NEVec::new)?;
-        split(&Piece { chart: mapping, lower, upper, depth: 0, estimate }, &measured, &norm)
-            .map(|subdivision| Subdivision { evaluations: subdivision.evaluations.saturating_add(whole), ..subdivision })
-    }))?;
-    let mut state = Refinement { pieces: BTreeMap::new(), next: 0, estimate: DVector::<T>::zeros(outputs), error: 0.0, evaluations: 1 };
-    seeded.into_iter().try_for_each(|halves| insert(&mut state, halves, None, &norm)).map_err(NEVec::new)?;
-    (state.pieces.len()..settings.limit.get())
-        .try_for_each(|_| {
-            let widest = (!converged(&state.estimate, state.error, settings, &norm)).then(|| state.pieces.pop_last()).flatten().map(|((share, _), piece)| (share, piece));
-            match widest.map(|(share, piece)| split(&piece, &measured, &norm).and_then(|halves| insert(&mut state, halves, Some((share, &piece)), &norm).map_err(NEVec::new))) {
-                None => ControlFlow::Break(Ok(())),
-                Some(Ok(())) => ControlFlow::Continue(()),
-                Some(Err(errors)) => ControlFlow::Break(Err(errors)),
-            }
+    let refinement = joined(iter::zip(&charts, spans).map(|(mapping, bounds)| {
+        let (estimate, whole) = measured(mapping, &bounds).map_err(NEVec::new)?;
+        split(&Piece { chart: mapping, bounds, depth: 0, estimate }, &measured, &norm).map(|(halves, part)| (halves, Integral { evaluations: part.evaluations.saturating_add(whole), ..part }))
+    }))?
+    .into_iter()
+    .enumerate()
+    .try_fold(Refinement { pieces: BTreeMap::new(), integral: Integral { estimate: DVector::zeros(outputs), error: 0.0, evaluations: 1 } }, |state, (index, subdivision)| {
+        insert(state, index, subdivision, None, &norm)
+    })
+    .map_err(NEVec::new)?;
+    let Refinement { integral, .. } = (refinement.pieces.len()..settings.limit.get())
+        .try_fold(refinement, |mut state, index| match state.pieces.pop_last() {
+            Some(((share, ..), piece)) if !converged(&state.integral, settings, &norm) => split(&piece, &measured, &norm)
+                .and_then(|subdivision| insert(state, index, subdivision, Some((share, piece)), &norm).map_err(NEVec::new))
+                .map_or_else(|errors| ControlFlow::Break(Err(errors)), ControlFlow::Continue),
+            Some(_) | None => ControlFlow::Break(Ok(state)),
         })
-        .break_value()
-        .transpose()?;
-    let Refinement { estimate, error, evaluations, .. } = state;
-    accepted(Integral { estimate, error, evaluations }, settings, &norm).map_err(NEVec::new)
+        .map_continue(Ok)
+        .into_value()?;
+    accepted(integral, settings, &norm).map_err(NEVec::new)
 }
 
 pub fn weighted<F, T>(integrand: F, weighting: Weight, settings: Settings, norm: impl Fn(&T) -> f64) -> Result<Integral<T>, AnalysisError>
@@ -342,33 +314,33 @@ where
     F: Fn(f64) -> DVector<T>,
     T: DualNum<Primitive = f64>,
 {
-    let span = match weighting {
-        Weight::Jacobi { interval, .. } => RangeInclusive { start: interval.start, last: interval.last },
-        Weight::Laguerre { .. } => RangeInclusive { start: 0.0, last: f64::INFINITY },
-        Weight::Hermite => RangeInclusive { start: f64::NEG_INFINITY, last: f64::INFINITY },
+    let (span, (half, extent), middle) = match weighting {
+        Weight::Jacobi { interval, .. } => (interval.into_inner(), half_width(interval.start, interval.last), f64::midpoint(interval.start, interval.last)),
+        Weight::Laguerre { .. } => (RangeInclusive { start: 0.0, last: f64::INFINITY }, (1.0, (1.0, 0)), 0.0),
+        Weight::Hermite => (RangeInclusive { start: f64::NEG_INFINITY, last: f64::INFINITY }, (1.0, (1.0, 0)), 0.0),
     };
     let measured = |degree: NonZero<usize>, width: Option<usize>| -> Result<(DVector<T>, usize), AnalysisError> {
-        let (QuadratureRule { nodes, weights }, scale, shift) = match weighting {
-            Weight::Jacobi { interval, alpha, beta } =>
-                (GaussJacobi::new(degree.get(), alpha.into_inner(), beta.into_inner())?.rule().clone(), half_width(interval.start, interval.last), f64::midpoint(interval.start, interval.last)),
-            Weight::Laguerre { alpha } => (GaussLaguerre::new(degree.get(), alpha.into_inner())?.rule().clone(), (1.0, (1.0, 0)), 0.0),
-            Weight::Hermite => (GaussHermite::new(degree.get())?.rule().clone(), (1.0, (1.0, 0)), 0.0),
+        let summed_over = |QuadratureRule { nodes, weights }: &QuadratureRule<f64>| {
+            let mut evaluated = iter::zip(nodes, weights).map(|(&node, &weight)| (integrand(node.mul_add(half, middle)), mass([(weight, 0), extent]))).peekable();
+            let width = width.or_else(|| evaluated.peek().map(|(first, _)| first.len())).unwrap_or_default();
+            summed(width, evaluated, || vec![span], &norm).map(|sum| (sum, degree.get()))
         };
-        let mut evaluated = iter::zip(nodes, weights).map(|(node, weight)| (integrand(node.mul_add(scale.0, shift)), mass([(weight, 0), scale.1]))).peekable();
-        let width = width.or_else(|| evaluated.peek().map(|(first, _)| first.len())).unwrap_or_default();
-        summed(width, evaluated, || vec![span], &norm).map(|sum| (sum, degree.get()))
+        match weighting {
+            Weight::Jacobi { alpha, beta, .. } => summed_over(GaussJacobi::new(degree.get(), alpha.into_inner(), beta.into_inner())?.rule()),
+            Weight::Laguerre { alpha } => summed_over(GaussLaguerre::new(degree.get(), alpha.into_inner())?.rule()),
+            Weight::Hermite => summed_over(GaussHermite::new(degree.get())?.rule()),
+        }
     };
     let doubled = |degree: &NonZero<usize>| degree.checked_mul(const { NonZero::new(2).unwrap() }).filter(|next| next.get() <= settings.degree.get().saturating_mul(settings.limit.get()));
     let (coarse, cost) = measured(settings.degree, None)?;
-    let width = Some(coarse.len());
     iter::successors(doubled(&settings.degree), doubled)
         .try_fold(Integral { estimate: coarse, error: f64::INFINITY, evaluations: cost }, |current, degree| {
-            match measured(degree, width).map(|(estimate, count)| {
+            match measured(degree, Some(current.estimate.len())).map(|(estimate, count)| {
                 let error = magnitude(&(&current.estimate - &estimate), &norm);
                 Integral { estimate, error, evaluations: current.evaluations.saturating_add(count) }
             }) {
                 Err(error) => ControlFlow::Break(Err(error)),
-                Ok(next) if converged(&next.estimate, next.error, settings, &norm) => ControlFlow::Break(Ok(next)),
+                Ok(next) if converged(&next, settings, &norm) => ControlFlow::Break(Ok(next)),
                 Ok(next) => ControlFlow::Continue(next),
             }
         })

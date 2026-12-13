@@ -1,4 +1,3 @@
-public import Encoding
 public import Rendering
 @unsafe @preconcurrency public import Metal
 public import SwiftUI
@@ -47,35 +46,33 @@ public struct ClearSky: Equatable, Sendable {
     public var exposure: Float
     public var camera: BackgroundCamera
 
-    public init(air: Air = .init(), sun: SIMD3<Float>, exposure: Float = 1, camera: BackgroundCamera = .init()) {
+    public init(sun: SIMD3<Float>, air: Air = .init(), exposure: Float = 1, camera: BackgroundCamera = .init()) {
         self.air = air
         self.sun = sun
         self.exposure = exposure
         self.camera = camera
     }
 
-    public func prepare(width: Int = 192, height: Int = 160, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> Lookup {
-        let device = graph.commandQueue.device
-        let session = ComputeEffectSession(device: device)
+    public func prepare(into graph: inout PassGraph, width: Int = 192, height: Int = 160) throws(MetalPipelineError) -> Lookup {
+        let session = ComputeEffectSession(device: graph.commandQueue.device)
         let table = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Atmospheric scattering")
-        try VisualShaderParameters([airParameters, SIMD4(air.groundAlbedo, 0)]).encode("prepare_clear_sky", output: table, into: &graph)
-        return Lookup(atmosphere: airParameters, ground: air.groundAlbedo, scattering: table)
+        let atmosphere = airParameters
+        try VisualShaderParameters([atmosphere, SIMD4(air.groundAlbedo, 0)]).encode("prepare_clear_sky", output: table, into: &graph)
+        return Lookup(atmosphere: atmosphere, ground: air.groundAlbedo, scattering: table)
     }
 
     public func canReuse(_ table: Lookup) -> Bool { table.atmosphere == airParameters && table.ground == air.groundAlbedo }
 
-    public func encode(
-        _ table: Lookup, visibility: (any MTLTexture)? = nil, to output: any MTLTexture, colorSpace: PixelColorSpace? = nil, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
-        try VisualShaderParameters.require(canReuse(table), "ClearSky", "Solar elevation or atmospheric changes require a new scattering table")
+    public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(MetalPipelineError) {
+        try PassGraph.require(canReuse(table), subject: "ClearSky", message: "Solar elevation or atmospheric changes require a new scattering table")
         let function = visibility == nil ? "render_clear_sky" : "render_clear_sky_masked"
         let parameters = VisualShaderParameters([camera.parameters, SIMD4(normalizedSun, max(exposure, 0)), SIMD4(colorSpace?.shaderEncoding ?? 0, 0, 0, 0)])
-        try parameters.encode(function, output: output, inputs: [table.scattering] + [visibility].compactMap(\.self), into: &graph)
+        try parameters.encode(function, output: output, into: &graph, inputs: [table.scattering] + [visibility].compactMap(\.self))
     }
 
     @MainActor public func view(table: Lookup, configuration: MetalSurfaceConfiguration = .init()) -> some View {
         MetalSurface<EmptySurfaceState>(
-            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(DomainError<MetalPipelineReason>) in try encode(table, to: drawable.texture, colorSpace: configuration.pixels.drawableColorSpace, into: &graph)
+            scheduling: .onDemand { graph, drawable, _, _, _, _ throws(MetalPipelineError) in try encode(table, to: drawable.texture, into: &graph, colorSpace: configuration.pixels.drawableColorSpace)
             }, configuration: configuration)
     }
 
@@ -102,7 +99,7 @@ public struct CloudLayer: Equatable, Sendable {
     public var seed: UInt32
 
     public init(
-        altitude: ClosedRange<Float> = 1.4...3.2, coverage: Float = 0.54, density: Float = 2.5, turbulenceScale: Float = 3, wind: SIMD2<Float> = SIMD2(0.015, 0), sun: SIMD3<Float>,
+        sun: SIMD3<Float>, altitude: ClosedRange<Float> = 1.4...3.2, coverage: Float = 0.54, density: Float = 2.5, turbulenceScale: Float = 3, wind: SIMD2<Float> = SIMD2(0.015, 0),
         sunlight: Float = 7, steps: Int = 32, maxDistance: Float = 70, observerAltitude: Float = 0.16, camera: BackgroundCamera = .init(), seed: UInt32 = 0
     ) {
         self.altitude = altitude
@@ -119,7 +116,7 @@ public struct CloudLayer: Equatable, Sendable {
         self.seed = seed
     }
 
-    public func encode(to output: any MTLTexture, at time: Double, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    public func encode(to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8) throws(MetalPipelineError) {
         let range = SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01))
         let parameters = VisualShaderParameters([
             SIMD4(range.x, range.y, min(max(coverage, 0), 1), max(density, 0)), SIMD4(wind.x, wind.y, Float(time), max(turbulenceScale, 0.001)), SIMD4(sun, max(sunlight, 0)),
@@ -127,13 +124,13 @@ public struct CloudLayer: Equatable, Sendable {
             SIMD4(Float(UInt16(truncatingIfNeeded: seed)), Float(seed >> 16), 0, 0)
         ])
         let name = history == nil ? "render_cloud_layer" : "render_cloud_layer_temporal"
-        try parameters.encode(name, output: output, inputs: [history].compactMap(\.self), into: &graph)
+        try parameters.encode(name, output: output, into: &graph, inputs: [history].compactMap(\.self))
     }
 
-    public func encodeQuarterSize(width: Int, height: Int, at time: Double, history: (any MTLTexture)? = nil, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+    public func encodeQuarterSize(width: Int, height: Int, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil) throws(MetalPipelineError) -> any MTLTexture {
         let session = ComputeEffectSession(device: graph.commandQueue.device)
         let output = try session.makeTexture(width: max(1, width / 4), height: max(1, height / 4), pixelFormat: .rgba16Float, label: "Volumetric cloud layer")
-        try encode(to: output, at: time, history: history, into: &graph)
+        try encode(to: output, at: time, into: &graph, history: history)
         return output
     }
 }

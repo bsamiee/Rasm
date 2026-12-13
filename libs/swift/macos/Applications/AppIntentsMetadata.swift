@@ -61,21 +61,18 @@ extension Installation {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Installation.AppIntent {
-    static func declared(by application: Bundle) throws(DomainError<ApplicationReason>) -> [Self] {
+    static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {
         let frameworks = [application.privateFrameworksURL, application.sharedFrameworksURL].compactMap(\.self)
         let extensions: [Bundle] = try [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self).map {
-            (folder: URL) throws(DomainError<ApplicationReason>) -> [URL] in try folder.entries(conformingTo: .applicationExtension)
+            (folder: URL) throws(ApplicationError) -> [URL] in try folder.entries(conformingTo: .applicationExtension)
         }.joined().compactMap { (entry: URL) -> Bundle? in Bundle(url: entry) }
-        let batches = sequence(state: (owners: OrderedSet([application] + extensions), next: 0)) {
-            (state: inout (owners: OrderedSet<Bundle>, next: Int)) -> Result<[Self], DomainError<ApplicationReason>>? in
+        let batches = sequence(state: (owners: OrderedSet([application] + extensions), next: 0)) { (state: inout (owners: OrderedSet<Bundle>, next: Int)) -> Result<[Self], ApplicationError>? in
             state.owners.elements.dropFirst(state.next).first.map { owner in
                 state.next += 1
-                return Result { () throws(DomainError<ApplicationReason>) -> [Self] in
+                return Result { () throws(ApplicationError) -> [Self] in
                     let extracts: [Extract] = try ["extract.actionsdata", "extract.packagedata"].compactMap { name in owner.resourceURL?.appending(components: "Metadata.appintents", name) }.map {
-                        file throws(DomainError<ApplicationReason>) -> Extract? in
-                        try DomainError<ApplicationReason>.catching(subject: file.path(percentEncoded: false)) {
-                            try file.ifPresent { try JSONDecoder().decode(Extract.self, from: Data(contentsOf: file)) }
-                        }
+                        file throws(ApplicationError) -> Extract? in
+                        try ApplicationError.catching(subject: file.path(percentEncoded: false)) { try file.ifPresent { try JSONDecoder().decode(Extract.self, from: Data(contentsOf: file)) } }
                     }.compactMap(\.self)
                     state.owners.append(
                         contentsOf: extracts.flatMap { extract in extract.includes ?? [] }.compactMap { include in
@@ -93,6 +90,6 @@ extension Installation.AppIntent {
                 }
             }
         }
-        return try OrderedSet(batches.map { batch throws(DomainError<ApplicationReason>) in try batch.get() }.joined()).elements
+        return try OrderedSet(batches.map { batch throws(ApplicationError) in try batch.get() }.joined()).elements
     }
 }

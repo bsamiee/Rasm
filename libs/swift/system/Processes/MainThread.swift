@@ -29,10 +29,10 @@ extension MainThread {
             let thread = try information(of: instance.pid, PROC_PIDTHREADINFO, as: proc_threadinfo.self, argument: id)
             return (process, id, thread)
         }
-        self.init(process, thread, id: id, at: .now)
+        self.init(process, thread, at: .now, id: id)
     }
 
-    init(_ process: proc_bsdinfo, _ thread: proc_threadinfo, id: UInt64 = 0, at instant: SuspendingClock.Instant) {
+    init(_ process: proc_bsdinfo, _ thread: proc_threadinfo, at instant: SuspendingClock.Instant, id: UInt64 = 0) {
         let traced: Bool = process.pbi_flags & UInt32(PROC_FLAG_TRACED) != 0
         let starved: Bool = process.pbi_flags & UInt32(PROC_FLAG_PA_THROTTLE | PROC_FLAG_PA_SUSP) != 0
         let state: Status =

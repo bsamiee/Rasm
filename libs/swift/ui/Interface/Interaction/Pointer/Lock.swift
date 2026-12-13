@@ -117,11 +117,11 @@ public struct LockDriver: Sendable {
             attachment = view.map { Attachment(view: $0, window: window) }
         }
 
-        func stop() {
+        func stop(applicationNotifications: NotificationCenter) {
             pacer.take()?.stop()
             localMonitor.take()?.cancel()
             windowObservation = nil
-            applicationObservation.take().map(NotificationCenter.default.removeObserver)
+            applicationObservation.take().map(applicationNotifications.removeObserver)
             availabilityTask.take()?.cancel()
             mouseMoves = nil
         }
@@ -131,10 +131,16 @@ public struct LockDriver: Sendable {
     public private(set) var lastReleaseReason: LockReleaseReason?
 
     @ObservationIgnored private let driver: LockDriver
+    private let applicationNotifications: NotificationCenter
     private static weak var systemOwner: Lock?
     private var session: Session?
 
-    public init(driver: LockDriver = .system) { self.driver = driver }
+    public convenience init(driver: LockDriver = .system) { self.init(driver: driver, applicationNotifications: .default) }
+
+    package init(driver: LockDriver, applicationNotifications: NotificationCenter) {
+        self.driver = driver
+        self.applicationNotifications = applicationNotifications
+    }
 
     isolated deinit { teardown(reason: nil) }
 
@@ -248,34 +254,35 @@ public struct LockDriver: Sendable {
         }
     }
 
-    private func installMonitors(for window: NSWindow?, session: Session) {
+    private func installMonitors(for window: NSWindow?, session active: Session) {
         let controls: NSEvent.EventTypeMask = [.keyDown, .flagsChanged, .rightMouseDown]
         let motion: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
-        session.localMonitor = EventMonitor.local(matching: driver.readDelta == nil ? controls.union(motion) : controls) { [weak self, weak window] event in
-            switch (self, window) {
-            case (let lock?, let window?) where (event.window ?? NSApp.keyWindow) !== window:
+        active.localMonitor = EventMonitor.local(matching: driver.readDelta == nil ? controls.union(motion) : controls) { [weak self, weak window, weak active] event in
+            switch (self, window, active) {
+            case (let lock?, let window?, let active?) where lock.session === active && (event.window ?? NSApp.keyWindow) !== window:
                 lock.unlock(reason: .windowResigned)
                 return event
-            case (let lock?, _): return lock.handleEvent(event) ? nil : event
-            case (nil, _): return event
+            case (let lock?, _, let active?) where lock.session === active: return lock.handleEvent(event) ? nil : event
+            default: return event
             }
         }
-        switch window {
-        case let window?:
-            session.windowObservation = WindowObservation(for: window) { [weak self, weak window] event, state in
-                switch event {
-                case .willResignActive: self?.unlock(reason: .applicationResigned)
-                default:
-                    switch WindowInputInterruption.classify(event, state: state, window: window) {
-                    case .window: self?.unlock(reason: .windowResigned)
-                    case .visibility, .display: self?.unlock(reason: .occluded)
-                    case .application: self?.unlock(reason: .applicationResigned)
-                    case nil: break
-                    }
-                }
+        let release: @MainActor (LockReleaseReason) -> Void = { [weak self, weak active] reason in
+            switch active {
+            case let active? where self?.session === active: self?.unlock(reason: reason)
+            default: break
             }
-        case nil:
-            session.applicationObservation = NotificationCenter.default.addObserver(of: NSApplication.shared, for: .willResignActive) { [weak self] _ in self?.unlock(reason: .applicationResigned) }
+        }
+        active.applicationObservation = applicationNotifications.addObserver(of: NSApplication.shared, for: .willResignActive) { _ in release(.applicationResigned) }
+        active.windowObservation = window.map { window in
+            WindowObservation(
+                for: window,
+                onInterruption: { interruption in
+                    switch interruption {
+                    case .window: release(.windowResigned)
+                    case .visibility, .display: release(.occluded)
+                    case .application: break
+                    }
+                })
         }
     }
 
@@ -295,7 +302,7 @@ public struct LockDriver: Sendable {
         case nil: break
         case let active?:
             session = nil
-            active.stop()
+            active.stop(applicationNotifications: applicationNotifications)
             let association = driver.associateCursor(true)
             driver.unhideCursor()
             Self.systemOwner = Self.systemOwner === self ? nil : Self.systemOwner

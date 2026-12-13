@@ -30,6 +30,25 @@ public static class SectionStyles {
 
     public static TableKind<SectionStyle> References { get; } = Kind with { Add = static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row) };
 
+    internal static TableKind<SectionStyle> Pruning(StylePlan plan) {
+        static HashSet<int> Removed<T>(Seq<RowPlan<T, RowSpec<T>>> steps) where T : ModelComponent =>
+            toHashSet(steps.Choose(static step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some(remove.Row.Index) : None));
+
+        HashSet<int> hatches = Removed(plan.HatchPatterns);
+        HashSet<int> lines = Removed(plan.Linetypes);
+        return Kind with {
+            Delete = (doc, row) => {
+                // Rhino checks table links even on deleted section styles. Release only links being pruned in this undo record.
+                using SectionStyle detached = new(row) {
+                    HatchIndex = hatches.Contains(row.HatchIndex) ? RhinoMath.UnsetIntIndex : row.HatchIndex,
+                    BoundaryLinetypeIndex = lines.Contains(row.BoundaryLinetypeIndex) ? RhinoMath.UnsetIntIndex : row.BoundaryLinetypeIndex,
+                };
+                return ((detached.HatchIndex, detached.BoundaryLinetypeIndex) == (row.HatchIndex, row.BoundaryLinetypeIndex)
+                        || Kind.Modify(doc, detached, row.Index)) && Kind.Delete(doc, row);
+            },
+        };
+    }
+
     private static bool SameLinetype(SectionStyle live, SectionStyle staged) {
         using Linetype? held = live.GetBoundaryLinetype();
         using Linetype? wanted = staged.GetBoundaryLinetype();

@@ -8,7 +8,7 @@ internal import Synchronization
 enum StreamReply: Sendable {
     case chunk(Data)
     case terminal(Data)
-    case failure(DomainError<RPCReason>)
+    case failure(RPCError)
 }
 
 final class StreamInbox: Sendable {
@@ -55,9 +55,9 @@ final class StreamInbox: Sendable {
         return (reply, acknowledging)
     }
 
-    private static func unexpected(_ subject: String) -> DomainError<RPCReason> {
+    private static func unexpected(_ subject: String) -> RPCError {
         let cause = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "RPC stream received another chunk before acknowledgement"))
-        return DomainError(subject: subject, cause: cause, classifiedBy: RPCReason.decodingFailed)
+        return RPCError(subject: subject, cause: cause, classifiedBy: RPCError.Reason.decodingFailed)
     }
 }
 

@@ -79,7 +79,7 @@ public func register<Variant: Sendable, Input: Sendable>(
     _ baseName: String, over axis: BenchmarkAxis<Variant>, profile: BenchmarkProfile, maxIterations: Int, scalingFactor: BenchmarkScalingFactor = .one,
     build: @escaping @Sendable (Variant) async throws -> Input, measure: @escaping @Sendable (Input, (BenchmarkMetric, Int) -> Void) async throws -> Int
 ) {
-    for variant in axis.variants {
+    axis.variants.forEach { variant in
         let name = "\(baseName)/\(axis.prefix)\(variant)"
         let configuration = profile.configuration(tags: [axis.tag: "\(variant)"], scalingFactor: scalingFactor, maxIterations: maxIterations)
         Benchmark(name, configuration: configuration) { (benchmark: Benchmark, fixture: (input: Input, digest: Int)) async throws in

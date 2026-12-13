@@ -1,5 +1,5 @@
 public import CoreGraphics
-public import Encoding
+internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -28,54 +28,86 @@ public struct ShardTransition: Equatable, Sendable {
     }
 
     public struct Prepared: Sendable {
+        fileprivate static let workingFormat = MTLPixelFormat.rgba32Float
         fileprivate let settings: ShardTransition
         fileprivate let pipeline: any MTLRenderPipelineState
+        fileprivate let resolvePipeline: any MTLRenderPipelineState
         fileprivate let pixelFormat: MTLPixelFormat
         fileprivate let vertices: any MTLBuffer
         fileprivate let vertexCount: Int
 
         internal func encode(
-            from source: any MTLTexture, to destination: (any MTLTexture)?, progress: Float, into output: any MTLTexture, context: EffectContext, graph: inout PassGraph
-        ) throws(DomainError<MetalPipelineReason>) {
+            from source: any MTLTexture, to destination: (any MTLTexture)?, progress: Float, into output: any MTLTexture, pixelFormats: SIMD4<UInt8>, context: EffectContext, graph: inout PassGraph
+        ) throws(MetalPipelineError) {
             let textures = [source, destination].compactMap(\.self)
             let device = graph.commandQueue.device
-            let allocation = output.parent ?? output
             let invalid = textures.first { input in
-                input.device !== device || (input.parent ?? input) === allocation || input.textureType != .type2D || input.isFramebufferOnly
+                input.device !== device || StorageIdentity.overlaps(input, output) || input.textureType != .type2D || input.isFramebufferOnly || input.storageMode == .memoryless
                     || (!input.usage.isEmpty && !input.usage.contains(.shaderRead))
             }
             switch (output.textureType, output.pixelFormat, invalid) {
-            case (.type2D, pixelFormat, nil) where output.sampleCount == 1 && output.device === device && vertices.device === device && (output.usage.isEmpty || output.usage.contains(.renderTarget)):
+            case (.type2D, pixelFormat, nil)
+            where output.sampleCount == 1 && output.device === device && vertices.device === device && output.storageMode != .memoryless
+                && (output.usage.isEmpty || output.usage.contains(.renderTarget)):
                 break
             default: throw .init(subject: "ShardTransition", reason: .invalidPassUsage("Expected matching shard pipeline, distinct image inputs, and a 2D render target on the graph device"))
             }
             let uniforms = PairedTransitionUniforms(
                 progress: progress, parameters: SIMD4(Float(settings.spin.radians), Float(max(0, settings.gravity)), Float(max(0, settings.spread)), 0),
-                fromRect: SIMD4(Float(output.width), Float(output.height), 0, 0), tint: context.resolveRGBA(settings.edge))
+                fromRect: SIMD4(Float(output.width), Float(output.height), 0, 0), tint: context.resolveLinearSRGB(settings.edge), pixelFormats: pixelFormats)
             let scratch = try graph.scratch.allocate(uniforms)
-            let table = try graph.argumentTable(buffers: [.buffer(scratch.buffer, offset: scratch.offset), .buffer(vertices, offset: 0)], textures: [source, destination])
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.workingFormat, width: output.width, height: output.height, mipmapped: false)
+            descriptor.storageMode = .memoryless
+            descriptor.usage = .renderTarget
+            let working: any MTLTexture =
+                switch device.makeTexture(descriptor: descriptor) {
+                case let texture?: texture
+                case nil: throw .init(subject: "ShardTransition", reason: .resourceCreationFailed("Linear shard attachment"))
+                }
+            let moving = progress > 0 && progress < 1
+            let endpoint: (any MTLTexture)? = moving ? nil : progress <= 0 ? source : destination
+            let rasterTable: (any MTL4ArgumentTable)? = moving ? try graph.argumentTable(buffers: [scratch.binding, .buffer(vertices, offset: 0)], textures: [source, destination]) : nil
+            let resolveTable = try graph.argumentTable(buffers: [scratch.binding], textures: [endpoint])
             let pass = MTL4RenderPassDescriptor()
             pass.colorAttachments[0].texture = output
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].loadAction = .dontCare
             pass.colorAttachments[0].storeAction = .store
-            let usages = [PassResourceUsage(resource: output, access: .write(stages: .fragment))] + textures.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
+            pass.colorAttachments[1].texture = working
+            pass.colorAttachments[1].loadAction = .clear
+            pass.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[1].storeAction = .dontCare
+            let usages: [PassResourceUsage] =
+                [PassResourceUsage(resource: scratch.buffer, access: .read(stages: moving ? [.vertex, .fragment] : .fragment))]
+                + (moving ? [PassResourceUsage(resource: vertices, access: .read(stages: .vertex))] : [])
+                + (moving ? textures : [endpoint].compactMap(\.self)).map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
             try graph.renderPass(descriptor: pass, label: "Shard break", usages: usages) { scope in
-                scope.setRenderPipelineState(pipeline)
-                scope.setArgumentTable(table, atStages: [.vertex, .fragment])
-                scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: (progress > 0 && progress < 1 ? vertexCount : 0) + 3)
+                switch rasterTable {
+                case let table?:
+                    scope.setRenderPipelineState(pipeline)
+                    scope.setArgumentTable(table, atStages: [.vertex, .fragment])
+                    scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: vertexCount + 3)
+                case nil: ()
+                }
+                scope.setRenderPipelineState(resolvePipeline)
+                scope.setArgumentTable(resolveTable, atStages: .fragment)
+                scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             }
         }
     }
 
-    @concurrent public func prepare(in library: PipelineLibrary, pixelFormat: MTLPixelFormat) async throws(DomainError<MetalPipelineReason>) -> Prepared {
+    @concurrent public func prepare(in library: PipelineLibrary, pixelFormat: MTLPixelFormat) async throws(MetalPipelineError) -> Prepared {
         let mesh = triangulate()
+        let constants: FunctionConstants = [0: .bool(!library.device.supports32BitFloatFiltering)]
+        let formats = [pixelFormat, Prepared.workingFormat]
         let pipeline = try await library.renderPipeline(
-            vertexFunction: "transition_shard_vertex", fragmentFunction: "transition_shard_fragment", colorPixelFormats: [pixelFormat], blendModes: [.premultipliedAlpha])
+            vertexFunction: "transition_shard_vertex", fragmentFunction: "transition_shard_fragment", colorPixelFormats: formats, blendModes: [.disabled, .premultipliedAlpha], writeMasks: [[], .all],
+            functionConstants: constants)
+        let resolvePipeline = try await library.renderPipeline(
+            vertexFunction: "transition_shard_resolve_vertex", fragmentFunction: "transition_shard_resolve", colorPixelFormats: formats, writeMasks: [.all, []], functionConstants: constants)
         let buffer = mesh.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { address in unsafe library.device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared) }
         }
         return switch buffer {
-        case .some(let buffer): Prepared(settings: self, pipeline: pipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
+        case .some(let buffer): Prepared(settings: self, pipeline: pipeline, resolvePipeline: resolvePipeline, pixelFormat: pixelFormat, vertices: buffer, vertexCount: mesh.count)
         case nil: throw .init(subject: "ShardTransition", reason: .resourceCreationFailed("Shard triangle mesh"))
         }
     }

@@ -2,7 +2,6 @@ internal import AppKit
 internal import Carbon.HIToolbox
 internal import CoreFoundation
 internal import CoreGraphics
-public import Encoding
 internal import Foundation
 internal import Synchronization
 
@@ -29,6 +28,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     // --- [OWNERSHIP]
 
     public enum Sharing: Sendable {
+        /// Carbon can accept a shared registration while an exclusive registration in another process receives delivery.
         case shared
         case exclusive
 
@@ -51,6 +51,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     }
 
     public enum Availability: Equatable, Sendable {
+        /// Carbon accepted the registration under the requested sharing policy.
         case registered
         case appLocalWhileTracking
         case suspended
@@ -110,7 +111,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
     public init(
         shortcut: SystemShortcut, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress,
         handler: @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void
-    ) throws(DomainError<KeyboardReason>) {
+    ) throws(KeyboardError) {
         self.shortcut = shortcut
         dispatcher =
             switch Dispatcher.current {
@@ -122,6 +123,16 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
 
     public func cancel() { dispatcher.remove(id, from: shortcut) }
 
+    /// Replaces this token's observer. Read `availability` for the initial state or from the callback.
+    public func observeAvailability(_ onChange: @escaping @MainActor @Sendable () -> Void) { dispatcher.observeAvailability(of: id, for: shortcut, onChange) }
+
+    public func retryRegistration() {
+        switch availability {
+        case .unavailable: dispatcher.update(for: shortcut)
+        case .registered, .appLocalWhileTracking, .suspended, .cancelled: break
+        }
+    }
+
     isolated deinit { cancel() }
 
     // --- [DISPATCH]
@@ -131,6 +142,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         let menu: MenuPolicy
         let repeats: RepeatPolicy
         let deliver: @MainActor @Sendable (GlobalHotKeyEventKind) -> Void
+        var availabilityChanged: (@MainActor @Sendable () -> Void)?
     }
 
     @safe @MainActor private final class Dispatcher {
@@ -178,7 +190,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case pressed(SystemShortcut, UUID, Listener)
             case repeated(SystemShortcut, UUID, Listener)
             case immediate(Listener, GlobalHotKeyEventKind)
-            case unavailable(SystemShortcut, Listener, OSStatus)
+            case availabilityChanged(SystemShortcut, Listener, Availability)
         }
 
         private(set) static var current: Dispatcher?
@@ -192,9 +204,9 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         private var registrations: [SystemShortcut: Registration] = [:]
         private var deliveries: ArraySlice<Delivery>?
 
-        init() throws(DomainError<KeyboardReason>) {
+        init() throws(KeyboardError) {
             let specs = [kEventHotKeyPressed, kEventHotKeyReleased].map { kind in EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kind)) }
-            let _: EventHandlerRef = try unsafe DomainError.checking(subject: "global hotkey event handler") { (installed: inout EventHandlerRef?) -> OSStatus in
+            let _: EventHandlerRef = try unsafe KeyboardError.checking(subject: "global hotkey event handler") { (installed: inout EventHandlerRef?) -> OSStatus in
                 unsafe InstallEventHandler(GetApplicationEventTarget(), Self.callback, specs.count, specs, nil, &installed)
             }
             let center = NotificationCenter.default
@@ -219,18 +231,36 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         // --- [REGISTRATION]
 
         func availability(of id: UUID, for shortcut: SystemShortcut) -> Availability {
-            let registration = registrations[shortcut]
-            let listener = registration?.listeners.first { listener in listener.id == id }
-            return switch (listener, registration?.native.failure, mode) {
-            case (nil, _, _): .cancelled
-            case (_, let status?, _): .unavailable(status)
-            case (_, nil, .global): .registered
-            case (let listener?, nil, .menu) where listener.menu == .appLocalWhileTracking: .appLocalWhileTracking
-            case (_, nil, .menu), (_, nil, .suspended): .suspended
+            switch registrations[shortcut] {
+            case let registration?:
+                registration.listeners.first { $0.id == id }.map { availability(for: $0, native: registration.native, in: mode) } ?? .cancelled
+            case nil: .cancelled
             }
         }
 
-        func add(_ listener: Listener, to shortcut: SystemShortcut, sharing: Sharing) throws(DomainError<KeyboardReason>) {
+        func observeAvailability(of id: UUID, for shortcut: SystemShortcut, _ onChange: @escaping @MainActor @Sendable () -> Void) {
+            _ = registrations[shortcut]?.listeners.firstIndex { $0.id == id }.map { index in
+                registrations[shortcut]?.listeners[index].availabilityChanged = onChange
+            }
+        }
+
+        private func availability(for listener: Listener, native: Native, in mode: Mode) -> Availability {
+            switch (native, mode) {
+            case (.registrationFailed(let status), _), (.removalFailed(_, let status), _): .unavailable(status)
+            case (.registered, .global): .registered
+            case (.inactive, .menu) where listener.menu == .appLocalWhileTracking: .appLocalWhileTracking
+            case (.registered, _), (.inactive, _): .suspended
+            }
+        }
+
+        private func availabilityChanges(for shortcut: SystemShortcut, from previous: Registration, in previousMode: Mode, to native: Native) -> [Delivery] {
+            previous.listeners.compactMap { listener in
+                let next = availability(for: listener, native: native, in: mode)
+                return availability(for: listener, native: previous.native, in: previousMode) == next ? nil : .availabilityChanged(shortcut, listener, next)
+            }
+        }
+
+        func add(_ listener: Listener, to shortcut: SystemShortcut, sharing: Sharing) throws(KeyboardError) {
             let existing = registrations[shortcut]
             switch existing {
             case let registration? where !registration.listeners.isEmpty && registration.sharing != sharing:
@@ -238,9 +268,11 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             default: break
             }
             let native = reconcile(existing?.native ?? .inactive, for: shortcut, sharing: mode == .global ? sharing : nil)
+            let changes = existing.map { availabilityChanges(for: shortcut, from: $0, in: mode, to: native) } ?? []
             switch native.failure {
             case let status?:
                 registrations[shortcut]?.native = native
+                emit(changes)
                 throw .init(subject: shortcut.chord.description, reason: .carbon(status))
             case nil:
                 switch existing?.listeners.first {
@@ -250,6 +282,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 registrations[shortcut]?.native = native
                 registrations[shortcut]?.listeners.append(listener)
                 updateMenuMonitors()
+                emit(changes)
             }
         }
 
@@ -266,26 +299,29 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 default: failure = nil
                 }
                 updateMenuMonitors()
-                emit([cancelled, failure].compactMap(\.self))
+                emit([cancelled, failure].compactMap(\.self) + [.availabilityChanged(shortcut, listener, .cancelled)])
             case nil: break
             }
         }
 
-        func update() {
+        func update(for shortcut: SystemShortcut? = nil) {
+            let previousMode = mode
             let desired: Mode = GlobalHotKey.isSuspended ? .suspended : trackingMenus.isEmpty ? .global : .menu
-            let closing = mode == desired ? [] : registrations.keys.flatMap { shortcut in endPress(for: shortcut, with: .cancelled) }
+            let affected = (previousMode == desired ? shortcut : nil).map { [$0] } ?? Array(registrations.keys)
+            let closing = previousMode == desired ? [] : affected.flatMap { endPress(for: $0, with: .cancelled) }
             mode = desired
-            let failures = registrations.flatMap { shortcut, registration -> [Delivery] in
-                let next = refresh(registration, for: shortcut)
-                return switch (next?.listeners, next?.native.failure) {
-                case (let listeners?, let status?) where status != registration.native.failure: listeners.map { .unavailable(shortcut, $0, status) }
-                default: []
+            let changes = affected.flatMap { shortcut -> [Delivery] in
+                switch registrations[shortcut] {
+                case let previous?:
+                    let next = refresh(previous, for: shortcut)
+                    return next.map { availabilityChanges(for: shortcut, from: previous, in: previousMode, to: $0.native) } ?? []
+                case nil: return []
                 }
             }
             updateMenuMonitors()
             let admissible = mode == .global
             GlobalHotKey.input.withLock { $0 = admissible }
-            emit(closing + failures)
+            emit(closing + changes)
         }
 
         private func refresh(_ registration: Registration, for shortcut: SystemShortcut) -> Registration? {
@@ -315,8 +351,8 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             switch UInt32(exactly: UInt64(generation) + 1) {
             case let id?:
                 generation = id
-                do throws(DomainError<KeyboardReason>) {
-                    let reference = try unsafe DomainError.checking(subject: shortcut.chord.description) { (value: inout EventHotKeyRef?) in
+                do throws(KeyboardError) {
+                    let reference = try unsafe KeyboardError.checking(subject: shortcut.chord.description) { (value: inout EventHotKeyRef?) in
                         unsafe RegisterEventHotKey(
                             UInt32(shortcut.keyCode), shortcut.modifierMask.carbonModifiers, EventHotKeyID(signature: Self.signature, id: id), GetApplicationEventTarget(), sharing.options, &value)
                     }
@@ -334,7 +370,7 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
             case (.some, .some): deliveries?.append(contentsOf: events)
             case (nil, .some):
                 deliveries = events[...]
-                while let delivery = deliveries?.popFirst() { deliver(delivery) }
+                sequence(state: ()) { [self] _ in deliveries?.popFirst() }.forEach(deliver)
                 deliveries = nil
             case (_, nil): break
             }
@@ -355,11 +391,13 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 default: break
                 }
             case .immediate(let listener, let kind): listener.deliver(kind)
-            case .unavailable(let shortcut, let listener, let status):
-                switch availability(of: listener.id, for: shortcut) {
-                case .unavailable(let current) where current == status: listener.deliver(.unavailable(status))
+            case .availabilityChanged(let shortcut, let listener, let status) where availability(of: listener.id, for: shortcut) == status:
+                listener.availabilityChanged?()
+                switch status {
+                case .unavailable(let failure) where availability(of: listener.id, for: shortcut) == status: listener.deliver(.unavailable(failure))
                 default: break
                 }
+            case .availabilityChanged: break
             }
         }
 
@@ -457,10 +495,12 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
         }
 
         private func drainMenuEvents() {
-            let app = NSApplication.shared
-            while let head = app.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: false), let shortcut = localTarget(for: head),
-                let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: true)
-            { handleLocal(event, as: shortcut) }
+            sequence(state: NSApplication.shared) { [self] app -> (NSEvent, SystemShortcut)? in
+                let head = app.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: false)
+                return head.flatMap(localTarget(for:)).flatMap { shortcut in
+                    app.nextEvent(matching: .any, until: .distantPast, inMode: .eventTracking, dequeue: true).map { event in (event, shortcut) }
+                }
+            }.forEach { event, shortcut in handleLocal(event, as: shortcut) }
         }
 
         private func localTarget(for event: NSEvent) -> SystemShortcut? {
@@ -476,8 +516,13 @@ public struct GlobalHotKeyEvent: Equatable, Hashable, Sendable {
                 }
                 let observed = mode == .menu ? SystemShortcut(event: event, functionHeld: CGEventSource.keyState(.combinedSessionState, key: Key.Special.fn.codes.key)) : nil
                 return observed.flatMap { candidate in
-                    let lower = SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
-                    return [candidate, lower].first { registrations[$0]?.acceptsMenuEvents == true }
+                    switch (registrations[candidate]?.acceptsMenuEvents, candidate.modifierMask.contains(.capsLock)) {
+                    case (true?, _): candidate
+                    case (_, true):
+                        let ordinary = SystemShortcut(keyCode: candidate.keyCode, modifierMask: candidate.modifierMask.subtracting(.capsLock))
+                        return registrations[ordinary]?.acceptsMenuEvents == true ? ordinary : nil
+                    default: nil
+                    }
                 }
             case .keyDown, .keyUp: return localClaims[event.keyCode]
             default: return nil

@@ -31,6 +31,8 @@ internal sealed record EdgeTrack<TGeometry>(Point3d At, EdgeSlide Slide, TGeomet
 
 [SupportedOSPlatform("macos27.0")]
 internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
+    private delegate rasm_rhino_status SliderEntry<T>(rasm_rhino_edge_slider* slider, T* result) where T : unmanaged;
+
     private EdgeSlider(nint created) : base(ownsHandle: true) => SetHandle(created);
 
     public static IO<EdgeSlider> Of(GeometryBase geometry, Seq<ComponentIndex> components, double minimumEdgeLength) =>
@@ -55,7 +57,7 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
 
     public IO<EdgeTrack<TGeometry>> Track<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase =>
         (from tracked in Native.Call<rasm_rhino_edge_slider_track_result>(point,
-             (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_track((rasm_rhino_edge_slider*)handle, point, slide.Lowered, made))
+             (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_track(slider, point, slide.Lowered, result)))
          from typed in IO.lift(() => {
              GeometryBase? geometry = Interop.CreateFromNativePointer((nint)tracked.geometry);
              return Conversions.Cast<TGeometry>(geometry, point).Match(
@@ -68,7 +70,20 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
          select new EdgeTrack<TGeometry>(tracked.point, EdgeSlide.Of(tracked.slide), typed)).Uninterruptible();
 
     public IO<TGeometry> Slide<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase =>
-        Native.Made<TGeometry>(slide, (_, made) => NativeMethods.rasm_rhino_modeling_edge_slider_slide((rasm_rhino_edge_slider*)handle, slide.Lowered, (void**)made));
+        Native.Made<TGeometry>(slide, (_, made) => WhileOpen(made, (slider, result) => NativeMethods.rasm_rhino_modeling_edge_slider_slide(slider, slide.Lowered, (void**)result)));
+
+    private rasm_rhino_status WhileOpen<T>(T* result, SliderEntry<T> entry) where T : unmanaged {
+        bool retained = false;
+        try {
+            DangerousAddRef(ref retained);
+            return entry((rasm_rhino_edge_slider*)handle, result);
+        } catch (ObjectDisposedException) when (!retained) {
+            return rasm_rhino_status.missing;
+        } finally {
+            if (retained)
+                DangerousRelease();
+        }
+    }
 
     protected override bool ReleaseHandle() {
         NativeMethods.rasm_rhino_modeling_edge_slider_destroy((rasm_rhino_edge_slider*)handle);

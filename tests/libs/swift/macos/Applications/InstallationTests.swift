@@ -1,6 +1,5 @@
 import AppKit
 import Applications
-import Encoding
 import Foundation
 import Testing
 import TestSupport
@@ -59,7 +58,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
         #expect(matchesDetails)
 
         let mismatch = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.other.app")
-        let error = #expect(throws: DomainError<ApplicationReason>.self) { try Installation(at: bundle, matching: mismatch) }
+        let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle, matching: mismatch) }
         let outsideScope = error?.reason == .outsideScope
         #expect(outsideScope)
     }
@@ -67,7 +66,7 @@ private func writePlist(_ dictionary: [String: Any], to url: URL) throws {
     @Test func throwsAbsentWhenBundleHasNoInfoPlist() throws {
         let bundle = try #require(TemporaryDirectory.current).appending(component: "Fixture.app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: bundle.appending(component: "Contents", directoryHint: .isDirectory), withIntermediateDirectories: true)
-        let error = #expect(throws: DomainError<ApplicationReason>.self) { try Installation(at: bundle) }
+        let error = #expect(throws: ApplicationError.self) { try Installation(at: bundle) }
         let absent = error?.reason == .absent
         #expect(absent)
     }

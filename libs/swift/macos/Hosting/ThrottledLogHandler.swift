@@ -11,6 +11,7 @@ private enum Diagnostic: Hashable, Sendable {
         let parent: Int?
         let domain: String
         let code: Int
+        let reason: String?
     }
 
     case error(Logger.Level, [Cause])
@@ -70,8 +71,13 @@ package struct ThrottledLogHandler: LogHandler {
         let available = handler.logLevel <= event.level ? event : nil
         _ = available.map { event in
             let diagnostic: Diagnostic =
-                event.error.map { error in .error(event.level, EncodedError(error: error).causes().map { node in .init(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code) }) }
-                ?? .message(event.level, event.message.description, metadata: metadata.merging(event.metadata ?? [:]) { _, stated in stated }.mapValues(\.description))
+                event.error.map { error in
+                    .error(
+                        event.level,
+                        EncodedError(error: error).diagnosticCauses.map { node in
+                            .init(parent: node.parent, domain: node.bridged.domain, code: node.bridged.code, reason: (node.original as? any ModuleError)?.reason.caseName)
+                        })
+                } ?? .message(event.level, event.message.description, metadata: metadata.mapValues(\.description))
             let count = occurrences.record(diagnostic)
             switch count {
             case 1: handler.log(event: event)

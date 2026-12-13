@@ -122,12 +122,12 @@ rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol
     $CARGO_HOME/registry/src/index.crates.io-*/<crate>-<version> --glob '*.rs'
 ```
 
-Rust compiler and standard library declaration of the active toolchain from components `rustc-dev` and `rust-src`, and Cargo, Clippy, rustfmt, and rust-analyzer from `<rust-source>`, the toolchain's `rustc-<channel>-src.tar.xz` unpacked:
+Rust compiler and standard library declarations of the active toolchain from components `rustc-dev` and `rust-src`, and Cargo, Clippy, rustfmt, and rust-analyzer from workspace package `rustc-source`:
 
 ```bash
 rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol>\b' \
     "$(rustc --print sysroot)/lib/rustlib/rustc-src/rust/compiler" "$(rustc --print sysroot)/lib/rustlib/src/rust/library" --glob '*.rs'
-rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol>\b' <rust-source>/src/tools/<tool> --glob '*.rs'
+rg -n -A8 '^\s*pub (\w+ )*(fn|struct|enum|trait|type|const|static|macro) <Symbol>\b' "$(nix build .#rustc-source --no-link --print-out-paths)/src/tools/<tool>" --glob '*.rs'
 ```
 
 MSBuild target with `Condition`, `Inputs`, and `DependsOnTargets` across the SDK `global.json` resolves, package targets under `build/` or `buildTransitive/`:

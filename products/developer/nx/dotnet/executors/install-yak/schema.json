@@ -6,7 +6,7 @@
         "name": {
             "type": "string",
             "minLength": 1,
-            "description": "Yak package name passed to yak uninstall before installing the built archive"
+            "description": "Name of the Rhino package being installed"
         },
         "__unparsed__": {
             "type": "array",
@@ -22,5 +22,5 @@
     },
     "required": ["name"],
     "additionalProperties": true,
-    "description": "Installs built Rhino Yak archives on macOS or Windows after uninstalling any earlier version"
+    "description": "Installs the built Rhino Yak archive on macOS or Windows through the Rhino Package Manager"
 }

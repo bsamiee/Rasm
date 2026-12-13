@@ -1,6 +1,5 @@
 import CoreGraphics
 import CustomDump
-import Encoding
 import Foundation
 import Tagged
 import Testing
@@ -21,7 +20,7 @@ private func makeDisplay(id: CGDirectDisplayID, bounds: CGRect, isMain: Bool = f
         expectNoDifference(status.errorCode, Int(CGError.cannotComplete.rawValue))
         expectNoDifference(status.name, "kCGErrorCannotComplete")
 
-        let error = DomainError<DesktopReason>(subject: "display", reason: .graphics(status)) as NSError
+        let error = DesktopError(subject: "display", reason: .graphics(status)) as NSError
         expectNoDifference(error.userInfo[NSUnderlyingErrorKey] as? GraphicsStatus, status)
     }
 

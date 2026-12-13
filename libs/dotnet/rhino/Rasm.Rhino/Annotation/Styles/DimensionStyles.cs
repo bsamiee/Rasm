@@ -7,7 +7,6 @@ using Rasm.Rhino.Document.Units;
 using Rasm.Rhino.Persistence;
 using Rhino;
 using Rhino.DocObjects;
-using DistanceDisplayMode = Rhino.UI.DistanceDisplayMode;
 
 namespace Rasm.Rhino.Annotation.Styles;
 
@@ -40,9 +39,7 @@ public static class DimensionStyles {
     };
 
     private static Func<DimensionStyle, bool> InUse(RhinoDoc doc) =>
-        toHashSet(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-            ObjectTypeFilter = ObjectType.Annotation | ObjectType.ClipPlane, HiddenObjects = true, ReferenceObjects = true, IdefObjects = true,
-        })).Choose(static user => user switch {
+        toHashSet(ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.ClipPlane).Choose(static user => user switch {
             AnnotationObjectBase annotation => Some(annotation.AnnotationGeometry.DimensionStyleId),
             ClippingPlaneObject plane => Some(plane.ClippingPlaneGeometry.DimensionStyleId),
             _ => Option<Guid>.None,
@@ -110,7 +107,7 @@ public static class DimensionStyles {
 
     public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent) =>
         from held in parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation))
-        from effective in use(Products.Of(() => annotation.GetDimensionStyle(held)))
+        from effective in use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held))))
         select effective;
 
     // --- [AUTHORING]
@@ -150,15 +147,10 @@ public static class DimensionStyles {
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
                      (Page(metrics.ExtensionGap), Page(metrics.ExtensionOvershoot), Page(metrics.ReferenceLineLength));
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
-                     Digits(staged.DimensionLengthDisplay, resolution, staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber)),
-                     Digits(staged.AlternateDimensionLengthDisplay, resolution, staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber)));
+                     resolution.Precision(staged.DimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber))),
+                     resolution.Precision(staged.AlternateDimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber))));
              })
              select written).Bracket());
-
-    private static int Digits(DimensionStyle.LengthDisplay display, Resolution resolution, UnitSystem system) =>
-        resolution.Precision(
-            display is DimensionStyle.LengthDisplay.InchesFractional or DimensionStyle.LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal,
-            LengthUnit.FromKnownUnitSystem(system));
 
     private static IO<double> Advance(DimensionStyle staged) =>
         (from probe in use(() => staged.Duplicate())
@@ -170,9 +162,15 @@ public static class DimensionStyles {
 
     public static IO<Unit> Override(RhinoDoc doc, AnnotationBase annotation, Seq<Step<DimensionStyle>> steps) =>
         (from effective in Effective(doc, annotation, None)
-         from child in Products.Of(() => effective.Duplicate("", Guid.Empty, annotation.DimensionStyleId))
-         from edited in Edits.Apply(Stage.InPlace<DimensionStyle>(), child, steps)
-         from assigned in Products.Accepted(() => annotation.SetOverrideDimStyle(edited))
+         from edited in Edits.Apply(Stage.InPlace<DimensionStyle>(), effective, steps)
+         from candidate in use(() => edited.Duplicate())
+         from assigned in Products.Accepted(() => {
+             candidate.ClearName();
+             candidate.ClearId();
+             candidate.ClearIndex();
+             candidate.ParentId = annotation.DimensionStyleId;
+             return annotation.SetOverrideDimStyle(candidate);
+         })
          select assigned).Bracket();
 
     public static IO<Unit> Saved(RhinoDoc doc, AnnotationBase annotation) =>
@@ -180,7 +178,11 @@ public static class DimensionStyles {
             (from parent in Parent(doc, annotation)
              from rooted in IO.lift(Fault.Unless(!parent.IsChild, RhinoReason.Unsupported, (parent.Name, parent.ParentId)))
              from effective in Effective(doc, annotation, Some(parent))
-             from staged in use(Products.Of(() => effective.Duplicate(parent.Name, parent.Id, Guid.Empty)))
+             from staged in use(() => parent.Duplicate())
+             from copied in IO.lift(() => {
+                 staged.CopyFrom(effective);
+                 staged.ParentId = parent.ParentId;
+             })
              from saved in Products.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true))
              from cleared in Products.Accepted(annotation.ClearPropertyOverrides)
              select cleared).Bracket()).As());

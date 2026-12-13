@@ -15,23 +15,19 @@ func report(_ containers: [FilePath]) -> Report {
         + formats[.xcworkspace, default: []].map { container in (container, Result { () throws(AnalyzerError) in try workspace(container, built: built) }) }
     return Report(
         containers: outcomes.compactMap { _, outcome in try? outcome.get() },
-        failures: Dictionary(uniqueKeysWithValues: outcomes.compactMap { container, outcome in if case .failure(let error) = outcome { (container.string, error.localizedDescription) } else { nil } }))
+        failures: Dictionary(
+            uniqueKeysWithValues: outcomes.compactMap { container, outcome in
+                switch outcome {
+                case .failure(let error): (container.string, error.localizedDescription)
+                case .success: nil
+                }
+            }))
 }
 
 func encoded(_ value: some Encodable) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
     return try encoder.encode(value)
-}
-
-func readAll(_ descriptor: FileDescriptor) throws -> Data {
-    var result = Data()
-    var buffer = [UInt8](repeating: 0, count: 65_536)
-    while true {
-        let count = try buffer.withUnsafeMutableBytes { raw in try unsafe descriptor.read(into: raw) }
-        guard count > 0 else { return result }
-        result.append(contentsOf: buffer[..<count])
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -55,10 +51,16 @@ struct Version: ParsableCommand {
     @Option var marketingVersion: String?
 
     func run() throws {
-        let data = try readAll(FileDescriptor.standardInput)
-        guard !data.isEmpty else { throw AnalyzerError(subject: "standard input", reason: .empty) }
-        let next = try versioned(data, to: marketingVersion)
-        guard let project = String(validating: try next.jsonRepresentation(), as: UTF8.self) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        let next =
+            switch try FileHandle.standardInput.readToEnd() {
+            case let data? where !data.isEmpty: try versioned(data, to: marketingVersion)
+            case .some, nil: throw AnalyzerError(subject: "standard input", reason: .empty)
+            }
+        let project =
+            switch String(validating: try next.jsonRepresentation(), as: UTF8.self) {
+            case let text?: text
+            case nil: throw CocoaError(.fileWriteInapplicableStringEncoding)
+            }
         try FileDescriptor.standardOutput.writeAll(encoded(Versioned(version: next.buildSettings[marketingSetting]?.text, project: project)))
     }
 }

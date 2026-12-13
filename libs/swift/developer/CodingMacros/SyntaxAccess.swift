@@ -39,14 +39,7 @@ func requireAnnotatedEnum(macro: String, declaration: some DeclGroupSyntax, in c
         try validate(configured.diagnostics, in: context)
         return configured
     }
-    let inheritedAccess = owners.first?.as(ExtensionDeclSyntax.self).flatMap { accessModifier(in: $0.modifiers) }
-    let access =
-        (accessModifier(in: target.modifiers) ?? inheritedAccess).map { modifier -> DeclModifierListSyntax in
-            switch modifier.name.tokenKind {
-            case .keyword(.public), .keyword(.package): [modifier.trimmed]
-            default: []
-            }
-        } ?? []
+    let access = memberAccess(on: target, owner: owners.first)
     let outerParameters = owners.flatMap { $0.asProtocol((any WithGenericParametersSyntax).self)?.genericParameterClause?.parameters.map(\.name) ?? [] }
     let genericNames = Set((parameters.map(\.name) + outerParameters).map(unescape))
     return AnnotatedEnum(declaration: target, owner: owners.first, members: conditionalMembers(in: original, configured: regions), access: access, genericNames: genericNames)
@@ -70,6 +63,14 @@ func nominalName(of type: TypeSyntax) -> String? {
 }
 
 extension AttributeSyntax { func argument(named label: String) -> ExprSyntax? { arguments?.as(LabeledExprListSyntax.self)?.first { $0.label?.text == label }?.expression } }
+
+func memberAccess(on declaration: some DeclGroupSyntax, owner: (any DeclGroupSyntax)?) -> DeclModifierListSyntax {
+    let modifier = accessModifier(in: declaration.modifiers) ?? owner?.as(ExtensionDeclSyntax.self).flatMap { accessModifier(in: $0.modifiers) }
+    return switch modifier {
+    case let access? where [.keyword(.public), .keyword(.package)].contains(access.name.tokenKind): [access.trimmed]
+    default: []
+    }
+}
 
 private func accessModifier(in modifiers: DeclModifierListSyntax) -> DeclModifierSyntax? {
     modifiers.first { modifier in

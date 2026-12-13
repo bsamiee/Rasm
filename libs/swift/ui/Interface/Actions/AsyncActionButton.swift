@@ -1,4 +1,5 @@
 public import ConcurrencyExtras
+internal import CoreText
 public import Foundation
 internal import Observation
 public import SwiftUI
@@ -182,6 +183,21 @@ extension EnvironmentValues {
     @Entry public var actionStatusMessage: String?
     @Entry public var actionPresentation: ActionPresentation = .standard
     @Entry public var actionTriggerCenter: ActionTriggerCenter?
+
+    public var buttonMetrics: (font: Font, padding: CGSize, minimumDimension: CGFloat) {
+        let spacing = theme.spacing
+        let (horizontal, vertical, font): (CGFloat, CGFloat, Font) =
+            switch controlSize {
+            case .mini: (spacing.xs + spacing.xxs, spacing.xxs, theme.typography.caption)
+            case .small: (spacing.sm, spacing.xs, theme.typography.subheadline)
+            case .large: (spacing.lg, spacing.sm, theme.typography.headline)
+            case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, theme.typography.title3)
+            case .regular, _: (spacing.md, spacing.xs + spacing.xxs, theme.typography.body)
+            }
+        let resolved = font.resolve(in: fontResolutionContext).ctFont
+        let height = VerticalTextMetrics.snappedToPixel(CTFontGetAscent(resolved) + CTFontGetDescent(resolved), pixelLength: pixelLength)
+        return (font, CGSize(width: horizontal, height: vertical), max(spacing.xl, height + 2 * vertical))
+    }
 }
 
 extension View {
@@ -207,8 +223,7 @@ public struct SurfaceButtonStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     @Environment(\.actionExecution) private var actionExecution
     @Environment(\.actionPresentation) private var presentation
-    @Environment(\.controlSize) private var controlSize
-    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.buttonMetrics) private var metrics
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
     @Environment(\.appearsActive) private var appearsActive
@@ -223,22 +238,19 @@ public struct SurfaceButtonStyle: ButtonStyle {
     // --- [BODY]
 
     @ContentBuilder public func makeBody(configuration: Configuration) -> some View {
-        Group {
-            switch explicitShape ?? presentation.shape {
-            case .automatic, .rounded: button(configuration, in: theme.radii.concentricShape(tier: .control)).focusVisibleRing(isFocused: isFocused)
-            case .capsule: button(configuration, in: Capsule()).focusVisibleRing(isFocused: isFocused, in: Capsule())
-            case .circle: button(configuration, in: Circle(), square: true).focusVisibleRing(isFocused: isFocused, in: Circle())
-            }
+        switch explicitShape ?? presentation.shape {
+        case .automatic, .rounded: button(configuration, in: theme.surfaceShape(.control))
+        case .capsule: button(configuration, in: Capsule())
+        case .circle: button(configuration, in: Circle(), square: true)
         }
     }
 
     private func button(_ configuration: Configuration, in outline: some Shape, square: Bool = false) -> some View {
         let appearance = self.appearance(for: configuration)
-        let metrics = sizeMetrics
-        let target = max(theme.spacing.xl, metrics.font.resolve(in: fontContext).pointSize + 2 * metrics.verticalPadding)
+        let target = metrics.minimumDimension
         let layout = square ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(appearance.foreground).padding(.horizontal, square ? metrics.verticalPadding : metrics.horizontalPadding).padding(
-            .vertical, metrics.verticalPadding
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(appearance.foreground).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width).padding(
+            .vertical, metrics.padding.height
         ).frame(minWidth: target, minHeight: target)
         return Group {
             switch appearance.tier {
@@ -247,22 +259,11 @@ public struct SurfaceButtonStyle: ButtonStyle {
             }
         }.contentShape([.interaction, .focusEffect], outline).interactiveControl(execution: actionExecution, isPressed: configuration.isPressed, in: outline) { state in
             isHovered = state.pointer == .hovered
-        }.focusEffectDisabled().scaleEffect(isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? 0.98 : 1.0).motionAnimation(.micro, value: configuration.isPressed)
+        }.focusEffectDisabled().focusVisibleRing(isFocused: isFocused, in: outline).scaleEffect(isEnabled && configuration.isPressed && motionPolicy.permitsSpatialMotion ? 0.98 : 1.0).motionAnimation(
+            .micro, value: configuration.isPressed)
     }
 
     // --- [APPEARANCE]
-
-    private var sizeMetrics: (horizontalPadding: CGFloat, verticalPadding: CGFloat, font: Font) {
-        let spacing = theme.spacing
-        return switch controlSize {
-        case .mini: (spacing.xs + spacing.xxs, spacing.xxs, theme.typography.caption)
-        case .small: (spacing.sm, spacing.xs, theme.typography.subheadline)
-        case .regular: (spacing.md, spacing.xs + spacing.xxs, theme.typography.body)
-        case .large: (spacing.lg, spacing.sm, theme.typography.headline)
-        case .extraLarge: (spacing.lg + spacing.xs, spacing.sm + spacing.xxs, theme.typography.title3)
-        @unknown default: (spacing.md, spacing.xs + spacing.xxs, theme.typography.body)
-        }
-    }
 
     private func appearance(for configuration: Configuration) -> (tier: SurfaceTier?, foreground: SwiftUI.Color) {
         let prominence: ControlProminence =
@@ -460,12 +461,9 @@ struct ActionIconLabel: View {
     let systemImage: String
     let title: Text
 
-    @Environment(\.theme) private var theme
-    @Environment(\.font) private var font
-    @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.buttonMetrics.minimumDimension) private var target
 
     var body: some View {
-        let target = max(theme.spacing.xl, (font ?? theme.typography.body).resolve(in: fontContext).pointSize + 2 * theme.spacing.xs)
         Label {
             title
         } icon: {

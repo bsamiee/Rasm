@@ -12,91 +12,97 @@ internal delegate SKRuntimeEffect? Compiler(string sksl, out string errors);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+internal sealed record PaintTarget(SKColorSpace Space, SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<Metric, float> Metric, Func<GlyphSource, Option<SKPicture>> Art) {
+    internal static readonly PaintTarget s_probe = new(SKColorSpace.CreateSrgb(), SKRect.Create(1f, 1f), static _ => None, static metric => metric.Default, static _ => None);
+
+    internal Corners Corners { get; init; } = Corners.Square;
+    internal float Clock { get; init; }
+    internal Option<SKPoint> Pointer { get; init; }
+}
+
+[SmartEnum<string>(SkipIComparable = true)]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
+internal sealed partial class Uniform {
+    private static readonly SKPoint s_away = new(float.PositiveInfinity, float.PositiveInfinity);
+
+    public static readonly Uniform Size = new("size", static target => target.Frame.Size);
+    public static readonly Uniform Clock = new("time", static target => target.Clock);
+    public static readonly Uniform Radii = new("corners", static target => target.Corners.Clockwise.ToArray());
+    public static readonly Uniform Pointer = new("pointer", static target => target.Pointer.Map(at => at - target.Frame.Location).IfNone(s_away));
+
+    [UseDelegateFromConstructor]
+    internal partial SKRuntimeEffectUniform Value(PaintTarget target);
+}
+
 internal sealed record RuntimeEffect {
 
     // --- [STATE]
 
-    private RuntimeEffect(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
-        (Program, Colors, Floats, Children) = (program, colors, floats, children);
+    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
+        (Program, Reads, Colors, Floats, Children) = (program, reads, colors, floats, children);
 
     private SKRuntimeEffect Program { get; }
+    private Seq<Uniform> Reads { get; }
     private HashMap<string, ColorValue> Colors { get; }
     private HashMap<string, Metric> Floats { get; }
     private HashMap<string, Material> Children { get; }
 
     internal Seq<GlyphSource> Arts => Children.Values.ToSeq().Bind(static child => child.Arts);
 
-    internal bool Timed => Program.Uniforms.Contains(Clock, StringComparer.Ordinal) || Children.Values.Exists(static child => child.Timed);
+    internal bool Timed => Reads.Exists(static uniform => uniform == Uniform.Clock) || Children.Values.Exists(static child => child.Timed);
 
-    internal bool Pointing => Program.Uniforms.Contains(Pointer, StringComparer.Ordinal) || Children.Values.Exists(static child => child.Pointing);
+    internal bool Pointing => Reads.Exists(static uniform => uniform == Uniform.Pointer) || Children.Values.Exists(static child => child.Pointing);
 
     // --- [VALIDATION]
-
-    private static readonly Seq<string> s_implicit = [Size, Clock, Radii, Pointer];
 
     internal static Fin<RuntimeEffect> Validated(Compiler compile, string sksl, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) =>
         compile(sksl, out string errors) switch {
             null => Fault.Of(UIReason.Refused, errors),
-            var program => Declared(program, colors, floats, children) switch {
-                Fin<Unit>.Fail refused => Released(program, refused.Error),
-                _ => new RuntimeEffect(program, colors, floats, children),
-            },
+            var program => Declared(program, colors, floats, children).MapFail(refused => {
+                program.Dispose();
+                return refused;
+            }),
         };
 
-    private static Fin<RuntimeEffect> Released(SKRuntimeEffect program, Error refused) {
-        program.Dispose();
-        return refused;
-    }
-
-    private static Fin<Unit> Declared(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) {
+    private static Fin<RuntimeEffect> Declared(SKRuntimeEffect program, HashMap<string, ColorValue> colors, HashMap<string, Metric> floats, HashMap<string, Material> children) {
         Seq<string> stated = colors.Keys.ToSeq() + floats.Keys.ToSeq();
-        HashSet<string> bindable = toHashSet(s_implicit + stated);
+        RuntimeEffect effect = new(program, toSeq(program.Uniforms).Choose(static name => Uniform.TryGet(name, out Uniform? uniform) ? Some(uniform) : None).Strict(), colors, floats, children);
         Seq<string> stray = stated.Filter(name => !program.Uniforms.Contains(name, StringComparer.Ordinal)) + children.Keys.ToSeq().Filter(name => !program.Children.Contains(name, StringComparer.Ordinal));
-        Seq<string> unbound = toSeq(program.Uniforms).Filter(name => !bindable.Contains(name)) + toSeq(program.Children).Filter(name => !children.ContainsKey(name));
+        Seq<string> unbound = toSeq(program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !colors.ContainsKey(name) && !floats.ContainsKey(name))
+            + toSeq(program.Children).Filter(name => !children.ContainsKey(name));
         Fin<Unit> typed = Try.lift(() => {
             using SKRuntimeEffectUniforms probed = new(program);
-            WriteUniforms(probed, colors.Map(static _ => new SKColorF()), floats.Map(static _ => 0f), SKSize.Empty, 0f, Corners.Square.Clockwise, SKPoint.Empty);
+            effect.Written(probed, PaintTarget.s_probe, colors.Keys.ToSeq().Map(static name => (name, new SKColorF())));
             return unit;
-        }).Run().MapFail(error => Fault.Of(UIReason.Refused, toSeq(colors.Keys.Concat(floats.Keys)), inner: error));
+        }).Run().MapFail(error => Fault.Of(UIReason.Refused, stated, inner: error));
         return (Fault.Unless(stray.IsEmpty, UIReason.Missing, stray), Fault.Unless(unbound.IsEmpty, UIReason.Missing, unbound), typed)
-            .Apply(static (_, _, _) => unit).As();
+            .Apply((_, _, _) => effect).As();
     }
 
     // --- [BINDING]
-
-    private const string Clock = "time";
-    private const string Pointer = "pointer";
-    private const string Size = "size";
-    private const string Radii = "corners";
-
-    private static readonly SKPoint s_away = new(float.PositiveInfinity, float.PositiveInfinity);
 
     internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) =>
         Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (pair.Key, color))).As().Bind(colors => {
             using SKRuntimeEffectChildren bound = new(Program);
             try {
-                return Children.AsIterable().ToSeq().Traverse(pair => pair.Value.Shader(target).Map(made => {
+                return Children.AsIterable().ToSeq().TraverseM(pair => pair.Value.Shader(target).Map(made => {
                     using SKShader shader = made;
                     bound[pair.Key] = shader.WithLocalMatrix(local);
                     return unit;
                 })).As().Map(_ => {
                     using SKRuntimeEffectUniforms uniforms = new(Program);
-                    WriteUniforms(uniforms, toHashMap(colors), Floats.Map(target.Metric), target.Frame.Size, target.Clock, target.Corners.Clockwise,
-                        target.Pointer.Map(at => at - target.Frame.Location).IfNone(s_away));
+                    Written(uniforms, target, colors);
                     return build(Program, uniforms, bound);
                 });
             } finally {
-                foreach (SKObject? child in bound.ToArray()) child?.Dispose();
+                bound.ToArray().AsIterable().Iter(static child => child?.Dispose());
             }
         });
 
-    private static void WriteUniforms(SKRuntimeEffectUniforms uniforms, HashMap<string, SKColorF> colors, HashMap<string, float> floats, SKSize size, float clock, Seq<float> radii, SKPoint pointer) {
-        if (uniforms.Contains(Size)) uniforms[Size] = size;
-        if (uniforms.Contains(Clock)) uniforms[Clock] = clock;
-        if (uniforms.Contains(Radii)) uniforms[Radii] = radii.ToArray();
-        if (uniforms.Contains(Pointer)) uniforms[Pointer] = pointer;
-        colors.Iter((name, color) => uniforms[name] = color);
-        floats.Iter((name, value) => uniforms[name] = value);
+    private void Written(SKRuntimeEffectUniforms uniforms, PaintTarget target, Seq<(string Name, SKColorF Color)> colors) {
+        Reads.Iter(uniform => uniforms[uniform.Key] = uniform.Value(target));
+        colors.Iter(color => uniforms[color.Name] = color.Color);
+        Floats.Iter((name, metric) => uniforms[name] = target.Metric(metric));
     }
 }
 
@@ -106,17 +112,19 @@ public sealed partial class FilterFunction {
     private static readonly Matrix4x4 s_luminance = Rows(s_luma, s_luma, s_luma);
     private static readonly Matrix4x4 s_sepiaMatrix = Rows(new(0.393f, 0.769f, 0.189f), new(0.349f, 0.686f, 0.168f), new(0.272f, 0.534f, 0.131f));
     private static readonly Matrix4x4 s_hueRotation = Rows(new(-s_luma.X, -s_luma.Y, 1f - s_luma.Z), new(0.143f, 0.140f, -0.283f), new(s_luma.X - 1f, s_luma.Y, s_luma.Z));
+    private static readonly Matrix4x4 s_midGray = Matrix4x4.CreateScale(0f) with { Translation = new Vector3(0.5f) };
+    private static readonly Matrix4x4 s_negative = Matrix4x4.CreateScale(-1f) with { Translation = Vector3.One };
 
     public static readonly FilterFunction Blur = new(NonNegative, static (amount, input, _) => SKImageFilter.CreateBlur(amount, amount, input));
-    public static readonly FilterFunction Grayscale = new(NonNegative, Matrixed(static amount => (Toward(s_luminance, amount), Vector3.Zero)));
-    public static readonly FilterFunction Saturate = new(NonNegative, Matrixed(static amount => (Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount), Vector3.Zero)));
-    public static readonly FilterFunction Brightness = new(NonNegative, Matrixed(static amount => (Matrix4x4.CreateScale(amount), Vector3.Zero)));
-    public static readonly FilterFunction Contrast = new(NonNegative, Matrixed(static amount => (Matrix4x4.CreateScale(amount), new Vector3(0.5f - (0.5f * amount)))));
-    public static readonly FilterFunction HueRotate = new(float.IsFinite, Matrixed(static amount => (MathF.SinCos(float.DegreesToRadians(amount)) switch {
+    public static readonly FilterFunction Grayscale = new(NonNegative, Matrixed(static amount => Toward(s_luminance, amount)));
+    public static readonly FilterFunction Saturate = new(NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, amount)));
+    public static readonly FilterFunction Brightness = new(NonNegative, Matrixed(Matrix4x4.CreateScale));
+    public static readonly FilterFunction Contrast = new(NonNegative, Matrixed(static amount => Matrix4x4.Lerp(s_midGray, Matrix4x4.Identity, amount)));
+    public static readonly FilterFunction HueRotate = new(float.IsFinite, Matrixed(static amount => MathF.SinCos(float.DegreesToRadians(amount)) switch {
         var (sin, cos) => Matrix4x4.Lerp(s_luminance, Matrix4x4.Identity, cos) + (s_hueRotation * sin),
-    }, Vector3.Zero)));
-    public static readonly FilterFunction Invert = new(NonNegative, Matrixed(static amount => float.Min(amount, 1f) switch { var held => (Matrix4x4.CreateScale(1f - (2f * held)), new Vector3(held)) }));
-    public static readonly FilterFunction Sepia = new(NonNegative, Matrixed(static amount => (Toward(s_sepiaMatrix, amount), Vector3.Zero)));
+    }));
+    public static readonly FilterFunction Invert = new(NonNegative, Matrixed(static amount => Toward(s_negative, amount)));
+    public static readonly FilterFunction Sepia = new(NonNegative, Matrixed(static amount => Toward(s_sepiaMatrix, amount)));
 
     [UseDelegateFromConstructor]
     internal partial bool Accepts(float amount);
@@ -124,29 +132,23 @@ public sealed partial class FilterFunction {
     [UseDelegateFromConstructor]
     internal partial SKImageFilter Built(float amount, SKImageFilter? input, SKColorSpace target);
 
-    private static bool NonNegative(float amount) => amount >= 0f && float.IsFinite(amount);
+    private static bool NonNegative(float amount) => amount is >= 0f and < float.PositiveInfinity;
 
     private static Matrix4x4 Rows(Vector3 red, Vector3 green, Vector3 blue) => new(red.X, red.Y, red.Z, 0f, green.X, green.Y, green.Z, 0f, blue.X, blue.Y, blue.Z, 0f, 0f, 0f, 0f, 1f);
 
     private static Matrix4x4 Toward(Matrix4x4 full, float amount) => Matrix4x4.Lerp(full, Matrix4x4.Identity, 1f - float.Min(amount, 1f));
 
-    private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, (Matrix4x4 Rows, Vector3 Offset)> matrix) =>
+    private static Func<float, SKImageFilter?, SKColorSpace, SKImageFilter> Matrixed(Func<float, Matrix4x4> affine) =>
         (amount, input, target) => {
-            (Matrix4x4 rows, Vector3 offset) = matrix(amount);
+            Matrix4x4 rows = affine(amount);
             using SKColorFilter color = target.ColorMatrix([
-                rows.M11, rows.M12, rows.M13, 0f, offset.X,
-                rows.M21, rows.M22, rows.M23, 0f, offset.Y,
-                rows.M31, rows.M32, rows.M33, 0f, offset.Z,
+                rows.M11, rows.M12, rows.M13, 0f, rows.M41,
+                rows.M21, rows.M22, rows.M23, 0f, rows.M42,
+                rows.M31, rows.M32, rows.M33, 0f, rows.M43,
                 0f, 0f, 0f, 1f, 0f,
             ]);
             return SKImageFilter.CreateColorFilter(color, input);
         };
-}
-
-internal sealed record PaintTarget(SKColorSpace Space, SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<Metric, float> Metric, Func<GlyphSource, Option<SKPicture>> Art) {
-    internal Corners Corners { get; init; } = Corners.Square;
-    internal float Clock { get; init; }
-    internal Option<SKPoint> Pointer { get; init; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -154,11 +156,9 @@ public abstract partial record Filter {
 
     // --- [CHAINS]
 
-    internal static readonly PaintTarget s_probe = new(SKColorSpace.CreateSrgb(), SKRect.Create(1f, 1f), static _ => None, static metric => metric.Default, static _ => None);
-
     private static readonly ConcurrentDictionary<Seq<Filter>, float> s_outsets = new();
 
-    internal static float Outset(Seq<Filter> filters) => s_outsets.GetOrAdd(filters, static held => Chained(held, s_probe).Map(Reach).IfNone(0f));
+    internal static float Outset(Seq<Filter> filters) => s_outsets.GetOrAdd(filters, static held => Chained(held, PaintTarget.s_probe).Map(Reach).IfNone(0f));
 
     internal virtual Seq<GlyphSource> Arts => [];
 
@@ -171,7 +171,7 @@ public abstract partial record Filter {
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target) =>
         filters.Fold(Option<SKImageFilter>.None, (input, filter) =>
             filter.Built(target, input.ValueUnsafe()).Map(built => {
-                if (input.Case is SKImageFilter held && !ReferenceEquals(held, built)) held.Dispose();
+                input.Filter(held => !ReferenceEquals(held, built)).Iter(static held => held.Dispose());
                 return built;
             }) | input);
 
@@ -273,7 +273,7 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     private static readonly ConcurrentDictionary<Seq<Shadow>, float> s_outsets = new();
 
     internal static float Outset(Seq<Shadow> shadows) =>
-        s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Fold(0f, static (reach, shadow) => float.Max(reach, Filter.Reach(shadow.Filtered(s_probe, Filter.s_probe.Space)))));
+        s_outsets.GetOrAdd(shadows, static held => held.Filter(static shadow => !shadow.Inside).Map(static shadow => Filter.Reach(shadow.Filtered(s_probe, PaintTarget.s_probe.Space))).Max(0f));
 
     public float X { get; init; }
     public float Y { get; init; }
@@ -281,14 +281,12 @@ public sealed record Shadow(ColorValue Color, float Blur) {
     public bool Inside { get; init; }
 
     internal SKImageFilter Filtered(SKColorF color, SKColorSpace target) {
-        float grown = Inside ? -Spread : Spread;
-        using SKImageFilter? morphed = grown switch { > 0f => SKImageFilter.CreateDilate(grown, grown), < 0f => SKImageFilter.CreateErode(-grown, -grown), _ => null };
+        using SKImageFilter? morphed = (Inside ? -Spread : Spread) switch { > 0f and var grown => SKImageFilter.CreateDilate(grown, grown), < 0f and var shrunk => SKImageFilter.CreateErode(-shrunk, -shrunk), _ => null };
         using SKImageFilter moved = SKImageFilter.CreateOffset(X, Y, morphed);
         using SKImageFilter blurred = SKImageFilter.CreateBlur(Blur, Blur, moved);
-        using SKColorFilter tinted = target.Tinted(color, Inside);
-        if (!Inside) return SKImageFilter.CreateColorFilter(tinted, blurred);
-        using SKImageFilter hollow = SKImageFilter.CreateColorFilter(tinted, blurred);
-        return SKImageFilter.CreateBlendMode(SKBlendMode.SrcIn, background: null, foreground: hollow);
+        using SKImageFilter? hollowed = Inside ? SKImageFilter.CreateBlendMode(SKBlendMode.DstOut, background: null, foreground: blurred) : null;
+        using SKColorFilter tinted = target.Tinted(color, inverted: false);
+        return SKImageFilter.CreateColorFilter(tinted, hollowed ?? blurred);
     }
 }
 

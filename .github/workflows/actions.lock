@@ -10,21 +10,21 @@ workflows:
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
         - 'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756'
         - 'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
         - 'pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115'
         - 'taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
     '.github/workflows/deploy.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
         - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
     '.github/workflows/host-tests.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73'
         - 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
         - 'ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756'
         - 'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
         - 'mcneel/setup-rhino3d@095a5ff63cdb7dc8383e229fc40ffa779915b0af'
@@ -32,21 +32,21 @@ workflows:
         - 'taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
     '.github/workflows/maintenance.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
     '.github/workflows/release.yml':
         - 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
         - 'google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093'
         - 'maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90'
         - 'nuget/login@8d196754b4036150537f80ac539e15c2f1028841'
         - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
     '.github/workflows/update-pins.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        - 'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393'
 dependencies:
     'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6':
         ref: 'v4.2.2'
@@ -98,9 +98,9 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'bsamiee/parametric_forge@3dc0f24c0000a2692b7c70127b0460d5867e62fe':
+    'bsamiee/parametric_forge@0ed288fad2fb540af4264618efa6b9bc9ff51393':
         ref: 'main'
-        commit: 'sha1-3dc0f24c0000a2692b7c70127b0460d5867e62fe'
+        commit: 'sha1-0ed288fad2fb540af4264618efa6b9bc9ff51393'
         owner_id: 155845508
         repo_id: 1044457900
         uses:

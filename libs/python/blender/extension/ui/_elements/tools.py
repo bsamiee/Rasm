@@ -106,7 +106,7 @@ class Tools[S = None](msgspec.Struct, frozen=True, kw_only=True):
         widget = tool.widget.map(lambda held: identity.name(bpy.types.GizmoGroup, held.key) if isinstance(held, GizmoGroup) else rna_definition(held).identifier)
         match tool.icon:
             case Path() as packaged:
-                folder = Path(str(Icons.folder(identity)))
+                folder = Icons.folder(identity)
                 icon = (
                     Ok(folder / packaged)
                     .filter_with(lambda file: file.suffix == ".dat" and file.is_file(), lambda _: Fault.of(Reason.ABSENT, folder, member=packaged))

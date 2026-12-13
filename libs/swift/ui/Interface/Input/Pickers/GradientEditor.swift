@@ -67,7 +67,7 @@ public struct GradientEditor: View {
     // --- [BODY]
 
     public var body: some View {
-        let shape = theme.radii.concentricShape(tier: .card)
+        let shape = theme.surfaceShape(.card)
 
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             geometryAndSpaceControls
@@ -139,7 +139,7 @@ public struct GradientEditor: View {
     }
 
     private var gradientBarTrack: some View {
-        let barShape = theme.radii.concentricShape(tier: .control)
+        let barShape = theme.surfaceShape(.control)
         let reversed = layoutDirection == .rightToLeft
 
         return VStack(alignment: .leading, spacing: theme.spacing.xs) {
@@ -278,7 +278,7 @@ public struct GradientEditor: View {
                     MeshGradient(
                         width: grid.columns, height: grid.rows, points: grid.points.map { point in SIMD2(Float(point.position.x), Float(point.position.y)) },
                         colors: grid.points.map(\.color.swiftUIColor)))
-            ).clipShape(theme.radii.concentricShape(tier: .control)).frame(height: 100).accessibilityHidden(true)
+            ).clipShape(theme.surfaceShape(.control)).frame(height: 100).accessibilityHidden(true)
             Picker(selection: Binding(get: { index }, set: { selectedPoint = $0 })) {
                 ForEach(Array(grid.points.enumerated()), id: \.offset) { offset, point in
                     Label {

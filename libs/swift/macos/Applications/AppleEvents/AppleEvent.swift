@@ -1,7 +1,7 @@
 internal import Carbon.OpenScripting
 package import CoreServices.AE
 internal import Dispatch
-package import Encoding
+internal import Encoding
 package import Foundation
 internal import Processes
 
@@ -62,8 +62,8 @@ extension NSAppleEventDescriptor {
 
     package static func send<Value: Sendable>(
         _ event: sending NSAppleEventDescriptor, within deadline: Duration? = nil, options: SendOptions = [.waitForReply, .neverInteract, SendOptions(rawValue: UInt(kAEDoNotPromptForUserConsent))],
-        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(DomainError<AppleEventReason>) -> Value
-    ) async throws(DomainError<AppleEventReason>) -> Value {
+        formatOffending: (@Sendable (NSAppleEventDescriptor) -> String?)? = nil, reading: @escaping @Sendable (NSAppleEventDescriptor) throws(AppleEventError) -> Value
+    ) async throws(AppleEventError) -> Value {
         let code = UInt64(eventClass: event.eventClass, eventID: event.eventID).codeString
         let address = event.attributeDescriptor(forKeyword: AEKeyword(keyAddressAttr))
         let process = address.flatMap { address in
@@ -73,35 +73,20 @@ extension NSAppleEventDescriptor {
         }
         let subject = process.flatMap(ProcessInstance.name(of:)).map { name in "\(code) (\(name))" } ?? code
         let expires = deadline.map { duration in ContinuousClock.now.advanced(by: duration) }
-        try DomainError<AppleEventReason>.catching(subject: subject) { try Task.checkCancellation() }
-        let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, DomainError<AppleEventReason>>.self, bufferingPolicy: .bufferingOldest(1))
+        try AppleEventError.catching(subject: subject) { try Task.checkCancellation() }
+        let (outcomes, outcome) = AsyncStream.makeStream(of: Result<Value, AppleEventError>.self, bufferingPolicy: .bufferingOldest(1))
         let worker = Task(executorPreference: appleEventQueue) {
             defer { outcome.finish() }
             outcome.yield(
-                Result { () throws(DomainError<AppleEventReason>) -> Value in
-                    try DomainError<AppleEventReason>.catching(subject: subject) { try Task.checkCancellation() }
+                Result { () throws(AppleEventError) -> Value in
+                    try AppleEventError.catching(subject: subject) { try Task.checkCancellation() }
                     let timeout: TimeInterval =
                         switch expires.map({ instant in ContinuousClock.now.duration(to: instant) }) {
                         case nil: NSAppleEventTimeOutDefault
                         case let remaining? where remaining > .zero: remaining / .seconds(1)
                         case .some: throw .init(subject: subject, reason: .unanswered(AppleEventStatus(OSStatus(errAETimeout))))
                         }
-                    let reply = try DomainError<AppleEventReason>.catching(
-                        subject: subject,
-                        as: { error in
-                            let native = error as NSError
-                            return switch (native.domain, OSStatus(exactly: native.code)) {
-                            case (NSOSStatusErrorDomain, let code?):
-                                switch code {
-                                case OSStatus(errAEEventNotPermitted), OSStatus(errAEEventWouldRequireUserConsent): .notPermitted(AppleEventStatus(code), settings: AppleEventReason.automationSettings)
-                                case OSStatus(procNotFound), OSStatus(errAETargetAddressNotPermitted): .undelivered(AppleEventStatus(code))
-                                case OSStatus(errAEWaitCanceled), OSStatus(errAETimeout), OSStatus(connectionInvalid): .unanswered(AppleEventStatus(code))
-                                default: .osa(AppleEventStatus(code))
-                                }
-                            default: .foundation(native)
-                            }
-                        }
-                    ) { try event.sendEvent(options: options, timeout: timeout) }
+                    let reply = try AppleEventError.catching(subject: subject) { try event.sendEvent(options: options, timeout: timeout) }
                     return switch reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? noErr {
                     case noErr: try reading(reply.paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
                     case let status:

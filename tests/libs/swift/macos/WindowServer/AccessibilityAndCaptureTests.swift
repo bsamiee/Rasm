@@ -3,7 +3,6 @@ internal import Clocks
 internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Rendering
 @unsafe @preconcurrency internal import IOSurface
@@ -27,8 +26,8 @@ private final class TestAXWindowState: Sendable {
 
     struct State: Sendable {
         var enhancedByPID: [pid_t: Bool] = [:]
-        var enhancedWriteError: DomainError<WindowServerReason>?
-        var readBackError: DomainError<WindowServerReason>?
+        var enhancedWriteError: WindowServerError?
+        var readBackError: WindowServerError?
         var framesByWindow: [CGWindowID: CGRect] = [:]
         var writeCalls: [WriteCall] = []
         var enhancedToggleCalls: [(pid: pid_t, enabled: Bool)] = []
@@ -40,27 +39,27 @@ private final class TestAXWindowState: Sendable {
 
     func makeAccess() -> AXWindowAccess {
         AXWindowAccess(
-            frame: { [self] windowID, _ throws(DomainError<WindowServerReason>) -> CGRect? in
-                try state.withLock { current throws(DomainError<WindowServerReason>) -> CGRect? in
+            frame: { [self] windowID, _ throws(WindowServerError) -> CGRect? in
+                try state.withLock { current throws(WindowServerError) -> CGRect? in
                     switch current.readBackError {
                     case let failure?: throw failure
                     case nil: current.framesByWindow[windowID]
                     }
                 }
             }, role: { _, _ in .window }, isSettable: { _, _, _ in true },
-            writeFrameAttribute: { [self] attribute, value, windowID, pid throws(DomainError<WindowServerReason>) in
+            writeFrameAttribute: { [self] attribute, value, windowID, pid throws(WindowServerError) in
                 let rect =
                     switch value {
                     case .rect(let rect): rect
-                    case .bool, .number, .text, .date: throw DomainError<WindowServerReason>(subject: attribute.rawValue, reason: .invalidValue(value))
+                    case .bool, .number, .text, .date: throw WindowServerError(subject: attribute.rawValue, reason: .invalidValue(value))
                     }
                 state.withLock { current in
                     current.writeCalls.append(WriteCall(windowID: windowID, pid: pid, attribute: attribute, frame: rect))
                     current.framesByWindow[windowID] = rect
                 }
             }, enhancedUserInterface: { [self] pid in state.withLock { current in current.enhancedByPID[pid] ?? false } },
-            setEnhancedUserInterface: { [self] enabled, pid throws(DomainError<WindowServerReason>) in
-                try state.withLock { current throws(DomainError<WindowServerReason>) in
+            setEnhancedUserInterface: { [self] enabled, pid throws(WindowServerError) in
+                try state.withLock { current throws(WindowServerError) in
                     switch current.enhancedWriteError {
                     case let failure?: throw failure
                     case nil:
@@ -94,14 +93,14 @@ private final class TestCaptureState: Sendable {
                     return current.backingStoreImages
                 }
             },
-            screenCaptureKit: { [self] _, area, shot async throws(DomainError<WindowServerReason>) -> (image: CGImage, bounds: CGRect) in
+            screenCaptureKit: { [self] _, area, shot async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) in
                 let image = state.withLock { current -> CGImage? in
                     current.scCalls += 1
                     return current.scImage
                 }
                 return switch image {
                 case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
-                case nil: throw DomainError<WindowServerReason>(subject: "mock SC", reason: .noBackingStore)
+                case nil: throw WindowServerError(subject: "mock SC", reason: .noBackingStore)
                 }
             }, markTransient: { [self] _ in state.withLock { current in current.markedTransientCount += 1 } })
     }
@@ -137,8 +136,9 @@ private final class TestCaptureState: Sendable {
         let accessor = double.makeAccess()
         let target = CGRect(x: 20, y: 40, width: 900, height: 700)
 
-        let result = try await FrameWriter(accessor: accessor, policy: FrameWritePolicy(mode: .tripleSet, suspendEnhancedUserInterface: true, verifyReadBack: true)).apply(target, to: 11, pid: 99)
-        expectNoDifference(result, target)
+        let result = await FrameWriter(accessor: accessor, policy: FrameWritePolicy(mode: .tripleSet, suspendEnhancedUserInterface: true, verifyReadBack: true)).apply(target, to: 11, pid: 99)
+        expectNoDifference(result.outcome, .applied(target))
+        #expect(result.restorationFailure == nil)
 
         let writeAttrs = double.state.withLock(\.writeCalls).map(\.attribute)
         expectNoDifference(writeAttrs, [.size, .position, .size])
@@ -162,10 +162,9 @@ private final class TestCaptureState: Sendable {
         let nilReadBackAccess = AXWindowAccess(
             frame: { _, _ in nil }, role: { _, _ in .window }, isSettable: { _, _, _ in true }, writeFrameAttribute: { _, _, _, _ in }, enhancedUserInterface: { _ in false },
             setEnhancedUserInterface: { _, _ in }, performRaise: { _, _ in }, performSystemMenuAction: { _, _, _ in })
-        await #expect(throws: DomainError<WindowServerReason>(subject: "window 11 frame", reason: .unanswered)) {
-            _ = try await FrameWriter(accessor: nilReadBackAccess, policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: false, verifyReadBack: true)).apply(
-                target, to: 11, pid: 99)
-        }
+        let refused = await FrameWriter(accessor: nilReadBackAccess, policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: false, verifyReadBack: true)).apply(
+            target, to: 11, pid: 99)
+        expectNoDifference(refused.outcome, .failure(WindowServerError(subject: "window 11 frame", reason: .unanswered)))
     }
 
     @Test func frameMotionRespectsReducedMotionAndBezierCurve() async {
@@ -197,7 +196,8 @@ private final class TestCaptureState: Sendable {
         expectNoDifference(writer.pendingCount, 2)
 
         let report = await writer.flush()
-        expectNoDifference(report, [1: .applied(CGRect(x: 50, y: 50, width: 500, height: 400)), 2: .applied(CGRect(x: 10, y: 20, width: 400, height: 300))])
+        expectNoDifference(report.outcomes, [1: .applied(CGRect(x: 50, y: 50, width: 500, height: 400)), 2: .applied(CGRect(x: 10, y: 20, width: 400, height: 300))])
+        #expect(report.restorationFailures.isEmpty)
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
@@ -236,7 +236,7 @@ private final class TestCaptureState: Sendable {
         expectNoDifference(fallbackCaptured.children, [11])
 
         captureDouble.state.withLock { current in current.backingStoreImages = [transparent] }
-        let failure = await #expect(throws: DomainError<WindowServerReason>.self) { _ = try await service.captureWindow(10) }
+        let failure = await #expect(throws: WindowServerError.self) { _ = try await service.captureWindow(10) }
         let attemptCount: Int? =
             switch failure?.reason {
             case .attempts(let attempts): attempts.count
@@ -271,37 +271,38 @@ private final class TestCaptureState: Sendable {
         expectNoDifference(clearance.unobstructedWidth, 812)
     }
 
-    @Test func frameWriterSkipsEnhancedUIForAssistiveTechAndRecoversFromElectronCannotComplete() async throws {
+    @Test func frameWriterSkipsEnhancedUIForAssistiveTechAndRecoversFromElectronCannotComplete() async {
         let target = CGRect(x: 10, y: 20, width: 800, height: 600)
         let assistiveDouble = TestAXWindowState()
         assistiveDouble.state.withLock { current in current.enhancedByPID[99] = true }
 
-        let assistiveResult = try await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99)
-        expectNoDifference(assistiveResult, target)
+        let assistiveResult = await FrameWriter(accessor: assistiveDouble.makeAccess(), isAssistiveTechnologyActive: { true }).apply(target, to: 11, pid: 99)
+        expectNoDifference(assistiveResult.outcome, .applied(target))
+        #expect(assistiveResult.restorationFailure == nil)
         expectNoDifference(assistiveDouble.state.withLock(\.enhancedToggleCalls).isEmpty, true)
 
         let electronDouble = TestAXWindowState()
         electronDouble.state.withLock { current in
             current.enhancedByPID[100] = true
-            current.enhancedWriteError = DomainError<WindowServerReason>(subject: "AXEnhancedUserInterface", reason: .unanswered)
+            current.enhancedWriteError = WindowServerError(subject: "AXEnhancedUserInterface", reason: .unanswered)
         }
-        let electronResult = try await FrameWriter(
+        let electronResult = await FrameWriter(
             accessor: electronDouble.makeAccess(), policy: FrameWritePolicy(mode: .positionThenSize, suspendEnhancedUserInterface: true, verifyReadBack: true), isAssistiveTechnologyActive: { false }
         ).apply(target, to: 12, pid: 100)
-        expectNoDifference(electronResult, target)
+        expectNoDifference(electronResult.outcome, .applied(target))
+        #expect(electronResult.restorationFailure == nil)
         expectNoDifference(electronDouble.state.withLock(\.writeCalls).map(\.attribute), [.position, .size])
 
-        electronDouble.state.withLock { current in current.readBackError = DomainError<WindowServerReason>(subject: "frame readback", reason: .unanswered) }
-        await #expect(throws: DomainError<WindowServerReason>(subject: "frame readback", reason: .unanswered)) {
-            _ = try await FrameWriter(accessor: electronDouble.makeAccess(), isAssistiveTechnologyActive: { false }).apply(target, to: 12, pid: 100)
-        }
+        electronDouble.state.withLock { current in current.readBackError = WindowServerError(subject: "frame readback", reason: .unanswered) }
+        let refused = await FrameWriter(accessor: electronDouble.makeAccess(), isAssistiveTechnologyActive: { false }).apply(target, to: 12, pid: 100)
+        expectNoDifference(refused.outcome, .failure(WindowServerError(subject: "frame readback", reason: .unanswered)))
     }
 
     @Test func processAXWorkerShutdownCancelsQueuedWorkWithoutLeakingContinuations() async {
         let worker = ProcessAXWorker(pid: 999, connectionID: 1, responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
         worker.shutdown()
         let outcome = await worker.perform { 42 }
-        expectNoDifference(outcome, .failed(DomainError<WindowServerReason>(subject: "AXWorker(999)", reason: .cancelled)))
+        expectNoDifference(outcome, .failed(WindowServerError(subject: "AXWorker(999)", reason: .cancelled)))
     }
 
     @Test func captureServiceCompositesChildSheetsOntoRootCanvas() async throws {

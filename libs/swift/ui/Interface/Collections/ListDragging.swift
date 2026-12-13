@@ -7,7 +7,7 @@ internal import UniformTypeIdentifiers
 
 struct ListDragItem<EntityID: Hashable & Sendable>: Identifiable, Sendable, Transferable {
     enum ID: Hashable, Sendable {
-        case row(UUID, EntityID)
+        case row(Namespace.ID, EntityID)
         case transferred
     }
 
@@ -29,18 +29,19 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
         case below
     }
 
-    let row: ListHierarchy<Item>.Row
+    let row: ListHierarchy<Item>.Row?
     let hierarchy: ListHierarchy<Item>
-    let scope: UUID
+    let scope: Namespace.ID
     let allows: (Item, Item.ID?, Item.ID?) -> Bool
     let move: ([Item.ID], ReorderDifference<Item.ID, Item.ID?>.Destination) -> Bool
     @Environment(\.theme) private var theme
+    @Environment(\.pixelLength) private var pixelLength
     @State private var targeted: Zone?
 
     // --- [DROP]
 
     func body(content: Content) -> some View {
-        content.contentShape(.interaction, .rect).draggable(containerItemID: ListDragItem<Item.ID>.ID.row(scope, row.id)).dropDestination(for: ListDragItem<Item.ID>.self) { _, session in
+        content.contentShape(.interaction, .rect).dropDestination(for: ListDragItem<Item.ID>.self) { _, session in
             placement(in: session).map { drop in _ = move(drop.sources, drop.destination) }
             targeted = nil
         }.dropConfiguration { session in DropConfiguration(operation: placement(in: session) == nil ? .forbidden : .move) }.onDropSessionUpdated { session in
@@ -50,10 +51,10 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
             }
         }.overlay {
             switch targeted {
-            case .inside: theme.radii.concentricShape(tier: .control).stroke(theme.colors.accent, lineWidth: 2).allowsHitTesting(false).accessibilityHidden(true)
+            case .inside: theme.surfaceShape(.control).stroke(theme.colors.accent, lineWidth: max(1, 2 * pixelLength)).allowsHitTesting(false).accessibilityHidden(true)
             case .above, .below:
-                Color.clear.overlay(alignment: targeted == .above ? .topLeading : .bottomLeading) { Rectangle().fill(theme.colors.accent).frame(height: 2) }.allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                Color.clear.overlay(alignment: targeted == .below && row != nil ? .bottomLeading : .topLeading) { Rectangle().fill(theme.colors.accent).frame(height: max(1, 2 * pixelLength)) }
+                    .allowsHitTesting(false).accessibilityHidden(true)
             case nil: EmptyView()
             }
         }
@@ -69,18 +70,19 @@ struct ListDropTarget<Item: Identifiable & Sendable>: ViewModifier where Item.ID
         }
         let fraction = session.location.y / session.size.height
         let zone: Zone =
-            switch fraction {
-            case 0.25..<0.75 where row.isBranch: .inside
-            case ..<0.5: .above
+            switch (row?.isBranch, fraction) {
+            case (true?, 0.25..<0.75): .inside
+            case (_?, ..<0.5): .above
             default: .below
             }
         let destination: ReorderDifference<Item.ID, Item.ID?>.Destination =
-            switch zone {
-            case .inside: .init(position: .end, collectionID: row.id)
-            case .above: .init(position: .before(row.id), collectionID: row.parent)
-            case .below: hierarchy.destination(after: row, excluding: Set(proposed))
+            switch (row, zone) {
+            case (nil, _): .init(position: .end, collectionID: nil)
+            case (let row?, .inside): .init(position: .end, collectionID: row.id)
+            case (let row?, .above): .init(position: .before(row.id), collectionID: row.parent)
+            case (let row?, .below): hierarchy.destination(after: row, excluding: Set(proposed))
             }
-        let scoped = !proposed.isEmpty && proposed.count == payload.count && fraction.isFinite
+        let scoped = !proposed.isEmpty && proposed.count == payload.count && session.size.height.isFinite && session.size.height > 0 && fraction.isFinite
         return scoped && hierarchy.moving(proposed, to: destination, allows: allows) != nil ? (proposed, destination, zone) : nil
     }
 }

@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { arch, platform } from 'node:process';
 import blender from '@rasm/nx-blender';
 import { install } from '@rasm/nx-blender/executors/install/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
@@ -9,16 +10,12 @@ import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
-vi.mock(import('node:process'), async (actual) => ({
-    ...(await actual()),
-    platform: 'darwin' as const,
-    arch: 'arm64' as const,
-}));
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLUGIN_MANIFEST = import.meta.resolve('@rasm/nx-blender/package.json');
 const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
+const HOST = `${platform === 'darwin' ? 'macos' : platform === 'win32' ? 'windows' : platform}-${arch}`;
+const FOREIGN = HOST === 'linux-x64' ? 'macos-arm64' : 'linux-x64';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -34,21 +31,48 @@ const packArchive = async (workspace: Workspace, archive: string, manifestText: 
 describe('@rasm/nx-blender:install', () => {
     it.for(['Installed', 'Reinstalled'])('installs the matching host-platform archive when blender reports STATUS %s', async (status, { workspace }) => {
         const log = join(workspace.root, 'blender-args.log');
+        const enabled = join(workspace.root, 'blender-enabled.log');
+        const repository = join(workspace.root, 'custom extensions');
+        const payload = join(repository, 'marker_tools', 'payload.txt');
+        const sibling = join(repository, 'another_addon', 'payload.txt');
+        mkdirSync(dirname(sibling), { recursive: true });
+        writeFileSync(sibling, 'other extension');
+        mkdirSync(dirname(payload), { recursive: true });
+        writeFileSync(payload, 'previous version');
         Workspace.prependPath(join(workspace.root, '.bin'), {
-            blender: `printf '%s\\n' "$@" > "${log}"\nprintf 'STATUS ${status} "marker_tools"\\n'`,
+            blender: [
+                'case "$1" in',
+                '--factory-startup)',
+                `    printf '%s\\n' "$@" > "${log}"`,
+                '    mkdir "$BLENDER_USER_EXTENSIONS/user_default/marker_tools"',
+                '    printf current > "$BLENDER_USER_EXTENSIONS/user_default/marker_tools/payload.txt"',
+                `    printf 'STATUS ${status} "marker_tools"\\n' ;;`,
+                '--background)',
+                '    case "$5" in',
+                `    *json.dumps*) printf '%s\\n' 'REPOSITORY ${JSON.stringify(repository)}' ;;`,
+                `    *addon_enable*) test "$(cat "${payload}")" = current && printf enabled > "${enabled}" ;;`,
+                '    *) exit 1 ;;',
+                '    esac ;;',
+                '*) exit 1 ;;',
+                'esac',
+            ].join('\n'),
         });
         workspace.install(PLUGIN_MANIFEST).write({
             '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-            'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n',
+            'tools/blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\ntype = "add-on"\nplatforms = ["${FOREIGN}", "${HOST}"]\n`,
         });
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64"]\n');
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["macos-arm64"]\n');
+        const archive = `.artifacts/blender/marker_tools/marker_tools-1.2.3-${HOST.replace('-', '_')}.zip`;
+        await packArchive(workspace, `.artifacts/blender/marker_tools/marker_tools-1.2.3-${FOREIGN.replace('-', '_')}.zip`, `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\ntype = "add-on"\nplatforms = ["${FOREIGN}"]\n`);
+        await packArchive(workspace, archive, `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\ntype = "add-on"\nplatforms = ["${HOST}"]\n`);
         const graph = await workspace.graph(blender, SETTINGS);
 
         const result = await workspace.execute(install, { graph, project: 'marker_tools', target: 'install' });
 
         expect(result).toStrictEqual({ success: true });
-        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['--command', 'extension', 'install-file', '--repo', 'user_default', '--enable', join(workspace.root, '.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip')]);
+        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['--factory-startup', '--offline-mode', '--command', 'extension', 'install-file', '--repo', 'user_default', join(workspace.root, archive)]);
+        expect(readFileSync(payload, 'utf-8')).toBe('current');
+        expect(readFileSync(sibling, 'utf-8')).toBe('other extension');
+        expect(readFileSync(enabled, 'utf-8')).toBe('enabled');
     });
 
     it('prefers explicit blenderBin and falls back to BLENDER_BIN environment variable', async ({ workspace }) => {
@@ -81,9 +105,9 @@ describe('@rasm/nx-blender:install', () => {
 
     it('refuses when only foreign-platform or wrong-version archives exist', async ({ workspace }) => {
         Workspace.prependPath(join(workspace.root, '.bin'), { blender: 'exit 0' });
-        workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64", "macos-arm64"]\n' });
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["linux-x64"]\n');
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.2-macos_arm64.zip', 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.2"\nplatforms = ["macos-arm64"]\n');
+        workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["${FOREIGN}", "${HOST}"]\n` });
+        await packArchive(workspace, `.artifacts/blender/marker_tools/marker_tools-1.2.3-${FOREIGN.replace('-', '_')}.zip`, `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["${FOREIGN}"]\n`);
+        await packArchive(workspace, `.artifacts/blender/marker_tools/marker_tools-1.2.2-${HOST.replace('-', '_')}.zip`, `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.2"\nplatforms = ["${HOST}"]\n`);
         const graph = await workspace.graph(blender, SETTINGS);
 
         await expect(workspace.execute(install, { graph, project: 'marker_tools', target: 'install' })).rejects.toThrow('marker_tools:install: missing (built platform archive)');

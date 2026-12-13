@@ -39,16 +39,16 @@ using namespace metal;
 }
 
 [[kernel]] void primitive_probe(device packed_float2* output [[buffer(0)]],
-                                const device rasm_metal_field_instruction_parameters* instructions [[buffer(1)]],
-                                const device packed_float2* points [[buffer(2)]],
-                                uint index [[thread_position_in_grid]]) {
+    const device rasm_metal_field_instruction_parameters* instructions [[buffer(1)]],
+    const device packed_float2* points [[buffer(2)]],
+    uint index [[thread_position_in_grid]]) {
     const auto instruction = instructions[index];
     const Field_sample field = field_primitive(instruction.code, float2(points[index]), float4(instruction.first), float4(instruction.second));
     output[index] = packed_float2(field.distance, field.width);
 }
 
-[[kernel]] void
-csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void csg_probe(
+    device packed_float2* output [[buffer(0)]], const device packed_float4* fields [[buffer(1)]], const device float* amount [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const float4 value = float4(fields[index]);
     const Field_sample a = {value.x, value.y};
     const Field_sample b = {value.z, value.w};
@@ -65,10 +65,10 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
 }
 
 [[kernel]] void field_vm_probe(device packed_float2* output [[buffer(0)]],
-                               const device uchar* records [[buffer(1)]],
-                               constant rasm_metal_field_program_parameters& program [[buffer(2)]],
-                               const device packed_float2* points [[buffer(3)]],
-                               uint index [[thread_position_in_grid]]) {
+    const device uchar* records [[buffer(1)]],
+    constant rasm_metal_field_program_parameters& program [[buffer(2)]],
+    const device packed_float2* points [[buffer(3)]],
+    uint index [[thread_position_in_grid]]) {
     const auto sample = field_sample(records, program, float2(points[index]));
     output[index] = packed_float2(sample.distance, sample.width);
 }
@@ -86,9 +86,9 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
 [[kernel]] void optical_probe(device float* output [[buffer(0)]], const device float* depths [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = optical_coverage(depths[index]); }
 
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
-                                 const device rasm_metal_lens_distortion_parameters* lenses [[buffer(1)]],
-                                 const device packed_float2* points [[buffer(2)]],
-                                 uint index [[thread_position_in_grid]]) {
+    const device rasm_metal_lens_distortion_parameters* lenses [[buffer(1)]],
+    const device packed_float2* points [[buffer(2)]],
+    uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 point = float2(points[index]);
     const auto forward = distorted(lens, point);
@@ -102,9 +102,9 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
 }
 
 [[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
-                                 const device rasm_metal_projection_parameters* lenses [[buffer(1)]],
-                                 const device packed_float2* points [[buffer(2)]],
-                                 uint index [[thread_position_in_grid]]) {
+    const device rasm_metal_projection_parameters* lenses [[buffer(1)]],
+    const device packed_float2* points [[buffer(2)]],
+    uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
     const auto traced = ray(lens, window_of(lens), pixel);
@@ -116,24 +116,22 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
 }
 
 [[kernel]] void projected_probe(device packed_float4* output [[buffer(0)]],
-                                constant rasm_metal_projection_parameters& lens [[buffer(1)]],
-                                const device packed_float4* views [[buffer(2)]],
-                                uint index [[thread_position_in_grid]]) {
+    constant rasm_metal_projection_parameters& lens [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    uint index [[thread_position_in_grid]]) {
     const auto result = projected(lens, window_of(lens), float4(views[index]).xyz);
     output[index] = packed_float4(result.value.point, result.value.depth, float(result.has_value));
 }
 
-[[kernel]] void rotate_probe(device packed_float4* output [[buffer(0)]],
-                             constant rasm_metal_packed_quaternion& turn [[buffer(1)]],
-                             const device packed_float4* points [[buffer(2)]],
-                             uint index [[thread_position_in_grid]]) {
+[[kernel]] void rotate_probe(
+    device packed_float4* output [[buffer(0)]], constant rasm_metal_packed_quaternion& turn [[buffer(1)]], const device packed_float4* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     output[index] = packed_float4(rotated(turn, float4(points[index]).xyz), 0.0F);
 }
 
 [[kernel]] void sample_probe(device packed_float4* output [[buffer(0)]],
-                             const device shading_sample_input* descriptors [[buffer(1)]],
-                             texture2d<float, access::read> image [[texture(0)]],
-                             uint index [[thread_position_in_grid]]) {
+    const device shading_sample_input* descriptors [[buffer(1)]],
+    texture2d<float, access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
     const auto item = descriptors[index];
     output[2U * index] = packed_float4(sampled(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
     output[2U * index + 1U] = packed_float4(sampled_associated(image, float2(item.point), item.sampling, item.reach, item.wrap, item.wrap));
@@ -159,8 +157,8 @@ csg_probe(device packed_float2* output [[buffer(0)]], const device packed_float4
     output[index * 3U + 2U] = packed_float4(unpremultiply_translucent(float4(inputs[index])));
 }
 
-[[kernel]] void
-blend_alpha_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], const device uint* modes [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+[[kernel]] void blend_alpha_probe(
+    device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], const device uint* modes [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const half4 back = half4(float4(colors[0]));
     const half4 front = half4(float4(colors[1]));
     output[index] = packed_float4(float4(blend_premultiplied(back, front, modes[index])));
@@ -188,11 +186,11 @@ blend_alpha_probe(device packed_float4* output [[buffer(0)]], const device packe
 }
 
 [[kernel]] void iris_probe(device float* output [[buffer(0)]],
-                           constant rasm_metal_iris_parameters& iris [[buffer(1)]],
-                           constant float& radius [[buffer(2)]],
-                           const device packed_float4* boxes [[buffer(3)]],
-                           rasm_metal_table_texture rule [[texture(0)]],
-                           uint index [[thread_position_in_grid]]) {
+    constant rasm_metal_iris_parameters& iris [[buffer(1)]],
+    constant float& radius [[buffer(2)]],
+    const device packed_float4* boxes [[buffer(3)]],
+    rasm_metal_table_texture rule [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
     output[index] = iris_mass(iris, radius, 0.0F, float4(boxes[index]), rule);
 }
 #endif

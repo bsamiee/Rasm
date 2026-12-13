@@ -1,7 +1,6 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
-internal import Encoding
 internal import Foundation
 internal import Synchronization
 internal import System
@@ -29,7 +28,7 @@ private final class TestServerTransport: Sendable {
     func makeTransport(windows: [WindowRecord] = [], displays: [ManagedDisplayRecord] = []) -> ServerTransport {
         ServerTransport(
             mainConnectionID: { 1 },
-            openConnection: { [self] () throws(DomainError<WindowServerReason>) -> Int32 in
+            openConnection: { [self] () throws(WindowServerError) -> Int32 in
                 state.withLock { current in
                     let assigned = current.nextConnectionID
                     current.nextConnectionID += 1
@@ -85,16 +84,16 @@ private final class TestSpaceState: Sendable {
             spaceExists: { [self] spaceID, _ in
                 state.withLock { $0.memberships.values.contains { $0.contains(spaceID) } || ($0.createdSpaces.contains { $0.id == spaceID } && !$0.destroyedSpaces.contains(spaceID)) } || spaceID == 5
             }, owns: { [self] space in state.withLock { $0.createdSpaces.contains(space) && !$0.destroyedSpaces.contains(space.id) } },
-            create: { [self] _ throws(DomainError<WindowServerReason>) in
-                try state.withLock { current throws(DomainError<WindowServerReason>) in
-                    try DomainError<WindowServerReason>.check(current.createStatus, subject: "SLSSpaceCreate")
+            create: { [self] _ throws(WindowServerError) in
+                try state.withLock { current throws(WindowServerError) in
+                    try WindowServerError.check(current.createStatus, subject: "SLSSpaceCreate")
                     let space = ParkedWindowEntry.Space(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
                     current.createdSpaces.append(space)
                     return space
                 }
             },
-            destroy: { [self] space throws(DomainError<WindowServerReason>) in
-                try state.withLock { current throws(DomainError<WindowServerReason>) in
+            destroy: { [self] space throws(WindowServerError) in
+                try state.withLock { current throws(WindowServerError) in
                     switch (current.destroyedSpaces.contains(space.id), current.createdSpaces.contains(space), current.memberships.values.contains { $0.contains(space.id) }) {
                     case (true, _, _): ()
                     case (false, true, false): current.destroyedSpaces.append(space.id)
@@ -102,9 +101,9 @@ private final class TestSpaceState: Sendable {
                     }
                 }
             },
-            move: { [self] windowID, spaceID, _ throws(DomainError<WindowServerReason>) in
-                try state.withLock { current throws(DomainError<WindowServerReason>) in
-                    try DomainError<WindowServerReason>.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
+            move: { [self] windowID, spaceID, _ throws(WindowServerError) in
+                try state.withLock { current throws(WindowServerError) in
+                    try WindowServerError.check(current.moveStatus, subject: "SLSSpaceAddWindowsAndRemoveFromSpaces")
                     current.movedCalls.append((windowID, spaceID))
                     current.memberships[windowID] = [spaceID]
                 }
@@ -227,7 +226,7 @@ private final class TestSpaceState: Sendable {
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
 
         spaceDouble.state.withLock { current in current.moveStatus = .cannotComplete }
-        #expect(throws: DomainError<WindowServerReason>.self) { try registry.recoverPendingJournal() }
+        #expect(throws: WindowServerError.self) { try registry.recoverPendingJournal() }
         expectNoDifference(FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)), true)
         expectNoDifference(spaceDouble.state.withLock(\.destroyedSpaces), [])
 
@@ -260,7 +259,7 @@ private final class TestSpaceState: Sendable {
                 ManagedDisplayRecord(displayUUID: other, spaces: [SpaceRecord(id: 101), SpaceRecord(id: 102)], currentSpaceID: 101),
                 ManagedDisplayRecord(displayUUID: displayUUID, spaces: [SpaceRecord(id: 201), SpaceRecord(id: 202)], currentSpaceID: 201)
             ]))
-        await #expect(throws: DomainError<WindowServerReason>.self) { try await switcher.switchSpace(to: .next, settlingWithin: .zero) }
+        await #expect(throws: WindowServerError.self) { try await switcher.switchSpace(to: .next, settlingWithin: .zero) }
         try await switcher.switchSpace(to: .next, settlingWithin: .zero, on: displayUUID)
         let switched = spaceDouble.state.withLock(\.switchedSpaces)
         expectNoDifference(switched.count, 1)

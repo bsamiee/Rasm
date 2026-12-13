@@ -1,5 +1,5 @@
 package import CoreGraphics
-package import Encoding
+internal import Encoding
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
@@ -24,7 +24,7 @@ package final class MenuBarClearanceMonitor: Sendable {
     private let settlingInterval: Duration
     private let maximumStatusWindowWidthFraction: Double
     private let latest = Mutex<[MenuBarClearance]?>(nil)
-    private let samples = Broadcast<Result<[MenuBarClearance], DomainError<WindowServerReason>>>()
+    private let samples = Broadcast<Result<[MenuBarClearance], WindowServerError>>()
     private let sampling = DispatchQueue(label: "Accessibility.menuBar", qos: .utility)
 
     // --- [INITIALIZATION]
@@ -74,9 +74,9 @@ package final class MenuBarClearanceMonitor: Sendable {
     private func publish(_ update: ([MenuBarClearance]) -> [MenuBarClearance]) {
         latest.withLock { current in
             let next = update(current ?? [])
-            switch exchange(&current, with: next) != next {
-            case true: samples.yield(.success(next))
-            case false: break
+            switch exchange(&current, with: next) {
+            case let previous? where previous == next: break
+            case .some, nil: samples.yield(.success(next))
             }
         }
     }
@@ -103,9 +103,9 @@ package final class MenuBarClearanceMonitor: Sendable {
             displayID: area.id, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right), notch: area.notch.map { $0.minX..<$0.maxX })
     }
 
-    package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(DomainError<WindowServerReason>) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
-        let live = try samples.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DomainError<WindowServerReason>) -> (@Sendable () -> Void)? in
-            let displays = try DomainError<WindowServerReason>.catching(subject: "display changes") { try Display.changes() }
+    package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
+        let live = try samples.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
+            let displays = try WindowServerError.catching(subject: "display changes") { try Display.changes() }
             let windows = try connection.notifications(for: [
                 .windowCreated, .windowDestroyed, .windowMoved, .windowResized, .windowShown, .windowHidden, .activeSpaceChanged, .frontmostApplicationChanged
             ]).map { _ in () }
@@ -116,16 +116,11 @@ package final class MenuBarClearanceMonitor: Sendable {
                         try Task.checkCancellation()
                         _ = await self?.refresh()
                     }
-                } catch {
-                    switch Task.isCancelled {
-                    case true: break
-                    case false: self?.samples.yield(.failure(DomainError<WindowServerReason>(subject: "menu bar changes", error)))
-                    }
-                }
+                } catch  where Task.isCancelled {} catch { self?.samples.yield(.failure(WindowServerError(subject: "menu bar changes", error))) }
             }
             return { task.cancel() }
         }
-        let initial = [()].async.compactMap { _ in self.latest.withLock { $0 }.map(Result<[MenuBarClearance], DomainError<WindowServerReason>>.success) }
+        let initial = [()].async.compactMap { _ in self.latest.withLock { $0 }.map(Result<[MenuBarClearance], WindowServerError>.success) }
         return chain(initial, live).map { try $0.get() }.removeDuplicates()
     }
 }

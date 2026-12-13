@@ -1,7 +1,7 @@
 internal import Algorithms
 public import AppKit
 internal import CasePaths
-public import Encoding
+internal import Encoding
 internal import Foundation
 internal import UniformTypeIdentifiers
 internal import WindowServer
@@ -107,7 +107,11 @@ public struct Locator: Codable, Hashable, Sendable {
 
     init(steps: [Step]) { self.steps = steps }
 
-    public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(DomainError<AutomationReason>) -> Self {
+    init(text: String) throws { steps = try Self.decoder.decode([Step].self, from: Data(text.utf8)) }
+
+    public init(from decoder: any Decoder) throws { try self.init(text: String(from: decoder)) }
+
+    public func appending(_ role: NSAccessibility.Role, matching selector: Selector) throws(AutomationError) -> Self {
         let key: Step.Key =
             switch selector {
             case .identifier(let identifier): .identifier(value: identifier)
@@ -125,9 +129,7 @@ public struct Locator: Codable, Hashable, Sendable {
 
     func appending(_ step: Step) -> Self { Self(steps: steps + CollectionOfOne(step)) }
 
-    func text() throws(DomainError<AutomationReason>) -> String { try DomainError<AutomationReason>.catching(subject: String(describing: Self.self)) { try json } }
+    func text() throws(AutomationError) -> String { try AutomationError.catching(subject: String(describing: Self.self)) { try json } }
 
     public func encode(to encoder: any Encoder) throws { try json.encode(to: encoder) }
 }
-
-extension Locator { public init(from decoder: any Decoder) throws { steps = try Self.decoder.decode([Step].self, from: Data(String(from: decoder).utf8)) } }

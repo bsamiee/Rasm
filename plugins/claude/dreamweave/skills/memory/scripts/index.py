@@ -13,6 +13,7 @@ import os
 import sys
 from typing import Annotated, Literal
 lazy import argparse
+lazy from bisect import bisect_left
 lazy from collections import Counter
 lazy from collections.abc import Callable, Container, Generator, Iterator, Mapping, Sequence
 lazy import errno
@@ -118,17 +119,19 @@ def _commit(repo: pygit2.Repository, tree_id: pygit2.Oid, headline: str, /, *, s
 
 
 def _write_atomic(target: Path, held: str, text: str, /) -> None:
-    if text != held:
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", delete_on_close=False) as staged:
-            staged.write(text.encode())
-            staged.flush()
-            os.fsync(staged.fileno())
-            staged.close()
-            try:
-                Path(staged.name).chmod(target.stat().st_mode)
-            except FileNotFoundError:
-                Path(staged.name).chmod(0o644)
-            Path(staged.name).replace(target)
+    if text == held:
+        return
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=f".{target.name}.") as directory:
+        staged = Path(directory, target.name)
+        with staged.open("wb") as handle:
+            handle.write(text.encode())
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            staged.chmod(target.stat().st_mode)
+        except FileNotFoundError:
+            staged.chmod(0o644)
+        staged.replace(target)
 
 
 # --- [VALIDATION]
@@ -157,8 +160,10 @@ def _slice_frontmatter(text: str, /) -> tuple[_Frontmatter | tuple[int, str], st
 
 
 def _wikilink_findings(body: str, stems: Container[str], /) -> Iterator[tuple[bool, int, str]]:
-    source = body.encode()
-    for event, rng in pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS) if "[[" in body else ():
+    if "[[" not in body:
+        return
+    newlines = tuple(hit.start() for hit in re.finditer(rb"\n", body.encode()))
+    for event, rng in pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS):
         match event:
             case {
                 "Start": (
@@ -166,7 +171,7 @@ def _wikilink_findings(body: str, stems: Container[str], /) -> Iterator[tuple[bo
                     | {"Image": {"link_type": {"WikiLink": {"has_pothole": bool(pothole)}}, "dest_url": str(dest)}}
                 )
             }:
-                line = source.count(b"\n", 0, rng["start"]) + 1
+                line = bisect_left(newlines, rng["start"]) + 1
                 yield pothole, line, f"link [[{dest}|...]]: aliased wikilink forbidden"
                 yield "#" in dest, line, f"link [[{dest}]]: section anchor forbidden"
                 yield "#" not in dest and dest not in stems, line, f"link [[{dest}]]: no memory file"
@@ -213,7 +218,7 @@ def _build_index(memory: Path, /) -> tuple[str, str, tuple[_Finding, ...]]:
         for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), _INDEX_LIMITS, strict=True)
         if size * 5 >= limit * 4
     )
-    return previous, text, tuple(sorted((*foreign, *(finding for *_, found, _ in read for finding in found), *sized)))
+    return previous, text, tuple(sorted((*foreign, *(*found for *_, found, _ in read), *sized)))
 
 
 def _emit_findings(findings: Sequence[_Finding], blocks: Callable[[_Finding], bool], /) -> bool:

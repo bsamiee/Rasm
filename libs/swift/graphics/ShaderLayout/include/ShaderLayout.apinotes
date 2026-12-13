@@ -1,15 +1,9 @@
 ---
 Name: ShaderLayout
 Tags:
-- Name: shader_clear_glass_flags
-  SwiftName: ClearGlassFlags
-  EnumKind: CFOptions
-- Name: shader_blur_flags
-  SwiftName: BlurFlags
-  EnumKind: CFOptions
-- Name: shader_layer_effect_flags
-  SwiftName: LayerEffectFlags
-  EnumKind: CFOptions
+- {Name: shader_clear_glass_flags, SwiftName: ClearGlassFlags}
+- {Name: shader_blur_flags, SwiftName: BlurFlags}
+- {Name: shader_layer_effect_flags, SwiftName: LayerEffectFlags}
 - Name: shader_stroke_position
   SwiftName: StrokePosition
   EnumKind: CFClosedEnum
@@ -52,6 +46,23 @@ Tags:
   Fields:
   - Name: tap_count
     SwiftName: tapCount
+- Name: shader_blur_image_field
+  SwiftName: BlurImageField
+- Name: shader_surface_blur_uniforms
+  SwiftName: SurfaceBlurUniforms
+  Fields:
+  - Name: radius_field
+    SwiftName: radiusField
+  - Name: application_mask
+    SwiftName: applicationMask
+  - Name: pixel_length
+    SwiftName: pixelLength
+  - Name: source_encoding
+    SwiftName: sourceEncoding
+  - Name: destination_encoding
+    SwiftName: destinationEncoding
+  - Name: max_lod
+    SwiftName: maxLOD
 - Name: shader_particle_uniforms
   SwiftName: ParticleUniforms
   Fields:
@@ -130,30 +141,22 @@ Tags:
     SwiftName: sumLuma
   - Name: sum_weight
     SwiftName: sumWeight
-- Name: shader_radial_menu_flags
-  SwiftName: RadialMenuFlags
-  EnumKind: CFOptions
-- Name: shader_zone_flags
-  SwiftName: ZoneFlags
-  EnumKind: CFOptions
+- {Name: shader_radial_menu_flags, SwiftName: RadialMenuFlags}
+- {Name: shader_zone_flags, SwiftName: ZoneFlags}
 - Name: shader_zone_appearance
   SwiftName: ShaderZoneAppearance
   EnumKind: CFClosedEnum
 - Name: shader_guide_kind
   SwiftName: GuideKind
   EnumKind: CFClosedEnum
-- Name: shader_border_flags
-  SwiftName: BorderFlags
-  EnumKind: CFOptions
+- {Name: shader_border_flags, SwiftName: BorderFlags}
 - Name: shader_border_style
   SwiftName: ShaderBorderStyle
   EnumKind: CFClosedEnum
 - Name: shader_border_alignment
   SwiftName: ShaderBorderAlignment
   EnumKind: CFClosedEnum
-- Name: shader_window_proxy_flags
-  SwiftName: WindowProxyFlags
-  EnumKind: CFOptions
+- {Name: shader_window_proxy_flags, SwiftName: WindowProxyFlags}
 - Name: shader_window_proxy_mode
   SwiftName: ShaderWindowProxyMode
   EnumKind: CFClosedEnum
@@ -336,8 +339,8 @@ Tags:
 - Name: shader_ripple_wave
   SwiftName: RippleWave
   Fields:
-  - Name: origin_time
-    SwiftName: originTime
+  - Name: origin_time_crest
+    SwiftName: originTimeCrest
   - Name: amp_freq_speed_decay
     SwiftName: ampFreqSpeedDecay
 - Name: shader_ripple_uniforms
@@ -374,9 +377,13 @@ Tags:
   - {Name: from_rect, SwiftName: fromRect}
   - {Name: to_rect, SwiftName: toRect}
   - {Name: field_size, SwiftName: fieldSize}
-  - {Name: field_packing, SwiftName: fieldPacking}
+  - {Name: pixel_formats, SwiftName: pixelFormats}
 - {Name: shader_paired_transition_field, SwiftName: PairedTransitionField, EnumKind: CFClosedEnum}
+- {Name: shader_paired_transition_alpha, SwiftName: PairedTransitionAlpha, EnumKind: CFClosedEnum}
 Enumerators:
+- {Name: shader_paired_transition_alpha_premultiplied, SwiftName: premultiplied}
+- {Name: shader_paired_transition_alpha_straight, SwiftName: straight}
+- {Name: shader_paired_transition_alpha_opaque, SwiftName: opaque}
 - Name: shader_clear_glass_flags_none
   SwiftName: none
 - Name: shader_clear_glass_flags_continuous

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <expected>
 #include <flat_map>
+#include <flat_set>
 #include <functional>
 #include <mdspan>
 #include <memory>
@@ -149,6 +150,12 @@ struct Value {
     rasm_rhino_transition transition{};
 };
 
+// Grips share a gesture. A component can participate in more than one grip's motion.
+struct Active_edit {
+    std::flat_set<std::uint32_t> parts;
+    std::flat_multiset<std::uint32_t> components;
+};
+
 struct Press {
     std::uint32_t part;
     bool faulted;
@@ -235,7 +242,10 @@ struct List : Protected_region::Retire_node, List_snapshot {
     std::vector<Evaluation> evaluations{};
     ankerl::unordered_dense::map<std::uint64_t, viewport::Svg> images{};
     std::shared_ptr<const Rows> pending{};
+    std::weak_ptr<Active_edit> editing{};
     rasm_rhino_handle handle{};
+
+    auto current(std::uint64_t definition) const noexcept -> bool { return !pending && defined == definition; }
 
     auto evaluation(unsigned int viewport) [[clang::lifetimebound]] -> std::optional<Evaluation&> {
         const auto found = std::ranges::find_if(evaluations, [viewport](const Evaluation& held) { return held.viewport == viewport && !held.complete; });
@@ -331,10 +341,6 @@ inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> boo
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) noexcept -> std::optional<const Shape&> {
     return primitive.shape.visit<std::optional<const Shape&>>(Overloaded{[](const Shape& shape) { return std::optional<const Shape&>{shape}; }, [](const auto&) { return std::nullopt; }});
-}
-
-inline auto written_by(const List_snapshot& list [[clang::lifetimebound]]) -> std::span<const std::uint32_t> {
-    return list.interaction.held().transform([&list](std::uint32_t part) { return std::span<const std::uint32_t>{list.rows->facts[part].writes}; }).value_or(std::span<const std::uint32_t>{});
 }
 
 inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {

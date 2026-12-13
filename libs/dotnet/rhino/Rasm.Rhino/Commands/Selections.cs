@@ -49,7 +49,7 @@ public readonly ref struct PickCandidate {
 }
 
 public sealed record PickFilterDefinition {
-    public GeometryAttributeFilter GeometryAttributeFilter { get; init; }
+    public GeometryAttributeFilter ParentAttributes { get; init; }
 
     public ObjectType ObjectTypes { get; init; }
 
@@ -101,12 +101,23 @@ public static class Selections {
 
     // --- [PICKS]
 
-    public static IO<Seq<PickCapture>> Pick(RhinoDoc doc, PickRequest request, Option<Func<ObjRef, int>> selection = default) =>
+    public static IO<Seq<PickCapture>> Pick(
+        RhinoDoc doc, PickRequest request, Option<Func<ObjRef, int>> selection = default, GeometryAttributeFilter attributes = default) =>
         Frustum(doc, request, context =>
             from picked in IO.lift(() => toSeq(doc.Objects.PickObjects(context)).Strict())
             from references in picked.TraverseM(static reference => use(Products.Of(() => reference))).As()
-            from captured in Capture(references, selection)
+            from matching in attributes == default ? IO.pure(references) : Matching(references, attributes)
+            from captured in Capture(matching, selection)
             select captured);
+
+    private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes) =>
+        (from filter in use(() => new GetObject { GeometryAttributeFilter = attributes })
+         from matching in IO.lift(() => references.Filter(reference => {
+             using GeometryBase? geometry = reference.Geometry();
+             return geometry is not null && reference.Object() is { } parent &&
+                    filter.PassesGeometryAttributeFilter(parent, geometry, reference.GeometryComponentIndex);
+         }).Strict())
+         select matching).Bracket();
 
     private static IO<Seq<PickCapture>> Capture(Seq<ObjRef> references, Option<Func<ObjRef, int>> selection) =>
         from selected in selection.TraverseM(call => IO.lift(() => Products.Each(references, (reference, index) =>
@@ -131,7 +142,7 @@ public static class Selections {
         fixed (Guid* heldIds = ids)
         fixed (PickStyle* heldStyles = styles) {
             rasm_rhino_pick_filter description = new() {
-                attributes = (uint)definition.GeometryAttributeFilter, types = definition.ObjectTypes,
+                attributes = (uint)definition.ParentAttributes, types = definition.ObjectTypes,
                 ids = heldIds, id_count = (nuint)ids.Length, styles = heldStyles, style_count = (nuint)styles.Length,
             };
             return NativeMethods.rasm_rhino_input_pick_filter_register(session, &description, callbacks, handle);

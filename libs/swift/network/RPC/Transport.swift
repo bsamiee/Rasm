@@ -15,8 +15,8 @@ public enum RPCTransport: Sendable {
     case process(Configuration)
 
     func withPeer<Value: Sendable>(
-        allowedUID: uid_t, maxLineBytes: Int, _ body: @escaping @Sendable (RPCPeer) async throws(DomainError<RPCReason>) -> Value
-    ) async throws(DomainError<RPCReason>) -> (status: TerminationStatus?, value: Value) {
+        allowedUID: uid_t, maxLineBytes: Int, _ body: @escaping @Sendable (RPCPeer) async throws(RPCError) -> Value
+    ) async throws(RPCError) -> (status: TerminationStatus?, value: Value) {
         switch self {
         case .standardStreams:
             let output = try RPCDescriptor(duplicating: .standardOutput, subject: "standard streams")
@@ -36,7 +36,7 @@ public enum RPCTransport: Sendable {
                 }
                 try Task.checkCancellation()
                 return (invoked.terminationStatus, invoked.closureResult)
-            } catch let failure as DomainError<RPCReason> { throw failure } catch { throw DomainError(subject: configuration.executable.description, cause: error) }
+            } catch let failure as RPCError { throw failure } catch { throw RPCError(subject: configuration.executable.description, cause: error) }
         }
     }
 }
@@ -59,38 +59,36 @@ final class RPCDescriptor: Sendable {
         self.subject = subject
     }
 
-    convenience init(duplicating source: FileDescriptor, subject: String) throws(DomainError<RPCReason>) {
+    convenience init(duplicating source: FileDescriptor, subject: String) throws(RPCError) {
         let descriptor = Darwin.fcntl(source.rawValue, F_DUPFD_CLOEXEC, 0)
         let copy: OwnedFileDescriptor = try Self.owned(descriptor, subject: subject)
         self.init(owning: copy, subject: subject)
     }
 
-    static func owned(_ descriptor: Int32, subject: String) throws(DomainError<RPCReason>) -> OwnedFileDescriptor {
+    static func owned(_ descriptor: Int32, subject: String) throws(RPCError) -> OwnedFileDescriptor {
         switch descriptor {
         case 0...: OwnedFileDescriptor(FileDescriptor(rawValue: descriptor))
-        default: throw DomainError(subject: subject, cause: Errno(rawValue: errno))
+        default: throw RPCError(subject: subject, cause: Errno(rawValue: errno))
         }
     }
 
-    func withPeer<Value: Sendable>(
-        reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (RPCPeer) async throws(DomainError<RPCReason>) -> Value
-    ) async throws(DomainError<RPCReason>) -> Value {
+    func withPeer<Value: Sendable>(reading input: FileDescriptor, maxLineBytes: Int, _ body: @Sendable (RPCPeer) async throws(RPCError) -> Value) async throws(RPCError) -> Value {
         let queue = DispatchQueue(label: "RPC \(subject)")
         switch Darwin.fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) {
-        case -1: throw DomainError(subject: subject, cause: Errno(rawValue: errno))
+        case -1: throw RPCError(subject: subject, cause: Errno(rawValue: errno))
         default: break
         }
         let released = Deferred<Int32>()
         let output = DispatchIO(type: .stream, fileDescriptor: descriptor.rawValue, queue: queue) { [self] error in withExtendedLifetime(self) { _ = released.resolve(error) } }
         let chunks = input.chunks(queue: queue).map { try $0.get() }
-        let result = await Result { () async throws(DomainError<RPCReason>) in
+        let result = await Result { () async throws(RPCError) in
             try await body(RPCPeer(lines: JSONLines.chunks(chunks, maxBytes: maxLineBytes), write: { line in try await output.write(line, on: queue) }))
         }
         output.close(flags: .stop)
         let cleanup = await withTaskCancellationShield { try? await released.wait() }
         let value = try result.get()
         return switch cleanup {
-        case let error? where error != 0: throw DomainError(subject: subject, cause: Errno(rawValue: error))
+        case let error? where error != 0: throw RPCError(subject: subject, cause: Errno(rawValue: error))
         default: value
         }
     }
@@ -104,10 +102,8 @@ extension DispatchIO {
         try await withTaskCancellationHandler { () async throws(Errno) in
             let result: Result<Void, Errno> = await withCheckedContinuation { continuation in
                 write(offset: 0, data: payload, queue: queue) { done, _, error in
-                    switch done {
-                    case true: continuation.resume(returning: error == 0 ? .success(()) : .failure(Errno(rawValue: error)))
-                    case false: break
-                    }
+                    let completion: Result<Void, Errno>? = done ? (error == 0 ? .success(()) : .failure(Errno(rawValue: error))) : nil
+                    _ = completion.map { outcome in continuation.resume(returning: outcome) }
                 }
             }
             try result.get()

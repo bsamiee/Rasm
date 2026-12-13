@@ -67,7 +67,8 @@ public struct MarkdownView: View {
             theme.typography.body
         ).foregroundStyle(theme.colors.primary).textSelection(.enabled).task(id: EditorDocument.Content.source(source)) {
             let parsed = await MarkdownNode.parse(source)
-            if !Task.isCancelled { nodes = parsed }
+            let current = Task.isCancelled ? nil : parsed
+            current.map { nodes = $0 }
         }
     }
 }
@@ -122,7 +123,7 @@ private struct MarkdownNodesView: View {
                 GridRow { cells(of: node.children.first { row in row.kind == .tableHeaderRow }, count: columns.count).font(theme.typography.headline) }
                 Divider()
                 ForEach(node.children.filter { row in row.kind != .tableHeaderRow }) { row in GridRow { cells(of: row, count: columns.count) } }
-            }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.radii.concentricShape(tier: .control))
+            }.padding(theme.spacing.sm).surface(.opaque(.surface), in: theme.surfaceShape(.control))
 
         default: Text(node.text)
         }
@@ -142,7 +143,7 @@ private struct MarkdownCodeBlockView: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let spans = snapshot.flatMap { snapshot in snapshot.matches(code) ? snapshot.renderingSpans : nil } ?? []
         let text = spans.reduce(into: AttributedString(code)) { text, span in Range(span.range, in: text).map { range in text[range].foregroundColor = syntax[span.role].swiftUIColor } }
 

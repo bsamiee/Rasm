@@ -7,6 +7,7 @@
 #include "graphics/shading/noise.h"
 #include "graphics/vector/bezier.h"
 #include "pigment.h"
+#include "visualization.h"
 
 using namespace metal;
 
@@ -21,6 +22,24 @@ struct Glyph_vertex {
 struct Glyph_curve {
     float3x2 points;
     uint channels;
+};
+
+struct Glyph_instance {
+    float4 extent;
+    float4x4 transform;
+    float4 bitmap_bounds;
+    uint4 bitmap;
+};
+
+struct Glyph_bitmap {
+    const device uchar4* pixels;
+    uint2 size;
+
+    auto get_width() const -> uint { return size.x; }
+
+    auto get_height() const -> uint { return size.y; }
+
+    auto read(const uint2 at) const -> float4 { return float4(pixels[at.y * size.x + at.x]) / 255.0F; }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -129,43 +148,84 @@ static inline auto glyph_field_sample(const texture2d<float> image, const float2
     output.write(clamp(distance, -reach, reach), origin + gid.xy);
 }
 
-[[vertex]] auto glyph_curves_vertex(const device float4* const glyphs [[buffer(0)]], const uint vertex_index [[vertex_id]], const uint instance [[instance_id]]) -> Glyph_vertex {
-    const device float4* const instance_data = glyphs + 5U * instance;
+[[vertex]] auto glyph_curves_vertex(const device Glyph_instance* const glyphs [[buffer(0)]],
+    const device float4* const colors [[buffer(4)]],
+    const constant float2& clip_step [[buffer(7)]],
+    const uint vertex_index [[vertex_id]],
+    const uint instance [[instance_id]]) -> Glyph_vertex {
+    const device Glyph_instance& glyph = glyphs[instance];
     const float2 uv = float2(vertex_index & 1U, vertex_index >> 1U);
-    const float4 local = instance_data[0];
-    const float2 at = local.xy + uv * local.zw;
-    const float4x4 transform = float4x4(instance_data[1], instance_data[2], instance_data[3], instance_data[4]);
-    return {transform * float4(at, 0.0F, 1.0F), at, instance};
+    const float2 at = glyph.extent.xy + uv * glyph.extent.zw;
+    const float4 clip = glyph.transform * float4(at, 0.0F, 1.0F);
+    const float2 rise = clip_step * (clip.w * colors[2U * instance + 1U].y);
+    return {float4(clip.xy + rise, clip.zw), at, instance};
 }
 
 [[fragment]] auto glyph_curves_fragment(const Glyph_vertex input [[stage_in]],
-    const device float4* const glyphs [[buffer(0)]],
+    const device Glyph_instance* const glyphs [[buffer(0)]],
     const device float4* const curves [[buffer(1)]],
     const device uint2* const bands [[buffer(2)]],
     const device uint* const indices [[buffer(3)]],
     const device float4* const colors [[buffer(4)]],
     const constant uint2& config [[buffer(5)]],
-    const constant float& embolden [[buffer(6)]]) -> float4 {
-    const float2 dx = dfdx(input.local);
-    const float2 dy = dfdy(input.local);
-    const float4 extent = glyphs[5U * input.glyph];
+    const constant float& embolden [[buffer(6)]],
+    const constant float2& clip_step [[buffer(7)]],
+    const device uchar4* const pixels [[buffer(8)]]) -> float4 {
+    const float3 local = float3(input.local * input.position.w, input.position.w);
+    const float3 dx = dfdx(local);
+    const float3 dy = dfdy(local);
+    const device Glyph_instance& glyph = glyphs[input.glyph];
+    const float4 extent = glyph.extent;
+    const uint3 bitmap = glyph.bitmap.xyz;
     const uint count = config.x;
     const auto coverage = [&](const float2 offset) {
-        const float2 at = input.local + dx * offset.x + dy * offset.y;
-        const float2 position = at;
+        const float3 at = local + dx * offset.x + dy * offset.y;
+        const float2 position = at.xy / at.z;
         const uint2 lane = min(uint2(saturate((position - extent.xy) / extent.zw) * float(count)), count - 1U);
         const uint base = input.glyph * 2U * count;
         const int horizontal = glyph_winding(curves, indices, bands[base + lane.y], position, false);
         const int vertical = glyph_winding(curves, indices, bands[base + count + lane.x], position, true);
         return 0.5F * float(int(horizontal != 0) + int(vertical != 0));
     };
-    const auto supersample = [&]() { return 0.25F * (coverage(float2(-0.375F, -0.125F)) + coverage(float2(0.125F, -0.375F)) + coverage(float2(0.375F, 0.125F)) + coverage(float2(-0.125F, 0.375F))); };
-    const auto fine = [&]() {
-        return 0.5F * supersample() + 0.125F * (coverage(float2(-0.125F, -0.375F)) + coverage(float2(0.375F, -0.125F)) + coverage(float2(0.125F, 0.375F)) + coverage(float2(-0.375F, 0.125F)));
+    const float4 reveal = colors[2U * input.glyph + 1U];
+    const float2 transverse = clip_step.x != 0.0F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+    const float opacity = glyph_reveal_opacity(input.position.xy, reveal.x, reveal.w);
+    const float4 tint = colors[2U * input.glyph];
+    const auto raster = [&]() {
+        const Glyph_bitmap tile{pixels + bitmap.x, bitmap.yz};
+        const float4 bounds = glyph.bitmap_bounds;
+        const auto sample = [&](const float2 offset) {
+            const float3 point = local + dx * offset.x + dy * offset.y;
+            const float2 uv = (point.xy / point.z - bounds.xy) / bounds.zw;
+            const float2 at = float2(uv.x, 1.0F - uv.y) * float2(tile.size);
+            return all(uv >= 0.0F) && all(uv <= 1.0F) ? bilinear(tile, at, rasm_metal_wrap_mode_code_black, rasm_metal_wrap_mode_code_black) : float4(0.0F);
+        };
+        const auto blurred = [&](const float shift) { return sample(transverse * shift); };
+        const float4 base = glyph_reveal_sample<float>(blurred, reveal.z);
+        const auto strengthened = [&]() {
+            const auto grown = [&](const float shift) {
+                const float2 at = transverse * shift;
+                return 0.25F * (sample(at + float2(-embolden, 0.0F)) + sample(at + float2(embolden, 0.0F)) + sample(at + float2(0.0F, -embolden)) + sample(at + float2(0.0F, embolden)));
+            };
+            const float4 edge = glyph_reveal_sample<float>(grown, reveal.z);
+            return edge.a > base.a ? edge : base;
+        };
+        return (embolden > 0.0F ? strengthened() : base) * (opacity * tint.a);
     };
-    const float covered = config.y > 4U ? fine() : supersample();
-    const float growth = embolden > 0.0F ? 0.25F * (coverage(float2(-embolden, 0.0F)) + coverage(float2(embolden, 0.0F)) + coverage(float2(0.0F, -embolden)) + coverage(float2(0.0F, embolden))) : 0.0F;
-    return premultiply(colors[input.glyph], max(covered, growth));
+    const auto tap = [&](const float shift) {
+        const float2 at = transverse * shift;
+        const float coarse =
+            0.25F * (coverage(at + float2(-0.375F, -0.125F)) + coverage(at + float2(0.125F, -0.375F)) + coverage(at + float2(0.375F, 0.125F)) + coverage(at + float2(-0.125F, 0.375F)));
+        const auto fine = [&]() {
+            return 0.5F * coarse
+                   + 0.125F * (coverage(at + float2(-0.125F, -0.375F)) + coverage(at + float2(0.375F, -0.125F)) + coverage(at + float2(0.125F, 0.375F)) + coverage(at + float2(-0.375F, 0.125F)));
+        };
+        const float growth =
+            embolden > 0.0F ? 0.25F * (coverage(at + float2(-embolden, 0.0F)) + coverage(at + float2(embolden, 0.0F)) + coverage(at + float2(0.0F, -embolden)) + coverage(at + float2(0.0F, embolden)))
+                            : 0.0F;
+        return max(config.y > 4U ? fine() : coarse, growth);
+    };
+    return bitmap.y > 0U ? raster() : premultiply(tint, glyph_reveal_sample<float>(tap, reveal.z) * opacity);
 }
 
 [[kernel]] auto glyph_shade(const texture2d<float, access::write> output [[texture(0)]],
@@ -255,12 +315,19 @@ static inline auto glyph_field_sample(const texture2d<float> image, const float2
 
 [[kernel]] auto dry_media(const texture2d<float, access::write> output [[texture(0)]],
     const texture2d<float> stroke [[texture(1)]],
+    const texture2d<float> substrate [[texture(2), function_constant(has_dry_substrate)]],
     const constant float4* const uniforms [[buffer(0)]],
     const constant uint& seed [[buffer(1)]],
+    const constant float4& substrate_bounds [[buffer(2), function_constant(has_dry_substrate)]],
+    const constant float2& substrate_height [[buffer(3), function_constant(has_dry_substrate)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
     constexpr sampler lookup(coord::normalized, address::clamp_to_edge, filter::linear);
-    const float2 uv = (float2(gid) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float2 position = float2(gid) + 0.5F;
+    const float2 uv = position / float2(output.get_width(), output.get_height());
     const float4 input = stroke.sample(lookup, uv);
-    const float coverage = saturate(input.x) * dry_deposit(float2(gid) + 0.5F, input.y, input.zw, uniforms[0], uniforms[1], seed);
+    const float2 page = position + uniforms[1].xy;
+    const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
+    const float threshold = dry_threshold(page, input.zw, uniforms[0], uniforms[1], seed, tooth);
+    const float coverage = saturate(input.x) * dry_contact(input.y, threshold, uniforms[0], uniforms[1].w);
     output.write(premultiply(uniforms[2], coverage), gid);
 }

@@ -35,7 +35,7 @@ private protocol RecognitionRequest: ImageProcessingRequest {
 
     var supportedRecognitionLanguages: [Locale.Language] { get }
 
-    init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DomainError<DarwinExportsReason>)
+    init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError)
     mutating func selectLanguages(_ languages: [Locale.Language], detectsLanguage: Bool?)
 
     func outcome(of observations: Result, geometry: RecognitionGeometry) -> Outcome
@@ -313,7 +313,7 @@ private final class RecognitionJob: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RecognitionRequest {
-    private static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>) async throws(DomainError<DarwinExportsReason>) -> Outcome {
+    private static func recognize(_ image: CGImage, options: RecognitionOptions<Parameters>) async throws(DarwinExportsError) -> Outcome {
         var request = try Self(options.parameters, words: options.words, correction: options.usesLanguageCorrection)
         let supported = request.supportedRecognitionLanguages
         let languages: [Locale.Language] =
@@ -327,7 +327,7 @@ extension RecognitionRequest {
         case (nil, nil): break
         case (_?, nil): throw .init(subject: "regionOfInterest", reason: .malformed(CocoaError(.coderInvalidValue) as NSError))
         }
-        let observations: Self.Result = try await DomainError<DarwinExportsReason>.catching(subject: "\(image.width)x\(image.height) image", as: { .vision($0 as NSError) }) {
+        let observations: Self.Result = try await DarwinExportsError.catching(subject: "\(image.width)x\(image.height) image", as: { .vision($0 as NSError) }) {
             try Task.checkCancellation()
             return try await request.perform(on: image, orientation: options.orientation)
         }
@@ -340,8 +340,8 @@ extension RecognitionRequest {
     }
 
     private static func response(to json: Data, image: CGImage) async -> String? {
-        let outcome = await Swift.Result { () async throws(DomainError<DarwinExportsReason>) -> Outcome in
-            let decoded: RecognitionOptions<Parameters> = try DomainError<DarwinExportsReason>.catching(subject: "recognition options", as: { .malformed(.preservingCodingContext($0)) }) {
+        let outcome = await Swift.Result { () async throws(DarwinExportsError) -> Outcome in
+            let decoded: RecognitionOptions<Parameters> = try DarwinExportsError.catching(subject: "recognition options", as: { .malformed(.preservingCodingContext($0)) }) {
                 switch String(data: json, encoding: .utf8) {
                 case let text? where !text.utf8.contains(0): try JSONDecoder().decode(RecognitionOptions<Parameters>.self, from: json)
                 default: throw CocoaError(.coderInvalidValue)
@@ -350,9 +350,9 @@ extension RecognitionRequest {
             return try await recognize(image, options: decoded)
         }
         let encoder = JSONEncoder()
-        let encode = { (outcome: Swift.Result<Outcome, DomainError<DarwinExportsReason>>) -> Swift.Result<Data, DomainError<DarwinExportsReason>> in
-            Swift.Result { () throws(DomainError<DarwinExportsReason>) -> Data in
-                try DomainError<DarwinExportsReason>.catching(subject: "\(Outcome.self)", as: { .encoding(.preservingCodingContext($0)) }) { try encoder.encode(EncodedResult(outcome)) }
+        let encode = { (outcome: Swift.Result<Outcome, DarwinExportsError>) -> Swift.Result<Data, DarwinExportsError> in
+            Swift.Result { () throws(DarwinExportsError) -> Data in
+                try DarwinExportsError.catching(subject: "\(Outcome.self)", as: { .encoding(.preservingCodingContext($0)) }) { try encoder.encode(EncodedResult(outcome)) }
             }
         }
         return encode(outcome).flatMapError { error in encode(.failure(error)) }[case: \.success].map { String(decoding: $0, as: UTF8.self) }
@@ -416,7 +416,7 @@ extension RecognizeDocumentsRequest: RecognitionRequest {
         textRecognitionOptions.minimumTextHeightFraction = minimumTextHeight.fraction ?? textRecognitionOptions.minimumTextHeightFraction
     }
 
-    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DomainError<DarwinExportsReason>) {
+    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError) {
         self.init()
         textRecognitionOptions.customWords = words
         textRecognitionOptions.useLanguageCorrection = correction ?? textRecognitionOptions.useLanguageCorrection
@@ -472,7 +472,7 @@ extension RecognizeTextRequest: RecognitionRequest {
 
     // --- [REQUEST]
 
-    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DomainError<DarwinExportsReason>) {
+    fileprivate init(_ parameters: Parameters, words: [String], correction: Bool?) throws(DarwinExportsError) {
         self.init()
         recognitionLevel = parameters.level.recognitionLevel
         customWords = words

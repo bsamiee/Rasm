@@ -87,7 +87,7 @@ struct Event {
 
 enum class Delivery : std::uint8_t {
     posted,
-    opening,
+    inline_observers,
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

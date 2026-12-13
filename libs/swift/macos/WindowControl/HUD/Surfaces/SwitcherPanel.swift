@@ -4,7 +4,6 @@ internal import AppKit
 internal import AsyncAlgorithms
 internal import CoreGraphics
 internal import Desktop
-internal import Encoding
 internal import Interface
 internal import Keyboard
 internal import Observation
@@ -169,8 +168,13 @@ private struct SwitcherThumbnailDemand: Equatable {
     @ObservationIgnored private var pending: (CaptureService, [SwitcherThumbnail])?
     @ObservationIgnored private var runner: Task<Void, Never>?
 
-    func update(_ next: SwitcherThumbnailDemand, using capture: CaptureService) {
+    func update(_ next: SwitcherThumbnailDemand, using capture: CaptureService) async {
+        switch next.requests.first {
+        case .some where Permission.screenCapture.status() == .notDetermined: _ = await Permission.request([.screenCapture])
+        default: break
+        }
         switch demand {
+        case _ where Task.isCancelled: break
         case next: break
         case let previous:
             demand = next
@@ -220,7 +224,7 @@ private struct SwitcherThumbnailDemand: Equatable {
                         let queue = requests.filter { request in request.quality == quality }
                         _ = group.addTaskUnlessCancelled(priority: quality == .preview ? .userInitiated : .utility) { [weak self] in
                             await queue.async.prefix(while: { _ in !Task.isCancelled }).forEach { request in
-                                let captured = await Result { () async throws(DomainError<WindowServerReason>) in
+                                let captured = await Result { () async throws(WindowServerError) in
                                     try await capture.captureWindow(
                                         request.source.id.rawValue, scale: request.source.scale, longestSide: request.longestSide, catalog: catalog, ownerPID: request.source.ownerPID)
                                 }
@@ -344,6 +348,11 @@ struct SwitcherPanelView: View {
                 footer(count: items.count)
             }.padding(theme.spacing.contentPadding).frame(maxWidth: .infinity, maxHeight: .infinity).defaultFocus($field, defaultField).onChange(of: state.input, initial: true) { _, _ in
                 field = defaultField
+            }.onChange(of: layout.columns, initial: true) { _, columns in
+                switch columns {
+                case state.columns: break
+                default: dispatch(.columns(columns))
+                }
             }.onChange(of: state.id) { _, _ in edit = nil }.onChange(of: state.query) { _, text in
                 switch edit {
                 case let draft? where draft.session == state.id && draft.text == text:
@@ -355,14 +364,12 @@ struct SwitcherPanelView: View {
                 hovered = nil
             }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, offered in
                 hovered = hovered.flatMap { target in offered.contains(target) ? target : nil }
-            }.onChange(of: requests, initial: true) { _, demand in thumbnails.update(demand, using: capture) }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) {
-                dispatch(.cancel)
-            }
+            }.task(id: requests) { await thumbnails.update(requests, using: capture) }.onDisappear { thumbnails.reset(session: state.id) }.accessibilityAction(.escape) { dispatch(.cancel) }
         }
     }
 
     private var search: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radii.control)
+        let shape = theme.surfaceShape(.control)
         return HStack(spacing: theme.spacing.sm) {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
             TextField("Filter windows", text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
@@ -411,7 +418,7 @@ struct SwitcherPanelView: View {
 
     private func previewPane(_ candidate: SwitcherCandidate?, request: SwitcherThumbnail?) -> some View {
         let outcome = request.flatMap(thumbnails.frame(for:))
-        let shape = RoundedRectangle(cornerRadius: theme.radii.panel)
+        let shape = theme.surfaceShape(.panel)
         let empty: LocalizedStringKey = state.query.isEmpty ? "No windows" : "No matching windows"
         return shape.fill(theme.colors.surface).overlay {
             switch candidate {
@@ -448,8 +455,8 @@ struct SwitcherPanelView: View {
             count.flatMap { count in count > 1 ? Text("^[\(count) window](inflect: true)") : nil }, candidate.isMinimized ? Text("Minimized") : nil, candidate.isHidden ? Text("Hidden") : nil
         ].compactMap(\.self)
         let accessibilityValue = badgeValues.dropFirst().reduce(badgeValues.first ?? Text("")) { text, value in Text("\(text), \(value)") }
-        let shape = RoundedRectangle(cornerRadius: theme.radii.card)
-        let imageShape = RoundedRectangle(cornerRadius: theme.radii.control)
+        let shape = theme.surfaceShape(.card)
+        let imageShape = theme.surfaceShape(.control)
         return Button {
             dispatch(.activate(candidate.target))
         } label: {

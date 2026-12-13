@@ -10,7 +10,7 @@ import Testing
     @Test func boundsEachFileBySizeAndDropsTheOldestBackup() throws {
         let folder = try #require(TemporaryDirectory.current)
         let file = RotatingFile(folder.appending(components: "nested", "records.log"), size: 8, backups: 2)
-        for line in ["1111\n", "2222\n", "3333\n", "4444\n"] { try file.append(Data(line.utf8), at: .testEpoch) }
+        try ["1111\n", "2222\n", "3333\n", "4444\n"].forEach { line in try file.append(Data(line.utf8), at: .testEpoch) }
         expectNoDifference(try file.urls.map { url in try String(contentsOf: url, encoding: .utf8) }, ["2222\n", "3333\n", "4444\n"])
     }
 

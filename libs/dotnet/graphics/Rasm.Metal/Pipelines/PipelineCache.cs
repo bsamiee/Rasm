@@ -125,18 +125,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         });
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable =>
-        cache.ScopedTryGet(key, out Lifetime<T>? held)
-            ? held
-            : create().Map(made => {
-                bool adopted = false;
-                Lifetime<T> lifetime = cache.ScopedGetOrAdd(key, _ => {
-                    adopted = true;
-                    return new Scoped<T>(made);
-                });
-                if (!adopted)
-                    made.Dispose();
-                return lifetime;
-            });
+        Try.lift(() => cache.ScopedGetOrAdd(key, static (_, factory) => new Scoped<T>(factory().ThrowIfFail()), create)).Run();
 
     private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
         using Lifetime<IMTLLibrary> ownedLibrary = library;

@@ -134,10 +134,16 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
         }
     }();
 
-    const float2 along = (in.pixel - inst.bounds.xy) * inv_extent;
-    const bool2 rails = (uint2(inst.flags) & uint2(shader_border_flags_tabbed_rail, shader_border_flags_stacked_rail)) != 0U;
-    const bool2 spans = along >= inst.rail_offset && along <= inst.rail_offset + inst.rail_span && local.yx < 0.0F;
-    const half rail_mask = metal::any(rails && spans) && inst.rail_span > 0.0F ? half(sdf_aa_stroke(d_center + 0.5F * uniforms.rail_width, uniforms.rail_width, aa)) : 0.0H;
+    const auto rail_coverage = [&] {
+        const float2 along = in.pixel - inst.bounds.xy;
+        const float2 edge_distance = half_size - metal::abs(local);
+        const bool2 on_edge = (local.yx < 0.0F) && (edge_distance.yx <= edge_distance);
+        const bool2 rails = (uint2(inst.flags) & uint2(shader_border_flags_tabbed_rail, shader_border_flags_stacked_rail)) != 0U;
+        const float2 span_distance = metal::max(inst.rail_offset * inst.bounds.zw - along, along - (inst.rail_offset + inst.rail_span) * inst.bounds.zw);
+        const float2 clipped = metal::select(float2(aa), span_distance, rails && on_edge);
+        return half(sdf_aa_fill(metal::min(clipped.x, clipped.y), aa) * sdf_aa_stroke(d_center + 0.5F * uniforms.rail_width, uniforms.rail_width, aa));
+    };
+    const half rail_mask = inst.rail_span > 0.0F ? rail_coverage() : 0.0H;
 
     const half hdr = half(1.0F + uniforms.hdr_boost);
     const half fade = half(metal::saturate(inst.progress));

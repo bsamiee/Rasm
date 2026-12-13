@@ -47,7 +47,7 @@ struct PaperMarkupTests {
 
         var paper = PaperMarkup(drawing: source, bounds: bounds)
         let archived = try await paper.dataRepresentation()
-        for document in [paper, try PaperMarkup(dataRepresentation: archived)] {
+        try [paper, PaperMarkup(dataRepresentation: archived)].forEach { document in
             let restored = try #require(PKDrawing(paperMarkup: document))
             let actual = restored.strokes
             func preserved<Value: Equatable>(_ key: KeyPath<PKStroke, Value>) -> Bool { actual.map { stroke in stroke[keyPath: key] } == expected.map { stroke in stroke[keyPath: key] } }

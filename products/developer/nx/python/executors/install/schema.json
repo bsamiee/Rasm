@@ -1,0 +1,42 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": {
+        "cwd": {
+            "type": "string"
+        },
+        "distribution": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Distribution name of the uv workspace member"
+        },
+        "python": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Python interpreter requirement of the distribution"
+        },
+        "local": {
+            "type": "array",
+            "description": "Local dependencies to reinstall from the workspace",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            }
+        },
+        "__unparsed__": {
+            "type": "array",
+            "$default": {
+                "$source": "unparsed"
+            },
+            "hidden": true,
+            "x-priority": "internal",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": ["distribution", "local"],
+    "additionalProperties": true,
+    "description": "Installs a Python tool and its dependencies from the locked uv workspace"
+}

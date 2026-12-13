@@ -87,7 +87,7 @@ file sealed class BatchPipeline : RenderPipeline {
             Session.PlugIn,
             start.Switch(doc, full: static (held, _) => RenderSize(held, fromRenderSources: true), region: static (_, region) => region.Rectangle.Size),
             engine.Caption.Local,
-            engine.Channels.Choose(static channel => Optional(channel as RenderChannel.Standard)).Fold(StandardChannels.None, static (channels, channel) => channels | channel.Channel),
+            engine.RenderChannels.Choose(static channel => Optional(channel as RenderChannel.Standard)).Fold(StandardChannels.None, static (channels, channel) => channels | channel.Channel),
             reuseRenderWindow: false,
             clearLastRendering: false,
             ref handed) =>
@@ -137,7 +137,7 @@ file sealed class BatchPipeline : RenderPipeline {
         from size in IO.lift(window.Size)
         from wired in when(_engine.HostWireframe, Products.Accepted(() => window.AddWireframeChannel(
             _document, view.Viewport, size, _start.Switch(size, full: static (whole, _) => new Rectangle(default, whole), region: static (_, region) => region.Rectangle)))).As()
-        from added in RenderWindows.AddRequested(window, _engine.Channels)
+        from added in RenderWindowScope.Borrow(window).AddRequested(_engine.RenderChannels, _engine.InitialChannel)
         from feed in DefinedChangeFeed.Of(_document, view, None, _engine.Queue, None)
         from built in feed.World
         select feed;

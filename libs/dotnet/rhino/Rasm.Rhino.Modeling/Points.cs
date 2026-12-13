@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Algorithms.Search;
+using SuperLinq;
 
 namespace Rasm.Rhino.Modeling;
 
@@ -22,7 +23,7 @@ public static class Points {
     public static IO<PointCloud> Normals(PointCloud cloud, int neighbours) =>
         from estimated in IO.lift(() => Estimated(cloud, neighbours))
         from copy in Products.Copied(cloud)
-        from written in IO.lift(() => estimated.Iter((index, normal) => copy[index].Normal = normal))
+        from written in IO.lift(() => estimated.ForEach((normal, index) => copy[index].Normal = normal))
         select copy;
 
     private static Fin<Seq<Vector3d>> Estimated(PointCloud cloud, int neighbours) {

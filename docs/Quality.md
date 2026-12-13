@@ -67,6 +67,11 @@ Placement rules:
 - Checkers reading a built dependency, a package archive, or the project graph are Nx targets alone
 - Linters reading types run in both: `hk` over changed files, Nx over every file of an affected project
 - Linter configuration and plugins decide results of unchanged files, so a `<tool>-config` step reruns the tool over every file when they change
+- `metal` step checks changed shaders and transitive users of edited headers once per compiler mode, reading live files
+- `metal` syntax checks reuse recorded compiler dependencies while sources, headers, search paths, options, toolchain, and SDK match
+- `metal.rsp` changes select their shader group, and dependency checks take deleted paths and rename sources within selected changes and ref ranges
+- Swift Nx plugin passes Nx-selected paths, `--stdin` included, to the same selector, and full CI plans and runs without a base check every shader
+- Each library owns its shaders, a separate target owns unbundled probes, and the Apple lane omits `metal` from `hk`
 - Shell steps holding a pipe set `shell = "bash -o errexit -o pipefail -c"`, as a missing program before a pipe otherwise passes
 
 ## [04]-[RULES]

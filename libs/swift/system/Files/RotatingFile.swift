@@ -1,5 +1,5 @@
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Synchronization
 internal import System
@@ -16,7 +16,7 @@ public final class RotatingFile: Sendable {
 
     private struct State: ~Copyable {
         var writer: OwnedFileDescriptor?
-        var failure: DomainError<FileReason>?
+        var failure: FileError?
     }
 
     public let url: URL
@@ -36,11 +36,11 @@ public final class RotatingFile: Sendable {
 
     public var urls: [URL] { stride(from: backups, through: 0, by: -1).map(file) }
 
-    public var failure: DomainError<FileReason>? { state.withLock { held in held.failure } }
+    public var failure: FileError? { state.withLock { held in held.failure } }
 
-    public func append(_ data: Data, at now: Date = .now) throws(DomainError<FileReason>) {
+    public func append(_ data: Data, at now: Date = .now) throws(FileError) {
         let expiry = Duration.seconds(now.timeIntervalSince1970) - age
-        try state.withLock { held throws(DomainError<FileReason>) in
+        try state.withLock { held throws(FileError) in
             do {
                 switch FilePath(url) {
                 case let path?: held.writer = try append(data, to: held.writer.take(), path: path, before: expiry)
@@ -48,7 +48,7 @@ public final class RotatingFile: Sendable {
                 }
                 held.failure = nil
             } catch {
-                let failure = DomainError<FileReason>(file: url, error)
+                let failure = FileError(file: url, error)
                 held.failure = failure
                 throw failure
             }

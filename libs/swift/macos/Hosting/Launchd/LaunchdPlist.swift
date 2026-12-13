@@ -240,19 +240,19 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LaunchdPlist {
-    package init(data: Data, subject: String = String(describing: Self.self)) throws(DomainError<ApplicationReason>) {
-        self = try DomainError<ApplicationReason>.catching(subject: subject) { try PropertyListDecoder().decode(Self.self, from: data) }
+    package init(data: Data, subject: String = String(describing: Self.self)) throws(ApplicationError) {
+        self = try ApplicationError.catching(subject: subject) { try PropertyListDecoder().decode(Self.self, from: data) }
     }
 
-    package init(contentsOf url: URL) throws(DomainError<ApplicationReason>) {
+    package init(contentsOf url: URL) throws(ApplicationError) {
         let path = url.path(percentEncoded: false)
-        try self.init(data: DomainError<ApplicationReason>.catching(subject: path) { try Data(contentsOf: url) }, subject: path)
+        try self.init(data: ApplicationError.catching(subject: path) { try Data(contentsOf: url) }, subject: path)
     }
 
-    package func encodePropertyList() throws(DomainError<ApplicationReason>) -> Data {
+    package func encodePropertyList() throws(ApplicationError) -> Data {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .xml
-        return try DomainError<ApplicationReason>.catching(subject: label) { try encoder.encode(self) }
+        return try ApplicationError.catching(subject: label) { try encoder.encode(self) }
     }
 
     package func resolveExecutable(

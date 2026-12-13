@@ -29,7 +29,7 @@ struct ListHierarchy<Item: Identifiable & Sendable> where Item.ID: Sendable {
     let rows: OrderedDictionary<Item.ID, Row>
     let ids: Set<Item.ID>
     private let siblings: [Item.ID?: OrderedSet<Item.ID>]
-    private let isUnique: Bool
+    let isUnique: Bool
 
     init(_ items: [Item], children: ((Item) -> [Item]?)?) {
         let roots = items.reversed().map { item in (item: item, parent: Item.ID?.none, root: item.id, depth: 0) }

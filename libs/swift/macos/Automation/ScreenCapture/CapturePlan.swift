@@ -36,10 +36,16 @@ struct CapturePlan: Sendable {
 
     // --- [OPERATIONS]
 
-    static func shareable() async throws(DomainError<AutomationReason>) -> SCShareableContent {
-        try await DomainError<AutomationReason>.catching(
-            subject: "ScreenCaptureKit",
-            as: { (error: any Error) in (error is CancellationError ? nil : Permission.screenCapture.missing.map(AutomationReason.privacy)) ?? AutomationReason(classifying: error) }
+    static func shareable() async throws(AutomationError) -> SCShareableContent {
+        let subject = String(describing: SCShareableContent.self)
+        return try await AutomationError.catching(
+            subject: subject,
+            as: { (error: any Error) in
+                switch error {
+                case is CancellationError: .cancelled
+                default: Permission.screenCapture.missing.map(AutomationError.Reason.privacy) ?? AutomationError(subject: subject, error).reason
+                }
+            }
         ) {
             try Task.checkCancellation()
             let content = await Result { try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) }
@@ -48,29 +54,28 @@ struct CapturePlan: Sendable {
         }
     }
 
-    func capture(longestSide: Capture.LongestSide?) async throws(DomainError<AutomationReason>) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
+    func capture(longestSide: Capture.LongestSide?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         let side = longestSide?.rawValue
         let backingStore = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .backingStore, includeChildSheets: false)
         let native = CaptureService(connection: connection, imagingQueue: Self.imagingQueue, method: .screenCaptureKit, includeChildSheets: false)
         let subject = "capture \(subject)"
-        return try await DomainError<AutomationReason>.catching {
+        return try await AutomationError.catching {
             switch content {
             case .backingStore(let number):
-                do throws(DomainError<WindowServerReason>) {
+                do throws(WindowServerError) {
                     let captured = try await backingStore.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
                     return (captured.image, captured.bounds, true)
                 } catch  where error.reason == .noBackingStore && !Task.isCancelled {
-                    let captured = try await DomainError<WindowServerReason>.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) {
-                        () async throws(DomainError<WindowServerReason>) in try await native.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
+                    let captured = try await WindowServerError.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) { () async throws(WindowServerError) in
+                        try await native.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
                     }
                     return (captured.image, captured.bounds, false)
                 }
             case .regions(let parts, let displays):
-                do throws(DomainError<WindowServerReason>) { return (try await native.capture(parts, in: frame, longestSide: side, fallbackDisplays: displays, subject: subject), frame, false) } catch
+                do throws(WindowServerError) { return (try await native.capture(parts, in: frame, longestSide: side, fallbackDisplays: displays, subject: subject), frame, false) } catch
                     where error.reason.canRetryBackingStore && backingStoreWindow != nil && !Task.isCancelled
                 {
-                    let captured = try await DomainError<WindowServerReason>.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) {
-                        () async throws(DomainError<WindowServerReason>) in
+                    let captured = try await WindowServerError.catching(subject: subject, as: { fallback in .attempts([error, fallback]) }) { () async throws(WindowServerError) in
                         switch backingStoreWindow {
                         case let number?: try await backingStore.captureWindow(number, region: frame, longestSide: side, ownerPID: ownerPID)
                         case nil: throw error
@@ -86,20 +91,18 @@ struct CapturePlan: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ApplicationSession {
-    func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: SCShareableContent? = nil) async -> [Result<CapturePlan, DomainError<AutomationReason>>] {
+    func capturePlan(_ source: Capture.Source, showing menus: Bool, content cached: SCShareableContent? = nil) async -> [Result<CapturePlan, AutomationError>] {
         let pid = instance.process.pid
         let rows = InstanceState.Window.listed(in: connection, of: pid).keyed(by: \.number)
         let parents = rows.compactMapValues(\.parent)
         let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
-        let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), DomainError<AutomationReason>>] =
+        let targets: [Result<(row: InstanceState.Window?, crop: CGRect?, subject: String), AutomationError>] =
             switch source {
             case .windows(let numbers):
-                numbers.map { number in
-                    rows[number].map { row in .success((row: row, crop: nil, subject: "\(row)")) } ?? .failure(DomainError<AutomationReason>(subject: "window \(number)", reason: .absent))
-                }
+                numbers.map { number in rows[number].map { row in .success((row: row, crop: nil, subject: "\(row)")) } ?? .failure(AutomationError(subject: "window \(number)", reason: .absent)) }
             case .element(let ref):
                 [
-                    await Result { () async throws(DomainError<AutomationReason>) in
+                    await Result { () async throws(AutomationError) in
                         let placed = try await frame(of: ref)
                         let subject = "element ref \(ref)"
                         let row = placed.window.flatMap { number in rows[number] }
@@ -111,15 +114,15 @@ extension ApplicationSession {
                 ]
             case .region(let frame): [.success((row: nil, crop: frame, subject: "\(AttributeValue.Scalar.rect(frame))"))]
             }
-        let content: Result<SCShareableContent?, DomainError<AutomationReason>> =
+        let content: Result<SCShareableContent?, AutomationError> =
             switch (targets.first(where: { target in target.map { resolved in resolved.row?.onScreen != false } == .success(true) }), cached) {
             case (nil, _): .success(nil)
             case (.some, let cached?): .success(cached)
-            case (.some, nil): await Result { () async throws(DomainError<AutomationReason>) in try await CapturePlan.shareable() }
+            case (.some, nil): await Result { () async throws(AutomationError) in try await CapturePlan.shareable() }
             }
         return targets.map { entry in
             entry.flatMap { target in
-                Result { () throws(DomainError<AutomationReason>) -> CapturePlan in
+                Result { () throws(AutomationError) -> CapturePlan in
                     let shareable: SCShareableContent? = try (target.row?.onScreen == false ? .success(nil) : content).get()
                     let listed: [SCWindow] = shareable?.windows ?? []
                     let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number && window.owningApplication?.processID == pid } }
@@ -139,7 +142,8 @@ extension ApplicationSession {
                     let (chosen, frame, shown, retry): (CapturePlan.Content, CGRect, [CGWindowID], CGWindowID?) =
                         switch (bounds.isFiniteNonEmpty ? bounds : nil, target.row, named, joined.first, displays.first) {
                         case (nil, _, _, _, _), (.some, nil, _, _, nil): throw .init(subject: target.subject, reason: .absent)
-                        case (.some, .some, let window?, nil, .some): (.regions([(SCContentFilter(desktopIndependentWindow: window), area)], fallbackDisplays: displays), area, [window.windowID], window.windowID)
+                        case (.some, .some, let window?, nil, .some):
+                            (.regions([(SCContentFilter(desktopIndependentWindow: window), area)], fallbackDisplays: displays), area, [window.windowID], window.windowID)
                         case (.some, nil, _, _, .some) where windows.isEmpty: throw .init(subject: target.subject, reason: .absent)
                         case (.some, nil, _, _, .some), (.some, .some, .some, .some, .some):
                             (

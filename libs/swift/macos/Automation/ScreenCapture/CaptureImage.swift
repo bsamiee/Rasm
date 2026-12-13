@@ -1,6 +1,5 @@
 @unsafe @preconcurrency internal import CoreGraphics
 internal import CoreText
-internal import Encoding
 internal import Foundation
 internal import Desktop
 
@@ -12,13 +11,13 @@ private let annotationText = CGColor(gray: 1, alpha: 1)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension CGImage {
-    func annotated(with annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
+    func annotated(with annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
         let meeting = area.isFiniteNonEmpty ? annotations.filter { annotation in annotation.frame.intersects(area) } : []
         return try meeting.isEmpty ? self : marked(with: meeting, in: area)
     }
 
-    private func marked(with annotations: [Capture.Annotation], in area: CGRect) throws(DomainError<AutomationReason>) -> CGImage {
-        let absent = DomainError<AutomationReason>(subject: "annotations \(width)x\(height)", reason: .absent)
+    private func marked(with annotations: [Capture.Annotation], in area: CGRect) throws(AutomationError) -> CGImage {
+        let absent = AutomationError(subject: "annotations \(width)x\(height)", reason: .absent)
         let scale = (x: CGFloat(width) / area.width, y: CGFloat(height) / area.height)
         let point = max(1, 1 / min(scale.x, scale.y))
         let font = CTFontCreateUIFontForLanguage(.smallSystem, 11 * point, nil) ?? CTFontCreateWithName("SFMono-Semibold" as CFString, 11 * point, nil)
@@ -42,8 +41,7 @@ extension CGImage {
         let space = (colorSpace?.model == .rgb ? colorSpace : nil) ?? CGColorSpace(name: CGColorSpace.sRGB)
         let context: CGContext =
             switch space.flatMap({ space in
-                unsafe CGContext(
-                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
+                unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))
             }) {
             case let context?: context
             case nil: throw absent

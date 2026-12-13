@@ -52,8 +52,8 @@ enum WindowNotification: String, CaseIterable, Encodable, Sendable {
         case .windowAddedToSpace(_, let wid): (.addedToSpace, wid, nil)
         case .windowRemovedFromSpace(_, let wid): (.removedFromSpace, wid, nil)
         case .activeSpaceChanged: (.activeSpaceChanged, nil, nil)
-        case .applicationUnresponsive(let pid, _): (.appUnresponsive, nil, pid)
-        case .applicationResponsive(let pid, _): (.appResponsive, nil, pid)
+        case .applicationUnresponsive(let pid): (.appUnresponsive, nil, pid)
+        case .applicationResponsive(let pid): (.appResponsive, nil, pid)
         case .secureInputChanged(let enabled): (enabled ? .secureInputEnabled : .secureInputDisabled, nil, nil)
         case .windowTitleChanged, .missionControlChanged, .frontmostApplicationChanged: nil
         }

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { install } from '@rasm/nx-chrome/executors/install/executor';
@@ -52,7 +52,7 @@ describe('@rasm/nx-chrome delivery', () => {
         expect(readFileSync(join(workspace.root, 'gh.txt'), 'utf-8').trim().split('\n')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);
     });
 
-    it('installs the unpacked build via chrome-devtools and reloads the extension', async ({ workspace }) => {
+    it('loads the canonical unpacked build once through chrome-devtools', async ({ workspace }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const log = join(workspace.root, 'devtools.log');
         const builtFolder = join(workspace.root, '.artifacts/vite/clipper');
@@ -61,9 +61,6 @@ describe('@rasm/nx-chrome delivery', () => {
             `case "$1" in`,
             `  status) printf '%s\\n' '--auto-connect' ;;`,
             `  install_extension) printf '{}' ;;`,
-            `  list_extensions) printf '{"extensions":[{"id":"abcdefghijklmnopabcdefghijklmnop","path":"%s"}]}\\n' "${builtFolder}" ;;`,
-            `  new_page) printf '{"extensionPages":[{"id":7,"url":"chrome-extension://abcdefghijklmnopabcdefghijklmnop/manifest.json"}]}\\n' ;;`,
-            `  evaluate_script) printf '{}' ;;`,
             `esac`,
         ].join('\n');
         Workspace.prependPath(join(workspace.root, '.bin'), { 'chrome-devtools': devtoolsScript });
@@ -80,8 +77,7 @@ describe('@rasm/nx-chrome delivery', () => {
 
         const calls = readFileSync(log, 'utf-8').trim().split('\n');
 
-        expect(calls.some((line) => line.startsWith(`install_extension ${builtFolder}`))).toBe(true);
-        expect(calls.some((line) => line.includes('chrome.runtime.reload()'))).toBe(true);
+        expect(calls).toStrictEqual(['status', `install_extension ${realpathSync(builtFolder)} --output-format json`]);
     });
 
     it('refuses to install when upstream build wrote no MV3 manifest.json', async ({ workspace }) => {

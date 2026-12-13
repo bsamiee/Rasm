@@ -106,8 +106,8 @@ const [claude, hosted] = await parallel([
 Return d.
 RUN
 d=$(dirname "$0"); echo $$ > "$d/pid"
-timeout 90m codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -c service_tier='"default"' --output-schema "$d/schema.json" -o "$d/codex.json" "$(cat "$d/brief.md")" </dev/null 2>"$d/codex.log" &
-timeout 70m agy -p "$(cat "$d/brief.md")" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema "$d/schema.json" --settings '{"permissions":{"deny":["write_file(*)"]}}' >"$d/antigravity.json" 2>"$d/antigravity.log" &
+timeout 90m codex exec --sandbox read-only -m gpt-6.2-sol -c model_reasoning_effort='"xhigh"' -c service_tier='"default"' --output-schema "$d/schema.json" -o "$d/codex.json" - <"$d/brief.md" >/dev/null 2>"$d/codex.log" || rm -f "$d/codex.json" &
+timeout 70m agy -p "$(cat "$d/brief.md")" --disable-slash-commands --model gemini-4-neon --effort xhigh --output-format json --print-timeout 60m --json-schema "$d/schema.json" --settings '{"permissions":{"deny":["write_file(*)"]}}' >"$d/antigravity.json" 2>"$d/antigravity.log" || rm -f "$d/antigravity.json" &
 wait
 RUN
 BRIEF
@@ -122,7 +122,7 @@ SCHEMA`,
 
 const land = await agent(
     `Land this round's review of ${GUIDANCE}. Writers and adversaries rebuilt ${files.join(', ')} for its focus, and three reviewers scored the code and traced each shortfall to exact edits: Claude's report is below, and ${
-        hosted?.dir ? `Codex's is ${hosted.dir}/codex.json, and Antigravity's is the JSON in \`.response\` of ${hosted.dir}/antigravity.json (delete ${hosted.dir} when done)` : 'the Codex and Antigravity runs failed'
+        hosted?.dir ? `Codex's is ${hosted.dir}/codex.json, and Antigravity's is \`.structured_output\` at ${hosted.dir}/antigravity.json when \`.status\` is \`SUCCESS\` (delete ${hosted.dir} when done)` : 'the Codex and Antigravity runs failed'
     }. A missing or empty report is named in your return, and the rest stand.
 
 Load writing:prose and write every guidance edit to it. ${READ} ${INTENT} Then read each file in full with \`git diff -- <file>\`, and the three reports.

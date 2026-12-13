@@ -56,8 +56,8 @@ const accounts = Table.make(
         ],
     },
 );
-const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: { configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' } } });
-const fragments = Table.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: 'trigram' } });
+const notes = Table.make('notes', { id: Schema.Int, title: Schema.String, body: Schema.String }, { search: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61 remove_diacritics 2' }) } });
+const fragments = Table.make('fragments', notes.schema.fields, { search: { columns: ['title', 'body'], tokenizer: Table.Tokenizer.Trigram() } });
 const featuredNoSearch = Array.make(parents, children, accounts, events, values);
 const featured = Array.make(parents, children, accounts, events, notes, fragments, values);
 const written = Array.make({ id: 1, title: 'Concrete shell', body: 'Thin vaults' }, { id: 2, title: 'Timber frame', body: 'Glulam beams' }, { id: 3, title: 'Café crème', body: 'Voûte mince' });

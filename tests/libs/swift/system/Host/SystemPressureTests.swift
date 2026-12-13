@@ -10,7 +10,7 @@ import Testing
     @Test func filtersEmptyMemoryPressureEventsAndDeduplicatesConsecutiveLevels() async {
         let rawEvents: [DispatchSource.MemoryPressureEvent] = [[], .normal, .normal, .warning, [.warning, .critical], [.warning, .critical], .critical]
         let (stream, continuation) = AsyncStream<SystemPressure.MemoryLevel>.makeStream()
-        for event in rawEvents { continuation.yield(.init(rawValue: event.rawValue)) }
+        rawEvents.forEach { event in continuation.yield(.init(rawValue: event.rawValue)) }
         continuation.finish()
 
         let observed = await SystemPressure.levels(from: stream).reduce(into: []) { list, level in list.append(level) }

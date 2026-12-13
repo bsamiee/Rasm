@@ -10,6 +10,7 @@ set_source_files_properties(list_validation_fuzzer.cpp PROPERTIES LANGUAGE OBJCX
 add_library(rasm-rhino-display-model OBJECT list_validation_fuzzer.cpp)
 target_link_libraries(
     rasm-rhino-display-model
+    PRIVATE compiler-rt::fuzzer
     PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhMaterialEditor magic_enum::magic_enum Boost::scope unordered_dense::unordered_dense
 )
 target_compile_definitions(rasm-rhino-display-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")

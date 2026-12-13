@@ -29,19 +29,19 @@ CompileFlags:
     Add: [-x, c-header, -std=c23]
 ---
 If:
-    PathMatch: 'libs/swift/.*\.c'
+    PathMatch: 'libs/swift/.*\.[cm]'
 CompileFlags:
     Add: [-std=c23]
 ---
 If:
     PathMatch: 'libs/swift/.*\.mm?'
 CompileFlags:
-    Add: [-fobjc-arc, -fmodules, -fno-cxx-modules]
+    Add: [-fobjc-arc, -fmodules]
 ---
 If:
     PathMatch: 'libs/swift/.*\.mm'
 CompileFlags:
-    Add: [-std=c++26]
+    Add: [-std=c++26, -fno-cxx-modules]
 ---
 # --- [DIAGNOSTICS] ----------------------------------------------------------------------
 

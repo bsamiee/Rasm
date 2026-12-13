@@ -83,7 +83,7 @@ public actor ApplicationSession {
         case state(InstanceState)
         case event(InstanceEvent)
         case observation(SessionSnapshot)
-        case failure(DomainError<AutomationReason>)
+        case failure(AutomationError)
     }
 
     @CasePathable @dynamicMemberLookup enum Processed: Equatable, Sendable {
@@ -160,7 +160,7 @@ public actor ApplicationSession {
     let serial: ProcessSerial?
 
     private let queue: DispatchSerialQueue
-    var observer: Result<AXObserverSession, DomainError<AutomationReason>>?
+    var observer: Result<AXObserverSession, AutomationError>?
     let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let pendingNotifications = Mutex<[NoticeElement: Set<NSAccessibility.Notification>]>([:])
@@ -240,10 +240,10 @@ public actor ApplicationSession {
         send(.event(stamped(change)))
     }
 
-    func emit(_ read: Result<InstanceEvent.Change, DomainError<DiagnosticReason>>) {
+    func emit(_ read: Result<InstanceEvent.Change, DiagnosticError>) {
         switch read {
         case .success(let change): emit(change)
-        case .failure(let failure): send(.failure(DomainError<AutomationReason>(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
+        case .failure(let failure): send(.failure(AutomationError(subject: "Diagnostics of \(instance.displayName)", reason: .foundation(failure as NSError))))
         }
     }
 
@@ -254,13 +254,13 @@ extension ApplicationSession {
     struct HandleStore: ~Copyable {
         // --- [PROPERTIES]
 
-        let tableFile: (url: URL, handle: Result<FileDescriptor, DomainError<AutomationReason>>)
+        let tableFile: (url: URL, handle: Result<FileDescriptor, AutomationError>)
         private(set) var locators: OrderedSet<Locator>
         private(set) var table: [AXUIElement: AccessibilityElement.ID] = [:]
         private(set) var handles: [AccessibilityElement.ID: AXUIElement] = [:]
         private var next = 0
         var located: [Int: AccessibilityElement.ID] = [:]
-        var liveReferences: OrderedDictionary<AccessibilityElement.ID, ProcessInstance> = [:]
+        var liveReferences: OrderedDictionary<AccessibilityElement.ID, (owner: ProcessInstance, receiver: ProcessInstance)> = [:]
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
         var owners: [AccessibilityElement.ID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
@@ -280,7 +280,7 @@ extension ApplicationSession {
             (locators, tableFile) =
                 switch opened {
                 case .success(let (seed, descriptor)): (seed, (url, .success(descriptor)))
-                case .failure(let error): ([], (url, .failure(DomainError(file: url, error))))
+                case .failure(let error): ([], (url, .failure(AutomationError(file: url, error))))
                 }
         }
 
@@ -298,13 +298,13 @@ extension ApplicationSession {
             return id
         }
 
-        mutating func intern(_ locator: Locator) -> (ref: Int, refused: DomainError<AutomationReason>?) {
+        mutating func intern(_ locator: Locator) -> (ref: Int, refused: AutomationError?) {
             let (inserted, ref) = locators.append(locator)
             return (
                 ref,
                 inserted
-                    ? Result { () throws(DomainError<AutomationReason>) -> Int in
-                        try DomainError<AutomationReason>.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
+                    ? Result { () throws(AutomationError) -> Int in
+                        try AutomationError.catching(subject: tableFile.url.path(percentEncoded: false)) { try tableFile.handle.get().writeAll(JSONLines.encode(locator.steps)) }
                     }.error : nil
             )
         }

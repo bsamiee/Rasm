@@ -32,7 +32,7 @@ public sealed class SceneViewTests {
             graphics.Clear(Colors.Blue);
             using SceneView.Backing backing = new(format);
 
-            backing.Blit(graphics, surface, new Size(width, height), 1f);
+            backing.Blit(graphics, surface, new Size(width, height), 1f).Run();
             graphics.Flush();
 
             Assert.Equal(Colors.Blue.ToArgb(), destination.GetPixel(2, 2).ToArgb());
@@ -54,7 +54,7 @@ public sealed class SceneViewTests {
             using SceneView.Backing backing = new(format);
             using (Graphics graphics = new(destination)) {
                 graphics.Clear(Colors.Green);
-                backing.Blit(graphics, surface, new Size(3, 2), 2f);
+                backing.Blit(graphics, surface, new Size(3, 2), 2f).Run();
             }
 
             Assert.Equal(Colors.Red.ToArgb(), destination.GetPixel(1, 0).ToArgb());

@@ -1,5 +1,7 @@
-using System.Collections.Generic;
+using System.Runtime.Versioning;
 using Rasm.Rhino.Document.Units;
+using Rhino.Runtime;
+using Rhino.Runtime.InteropWrappers;
 
 namespace Rasm.Rhino.Modeling.Solids;
 
@@ -50,8 +52,33 @@ public static class SolidTopology {
     // --- [SPLITS]
 
     public static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitDisjointPieces(Brep brep) =>
-        Booleans.Mapped(() => (Brep.SplitDisjointPieces(brep, out List<int[]>? faces), faces)).Map(static pieces => pieces.Map(static piece =>
-            new Grouped<Brep, ComponentIndex>(piece.Value, piece.From.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict())).Strict());
+        NativeAvailable ? SplitNative(brep) : SplitManaged(brep);
+
+    [SupportedOSPlatformGuard("macos")]
+    private static bool NativeAvailable => OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc;
+
+    [SupportedOSPlatform("macos")]
+    private static unsafe IO<Seq<Grouped<Brep, ComponentIndex>>> SplitNative(Brep brep) =>
+        Native.WithGeometry([brep], () => {
+            using SimpleArrayGeometryPointer pieces = new();
+            using SimpleArrayInt origins = new();
+            rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_brep_split_disjoint((void*)Interop.NativeGeometryConstPointer(brep),
+                (void*)pieces.NonConstPointer(), (void*)origins.NonConstPointer());
+            return status.ToFin(nameof(SplitDisjointPieces), unit).Map(_ => {
+                int[] faces = origins.ToArray();
+                Seq<Brep> shapes = toSeq(pieces.ToNonConstArray().Cast<Brep>()).Strict();
+                return shapes.Zip(shapes.Scan(0, static (offset, part) => offset + part.Faces.Count), (part, offset) =>
+                    new Grouped<Brep, ComponentIndex>(part, toSeq(faces.AsSpan(offset, part.Faces.Count).ToArray()).Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict()))
+                    .Strict();
+            });
+        });
+
+    private static IO<Seq<Grouped<Brep, ComponentIndex>>> SplitManaged(Brep brep) =>
+        Products.OnGeometry([brep], IO.lift(() => Adjacency.Dual.OfBrep(brep).ConnectedComponents()).Bind(components => components.Count < 2
+            ? IO.pure(Seq<Grouped<Brep, ComponentIndex>>())
+            : Products.Each(components.Map(faces =>
+                Products.Of(() => brep.DuplicateSubBrep(faces)).Map(piece => new Grouped<Brep, ComponentIndex>(piece,
+                    faces.Map(static face => new ComponentIndex(ComponentIndexType.BrepFace, face)).Strict()))))));
 
     public static IO<(Seq<Brep> Pieces, Option<bool> ToleranceWasRaised)> Split(Tolerances tolerances, Brep brep, BrepCut cut) =>
         cut.Switch(

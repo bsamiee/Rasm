@@ -22,6 +22,7 @@
 
 #include "rhino/core/callbacks.hpp"
 #include "rhino/core/decoding.hpp"
+#include "rhino/core/main_thread.hpp"
 #include "rhino/core/status.hpp"
 #include "rhino/events/events.h"
 #include "rhino/events/state.hpp"
@@ -125,15 +126,15 @@ auto Watcher::recipients(const Listeners& listeners [[clang::lifetimebound]], ra
 }
 
 struct Watcher::Notice {
-    std::shared_ptr<const Listeners> listeners{};
-    Event event{};
-    Notice* _Nullable next{nullptr};
-    rasm_rhino_event_kind kind{};
-    Audience audience{};
+    std::shared_ptr<const Listeners> listeners;
+    Event event;
+    rasm_rhino_event_kind kind;
+    Audience audience;
+    Notice* _Nullable next{};
 
-    auto send(Audience delivery) const -> void {
+    auto send(Audience to) const -> void {
         const auto encoded = event.encode(kind);
-        std::ranges::for_each(recipients(*listeners, kind, delivery), [&](const std::shared_ptr<Subscription>& subscription) { contain([&] { subscription->notify(encoded); }); });
+        std::ranges::for_each(recipients(*listeners, kind, to), [&](const std::shared_ptr<Subscription>& subscription) { contain([&] { subscription->notify(encoded); }); });
     }
 };
 
@@ -149,6 +150,18 @@ public:
             queue.gate_.run([] { queue.schedule_when(Phase::blocked); });
         });
         return std::invoke(work);
+    }
+
+    static auto observe(Notice&& notice) -> void {
+        const auto receives_posted = [kind = notice.kind](const auto& weak) { return receives(weak.lock(), kind, Audience::subscribers); };
+        notice.audience = Audience::subscribers;
+        auto posted = std::ranges::any_of(notice.listeners->rows, receives_posted) ? contain(nullptr, [&] { return std::make_unique<Notice>(std::move(notice)); }) : nullptr;
+        const auto& raised = posted ? *posted : notice;
+        synchronous([&] {
+            // The main queue cannot consume the notice until the synchronous observers return.
+            std::ranges::for_each(borrowed(posted.get()), [&](const Notice&) { enqueue(std::move(posted)); });
+            raised.send(Audience::observers);
+        });
     }
 
     static auto enqueue(std::unique_ptr<Notice> notice) noexcept -> void {
@@ -220,23 +233,13 @@ private:
 constinit Watcher::Posted_events Watcher::Posted_events::queue{};
 
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event, Delivery mode) -> void {
-    const auto opening = [&] {
-        const bool subscribers = std::ranges::any_of(listeners->rows, [kind](const auto& weak) { return receives(weak.lock(), kind, Audience::subscribers); });
-        Notice inline_only;
-        auto queued = subscribers ? contain(nullptr, [] static { return std::make_unique<Notice>(); }) : nullptr;
-        auto& notice = queued ? *queued : inline_only;
-        notice = Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = Audience::subscribers};
-        Posted_events::synchronous([&] {
-            Posted_events::enqueue(std::move(queued));
-            notice.send(Audience::observers);
-        });
-    };
-    const auto posted = [&] { Posted_events::enqueue(std::make_unique<Notice>(Notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = Audience::all})); };
-    mode == Delivery::opening&& ::RhinoIsMainThread() ? opening() : posted();
+    const bool inline_observers = mode == Delivery::inline_observers && on_rhino_main_thread();
+    Notice notice{.listeners = listeners, .event = std::move(event), .kind = kind, .audience = Audience::all};
+    inline_observers ? Posted_events::observe(std::move(notice)) : Posted_events::enqueue(std::make_unique<Notice>(std::move(notice)));
 }
 
 auto Watcher::ask(rasm_rhino_event_kind kind, std::span<std::int32_t> layers, const Event& event) const -> bool {
-    const auto listeners = ::RhinoIsMainThread() ? interested_snapshot(kind) : nullptr;
+    const auto listeners = on_rhino_main_thread() ? interested_snapshot(kind) : nullptr;
     const auto unchanged = [](std::int32_t original, std::int32_t offered) static { return offered == original ? original : -1; };
     const auto vote = [&](std::span<std::int32_t> staged, const Subscription& subscription) {
         return contain(false, [&] {
@@ -277,7 +280,7 @@ auto State::watch(std::uint64_t selected, rasm_rhino_headless_flags headless, co
     const bool valid_subject = ON_UuidIsNil(subject) ? (selected & render_window_kinds) == 0U : (selected & ~render_window_kinds) == 0U;
     return all(require(selected != 0U && (selected & ~all_kinds) == 0U && valid_subject, Refusal::invalid),
         flag_set_of(headless),
-        require(::RhinoIsMainThread(), Refusal::declined),
+        require(on_rhino_main_thread(), Refusal::declined),
         require_callbacks(callbacks))
         .and_then([this] { return all(require(!staging_, Refusal::declined), require(open_->load(std::memory_order_acquire), Refusal::missing)); })
         .and_then([&] { return install({.product = product_, .subject = subject, .headless = headless}, std::make_shared<Subscription>(selected, callbacks, open_)); });
@@ -353,7 +356,7 @@ auto State::retire_idle_windows() noexcept -> void {
 }
 
 auto State::release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal> {
-    return handle.pool != subscriptions_.serial() ? std::expected<void, Refusal>{std::unexpect, Refusal::mismatched} : require(::RhinoIsMainThread(), Refusal::declined).and_then([&] {
+    return handle.pool != subscriptions_.serial() ? std::expected<void, Refusal>{std::unexpect, Refusal::mismatched} : require(on_rhino_main_thread(), Refusal::declined).and_then([&] {
         return subscriptions_.take(handle).transform([this](const std::shared_ptr<Subscription>& subscription) noexcept {
             subscription->release();
             std::ranges::for_each(staging_ || (subscription->kinds_ & render_window_kinds) == 0U ? std::nullopt : std::optional{this}, &State::retire_idle_windows);

@@ -212,17 +212,37 @@ public static class Conduits {
             refresh,
             everywhere: static (_, _) => IO.pure(unit),
             bound: static (updated, bound) => ViewsChanged(bound.Document).Attach(_ => updated))
-        from changed in definition.Looks.Traverse(looks => Subscriptions.Changed(looks).Attach(_ => refresh)).As()
+        from changed in definition.Looks.Traverse(looks =>
+            Subscriptions.Changed(looks).Attach(_ => refresh)
+            >> SelectionChanged(definition.Binding).Attach(_ =>
+                when(looks.Value.Exists(static look => look.Scope.Selection is not ObjectSelection.Any && !look.Effects.IsEmpty), refresh).As())).As()
         from installed in refresh
         select unit;
 
     private static HostEvent<Unit> ViewsChanged(RhinoDoc document) =>
         Subscriptions.Merged(
-            Subscriptions.On<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h),
-            Subscriptions.On<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h),
-            Subscriptions.On<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h),
-            Subscriptions.On<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h))
-        .Documents(static args => args.View.Document).In(document.RuntimeSerialNumber).Signal;
+            Subscriptions.Merged(
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.Create += h, static h => RhinoView.Create -= h),
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h),
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h),
+                    Subscriptions.On<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h))
+                .Documents(static args => args.View.Document).In(document.RuntimeSerialNumber).Signal,
+            Viewports.s_activeDetailChanged.In(document.RuntimeSerialNumber).Signal);
+
+    private static HostEvent<Unit> SelectionChanged(ConduitBinding binding) =>
+        Subscriptions.Merged(
+            Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
+                .Choose(static args => Conversions.Serial(args.Document)),
+            Subscriptions.On<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h)
+                .Choose(static args => Conversions.Serial(args.Document)),
+            Subscriptions.On<RhinoDeselectAllObjectsEventArgs>(static h => RhinoDoc.DeselectAllObjects += h, static h => RhinoDoc.DeselectAllObjects -= h)
+                .Choose(static args => Conversions.Serial(args.Document)))
+            .Choose(serial => binding.Switch(
+                serial,
+                everywhere: static (raised, _) => Some(raised),
+                bound: static (raised, bound) => Conversions.Present(raised == bound.Document.RuntimeSerialNumber, raised)))
+            .Coalesced(static _ => unit, static _ => unit)
+            .Signal;
 
     private static bool Shows(ConduitBinding binding, HashSet<Guid> shown, RhinoViewport viewport) =>
         binding.Switch(
@@ -243,22 +263,28 @@ public static class Conduits {
     private static IO<Unit> Rebound(ConduitDefinition definition, Seq<DisplayConduit> conduits, Atom<HashSet<Guid>> shown, Ref<Option<Owned<Unit>>> slots) =>
         definition.Binding.Switch(
             (Definition: definition, Conduits: conduits, Shown: shown, Slots: slots),
-            everywhere: static (state, _) => from hosted in Products.Replace(state.Slots, Hosted(state.Definition, 0u, [], exclusive: false))
-                              from opened in IO.lift(() => state.Conduits.Iter(static conduit => conduit.Enabled = true))
-                              select unit,
-            bound: static (state, bound) =>
-                from resolved in toSeq(bound.Sets).TraverseM(set => Viewports.Resolve(bound.Document, set)).As().Map(static sets => sets.Flatten())
-                let ids = resolved.Map(static row => row.Viewport.Id).Distinct().Strict()
-                from native in ids.IsEmpty
-                    ? Products.Clear(state.Slots)
-                    : Products.Replace(state.Slots, Hosted(state.Definition, bound.Document.RuntimeSerialNumber, ids, bound.Exclusive))
-                from marked in IO.lift(() => state.Shown.Swap(_ => toHashSet(ids)))
-                from rebound in IO.lift(() => state.Conduits.Iter(conduit => {
-                    conduit.UnbindAll();
-                    resolved.Iter(row => (bound.Exclusive ? (Action<RhinoViewport>)conduit.ExclusiveBind : conduit.Bind)(row.Viewport));
-                    conduit.Enabled = !ids.IsEmpty;
-                }))
-                select unit);
+            everywhere: static (state, _) =>
+                from hosted in Products.Replace(state.Slots, Hosted(state.Definition, 0u, [], exclusive: false))
+                from opened in IO.lift(() => state.Conduits.Iter(static conduit => conduit.Enabled = true))
+                select unit,
+            bound: static (state, bound) => {
+                Action<DisplayConduit, RhinoViewport> bind = bound.Exclusive
+                    ? static (conduit, viewport) => conduit.ExclusiveBind(viewport)
+                    : static (conduit, viewport) => conduit.Bind(viewport);
+                return Products.Replace(state.Slots,
+                    from resolved in toSeq(bound.Sets).TraverseM(set => Viewports.Resolve(bound.Document, set)).As().Map(static sets => sets.Flatten())
+                    let ports = toSeq(resolved.Map(static row => (row.Viewport.Id, row.Viewport)).DistinctBy(static row => row.Id)).Strict()
+                    let ids = ports.Map(static row => row.Id).Strict()
+                    from native in unless(ids.IsEmpty, Hosted(state.Definition, bound.Document.RuntimeSerialNumber, ids, bound.Exclusive)).As()
+                    from marked in IO.lift(() => state.Shown.Swap(_ => toHashSet(ids)))
+                    from rebound in IO.lift(() => state.Conduits.Iter(conduit => {
+                        conduit.Enabled = false;
+                        conduit.UnbindAll();
+                        ports.Iter(row => bind(conduit, row.Viewport));
+                        conduit.Enabled = !ids.IsEmpty;
+                    }))
+                    select unit);
+            });
 
     private static IO<Unit> Hosted(ConduitDefinition definition, uint document, Seq<Guid> ports, bool exclusive) =>
         from looks in IO.lift(() => definition.Looks.Map(static held => held.Value).IfNone([]))

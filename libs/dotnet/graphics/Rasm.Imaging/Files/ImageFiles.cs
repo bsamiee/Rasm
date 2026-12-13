@@ -32,17 +32,18 @@ public sealed record FileMetadata(string Software, DateTimeOffset Created, doubl
 
 [SmartEnum<string>]
 public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new("luminance", JpegColorType.Luminance);
-    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444);
-    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422);
-    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420);
-    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411);
-    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410);
-    public static readonly JpegColor Rgb = new("rgb", JpegColorType.Rgb);
-    public static readonly JpegColor Cmyk = new("cmyk", JpegColorType.Cmyk);
-    public static readonly JpegColor Ycck = new("ycck", JpegColorType.Ycck);
+    public static readonly JpegColor Luminance = new("luminance", JpegColorType.Luminance, profiled: false);
+    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, profiled: true);
+    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, profiled: true);
+    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, profiled: true);
+    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, profiled: true);
+    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, profiled: true);
+    public static readonly JpegColor Rgb = new("rgb", JpegColorType.Rgb, profiled: true);
+    public static readonly JpegColor Cmyk = new("cmyk", JpegColorType.Cmyk, profiled: false);
+    public static readonly JpegColor Ycck = new("ycck", JpegColorType.Ycck, profiled: false);
 
     internal JpegColorType Type { get; }
+    internal bool Profiled { get; }
 }
 
 [RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
@@ -68,35 +69,34 @@ public abstract partial record ImageFile {
 
     public sealed record Raster(PixelFrame Frame, Option<ColorEncoding> Encoding, bool Alpha, RasterCodec Codec) : ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) =>
-            IO.liftAsync(async environment => {
-                (IImageEncoder encoder, bool alpha, Option<ColorEncoding> profile) = Codec.Switch<Raster, (IImageEncoder, bool, Option<ColorEncoding>)>(
-                    this,
-                    png: static (file, png) => (
-                        new PngEncoder { BitDepth = png.Wide ? PngBitDepth.Bit16 : PngBitDepth.Bit8, ColorType = file.Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb },
-                        file.Alpha,
-                        file.Encoding),
-                    jpeg: static (file, jpeg) => (
-                        new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type },
-                        false,
-                        file.Encoding.Filter(_ => jpeg.Color.Type is not (JpegColorType.Luminance or JpegColorType.Cmyk or JpegColorType.Ycck))));
-                ExifProfile exif = new();
-                exif.SetValue(ExifTag.Software, metadata.Software);
-                exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
-                exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
-                Seq(ExifTag.XResolution, ExifTag.YResolution).Iter(tag => exif.SetValue(tag, new SixLabors.ImageSharp.Rational(metadata.Density)));
-                exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
-                exif.SetValue(ExifTag.ColorSpace, Encoding.Exists(static held => held.Gamut == Gamut.StandardRgb && held.Transfer == Transfer.Gamma.Srgb) ? (ushort)1 : ushort.MaxValue);
-                using SixLabors.ImageSharp.Image<RgbaVector> image = new(Frame.Extent.Width, Frame.Extent.Height);
-                image.Metadata.HorizontalResolution = metadata.Density;
-                image.Metadata.VerticalResolution = metadata.Density;
-                image.Metadata.ExifProfile = exif;
-                profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
-                profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
-                image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
-                Range(0, image.Height).Iter(y => CopyRow(Frame, alpha, y, MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span)));
-                await image.SaveAsync(stream, encoder, environment.Token).ConfigureAwait(false);
-                return unit;
-            }).Catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
+            (from image in use(() => new SixLabors.ImageSharp.Image<RgbaVector>(Frame.Extent.Width, Frame.Extent.Height))
+             let coded = Codec.Switch<Raster, (IImageEncoder Encoder, bool Alpha, Option<ColorEncoding> Profile)>(
+                 this,
+                 png: static (file, png) => (
+                     new PngEncoder { BitDepth = png.Wide ? PngBitDepth.Bit16 : PngBitDepth.Bit8, ColorType = file.Alpha ? PngColorType.RgbWithAlpha : PngColorType.Rgb },
+                     file.Alpha,
+                     file.Encoding),
+                 jpeg: static (file, jpeg) => (new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, false, file.Encoding.Filter(_ => jpeg.Color.Profiled)))
+             from described in IO.lift(() => {
+                 ExifProfile exif = new();
+                 exif.SetValue(ExifTag.Software, metadata.Software);
+                 exif.SetValue(ExifTag.DateTimeOriginal, metadata.Stamp);
+                 exif.SetValue(ExifTag.OffsetTimeOriginal, metadata.Created.ToString("zzz", CultureInfo.InvariantCulture));
+                 Seq(ExifTag.XResolution, ExifTag.YResolution).Iter(tag => exif.SetValue(tag, new SixLabors.ImageSharp.Rational(metadata.Density)));
+                 exif.SetValue(ExifTag.ResolutionUnit, (ushort)ResUnit.INCH);
+                 exif.SetValue(ExifTag.ColorSpace, Encoding.Exists(static held => held.Gamut == Gamut.StandardRgb && held.Transfer == Transfer.Gamma.Srgb) ? (ushort)1 : ushort.MaxValue);
+                 image.Metadata.HorizontalResolution = metadata.Density;
+                 image.Metadata.VerticalResolution = metadata.Density;
+                 image.Metadata.ExifProfile = exif;
+                 coded.Profile.Bind(held => held.Icc(metadata.Created)).Iter(icc => image.Metadata.IccProfile = icc);
+                 coded.Profile.Bind(static held => held.Cicp).Iter(cicp => image.Metadata.CicpProfile = cicp);
+                 image.Metadata.GetFormatMetadata(PngFormat.Instance).TextData = [.. metadata.Fields.ToSeq().Map(static field => new PngTextData(field.Key, field.Value, "", ""))];
+                 Range(0, image.Height).Iter(y => CopyRow(Frame, coded.Alpha, y, MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span)));
+             })
+             from saved in IO.liftAsync(environment => image.SaveAsync(stream, coded.Encoder, environment.Token).ToUnit())
+             select saved)
+                .Bracket()
+                | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
     }
 
     public sealed record Tiff(PixelFrame Frame, OutputDepth Depth, Option<ColorEncoding> Encoding, bool Alpha) : ImageFile {
@@ -146,12 +146,12 @@ public abstract partial record ImageFile {
 
     private static IO<PixelFrame> Decoded(Stream stream, string path) =>
         (from info in IO.liftAsync(environment => SixLabors.ImageSharp.Image.IdentifyAsync(Decoding, stream, environment.Token))
-         let floating = toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
-             frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..])
          from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
-         from image in floating
-             ? Tagged(stream, path)
-             : use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))
+         from image in iff(
+             toSeq(info.FrameMetadataCollection).Head.Exists(static frame =>
+                 frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
+             Tagged(stream, path),
+             use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))).As()
          from source in IO.lift(Source(image.Metadata, path))
          from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
          from converted in IO.lift(() => source.Iter(profile => Converted(image, new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))))
@@ -174,12 +174,12 @@ public abstract partial record ImageFile {
         select image;
 
     private static IO<SixLabors.ImageSharp.Image<RgbaVector>> Floated<T>(BitMiracle.LibTiff.Classic.Tiff tiff, string path) where T : unmanaged, INumberBase<T> {
-        Func<TiffTag, int> field = fun((TiffTag tag) => tiff.GetFieldDefaulted(tag)[0].ToInt());
+        Func<TiffTag, int> field = tag => tiff.GetFieldDefaulted(tag)[0].ToInt();
         (int width, int height, int samples, Photometric photometric) = (field(TiffTag.IMAGEWIDTH), field(TiffTag.IMAGELENGTH), field(TiffTag.SAMPLESPERPIXEL), (Photometric)field(TiffTag.PHOTOMETRIC));
         int interleaved = (PlanarConfig)field(TiffTag.PLANARCONFIG) is PlanarConfig.SEPARATE ? 1 : samples;
-        (int Across, int Down, int Stride, int Size, Func<int, int, short, int> At, Func<int, byte[], int> Read) block = tiff.IsTiled()
-            ? (field(TiffTag.TILEWIDTH), field(TiffTag.TILELENGTH), tiff.TileRowSize(), tiff.TileSize(), (left, top, plane) => tiff.ComputeTile(left, top, 0, plane), (index, bytes) => tiff.ReadEncodedTile(index, bytes, 0, -1))
-            : (width, tiff.StripSize() / tiff.ScanlineSize(), tiff.ScanlineSize(), tiff.StripSize(), (_, top, plane) => tiff.ComputeStrip(top, plane), (index, bytes) => tiff.ReadEncodedStrip(index, bytes, 0, -1));
+        (int Across, int Down, int Size, Func<int, int, short, int> At, Func<int, byte[], int> Read) block = tiff.IsTiled()
+            ? (field(TiffTag.TILEWIDTH), field(TiffTag.TILELENGTH), tiff.TileSize(), (left, top, plane) => tiff.ComputeTile(left, top, 0, plane), (index, bytes) => tiff.ReadEncodedTile(index, bytes, 0, -1))
+            : (width, tiff.StripSize() / tiff.ScanlineSize(), tiff.StripSize(), (_, top, plane) => tiff.ComputeStrip(top, plane), (index, bytes) => tiff.ReadEncodedStrip(index, bytes, 0, -1));
         Fin<int> colors = (photometric, samples) switch {
             (Photometric.RGB, >= 3) => 3,
             (Photometric.MINISBLACK, >= 1) => 1,
@@ -193,22 +193,18 @@ public abstract partial record ImageFile {
                from image in use(() => new SixLabors.ImageSharp.Image<RgbaVector>(width, height, new RgbaVector(0f, 0f, 0f, 1f)))
                from token in cancelToken
                let bytes = new byte[block.Size]
-               let values = new float[block.Across * interleaved]
                from read in IO.lift(toSeq(
                        from top in Enumerable.Sequence(0, height - 1, block.Down)
                        from left in Enumerable.Sequence(0, width - 1, block.Across)
                        from plane in Enumerable.Range(0, samples / interleaved)
-                       select (Top: top, Left: left, Plane: plane, Index: block.At(left, top, (short)plane), Count: int.Min(block.Across, width - left)))
+                       select (Top: top, Left: left, Plane: plane, Index: block.At(left, top, (short)plane), Rows: int.Min(block.Down, height - top), Count: int.Min(block.Across, width - left)))
                    .TraverseM(at =>
                        from filled in token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(block.Read(at.Index, bytes) >= 0, ImagingReason.Refused, path, at.Index)
-                       let held = lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Strict()
-                       select Range(0, int.Min(block.Down, height - at.Top)).Iter(row => {
-                           Span<float> line = values.AsSpan(0, at.Count * interleaved);
-                           TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, T>(bytes.AsSpan(row * block.Stride))[..line.Length], line);
-                           Span2D<float> pixels = MemoryMarshal.Cast<RgbaVector, float>(image.DangerousGetPixelRowMemory(at.Top + row).Span.Slice(at.Left, at.Count)).AsSpan2D(at.Count, 4);
-                           foreach ((int sample, int component) in held)
-                               line.AsSpan2D(at.Count, interleaved).GetColumn(sample % interleaved).CopyTo(pixels.GetColumn(component));
-                       }))
+                       select lanes.Filter(lane => lane.Sample / interleaved == at.Plane).Iter(lane => Range(0, at.Rows).Iter(row => Tensor.ConvertTruncating<T, float>(
+                           new ReadOnlyTensorSpan<T>(MemoryMarshal.Cast<byte, T>(bytes.AsSpan()), [block.Down, block.Across, interleaved])
+                               .Slice(row..(row + 1), ..at.Count, (lane.Sample % interleaved)..((lane.Sample % interleaved) + 1)),
+                           new TensorSpan<float>(MemoryMarshal.Cast<RgbaVector, float>(image.DangerousGetPixelRowMemory(at.Top + row).Span), [1, width, 4])
+                               .Slice(.., at.Left..(at.Left + at.Count), lane.Component..(lane.Component + 1))))))
                    .As())
                from straight in when(
                    alpha.Exists(static held => held.Kind is ExtraSample.ASSOCALPHA),

@@ -242,7 +242,7 @@ public struct FormFieldState: Equatable, Sendable {
         register(id) { read(id).map(rule.evaluate) ?? .valid }
         let write: @MainActor (FieldID, Value, Value, Transaction) -> Value? = { [weak self] id, expected, proposed, transaction in
             switch read(id) {
-            case expected?:
+            case expected:
                 let validation = rule.evaluate(proposed)
                 let rejected: @MainActor () -> FieldValidation? = { read(id) == expected ? validation : nil }
                 self?.attempts[id] = validation.isInvalid ? rejected : nil

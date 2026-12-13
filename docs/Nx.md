@@ -64,7 +64,7 @@ Task runs and scheduling constraints:
 - `@rasm/nx-vitest` batches non-browser suites while running browser and `bench` suites serially
 - `@rasm/nx-playwright` infers `test--playwright` and `pack`
 - `xcodebuild` and CMake Ninja targets set `parallelism: false` because shared Xcode build folders and `.ninja_log` corrupt under concurrent runs
-- Project `Rasm-Package` tests every Swift suite in one `xcodebuild` invocation because one suite shares startup cost with all suites
+- Workspace tests build each shared scheme and plan once with `-testProductsPath` and run packaged suites together, so refreshes keep bundles valid
 
 ## [05]-[REMOTE_CACHE]
 

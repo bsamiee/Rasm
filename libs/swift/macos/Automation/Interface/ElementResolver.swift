@@ -41,7 +41,7 @@ extension AXUIElement {
 
     // --- [READS]
 
-    func element() throws(DomainError<AutomationReason>) -> (element: AccessibilityElement, handles: [AXUIElement]) {
+    func element() throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
         var handles: [AXUIElement] = [self]
         let read = element(0) { handle in
             handles.append(handle)
@@ -50,17 +50,17 @@ extension AXUIElement {
         return (try answered(read.answer, read.element, reading: "element") ?? read.element, handles)
     }
 
-    func value(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> AttributeValue? {
+    func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? {
         let read: (answer: AXError, value: AttributeValue?) = value(attribute)
         return try answered(read.answer, read.value, reading: attribute.rawValue)
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> [AXUIElement] {
+    func elements(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> [AXUIElement] {
         let read = rawAttribute(attribute)
         return Self.listed(try answered(read.answer, read.value, reading: attribute.rawValue))
     }
 
-    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(DomainError<AutomationReason>) -> [AXUIElement] {
+    func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(AutomationError) -> [AXUIElement] {
         var values: CFArray?
         let counted = valueCount(attribute)
         let shown: CFIndex = try answered(counted.answer, counted.count, reading: attribute.rawValue) ?? 0
@@ -85,27 +85,27 @@ extension AXUIElement {
         }
     }
 
-    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? {
+    func parameterized(_ attribute: NSAccessibility.ParameterizedAttribute, _ parameter: CFTypeRef) throws(AutomationError) -> CFTypeRef? {
         let read = (self as AXUIElement).parameterized(attribute, parameter) as (answer: AXError, value: CFTypeRef?)
         return try answered(read.answer, read.value, reading: attribute.rawValue)
     }
 
-    func parameterized<Parameter, Value>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) throws(DomainError<AutomationReason>) -> Value? {
+    func parameterized<Parameter, Value>(_ attribute: AXParameterizedAttribute<Parameter, Value>, _ parameter: Parameter) throws(AutomationError) -> Value? {
         let read: (answer: AXError, value: Value?) = parameterized(attribute, parameter)
         return try answered(read.answer, read.value, reading: attribute.name.rawValue)
     }
 
-    func readParameterizedAttributes() throws(DomainError<AutomationReason>) -> Set<NSAccessibility.ParameterizedAttribute> {
+    func readParameterizedAttributes() throws(AutomationError) -> Set<NSAccessibility.ParameterizedAttribute> {
         let read = parameterizedAttributes()
         return try answered(read.answer, read.attributes, reading: "parameterized attributes") ?? []
     }
 
-    func offers(_ action: NSAccessibility.Action) throws(DomainError<AutomationReason>) -> Bool {
+    func offers(_ action: NSAccessibility.Action) throws(AutomationError) -> Bool {
         let read = actions()
         return try answered(read.answer, read.actions, reading: "actions")?.contains(action) == true
     }
 
-    func settable(_ attribute: NSAccessibility.Attribute) throws(DomainError<AutomationReason>) -> Bool {
+    func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
         let status = isSettable(attribute)
         return switch status.answer {
         case .success: status.settable
@@ -116,7 +116,7 @@ extension AXUIElement {
 
     // --- [TEXT]
 
-    func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> AccessibilityElement.ID) throws(DomainError<AutomationReason>) -> [Control.Run] {
+    func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> AccessibilityElement.ID) throws(AutomationError) -> [Control.Run] {
         let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
         let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in
             range.length > 0 && offered.contains(.attributedStringForRange) ? CFRange(location: range.location, length: range.length) : nil
@@ -129,25 +129,22 @@ extension AXUIElement {
                 (
                     0,
                     try (offered.isSuperset(of: [.textMarkerRangeForUIElement, .attributedStringForTextMarkerRange]) ? parameterized(.textMarkerRangeForUIElement, self) : nil).flatMap {
-                        (whole: CFTypeRef) throws(DomainError<AutomationReason>) -> CFTypeRef? in try parameterized(.attributedStringForTextMarkerRange, whole)
+                        (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in try parameterized(.attributedStringForTextMarkerRange, whole)
                     } as? NSAttributedString, []
                 )
             }
         let styled: NSAttributedString? = source.styled.flatMap { styled in styled.length > 0 ? styled : nil }
-        return try styled.map { (styled: NSAttributedString) throws(DomainError<AutomationReason>) -> [Control.Run] in
+        return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> [Control.Run] in
             let end = source.start.addingReportingOverflow(styled.length)
-            let bounds = try (end.overflow ? Result<Range<Int>, DomainError<AutomationReason>>.failure(failure(.illegalArgument, reading: "text range")) : .success(source.start..<end.partialValue))
-                .get()
+            let bounds = try (end.overflow ? Result<Range<Int>, AutomationError>.failure(failure(.illegalArgument, reading: "text range")) : .success(source.start..<end.partialValue)).get()
             let ends = source.indexed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [bounds.lowerBound, bounds.upperBound - 1] : []
-            let lines: [Int?] = try ends.map { (index: Int) throws(DomainError<AutomationReason>) -> Int? in try parameterized(AXParameterizedAttribute<Int, Int>.lineForIndex, index) }
+            let lines: [Int?] = try ends.map { (index: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Int>.lineForIndex, index) }
             let following =
                 switch (lines.first.flatMap(\.self), lines.last.flatMap(\.self)) {
                 case let (first?, last?) where last > first && last - first <= styled.length: (first + 1)..<(last + 1)
                 default: 0..<0
                 }
-            let starts: [Int?] = try following.map { (line: Int) throws(DomainError<AutomationReason>) -> Int? in
-                try parameterized(AXParameterizedAttribute<Int, Range<Int>>.rangeForLine, line).map(\.lowerBound)
-            }
+            let starts: [Int?] = try following.map { (line: Int) throws(AutomationError) -> Int? in try parameterized(AXParameterizedAttribute<Int, Range<Int>>.rangeForLine, line).map(\.lowerBound) }
             let breaks = Set(starts.compactMap(\.self).filter(bounds.contains)).map { start in start - source.start }.sorted()
             let segments = sequence(state: 0) { (next: inout Int) -> (range: NSRange, attributes: [NSAttributedString.Key: Any])? in
                 (next < styled.length ? next : nil).map { index in
@@ -163,7 +160,7 @@ extension AXUIElement {
                 let cuts: [Int] = [segment.range.location] + breaks.filter { cut in segment.range.location < cut && cut < NSMaxRange(segment.range) } + [NSMaxRange(segment.range)]
                 return cuts.adjacentPairs().map { lower, upper in (range: NSRange(location: lower, length: upper - lower), attributes: attributes) }
             }
-            return try pieces.map { piece throws(DomainError<AutomationReason>) -> Control.Run in
+            return try pieces.map { piece throws(AutomationError) -> Control.Run in
                 let bounds = (source.start + piece.range.location)..<(source.start + NSMaxRange(piece.range))
                 let frame = try source.indexed.contains(.boundsForRange) ? parameterized(AXParameterizedAttribute<Range<Int>, CGRect>.boundsForRange, bounds) : nil
                 return Control.Run(
@@ -175,7 +172,7 @@ extension AXUIElement {
 
     // --- [WRITES]
 
-    func scroll(to goal: Double) throws(DomainError<AutomationReason>) -> Double? {
+    func scroll(to goal: Double) throws(AutomationError) -> Double? {
         switch writeAttribute(.value, value: goal as NSNumber) {
         case .success: try value(.value)?.number
         case let answer: throw .init(answer, subject: "scroll bar of \(diagnosticName)", process: process, call: .action)
@@ -184,13 +181,13 @@ extension AXUIElement {
 
     // --- [FAILURES]
 
-    func failure(_ error: AXError, reading attribute: String) -> DomainError<AutomationReason> {
-        DomainError<AutomationReason>(error, subject: process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute, process: process) { status in
-            DomainError<AutomationReason>(subject: "\(attribute) of \(diagnosticName)", reason: .accessibility(status))
+    func failure(_ error: AXError, reading attribute: String) -> AutomationError {
+        AutomationError(error, subject: process.flatMap(ProcessInstance.name(of:)).map { application in "\(attribute) of \(application)" } ?? attribute, process: process) { status in
+            AutomationError(subject: "\(attribute) of \(diagnosticName)", reason: .accessibility(status))
         }
     }
 
-    func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(DomainError<AutomationReason>) -> Value? {
+    func answered<Value>(_ answer: AXError, _ value: Value?, reading attribute: String) throws(AutomationError) -> Value? {
         switch answer {
         case .success: value
         case .attributeUnsupported, .noValue, .parameterizedAttributeUnsupported, .notImplemented: nil

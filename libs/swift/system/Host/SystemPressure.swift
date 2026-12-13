@@ -21,9 +21,9 @@ public enum SystemPressure: Sendable {
 
     public static func changes(matching mask: MemoryLevel = .all, queue: DispatchQueue? = nil) -> some AsyncSequence<MemoryLevel, Never> & Sendable {
         let (events, continuation) = AsyncStream<MemoryLevel>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        switch mask.isEmpty {
-        case true: continuation.finish()
-        case false:
+        switch mask.rawValue {
+        case 0: continuation.finish()
+        default:
             let source = DispatchSource.makeMemoryPressureSource(eventMask: .init(rawValue: mask.rawValue), queue: queue)
             source.setEventHandler { [weak source] in _ = source.map { source in continuation.yield(.init(rawValue: source.data.rawValue)) } }
             continuation.onTermination = { _ in source.cancel() }

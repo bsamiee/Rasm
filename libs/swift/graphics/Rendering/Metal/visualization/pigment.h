@@ -7,12 +7,22 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto dry_deposit(const float2 position, const float pressure, const float2 tilt, const float4 medium, const float4 paper, const uint seed) -> float {
-    const float2 at = (position + paper.xy) / medium.x;
-    const float2 shifted = at + tilt * medium.z;
-    const float peaks = gradient_noise(2, float4(shifted, 0.0F, 0.0F), seed);
-    const float grit = gradient_noise(2, float4(at * 2.73F, 0.0F, 0.0F), seed + 1U);
-    const float height = metal::mix(peaks, grit, paper.z);
-    const float coverage = metal::fast::powr(metal::saturate(pressure), medium.y);
-    return smootherstep(height - paper.w, height + paper.w, coverage) * medium.w;
+constant bool has_dry_substrate [[function_constant(0)]];
+
+static inline auto dry_tooth(const float2 page, const metal::texture2d<float> substrate, const float4 bounds, const float2 height) -> float {
+    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    return metal::saturate((substrate.sample(lookup, (page - bounds.xy) / bounds.zw).r - height.x) / height.y);
+}
+
+static inline auto dry_threshold(const float2 page, const float2 tilt, const float4 medium, const float4 paper, const uint seed, const float tooth) -> float {
+    const float2 at = page / medium.x;
+    const float2 grain(gradient_noise(at, seed), gradient_noise(at * 2.73F, seed + 1U));
+    const float grit = metal::mix(grain.x, grain.y, paper.z);
+    const float surface = has_dry_substrate ? 1.0F - tooth - 0.125F * grit : 0.5F - 0.5F * grit;
+    return metal::saturate(surface - metal::dot(tilt, grain) * medium.z);
+}
+
+static inline auto dry_contact(const float pressure, const float threshold, const float4 medium, const float knee) -> float {
+    const float force = metal::fast::powr(metal::saturate(pressure), medium.y);
+    return smootherstep(metal::max(0.0F, threshold - knee), metal::min(1.0F, threshold + knee), force) * medium.w;
 }

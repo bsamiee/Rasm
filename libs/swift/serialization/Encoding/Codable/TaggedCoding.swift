@@ -1,6 +1,11 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum TagCasing: Sendable { case declared, capitalized }
+public enum TagCasing: Sendable {
+    case declared
+
+    /// Uppercase the first character and preserve the remainder of the declared case name.
+    case capitalized
+}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -155,15 +160,23 @@ private struct RejectingEncoder: Encoder, UnkeyedEncodingContainer, SingleValueE
     func superEncoder() -> any Encoder { self }
 }
 
-private struct TaggedPayloadDecoder: Decoder {
+private final class TaggedPayloadDecoder: Decoder {
     let base: any Decoder
     let tag: StringCodingKey
+    private(set) var openedKeyedContainer = false
 
     var codingPath: [any CodingKey] { base.codingPath }
     var userInfo: [CodingUserInfoKey: Any] { base.userInfo }
 
+    init(base: any Decoder, tag: StringCodingKey) {
+        self.base = base
+        self.tag = tag
+    }
+
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-        KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: try base.container(keyedBy: type), tag: tag))
+        let fields = try base.container(keyedBy: type)
+        openedKeyedContainer = true
+        return KeyedDecodingContainer(TaggedKeyedDecodingContainer(base: fields, tag: tag))
     }
 
     func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
@@ -214,6 +227,7 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
 @attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
     #externalMacro(module: "CodingMacros", type: "TaggedDecodableMacro")
 
+/// Encodes the discriminator and payload in one keyed object. Coder key strategies must preserve distinct keys in that object.
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
     #externalMacro(module: "CodingMacros", type: "TaggedCodableMacro")
 
@@ -243,5 +257,12 @@ extension Encoder {
 }
 
 extension Decoder {
-    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self, tag: StringCodingKey = .tag) throws -> Payload { try Payload(from: TaggedPayloadDecoder(base: self, tag: tag)) }
+    public func decodeTaggedPayload<Payload: Decodable>(_: Payload.Type = Payload.self, tag: StringCodingKey = .tag) throws -> Payload {
+        let decoder = TaggedPayloadDecoder(base: self, tag: tag)
+        let payload = try Payload(from: decoder)
+        return switch decoder.openedKeyedContainer {
+        case true: payload
+        case false: throw DecodingError.dataCorrupted(.init(codingPath: codingPath, debugDescription: "Unlabeled payload must decode from a keyed container"))
+        }
+    }
 }

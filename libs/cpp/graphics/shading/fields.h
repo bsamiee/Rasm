@@ -285,10 +285,11 @@ static inline auto spot_threshold(const rasm_metal_spot_function_code spot, cons
     const float largest = metal::max(magnitude.x, magnitude.y);
     const float arm = 1.0F - metal::min(magnitude.x, magnitude.y);
     const auto quarter = [](const float rho, const float height) {
+        const auto chord = [rho](const float at) { return metal::sqrt(metal::max(rho - at, 0.0F) * (rho + at)); };
         const float reach = metal::min(rho, 1.0F);
-        const float knee = metal::min(metal::sqrt(metal::max(rho * rho - height * height, 0.0F)), reach);
-        const float2 low = float2(metal::sqrt(rho * rho - knee * knee), knee);
-        const float2 high = float2(metal::sqrt(rho * rho - reach * reach), reach);
+        const float knee = metal::min(chord(height), reach);
+        const float2 low = float2(chord(knee), knee);
+        const float2 high = float2(chord(reach), reach);
         return height * knee + (high.x * high.y - low.x * low.y + rho * rho * metal::precise::atan2(wedge(low, high), metal::dot(low, high))) / 2.0F;
     };
     const auto wavy = [&] {

@@ -63,9 +63,9 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
         ScrollView([.horizontal, .vertical]) {
             LazyHStack(alignment: .top, spacing: theme.spacing.md) { ForEach(snapshot.columns) { column in columnView(column, in: snapshot) } }.scrollTargetLayout().padding(
                 theme.spacing.contentPadding
-            ).reorderContainer(for: Card.self, in: ColumnID.self) { difference in
+            ).reorderContainer(for: Card.self, in: ColumnID.self, isEnabled: isEnabled) { difference in
                 let current = board
-                (isEnabled ? current.plan(difference.sources, to: difference.destination, allows: canMove) : nil).map { apply($0, in: current) }
+                current.plan(difference.sources, to: difference.destination, allows: canMove).map { _ = apply($0, in: current) }
             }
         }.scrollPosition($position).scrollBounceBehavior(.basedOnSize, axes: [.horizontal, .vertical]).onChange(
             of: pendingFocus.map { target in snapshot.columnID(containing: target.card) != target.column } ?? false
@@ -77,14 +77,14 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func columnView(_ column: BoardColumn<ColumnID, Card>, in snapshot: BoardSnapshot<ColumnID, Card>) -> some View {
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             columnHeader(column)
-            VStack(alignment: .leading, spacing: theme.spacing.item) {
+            LazyVStack(alignment: .leading, spacing: theme.spacing.item) {
                 ForEach(column.cards) { item in cardRow(item, in: column, snapshot: snapshot) }.reorderable(collectionID: column.id)
                 column.cards.isEmpty
                     ? Text("No cards", bundle: .module).font(theme.typography.callout).foregroundStyle(theme.colors.secondary).frame(
                         maxWidth: .infinity, minHeight: theme.spacing.xxl + theme.spacing.xl) : nil
             }
             footer(column)
-        }.padding(theme.spacing.contentPadding).frame(width: columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.radii.concentricShape(tier: .panel)).accessibilityElement(
+        }.padding(theme.spacing.contentPadding).frame(width: columnWidth, alignment: .topLeading).surface(.opaque(.raisedSurface), in: theme.surfaceShape(.panel)).accessibilityElement(
             children: .contain)
     }
 
@@ -119,12 +119,12 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
                 pendingFocus = nil
             }
         }.onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return], phases: .down) { press in
-            switch (press.key, press.modifiers, layoutDirection) {
-            case (.upArrow, .option, _): move(item.id, .up) ? .handled : .ignored
-            case (.downArrow, .option, _): move(item.id, .down) ? .handled : .ignored
-            case (.leftArrow, .option, .leftToRight), (.rightArrow, .option, .rightToLeft): move(item.id, .previous) ? .handled : .ignored
-            case (.rightArrow, .option, .leftToRight), (.leftArrow, .option, .rightToLeft): move(item.id, .next) ? .handled : .ignored
-            case (.return, [], _):
+            switch (isEnabled && focusedCard == target, press.key, press.modifiers, layoutDirection) {
+            case (true, .upArrow, .option, _): move(item.id, .up) ? .handled : .ignored
+            case (true, .downArrow, .option, _): move(item.id, .down) ? .handled : .ignored
+            case (true, .leftArrow, .option, .leftToRight), (true, .rightArrow, .option, .rightToLeft): move(item.id, .previous) ? .handled : .ignored
+            case (true, .rightArrow, .option, .leftToRight), (true, .leftArrow, .option, .rightToLeft): move(item.id, .next) ? .handled : .ignored
+            case (true, .return, [], _):
                 onOpen.map { open in
                     open(item)
                     return .handled
@@ -144,26 +144,27 @@ public struct BoardView<ColumnID: Hashable & Sendable, Card: Identifiable, CardC
     private func move(_ cardID: Card.ID, _ direction: BoardDirection) -> Bool {
         let snapshot = board
         let plan = snapshot.destination(direction, for: cardID).flatMap { snapshot.plan([cardID], to: $0, allows: canMove) }
-        return plan.map { plan in
-            apply(plan, in: snapshot)
-            return plan.changesOrder
-        } ?? false
+        return plan.map { apply($0, in: snapshot) } ?? false
     }
 
-    private func apply(_ plan: BoardSnapshot<ColumnID, Card>.Move, in snapshot: BoardSnapshot<ColumnID, Card>) {
+    private func apply(_ plan: BoardSnapshot<ColumnID, Card>.Move, in snapshot: BoardSnapshot<ColumnID, Card>) -> Bool {
         (isEnabled && plan.changesOrder ? plan : nil).map { plan in
             let target = snapshot.columns[plan.destination.column].id
             let moved = plan.sources.map { source in snapshot.columns[source.column].cards[source.row] }
             let carriedFocus = focusedCard.flatMap { focus in moved.contains { card in card.id == focus.card } ? FocusTarget(card: focus.card, column: target) : nil }
-            withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
-                board = snapshot.applying(plan)
-                carriedFocus.flatMap { focus in board.columnID(containing: focus.card) == target ? focus : nil }.map { next in
+            let updated = snapshot.applying(plan)
+            let committed = withAnimation(theme.motion.animation(for: .snappy, policy: motionPolicy)) {
+                board = updated
+                let committed = moved.allSatisfy { card in board.cardLocations[card.id] == updated.cardLocations[card.id] && board.columnID(containing: card.id) == target }
+                (committed ? carriedFocus : nil).map { next in
                     pendingFocus = focusedCard == next ? nil : next
                     focusedCard = next
                     position.scrollTo(id: target)
                 }
+                return committed
             }
-            zip(moved, plan.sourceColumns).forEach { card, source in onMove?(card, source, target) }
-        }
+            (committed ? onMove : nil).map { notify in zip(moved, plan.sourceColumns).forEach { card, source in notify(card, source, target) } }
+            return committed
+        } ?? false
     }
 }

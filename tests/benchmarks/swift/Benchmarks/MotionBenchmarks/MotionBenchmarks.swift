@@ -56,7 +56,7 @@ private func measureSecondOrderAndBallistic(_ fixture: DynamicsMotionFixture) ->
     var digest = Hasher()
     let totalSteps: Int = fixture.targets.enumerated().reduce(0) { stepSum, entry in
         let time = Double(entry.offset + 1) * dt
-        for sysIndex in systems.indices {
+        systems.indices.forEach { sysIndex in
             let sample = systems[sysIndex].sample(target: entry.element, at: time, from: states[sysIndex])
             states[sysIndex] = sample
             digest.combine(sample.position)

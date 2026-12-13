@@ -129,15 +129,15 @@ public struct WindowArrangementPreview<WindowID: Hashable & Sendable>: View {
             selectedID = item.id
             onActivate?(item.id)
         } label: {
-            let outline = theme.radii.concentricShape(tier: .control)
+            let outline = theme.surfaceShape(.control)
             let tile = Text(item.title).font(theme.typography.caption).lineLimit(1).truncationMode(.tail).padding(.horizontal, theme.spacing.xs).frame(
                 minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            switch item.isMinimized {
-            case true:
+            if item.isMinimized {
                 tile.foregroundStyle(theme.colors.foreground(theme.colors[.muted], on: theme.colors[.disabledSurface])).background(theme.colors[.disabledSurface], in: outline).hairlineBorder(
                     theme.colors[isSelected ? .accent : .border], in: outline
                 ).contentShape([.interaction, .focusEffect], outline)
-            case false: tile.surface(surfaceTier, in: outline)
+            } else {
+                tile.surface(surfaceTier, in: outline)
             }
         }.buttonStyle(.plain).onHover { hovering in hoveredID = hovering ? item.id : (hoveredID == item.id ? nil : hoveredID) }.accessibilityLabel(Text(item.title)).accessibilityValue(
             Text(item.accessibilityDimensionsLabel(within: displayFrame))

@@ -16,7 +16,7 @@ namespace Rasm.Rhino.Annotation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MissingFontReading(uint Count, Seq<string> Names);
+public sealed record MissingFontReading(Option<uint> RhinoCount, Seq<string> CandidateNames);
 
 public sealed record TextMesh(Mesh Geometry, double BoundaryArea, double TriangleArea, uint Errors, uint Warnings);
 
@@ -27,27 +27,31 @@ public static class Annotations {
     // --- [FONTS]
 
     public static IO<MissingFontReading> MissingFonts(RhinoDoc doc) =>
-        OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
+        (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc
             ? NativeMissingFonts(doc)
             : IO.lift(() => {
-                Seq<string> names = Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted)
-                    .Map(static style => style.Font)
-                    .Concat(Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                        ObjectTypeFilter = ObjectType.Annotation, HiddenObjects = true, LockedObjects = true, IdefObjects = true,
-                    })).Choose(static item => Optional(item.Geometry as AnnotationBase).Map(static annotation => annotation.FirstCharFont)))
-                    .Filter(static font => font is { IsInstalled: false }).Map(static font => font.PostScriptName).Distinct().Strict();
-                return new MissingFontReading((uint)names.Count, names);
-            }).OnUiThread();
+                Seq<GeometryBase> geometry = ObjectTarget.All(doc.Objects, ObjectType.Annotation | ObjectType.TextDot).Choose(static item => Optional(item.Geometry)).Strict();
+                string[] dots = [.. geometry.OfType<TextDot>().Select(static dot => dot.FontFace).Where(static face => !string.IsNullOrEmpty(face))];
+                IEnumerable<string> dotCandidates = dots.Length is 0 ? [] : dots.Except(Font.InstalledFonts().SelectMany(static font => new[] {
+                    font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName, font.FamilyPlusFaceName,
+                }), StringComparer.OrdinalIgnoreCase);
+                IEnumerable<string> candidates = Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted).Map(static style => style.Font)
+                    .Concat(geometry.OfType<AnnotationBase>().SelectMany(static annotation => new[] { annotation.Font, annotation.FirstCharFont }))
+                    .Where(static font => font is { IsInstalled: false })
+                    .Select(static font => Conversions.Present(font.PostScriptName).IfNone(font.FamilyName))
+                    .Concat(dotCandidates).Where(static name => !string.IsNullOrEmpty(name)).Distinct(StringComparer.OrdinalIgnoreCase);
+                return new MissingFontReading(None, toSeq(candidates).Strict());
+            })).OnUiThread();
 
     [SupportedOSPlatform("macos")]
     private static unsafe IO<MissingFontReading> NativeMissingFonts(RhinoDoc doc) =>
         IO.lift(() => DocumentRows.Read<MissingFontReading>(doc.RuntimeSerialNumber, context =>
-            NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts))).OnUiThread();
+            NativeMethods.rasm_rhino_document_fonts_missing_read(doc.RuntimeSerialNumber, (void*)context, &ReceiveFonts)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* names, nuint count, uint missing) =>
-        DocumentRows.Receive(context, () => new MissingFontReading(missing,
-            toSeq(new ReadOnlySpan<rasm_rhino_document_text>(names, checked((int)count)).ToArray()).Map(DocumentRows.Text).Strict()));
+    private static unsafe void ReceiveFonts(void* context, rasm_rhino_document_text* candidates, nuint count, uint missing) =>
+        DocumentRows.Receive(context, () => new MissingFontReading(Some(missing),
+            toSeq(new ReadOnlySpan<rasm_rhino_document_text>(candidates, checked((int)count)).ToArray()).Map(DocumentRows.Text).Strict()));
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<TextMesh> MeshText(Font font, string text, double height, double tolerance) =>

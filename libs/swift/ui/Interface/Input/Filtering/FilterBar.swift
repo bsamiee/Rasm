@@ -79,7 +79,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             } icon: {
                 Image(systemName: "line.3.horizontal.decrease.circle")
             }.font(theme.typography.callout).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
-        }.menuStyle(.borderlessButton).surface(.control(), in: theme.radii.concentricShape(tier: .control)).disabled(!isEnabled)
+        }.menuStyle(.borderlessButton).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled)
     }
 
     private var conjunctionButton: some View {
@@ -87,7 +87,7 @@ public struct FilterBar<FieldID: Hashable & Sendable>: View {
             query.conjunction = query.conjunction == .all ? .any : .all
         } label: {
             Text(query.conjunction.label).font(theme.typography.caption).foregroundStyle(theme.colors.secondary).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
-        }.buttonStyle(.plain).surface(.control(), in: theme.radii.concentricShape(tier: .pill)).disabled(!isEnabled)
+        }.buttonStyle(.plain).surface(.control(), in: theme.surfaceShape(.pill)).disabled(!isEnabled)
     }
 
     // --- [CRITERION_PILL]

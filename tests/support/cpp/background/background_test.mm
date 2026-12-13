@@ -40,9 +40,7 @@ struct Profile {
     Profile() = default;
 
     ~Profile() {
-        if ([original objectForKey:domain] != nil) {
-            [original removeObjectForKey:domain];
-        }
+        [original removeObjectForKey:domain];
         [suite removePersistentDomainForName:domain];
         CFPreferencesAppSynchronize((__bridge CFStringRef)domain);
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];

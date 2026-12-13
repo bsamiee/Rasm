@@ -23,9 +23,9 @@
                 "outputPath": ".artifacts/blender/{projectName}",
                 "testSupport": "tests/support/python/blender_host",
                 "suites": {
-                    "tests/benchmarks/python/blender/darkroom": "products/apps/blender/darkroom/blender_manifest.toml",
-                    "tests/benchmarks/python/blender/extension": "tests/support/python/blender_host/probe_extension/blender_manifest.toml",
-                    "tests/libs/python/blender/extension": "tests/support/python/blender_host/probe_extension/blender_manifest.toml"
+                    "tests/benchmarks/python/blender/darkroom": { "manifest": "products/apps/blender/darkroom/blender_manifest.toml", "ui": true },
+                    "tests/benchmarks/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml" },
+                    "tests/libs/python/blender/extension": { "manifest": "tests/support/python/blender_host/probe_extension/blender_manifest.toml", "ui": true }
                 }
             }
         },
@@ -37,7 +37,14 @@
                 "metalConfig": ".config/xcode/metal.cfg",
                 "swiftlintConfig": ".config/swiftlint.yml",
                 "metalIncludes": ["libs/cpp", "libs/swift/graphics/ShaderLayout/include", "libs/swift/graphics/Rendering/Metal", "libs/swift/ui/Effects/Metal"],
-                "metalHeaders": ["libs/cpp/graphics/shading/**/*.h", "libs/cpp/graphics/vector/**/*.h", "libs/cpp/graphics/imaging/**/*.h", "libs/swift/graphics/ShaderLayout/include/**/*.h", "libs/swift/graphics/Rendering/Metal/**/*.h", "libs/swift/ui/Effects/Metal/**/*.h"],
+                "metalHeaders": [
+                    "libs/cpp/graphics/{imaging,shading,vector}/**/*",
+                    "libs/swift/graphics/ShaderLayout/include/**/*",
+                    "libs/swift/graphics/Rendering/Metal/**/*",
+                    "libs/swift/ui/Effects/Metal/**/*"
+                ],
+                "metalChecks": ["**/*.metal"],
+                "metalCheckHeaders": ["tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,metalh,tpp}"],
                 "metalSources": ["libs/cpp/graphics/**/*.metal", "libs/swift/graphics/Rendering/Metal/**/*.metal", "libs/swift/ui/Effects/Metal/**/*.metal"]
             }
         },

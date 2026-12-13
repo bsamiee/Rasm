@@ -1,8 +1,6 @@
 """Reconcile a declared font set from its originals: source, build, check, approve, run and publish each face."""
 
-from functools import partial
 from importlib import metadata
-import sys
 from typing import Annotated, NoReturn
 
 from cyclopts import App, config, Parameter
@@ -10,37 +8,32 @@ from cyclopts import App, config, Parameter
 from rasm.cli import DEFAULTS, exited, Settings
 lazy from rasm.cli import invoked
 
-lazy from ._builds import Action, performed
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def __getattr__(name: str, /) -> object:
-    """Binds the action a registered command names to the pipeline run, importing the pipeline at that command's first use."""
-    if name in app:
-        return partial(performed, Action(name))
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}", name=name, obj=sys.modules[__name__])
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-DISTRIBUTION = next(found for found in metadata.distributions() if found.entry_points.select(group="console_scripts", module=__name__))
+DISTRIBUTION, _CONSOLE = next(
+    (distribution, point) for distribution in metadata.distributions() for point in distribution.entry_points.select(group="console_scripts", module=__name__)
+)
+_METADATA = DISTRIBUTION.metadata
 
 app = App(
-    name=next(point.name for point in DISTRIBUTION.entry_points.select(group="console_scripts", module=__name__)),
-    help=DISTRIBUTION.metadata["Summary"],
-    version=DISTRIBUTION.version,
+    name=_CONSOLE.name,
+    help=_METADATA["Summary"],
+    version=_METADATA["Version"],
     result_action=(exited, "sys_exit"),
     default_parameter=Parameter(negative=()),
     error_formatter=str,
 )
-app.meta.config = config.Env(f"{app.name[0].upper()}_", command=False)
-app.command(f"{__name__}:source", help="Write each selected face's UFO source from its originals.")
-app.command(f"{__name__}:build", help="Compile each selected face whose inputs changed since its last build.")
-app.command(f"{__name__}:check", help="Verify each selected face's current build.")
-app.command(f"{__name__}:approve", help="Approve each selected face's shaping.")
-app.command(f"{__name__}:run", help="Build and verify each selected face.")
-app.command(f"{__name__}:publish", help="Publish each selected face's verified build into a destination folder.")
+app.meta.config = config.Env(f"{_CONSOLE.name.upper()}_", command=False)
+_COMMAND_MODULE = f"{__name__.rpartition('.')[0]}._builds"
+for _command, _help in (
+    ("source", "Write each selected face's UFO source from its originals."),
+    ("build", "Compile each selected face whose inputs changed since its last build."),
+    ("check", "Verify each selected face's current build."),
+    ("approve", "Approve each selected face's shaping."),
+    ("run", "Build and verify each selected face."),
+    ("publish", "Publish each selected face's verified build into a destination folder."),
+):
+    app.command(f"{_COMMAND_MODULE}:{_command}", help=_help)
 
 
 @app.meta.default

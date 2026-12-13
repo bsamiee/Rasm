@@ -52,18 +52,18 @@ jobs:
               with:
                   persist-credentials: false
             - name: Set up the pin commands
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: 15
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
                   dev-shell: ci-actions
             - name: Synchronize the toolchain and workflow dependencies
-              uses: bsamiee/Parametric_Forge/.github/actions/sync-input@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/sync-input@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: 15
               with:
                   input: platform
             - id: changes
-              uses: bsamiee/Parametric_Forge/.github/actions/pin-changes@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+              uses: bsamiee/Parametric_Forge/.github/actions/pin-changes@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: 5
 
     # --- [PUBLISH]
@@ -80,7 +80,7 @@ jobs:
             name: pins
             deployment: false
         steps:
-            - uses: bsamiee/Parametric_Forge/.github/actions/publish-pins@3dc0f24c0000a2692b7c70127b0460d5867e62fe # main
+            - uses: bsamiee/Parametric_Forge/.github/actions/publish-pins@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
               timeout-minutes: 8
               with:
                   artifact: ${{ needs.update.outputs.artifact }}

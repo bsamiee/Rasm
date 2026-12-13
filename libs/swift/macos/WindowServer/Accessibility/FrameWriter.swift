@@ -5,7 +5,7 @@ package import CasePaths
 internal import Concurrency
 package import CoreGraphics
 package import Desktop
-package import Encoding
+internal import Encoding
 internal import Foundation
 internal import Synchronization
 
@@ -67,7 +67,7 @@ package enum SystemWindowAction: String, Sendable {
 @CasePathable @dynamicMemberLookup package enum FrameWriteOutcome: Equatable, Sendable {
     case applied(CGRect)
     case skippedStale
-    case failure(DomainError<WindowServerReason>)
+    case failure(WindowServerError)
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -85,6 +85,15 @@ package struct FrameWriteRequest: Hashable, Sendable {
     }
 }
 
+package struct FrameWriteReport: Sendable {
+    package fileprivate(set) var outcomes: [CGWindowID: FrameWriteOutcome]
+    package fileprivate(set) var restorationFailures: [pid_t: WindowServerError]
+
+    package init(outcomes: [CGWindowID: FrameWriteOutcome] = [:], restorationFailures: [pid_t: WindowServerError] = [:]) {
+        (self.outcomes, self.restorationFailures) = (outcomes, restorationFailures)
+    }
+}
+
 package struct FrameWritePolicy: Equatable, Sendable {
     package let mode: FrameWriteMode
     package let suspendEnhancedUserInterface: Bool
@@ -98,12 +107,12 @@ package struct FrameWritePolicy: Equatable, Sendable {
 
 package struct FocusDriver: Sendable {
     package let serial: @Sendable (pid_t) -> ProcessSerial?
-    package let postHandoff: @Sendable (ProcessSerial) throws(DomainError<WindowServerReason>) -> Void
-    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, UInt32) throws(DomainError<WindowServerReason>) -> Void
+    package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
+    package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, UInt32) throws(WindowServerError) -> Void
 
     package static let skyLight = Self(
-        serial: ProcessSerial.of, postHandoff: { serial throws(DomainError<WindowServerReason>) in try serial.postFocusHandoff() },
-        focusKeyWindow: { serial, windowID, options throws(DomainError<WindowServerReason>) in try serial.focusKeyWindow(windowID, options: options) })
+        serial: ProcessSerial.of, postHandoff: { serial throws(WindowServerError) in try serial.postFocusHandoff() },
+        focusKeyWindow: { serial, windowID, options throws(WindowServerError) in try serial.focusKeyWindow(windowID, options: options) })
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -117,8 +126,8 @@ package final class FrameWriter: Sendable {
     }
 
     private static let turns = TurnQueue<pid_t>()
-    private static let unanswered: [WindowServerReason] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
-    private static let unsupported: [WindowServerReason] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
+    private static let unanswered: [WindowServerError.Reason] = [.unanswered, .unansweredMayHaveRun, .accessibility(AccessibilityStatus(.cannotComplete))]
+    private static let unsupported: [WindowServerError.Reason] = [.notOpen, .accessibility(AccessibilityStatus(.attributeUnsupported)), .accessibility(AccessibilityStatus(.notImplemented))]
 
     private let ledger = Mutex<(pending: [CGWindowID: Pending], writing: [CGWindowID: UUID])>(([:], [:]))
     private let accessor: AXWindowAccess
@@ -151,57 +160,54 @@ package final class FrameWriter: Sendable {
         }
     }
 
-    package func flush() async -> [CGWindowID: FrameWriteOutcome] {
+    package func flush() async -> FrameWriteReport {
         let drained = ledger.withLock { state in
             let taken = exchange(&state.pending, with: [:])
             state.writing.merge(taken.mapValues(\.generation)) { _, latest in latest }
             return taken
         }
-        let settled = await outcomes(of: drained.values, workAreas: nil) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
+        let settled = await report(of: drained.values, workAreas: nil) { [self] pending in ledger.withLock { state in state.writing[pending.request.windowID] == pending.generation } }
         ledger.withLock { state in state.writing = state.writing.filter { windowID, generation in drained[windowID]?.generation != generation } }
         return settled
     }
 
     // --- [WRITES]
 
-    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async throws(DomainError<WindowServerReason>) -> CGRect {
+    package func apply(_ target: CGRect, to windowID: CGWindowID, pid: pid_t, workAreas: [DisplayFrame]? = nil) async -> (outcome: FrameWriteOutcome, restorationFailure: WindowServerError?) {
         let pending = Pending(request: FrameWriteRequest(windowID: windowID, pid: pid, targetFrame: target))
-        return switch await outcomes(of: [pending], workAreas: workAreas, held: { _ in true })[windowID] {
-        case .applied(let frame): frame
-        case .failure(let error): throw error
-        case .skippedStale, nil: throw .init(subject: "window \(windowID) frame", reason: .cancelled)
-        }
+        let settled = await report(of: [pending], workAreas: workAreas, held: { _ in true })
+        return (settled.outcomes[windowID] ?? .skippedStale, settled.restorationFailures[pid])
     }
 
     package func write(
         _ target: CGRect, to windowID: CGWindowID, pid: pid_t, mode: FrameWriteMode? = nil, workAreas: [DisplayFrame] = [], placement: WindowPlacement? = nil
-    ) throws(DomainError<WindowServerReason>) -> CGRect {
+    ) throws(WindowServerError) -> CGRect {
         let resolved = mode ?? policy.mode
         let before: CGRect? = resolved == .automatic ? try accessor.frame(windowID, pid) : nil
         let attributes = resolved.attributes(from: before, to: target, in: workAreas, tolerance: policy.readBackTolerance)
-        let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(DomainError<WindowServerReason>) -> Bool in
-            try DomainError<WindowServerReason>.catching(subject: "window \(windowID) frame") { try Task.checkCancellation() }
-            return switch Result(catching: { () throws(DomainError<WindowServerReason>) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
+        let write = { (attribute: NSAccessibility.Attribute, frame: CGRect) throws(WindowServerError) -> Bool in
+            try WindowServerError.catching(subject: "window \(windowID) frame") { try Task.checkCancellation() }
+            return switch Result(catching: { () throws(WindowServerError) in try self.accessor.writeFrameAttribute(attribute, .rect(frame), windowID, pid) }) {
             case .success: false
             case .failure(Self.unanswered): true
             case .failure(let error): throw error
             }
         }
-        let uncertain = try attributes.map { attribute throws(DomainError<WindowServerReason>) in try write(attribute, target) }.contains(true)
+        let uncertain = try attributes.map { attribute throws(WindowServerError) in try write(attribute, target) }.contains(true)
         let observed = try attributes.isEmpty ? before : accessor.frame(windowID, pid)
-        return try settle(observed, against: target, placement: placement, windowID: windowID, verifying: policy.verifyReadBack || uncertain) { frame throws(DomainError<WindowServerReason>) in
+        return try settle(observed, against: target, placement: placement, windowID: windowID, verifying: policy.verifyReadBack || uncertain) { frame throws(WindowServerError) in
             let refused = try write(.position, frame)
             return (try accessor.frame(windowID, pid), refused)
         }
     }
 
-    private func outcomes(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> [CGWindowID: FrameWriteOutcome] {
+    private func report(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let ordered = requests.sorted { lhs, rhs in (rhs.request.lane, lhs.request.windowID) < (lhs.request.lane, rhs.request.windowID) }
         let own = await ordered.filter { pending in pending.request.pid == getpid() }.async.reduce(into: [CGWindowID: FrameWriteOutcome]()) { claimed, pending in
             let settled = await MainActor.run {
-                settle([pending], held: held) { request throws(DomainError<WindowServerReason>) -> CGRect? in
-                    try DomainError<WindowServerReason>.catching(subject: "window \(request.windowID) frame") { try Task.checkCancellation() }
-                    return try Self.localWindow(request.windowID).map { window throws(DomainError<WindowServerReason>) -> CGRect in
+                settle([pending], held: held) { request throws(WindowServerError) -> CGRect? in
+                    try WindowServerError.catching(subject: "window \(request.windowID) frame") { try Task.checkCancellation() }
+                    return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
                         let coordinates = CGAffineTransform.quartzToAppKit
                         window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
                         return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, windowID: request.windowID, verifying: policy.verifyReadBack)
@@ -220,44 +226,47 @@ package final class FrameWriter: Sendable {
             case let given?: given
             case nil: await Display.workAreas().map(\.displayFrame)
             }
-        return await withTaskGroup(of: [CGWindowID: FrameWriteOutcome].self) { group in
+        return await withTaskGroup(of: FrameWriteReport.self) { group in
             Dictionary(grouping: ordered.filter { pending in claimed[pending.request.windowID] == nil }, by: \.request.pid).forEach { pid, batch in
                 group.addTask { [self] in await write(batch, of: pid, in: areas, held: held) }
             }
-            return await group.reduce(into: claimed) { all, settled in all.merge(settled) { _, latest in latest } }
+            return await group.reduce(into: FrameWriteReport(outcomes: claimed)) { all, settled in
+                all.outcomes.merge(settled.outcomes) { _, latest in latest }
+                all.restorationFailures.merge(settled.restorationFailures) { _, latest in latest }
+            }
         }
     }
 
-    private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> [CGWindowID: FrameWriteOutcome] {
+    private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
-        let written = await Result { () async throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameWriteOutcome] in
-            try await Self.turns.perform(for: pid, cancelled: DomainError<WindowServerReason>(subject: "frame write for pid \(pid)", reason: .cancelled)) {
-                [self] () async throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameWriteOutcome] in
-                try await accessor.perform(pid: pid, priority: .high) { [self] () throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameWriteOutcome] in
-                    let body = { [self] () throws(DomainError<WindowServerReason>) -> [CGWindowID: FrameWriteOutcome] in
-                        settle(batch, held: held) { request throws(DomainError<WindowServerReason>) in
+        let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
+            try await Self.turns.perform(for: pid, cancelled: WindowServerError(subject: "frame write for pid \(pid)", reason: .cancelled)) {
+                [self] () async throws(WindowServerError) -> FrameWriteReport in
+                try await accessor.perform(pid: pid, priority: .high) { [self] () throws(WindowServerError) -> FrameWriteReport in
+                    let body = { [self] in
+                        settle(batch, held: held) { request throws(WindowServerError) in
                             try write(request.targetFrame, to: request.windowID, pid: pid, mode: request.mode, workAreas: workAreas, placement: request.placement)
                         }
                     }
-                    let restore = { [self] () throws(DomainError<WindowServerReason>) in
-                        try withTaskCancellationShield { () throws(DomainError<WindowServerReason>) in
-                            let restored: Result<Void, DomainError<WindowServerReason>> =
-                                switch Result(catching: { () throws(DomainError<WindowServerReason>) in try accessor.setEnhancedUserInterface(true, pid) }) {
-                                case .failure(Self.unanswered) where try enhancedUserInterface(of: pid): .success(())
-                                case let restored: restored
-                                }
-                            try restored.get()
-                        }
-                    }
-                    let enabled = try suspending ? enhancedUserInterface(of: pid) : false
-                    let disabled: Result<Void, DomainError<WindowServerReason>>? =
-                        enabled ? Result { () throws(DomainError<WindowServerReason>) in try accessor.setEnhancedUserInterface(false, pid) } : nil
-                    return switch disabled {
+                    let enabled = try suspending && batch.contains(where: held) ? enhancedUserInterface(of: pid) : false
+                    let disabled: Result<Void, WindowServerError>? = enabled ? Result { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(false, pid) } : nil
+                    switch disabled {
                     case .success, .failure(Self.unanswered):
-                        try AggregateError<DomainError<WindowServerReason>>.withCleanup(body, cleanup: restore) { failure, restoring in
-                            DomainError<WindowServerReason>(subject: "frame write for pid \(pid)", reason: .attempts([failure, restoring]))
+                        let outcomes = body()
+                        let failure: WindowServerError? = withTaskCancellationShield {
+                            switch Result(catching: { () throws(WindowServerError) in try accessor.setEnhancedUserInterface(true, pid) }) {
+                            case .success: nil
+                            case .failure(let error) where Self.unanswered.contains(error.reason):
+                                switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
+                                case .success(true): nil
+                                case .success(false): error
+                                case .failure(let read): WindowServerError(subject: error.subject, reason: .attempts([error, read]))
+                                }
+                            case .failure(let error): error
+                            }
                         }
-                    case .failure(Self.unsupported), nil: try body()
+                        return FrameWriteReport(outcomes: outcomes, restorationFailures: failure.map { [pid: $0] } ?? [:])
+                    case .failure(Self.unsupported), nil: return FrameWriteReport(outcomes: body())
                     case .failure(let error): throw error
                     }
                 }
@@ -265,15 +274,15 @@ package final class FrameWriter: Sendable {
         }
         return switch written {
         case .success(let settled): settled
-        case .failure(let error): settle(batch, held: held) { _ throws(DomainError<WindowServerReason>) in throw error }
+        case .failure(let error): FrameWriteReport(outcomes: settle(batch, held: held) { _ throws(WindowServerError) in throw error })
         }
     }
 
-    private func settle(_ requests: [Pending], held: (Pending) -> Bool, by write: (FrameWriteRequest) throws(DomainError<WindowServerReason>) -> CGRect?) -> [CGWindowID: FrameWriteOutcome] {
+    private func settle(_ requests: [Pending], held: (Pending) -> Bool, by write: (FrameWriteRequest) throws(WindowServerError) -> CGRect?) -> [CGWindowID: FrameWriteOutcome] {
         Dictionary(
             uniqueKeysWithValues: requests.compactMap { pending -> (CGWindowID, FrameWriteOutcome)? in
                 let request = pending.request
-                let written: Result<CGRect?, DomainError<WindowServerReason>>? = held(pending) ? Result(catching: { () throws(DomainError<WindowServerReason>) in try write(request) }) : nil
+                let written: Result<CGRect?, WindowServerError>? = held(pending) ? Result(catching: { () throws(WindowServerError) in try write(request) }) : nil
                 let outcome: FrameWriteOutcome? =
                     switch written {
                     case nil: .skippedStale
@@ -284,8 +293,8 @@ package final class FrameWriter: Sendable {
             })
     }
 
-    private func enhancedUserInterface(of pid: pid_t) throws(DomainError<WindowServerReason>) -> Bool {
-        switch Result(catching: { () throws(DomainError<WindowServerReason>) in try accessor.enhancedUserInterface(pid) }) {
+    private func enhancedUserInterface(of pid: pid_t) throws(WindowServerError) -> Bool {
+        switch Result(catching: { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }) {
         case .success(let enabled): enabled
         case .failure(Self.unanswered), .failure(Self.unsupported): false
         case .failure(let error): throw error
@@ -294,11 +303,10 @@ package final class FrameWriter: Sendable {
 
     private func settle(
         _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, windowID: CGWindowID, verifying: Bool,
-        move: (CGRect) throws(DomainError<WindowServerReason>) -> (observed: CGRect?, uncertain: Bool)
-    ) throws(DomainError<WindowServerReason>) -> CGRect {
+        move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
+    ) throws(WindowServerError) -> CGRect {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
         switch (observed, placement) {
-        case (nil, nil) where !verifying: return target
         case (nil, _): throw .init(subject: "window \(windowID) frame", reason: .unanswered)
         case (let frame?, nil) where verifying && (differs(frame.origin, target.origin) || differs(CGPoint(x: frame.width, y: frame.height), CGPoint(x: target.width, y: target.height))):
             throw .init(subject: "window \(windowID) frame", reason: .readBack(.rect(frame)))
@@ -325,27 +333,29 @@ package final class FrameWriter: Sendable {
 
     package func focus(
         windowID: CGWindowID, pid: pid_t, handoff: Duration? = nil, frontOptions: UInt32 = 0x2, driver: FocusDriver = .skyLight, clock: any Clock<Duration> = ContinuousClock()
-    ) async throws(DomainError<WindowServerReason>) {
-        let focused = try await DomainError<WindowServerReason>.catching(subject: "focus window \(windowID)") {
+    ) async throws(WindowServerError) {
+        let fallbackPID: pid_t? = try await WindowServerError.catching(subject: "focus window \(windowID)") {
             try Task.checkCancellation()
             return pid == getpid()
-                ? try await MainActor.run {
+                ? try await MainActor.run { () throws -> pid_t? in
                     try Task.checkCancellation()
-                    return Self.localWindow(windowID).map { window in
+                    switch Self.localWindow(windowID) {
+                    case let window?:
                         window.makeKeyAndOrderFront(nil)
-                        return true
-                    } ?? false
-                } : false
+                        return nil
+                    case nil: return pid
+                    }
+                } : pid
         }
-        switch focused {
-        case true: break
-        case false:
+        switch fallbackPID {
+        case nil: break
+        case let pid?:
             let serial: ProcessSerial =
                 switch driver.serial(pid) {
                 case let serial?: serial
                 case nil: throw .init(subject: "pid \(pid)", reason: .noSuchProcess)
                 }
-            try await DomainError<WindowServerReason>.catching(subject: "focus window \(windowID)") {
+            try await WindowServerError.catching(subject: "focus window \(windowID)") {
                 try Task.checkCancellation()
                 try await [handoff].async.compacted().forEach { settle in
                     try driver.postHandoff(serial)
@@ -353,8 +363,8 @@ package final class FrameWriter: Sendable {
                 }
                 try Task.checkCancellation()
             }
-            try await accessor.perform(pid: pid, priority: .high) { [accessor] () throws(DomainError<WindowServerReason>) in
-                try withTaskCancellationShield { () throws(DomainError<WindowServerReason>) in
+            try await accessor.perform(pid: pid, priority: .high) { [accessor] () throws(WindowServerError) in
+                try withTaskCancellationShield { () throws(WindowServerError) in
                     try driver.focusKeyWindow(serial, windowID, frontOptions)
                     try accessor.performRaise(windowID, pid)
                 }
@@ -365,6 +375,6 @@ package final class FrameWriter: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Array where Element == WindowServerReason { fileprivate static func ~= (reasons: Self, error: DomainError<WindowServerReason>) -> Bool { reasons.contains(error.reason) } }
+extension Array where Element == WindowServerError.Reason { fileprivate static func ~= (reasons: Self, error: WindowServerError) -> Bool { reasons.contains(error.reason) } }
 
 extension CGAffineTransform { package static var quartzToAppKit: Self { Self(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: CGDisplayBounds(CGMainDisplayID()).height) } }

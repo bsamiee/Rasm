@@ -263,7 +263,7 @@ def _index(roots: tuple[Path, ...], mypy_args: tuple[str, ...], /) -> _Index:
         for root in roots
         for group in catch(Path.read_text, exception=OSError)(root / "pyproject.toml")
         .map(lambda text: tomllib.loads(text).get("project", {}))
-        .map(lambda project: msgspec.convert((project.get("scripts", {}), *project.get("entry-points", {}).values()), type=tuple[dict[str, str], ...]))
+        .map(lambda project: msgspec.convert((project.get("scripts", {}), project.get("gui-scripts", {}), *project.get("entry-points", {}).values()), type=tuple[dict[str, str], ...]))
         .default_value(())
         for target in group.values()
         for source, _, name in (target.partition(":"),)

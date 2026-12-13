@@ -107,7 +107,7 @@ extension InteractionState: Hashable where Failure: Hashable {}
 extension View {
     public func interactiveControl<Failure: Sendable, Outline: Shape>(
         execution: ExecutionState<Failure>, selection: SelectionState = .unselected, validation: ValidationStatus = .valid, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate,
-        isPressed: Bool = false, isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
+        isPressed: Bool? = nil, isDragging: Bool = false, in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Failure>) -> Void)? = nil
     ) -> some View {
         modifier(
             InteractiveSurfaceModifier(
@@ -117,7 +117,7 @@ extension View {
     }
 
     public func interactiveControl<Outline: Shape>(
-        selection: SelectionState = .unselected, validation: ValidationStatus = .valid, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool = false, isDragging: Bool = false,
+        selection: SelectionState = .unselected, validation: ValidationStatus = .valid, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
         in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
     ) -> some View {
         let execution: ExecutionState<Never> = .idle
@@ -126,7 +126,7 @@ extension View {
     }
 
     public func interactiveSurface<Outline: Shape>(
-        selection: SelectionState = .unselected, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool = false, isDragging: Bool = false,
+        selection: SelectionState = .unselected, cursor: CursorStyle? = nil, dwell: HoverDwell = .immediate, isPressed: Bool? = nil, isDragging: Bool = false,
         in shape: Outline = RoundedRectangle(cornerRadius: 6), onStateChange: (@MainActor (InteractionState<Never>) -> Void)? = nil
     ) -> some View { interactiveControl(selection: selection, cursor: cursor, dwell: dwell, isPressed: isPressed, isDragging: isDragging, in: shape, onStateChange: onStateChange) }
 }
@@ -168,12 +168,13 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
     let validation: ValidationStatus
     let cursor: CursorStyle?
     let dwell: HoverDwell
-    let isPressed: Bool
+    let isPressed: Bool?
     let isDragging: Bool
     let shape: Outline
     let onStateChange: (@MainActor (InteractionState<Failure>) -> Void)?
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.suppressesPointerHover) private var isSuppressed
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.isFocused) private var isFocused
     @Environment(\.resolvedFocusModality) private var focusModality
@@ -183,7 +184,7 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
     @State private var channelRelay = ChannelRelay()
 
     private func pointerState(hovered: Bool, pressed: Bool) -> PointerInteraction {
-        switch (isEnabled, isDragging, isPressed || pressed, hovered) {
+        switch (isEnabled && !isSuppressed, isDragging, isPressed ?? pressed, hovered) {
         case (false, _, _, _): .idle
         case (true, true, _, _): .dragging
         case (true, false, true, _): .pressed
@@ -207,24 +208,32 @@ private struct InteractiveSurfaceModifier<Failure: Sendable, Outline: Shape>: Vi
             isEnabled: resolvedState.isEnabled, appearsActive: resolvedState.appearsActive, pointer: resolvedState.pointer, focus: resolvedState.focus, selection: resolvedState.selection,
             execution: executionKey, validation: resolvedState.validation)
         let phase = resolvedState.surfacePhase
+        let pressChanged: (@MainActor (Bool) -> Void)? =
+            switch isPressed {
+            case nil:
+                { pressed in
+                    sampledPress = pressed
+                    channelRelay.sync(phase: pointerState(hovered: isHovered, pressed: pressed).surfacePhase)
+                }
+            case .some: nil
+            }
         content.onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             channelRelay.boundsSize = size
             channelRelay.sync()
-        }.onHoverIntent(
-            dwell: dwell,
-            onSample: { sample in
-                let pressed = sample.isInside && !sample.pressedButtons.isEmpty
-                sampledPress = pressed
-                channelRelay.sync(phase: pointerState(hovered: isHovered, pressed: pressed).surfacePhase, sample: sample)
-            }
-        ) { engaged in
-            isHovered = engaged
-            channelRelay.sync(phase: pointerState(hovered: engaged, pressed: sampledPress).surfacePhase)
-        }.cursorStyle(cursor, overridesEnvironment: cursor != nil).selectionCue(selection == .selected, in: shape).environment(\.surfaceInteractionChannel, channelRelay.channel).onChange(
+        }.modifier(
+            PointerHoverModifier(
+                coordinateSpace: .local, dwell: dwell, shape: shape,
+                engagementChanged: { engaged in
+                    isHovered = engaged
+                    channelRelay.sync(phase: pointerState(hovered: engaged, pressed: sampledPress).surfacePhase)
+                }, perform: { sample in channelRelay.sync(sample: sample) }, pressChanged: pressChanged)
+        ).cursorStyle(cursor, overridesEnvironment: cursor != nil).selectionCue(selection == .selected, in: shape).environment(\.surfaceInteractionChannel, channelRelay.channel).onChange(
             of: key, initial: true
-        ) { _, _ in onStateChange?(resolvedState) }.onChange(of: phase, initial: true) { _, updatedPhase in channelRelay.sync(phase: updatedPhase) }.onDisappear {
+        ) { _, _ in onStateChange?(resolvedState) }.onChange(of: phase, initial: true) { _, updatedPhase in channelRelay.sync(phase: updatedPhase) }.onChange(of: isPressed == nil) {
+            sampledPress = false
+        }.onDisappear {
             isHovered = false
             sampledPress = false
             channelRelay.reset()

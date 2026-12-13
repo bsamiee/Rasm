@@ -1,7 +1,8 @@
 package import AppKit
+internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
-package import Encoding
+internal import Encoding
 internal import Foundation
 internal import Tagged
 
@@ -35,12 +36,12 @@ public struct MenuBarClearance: Hashable, Sendable {
     }
 }
 
-@dynamicMemberLookup package struct Display: Equatable, Identifiable, Sendable {
+@dynamicMemberLookup public struct Display: Equatable, Identifiable, Sendable {
     // --- [STATE]
 
-    package let displayFrame: DisplayFrame
-    package let pixelSize: CGSize
-    package let refreshInterval: Duration?
+    public let displayFrame: DisplayFrame
+    public let pixelSize: CGSize
+    public let refreshInterval: Duration?
 
     package init(displayFrame: DisplayFrame, pixelSize: CGSize? = nil, refreshInterval: Duration? = nil) {
         self.displayFrame = displayFrame
@@ -48,20 +49,20 @@ public struct MenuBarClearance: Hashable, Sendable {
         self.refreshInterval = refreshInterval
     }
 
-    package var id: CGDirectDisplayID { displayFrame.id.rawValue }
+    public var id: CGDirectDisplayID { displayFrame.id.rawValue }
 
-    package subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
+    public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
 
     // --- [ENUMERATION]
 
-    package enum Scope: Sendable {
+    public enum Scope: Sendable {
         case active
         case online
         case at(CGPoint)
         case intersecting(CGRect)
     }
 
-    package static var main: Self { Self(id: CGMainDisplayID()) }
+    public static var main: Self { Self(id: CGMainDisplayID()) }
 
     package init(id: CGDirectDisplayID) {
         let bounds = CGDisplayBounds(id)
@@ -73,9 +74,9 @@ public struct MenuBarClearance: Hashable, Sendable {
             refreshInterval: mode.flatMap { mode in mode.refreshRate > 0 ? .seconds(1 / mode.refreshRate) : nil })
     }
 
-    package static func list(_ scope: Scope = .active) throws(DomainError<DesktopReason>) -> [Self] { try ids(scope).map(Self.init(id:)) }
+    public static func list(_ scope: Scope = .active) throws(DesktopError) -> [Self] { try ids(scope).map(Self.init(id:)) }
 
-    package static func ids(_ scope: Scope = .active) throws(DomainError<DesktopReason>) -> [CGDirectDisplayID] {
+    package static func ids(_ scope: Scope = .active) throws(DesktopError) -> [CGDirectDisplayID] {
         switch scope {
         case .active: try unsafe listed("CGGetActiveDisplayList", CGGetActiveDisplayList)
         case .online: try unsafe listed("CGGetOnlineDisplayList", CGGetOnlineDisplayList)
@@ -84,7 +85,9 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
     }
 
-    @MainActor package static func workAreas(bezelRadii: ((CGDirectDisplayID) -> BezelRadii)? = nil) -> [WorkArea] { NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: bezelRadii) } }
+    @MainActor public static func workAreas(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> [WorkArea] {
+        NSScreen.screens.compactMap { screen in screen.workArea(bezelRadii: bezelRadii) }
+    }
 
     @MainActor package static func refreshIntervals() -> [CGDirectDisplayID: Duration] {
         Dictionary(
@@ -93,10 +96,10 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     private static func listed(
         _ subject: String, retries: Int = 3, _ query: (UInt32, UnsafeMutablePointer<CGDirectDisplayID>?, UnsafeMutablePointer<UInt32>?) -> CGError
-    ) throws(DomainError<DesktopReason>) -> [CGDirectDisplayID] {
+    ) throws(DesktopError) -> [CGDirectDisplayID] {
         var count: UInt32 = 0
         let capacity = try unsafe query(0, nil, &count).checked(subject) { count == .max ? count : count + 1 }
-        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DomainError<DesktopReason>) in
+        let ids = try unsafe [CGDirectDisplayID](unsafeUninitializedCapacity: Int(capacity)) { buffer, written throws(DesktopError) in
             var matched: UInt32 = 0
             written = try Int(unsafe query(capacity, buffer.baseAddress, &matched).checked(subject) { matched })
         }
@@ -154,8 +157,8 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, _ in _ = (flags.contains(.beginConfigurationFlag) ? nil : flags).map { _ in reconfiguration.yield(()) } }
 
-    package static func changes() throws(DomainError<DesktopReason>) -> AsyncStream<Void> {
-        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DomainError<DesktopReason>) in
+    package static func changes() throws(DesktopError) -> AsyncStream<Void> {
+        try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
             try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked("CGDisplayRegisterReconfigurationCallback") {
                 { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
             }
@@ -164,13 +167,32 @@ public struct MenuBarClearance: Hashable, Sendable {
 
     // --- [WORK_AREA]
 
-    @dynamicMemberLookup package struct WorkArea: Equatable, Sendable {
-        package let displayFrame: DisplayFrame
-        package let frame: CGRect
-        package let safeAreaInsets: PaddingInsets
-        package let auxiliaryTopLeftArea: CGRect?
-        package let auxiliaryTopRightArea: CGRect?
-        package let refreshInterval: Duration?
+    @MainActor public static func workAreaChanges(bezelRadii: (@MainActor @Sendable (CGDirectDisplayID) -> BezelRadii)? = nil) throws(DesktopError) -> AsyncStream<[WorkArea]> {
+        let quartz = try changes()
+        let center = NotificationCenter.default
+        let (appKit, appKitChanged) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let token = center.addObserver(of: NSApplication.shared, for: .didChangeScreenParameters) { _ in appKitChanged.yield() }
+        let (stream, snapshots) = AsyncStream.makeStream(of: [WorkArea].self, bufferingPolicy: .bufferingNewest(1))
+        let observe = Task { @MainActor in
+            defer {
+                center.removeObserver(token)
+                snapshots.finish()
+            }
+            await chain([()].async, merge(quartz, appKit)).map { _ in await workAreas(bezelRadii: bezelRadii) }.removeDuplicates().forEach { snapshot in
+                _ = snapshots.yield(snapshot)
+            }
+        }
+        snapshots.onTermination = { _ in observe.cancel() }
+        return stream
+    }
+
+    @dynamicMemberLookup public struct WorkArea: Equatable, Sendable {
+        public let displayFrame: DisplayFrame
+        public let frame: CGRect
+        public let safeAreaInsets: PaddingInsets
+        public let auxiliaryTopLeftArea: CGRect?
+        public let auxiliaryTopRightArea: CGRect?
+        public let refreshInterval: Duration?
 
         package init(
             displayFrame: DisplayFrame, frame: CGRect, safeAreaInsets: PaddingInsets = .zero, auxiliaryTopLeftArea: CGRect? = nil, auxiliaryTopRightArea: CGRect? = nil,
@@ -180,13 +202,13 @@ public struct MenuBarClearance: Hashable, Sendable {
             (self.auxiliaryTopLeftArea, self.auxiliaryTopRightArea, self.refreshInterval) = (auxiliaryTopLeftArea, auxiliaryTopRightArea, refreshInterval)
         }
 
-        package var id: CGDirectDisplayID { displayFrame.id.rawValue }
+        public var id: CGDirectDisplayID { displayFrame.id.rawValue }
 
-        package var toQuartz: CGAffineTransform { Self.flip(displayFrame.bounds, frame) }
+        public var toQuartz: CGAffineTransform { Self.flip(displayFrame.bounds, frame) }
 
-        package var toAppKit: CGAffineTransform { toQuartz.inverted() }
+        public var toAppKit: CGAffineTransform { toQuartz.inverted() }
 
-        package var notchRect: CGRect? {
+        public var notchRect: CGRect? {
             switch (auxiliaryTopLeftArea, auxiliaryTopRightArea) {
             case let (left?, right?) where safeAreaInsets.top > 0 && right.minX > left.maxX:
                 CGRect(x: left.maxX, y: displayFrame.bounds.minY, width: right.minX - left.maxX, height: safeAreaInsets.top)
@@ -194,7 +216,7 @@ public struct MenuBarClearance: Hashable, Sendable {
             }
         }
 
-        package subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
+        public subscript<Value>(dynamicMember path: KeyPath<DisplayFrame, Value>) -> Value { displayFrame[keyPath: path] }
 
         fileprivate static func flip(_ bounds: CGRect, _ frame: CGRect) -> CGAffineTransform { CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: bounds.minX - frame.minX, ty: bounds.minY + frame.maxY) }
     }
@@ -241,7 +263,7 @@ extension DisplayFrame {
 }
 
 extension NSScreen {
-    package func workArea(bezelRadii: ((CGDirectDisplayID) -> BezelRadii)? = nil) -> Display.WorkArea? {
+    package func workArea(bezelRadii: (@MainActor (CGDirectDisplayID) -> BezelRadii)? = nil) -> Display.WorkArea? {
         cgDirectDisplayID.flatMap { (id: CGDirectDisplayID) -> Display.WorkArea? in
             let (bounds, safe) = (CGDisplayBounds(id), safeAreaInsets)
             let toQuartz = Display.WorkArea.flip(bounds, frame)
@@ -261,7 +283,7 @@ extension NSScreen {
 }
 
 extension CGError {
-    fileprivate func checked<Value>(_ subject: String, _ value: () -> Value) throws(DomainError<DesktopReason>) -> Value {
+    fileprivate func checked<Value>(_ subject: String, _ value: () -> Value) throws(DesktopError) -> Value {
         switch self {
         case .success: value()
         case let failure: throw .init(subject: subject, reason: .graphics(GraphicsStatus(failure)))

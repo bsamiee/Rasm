@@ -4,7 +4,7 @@ module PrivateSPI {
     header "layer_surface.h"
     header "multitouch.h"
     header "tcc.h"
-    header "weak_symbol.h"
+    private textual header "weak_symbol.h"
     header "window_server.h"
     export *
 }

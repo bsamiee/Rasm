@@ -263,7 +263,7 @@ public static partial class PlugInShell {
             () => definition.Engine.Serializers.Map(static row => (RenderContentSerializer)new DefinedContentSerializer(row)),
             [.. definition.Engine.SupportedChannels],
             definition.Engine.InitialChannel.Map<Guid?>(static channel => channel.Id).ValueUnsafe(),
-            id => Conversions.Unset(definition.Engine.Channels.Choose(static channel => Optional(channel as RenderChannel.Custom)).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local)),
+            id => Conversions.Unset(definition.Engine.RenderChannels.Choose(static channel => Optional(channel as RenderChannel.Custom)).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local)),
             definition.Engine.EditDecal.IsSome,
             properties => Session.Run(
                 definition.Engine.EditDecal.Map(edit => edit(toSeq(properties)).Map(edited => {

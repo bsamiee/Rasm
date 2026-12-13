@@ -305,7 +305,7 @@ Members get faster through fewer passes, allocations, and parses over one input,
 
 ## [07]-[CLOSING]
 
-Passes close in two steps:
+Passes close in order:
 1. Format: the repository's formatter and autofixes over `<paths>`
 2. Commit: `git commit -- <paths>` naming each path, as a commit with no paths takes every staged path in the tree
 

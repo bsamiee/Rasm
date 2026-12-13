@@ -254,11 +254,12 @@ static inline auto parameters_of(const device uchar* const record) -> Parameters
 
 template <typename T>
 static inline auto load_uniforms(const device void* const ptr, const int size) -> T {
-    T value{};
-    if (ptr != nullptr && size >= static_cast<int>(sizeof(T))) {
+    const auto copied = [ptr] {
+        T value{};
         __builtin_memcpy(&value, ptr, sizeof(T));
-    }
-    return value;
+        return value;
+    };
+    return ptr != nullptr && size >= static_cast<int>(sizeof(T)) ? copied() : T{};
 }
 
 static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device rasm_metal_step_header*>(record)->stride; }

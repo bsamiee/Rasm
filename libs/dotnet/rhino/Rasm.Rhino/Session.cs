@@ -121,7 +121,7 @@ public static class Session {
     public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect, CancellationToken token, IDisposable? owned = null) =>
         IO.liftVAsync(async _ => {
             using (owned)
-                return await effect.RunAsync(token).ConfigureAwait(false);
+                return token.IsCancellationRequested ? Errors.Cancelled : await effect.RunAsync(token).ConfigureAwait(false);
         }).RunSafeAsync().AsTask();
 
     public static T Run<T>(IO<T> effect, T failed, [CallerMemberName] string member = "") => Run(() => RunSafe(effect, CancellationToken.None), failed, member);
@@ -142,17 +142,22 @@ public static class Session {
 
     public static Unit Start<T>(IO<T> effect, [CallerMemberName] string member = "", IDisposable? owned = null) => ignore(StartAsync(effect, member, owned));
 
-    public static Task<Fin<T>> StartAsync<T>(IO<T> effect, [CallerMemberName] string member = "", IDisposable? owned = null) =>
-        Read(bound => bound.Pending.Context.CreateFactory(bound.Pending).RunAsync(async () => {
-            Fin<T> answer = await RunSafeAsync(effect, bound.Scope.Token, owned).ConfigureAwait(false);
-            answer.IfFail(error => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member)));
-            return answer;
-        }).Task);
+    public static Task<Fin<T>> StartAsync<T>(IO<T> effect, [CallerMemberName] string member = "", IDisposable? owned = null) => StartAsync(effect, member, owned, None);
 
     public static Task<Fin<T>> StartOperationAsync<T>(string name, IO<T> effect, IDisposable? owned = null, ActivityKind kind = ActivityKind.Internal, ActivityContext parent = default) =>
+        StartAsync(effect, name, owned, Some((kind, parent)));
+
+    private static Task<Fin<T>> StartAsync<T>(IO<T> effect, string member, IDisposable? owned, Option<(ActivityKind Kind, ActivityContext Parent)> trace) =>
         Read(bound => bound.Pending.Context.CreateFactory(bound.Pending).RunAsync(async () => {
-            using Activity? activity = bound.Activities.StartActivity(name, kind, parent);
-            return await StartAsync(effect, name, owned).ConfigureAwait(false);
+            CancellationToken token = bound.Scope.Token;
+            bool closing = token.IsCancellationRequested;
+            IO<T> work = trace.Fold(effect, (body, tracked) => IO.liftVAsync(async environment => {
+                using Activity? activity = bound.Activities.StartActivity(member, tracked.Kind, tracked.Parent);
+                return await body.RunAsync(environment).ConfigureAwait(false);
+            }));
+            Fin<T> answer = await RunSafeAsync(work, token, owned).ConfigureAwait(false);
+            if (!closing) answer.IfFail(error => bound.Logger.Value.IfSucc(logger => logger.Failed(error, member)));
+            return answer;
         }).Task);
 
     public static Unit Failed(Error error, [CallerMemberName] string member = "") => s_state.Value.Iter(bound => bound.Logger.Value.IfSucc(held => held.Failed(error, member)));

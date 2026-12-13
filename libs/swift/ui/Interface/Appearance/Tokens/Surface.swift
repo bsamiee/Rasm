@@ -167,11 +167,19 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
 
     let tier: SurfaceTier
     let outline: Outline
+    let level: Elevation.Level?
 
     func body(content: Content) -> some View {
         let colors = theme.colors
         let surface = theme.surface
         let allowsGlass = surface.usesGlass(reduceTransparency: reduceTransparency)
+        let selected: Elevation.Level? =
+            switch (level, tier) {
+            case (let level?, _): level
+            case (nil, .panel), (nil, .clearPanel), (nil, .opaque(.raisedSurface)): nil
+            default: .flat
+            }
+        let shadow = theme.elevation.metrics(for: selected)
         func treatment(_ role: SurfaceConfiguration.GlassRole, tint: AdaptiveColor? = nil, interactive: SurfaceInteractivity? = nil) -> (Glass, AnyShapeStyle?) {
             let glass = surface[role]
             let system = interactive.map { policy in glass.interactive(policy.isInteractive(in: surface, isEnabled: isEnabled)) } ?? glass
@@ -206,7 +214,13 @@ private struct SurfaceTierModifier<Outline: Shape>: ViewModifier {
 
         return content.background { backing.map { outline.fill($0).allowsHitTesting(false).accessibilityHidden(true) } }.overlay {
             border.map { treatment in outline.stroke(treatment.color, lineWidth: treatment.width).allowsHitTesting(false).accessibilityHidden(true) }
-        }.glassEffect(glass, in: outline).contentShape([.interaction, .focusEffect], outline)
+        }.glassEffect(glass, in: outline).background {
+            if shadow.radius.isFinite, shadow.radius > 0, shadow.opacity > 0 {
+                outline.fill(.black).shadow(color: colors.shadow.swiftUIColor.opacity(shadow.opacity), radius: shadow.radius, y: shadow.yOffset).overlay {
+                    outline.fill(.white).blendMode(.destinationOut)
+                }.compositingGroup().allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }.contentShape([.interaction, .focusEffect], outline)
     }
 }
 
@@ -233,4 +247,8 @@ public struct PanelSections<Primary: View, Results: View>: View {
     }
 }
 
-extension View { public func surface(_ tier: SurfaceTier, in outline: some Shape = ConcentricRectangle()) -> some View { modifier(SurfaceTierModifier(tier: tier, outline: outline)) } }
+extension View {
+    public func surface(_ tier: SurfaceTier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
+        modifier(SurfaceTierModifier(tier: tier, outline: outline, level: elevation))
+    }
+}

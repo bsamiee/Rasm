@@ -203,16 +203,11 @@ extension View {
     package func windowFocusScope() -> some View { modifier(WindowFocusScopeModifier()) }
 
     public func focusVisibleRing(isFocused: Bool, alwaysVisible: Bool = false, tier: SurfaceRadiusTier = .control) -> some View {
-        modifier(
-            FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { theme, color, width in
-                let shape = theme.radii.concentricShape(tier: tier)
-                return shape.stroke(color, lineWidth: width * 2).clipShape(shape)
-            }
-        ).windowFocusScope()
+        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { $0.surfaceShape(tier) }).windowFocusScope()
     }
 
-    public func focusVisibleRing(isFocused: Bool, in shape: some InsettableShape, alwaysVisible: Bool = false) -> some View {
-        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _, color, width in shape.strokeBorder(color, lineWidth: width) }).windowFocusScope()
+    public func focusVisibleRing(isFocused: Bool, in shape: some Shape, alwaysVisible: Bool = false) -> some View {
+        modifier(FocusVisibleRingModifier(isFocused: isFocused, alwaysVisible: alwaysVisible) { _ in shape }).windowFocusScope()
     }
 }
 
@@ -233,10 +228,10 @@ private struct WindowFocusScopeModifier: ViewModifier {
     }
 }
 
-private struct FocusVisibleRingModifier<Outline: View>: ViewModifier {
+private struct FocusVisibleRingModifier<Outline: Shape>: ViewModifier {
     let isFocused: Bool
     let alwaysVisible: Bool
-    let outline: @MainActor (Theme, AdaptiveColor, CGFloat) -> Outline
+    let outline: @MainActor (Theme) -> Outline
 
     @Environment(\.resolvedFocusModality) private var modality
     @Environment(\.windowInputTracker) private var tracker
@@ -249,6 +244,6 @@ private struct FocusVisibleRingModifier<Outline: View>: ViewModifier {
         let isVisible = isEnabled && (tracker?.isKey ?? appearsActive) && FocusModalityState(initial: modality).showsFocusRing(isFocused: isFocused, alwaysVisible: alwaysVisible)
         let color = appearsActive ? theme.colors.accent : theme.colors.muted
         let width: CGFloat = colorSchemeContrast == .increased ? 3 : 2
-        return content.overlay { isVisible ? outline(theme, color, width).allowsHitTesting(false).accessibilityHidden(true) : nil }
+        return content.overlay { (isVisible ? outline(theme) : nil).map { shape in shape.stroke(color, lineWidth: width * 2).clipShape(shape).allowsHitTesting(false).accessibilityHidden(true) } }
     }
 }

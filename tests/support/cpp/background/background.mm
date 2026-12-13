@@ -22,6 +22,7 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSUserDefaults.h>
 #include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_fd.hpp>
 #include <fcntl.h>
 #import <objc/runtime.h>
 #include <os/lock.h>
@@ -156,12 +157,15 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
         [](auto... arguments) {
             auto values = std::tuple{arguments...};
             CFStringRef& app = std::get<Application>(values);
-            if (const auto cfg = Background::configuration(); cfg && app != nullptr) {
-                const CFStringRef bundle = Background::rhino_bundle();
-                if (app == kCFPreferencesCurrentApplication || CFEqual(app, (__bridge CFStringRef)cfg->application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U)) {
-                    app = (__bridge CFStringRef)cfg->domain;
-                }
-            }
+            const auto config = app != nullptr ? Background::configuration() : std::nullopt;
+            app = config
+                      .transform([app](const Config& cfg) -> CFStringRef {
+                          const CFStringRef bundle = Background::rhino_bundle();
+                          const bool is_host =
+                              app == kCFPreferencesCurrentApplication || CFEqual(app, (__bridge CFStringRef)cfg.application) != 0U || (bundle != nullptr && CFEqual(app, bundle) != 0U);
+                          return is_host ? (__bridge CFStringRef)cfg.domain : app;
+                      })
+                      .value_or(app);
             return std::apply(Function, values);
         },
     .original = Function,
@@ -174,16 +178,13 @@ auto write_stderr(std::string_view line) -> void { write_record(STDERR_FILENO, s
 auto append_alert(const Config& cfg, std::string_view line) -> void {
     const std::unique_ptr<std::remove_pointer_t<filesec_t>, decltype(&filesec_free)> permissions{filesec_init(), &filesec_free};
     const mode_t mode = 0644;
-    if (!permissions || filesec_set_property(permissions.get(), FILESEC_MODE, &mode) != 0) {
-        return;
-    }
-    const int file = ::openx_np(cfg.alerts_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, permissions.get());
-    if (file >= 0) {
-        const boost::scope::scope_exit closed{[file] noexcept { const auto _ = ::close(file); }};
+    const bool permitted = permissions && filesec_set_property(permissions.get(), FILESEC_MODE, &mode) == 0;
+    const boost::scope::unique_fd file{permitted ? ::openx_np(cfg.alerts_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, permissions.get()) : -1};
+    if (file) {
         auto record = std::string{line};
         std::ranges::replace(record, '\n', ' ');
         record += '\n';
-        write_record(file, record);
+        write_record(file.get(), record);
     }
 }
 
@@ -191,17 +192,15 @@ auto refuse(NSString* const line) -> void {
     if (const char* const text = line.UTF8String; text != nullptr) {
         const std::string_view record{text, [line lengthOfBytesUsingEncoding:NSUTF8StringEncoding]};
         write_stderr(record);
-        if (const auto cfg = Background::configuration(); cfg) {
-            append_alert(*cfg, record);
-        }
+        std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
     }
 }
 
 auto texts_of(NSView* const view) -> NSString* {
     NSMutableArray<NSString*>* const texts = [NSMutableArray arrayWithObject:[view isKindOfClass:NSTextField.class] ? static_cast<NSTextField*>(view).stringValue : @""];
-    for (NSView* const child in view.subviews) {
+    [view.subviews enumerateObjectsUsingBlock:^(NSView* child, NSUInteger, BOOL*) {
         [texts addObject:texts_of(child)];
-    }
+    }];
     [texts removeObject:@""];
     return [texts componentsJoinedByString:@" | "];
 }
@@ -267,14 +266,14 @@ auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInte
 }
 
 auto document_class(NSString* type) -> Class {
-    for (NSDictionary<NSString*, NSString*>* const row in rhino().infoDictionary[@"CFBundleDocumentTypes"]) {
+    NSArray<NSDictionary<NSString*, NSString*>*>* const rows = rhino().infoDictionary[@"CFBundleDocumentTypes"];
+    __block Class found = Nil;
+    [rows enumerateObjectsUsingBlock:^(NSDictionary<NSString*, NSString*>* row, NSUInteger, BOOL* stop) {
         NSString* const declared = row[@"NSDocumentClass"];
-        const Class named = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
-        if (named != Nil) {
-            return named;
-        }
-    }
-    return Nil;
+        found = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
+        *stop = found != Nil;
+    }];
+    return found;
 }
 
 auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
@@ -368,10 +367,7 @@ auto Background::install(std::string_view preferences, std::string_view alerts, 
     Interposition<decltype(CFPreferencesCopyKeyList)> copy_key_list{redirection<CFPreferencesCopyKeyList, 0>};
     Interposition<decltype(TransformProcessType)> transform_process_type{
         .replacement = [](const ProcessSerialNumber* const process, const ProcessApplicationTransformState state) -> OSStatus {
-            if (state == kProcessTransformToBackgroundApplication) {
-                return TransformProcessType(process, state);
-            }
-            return contain<OSStatus>(noErr, [state] {
+            return state == kProcessTransformToBackgroundApplication ? TransformProcessType(process, state) : contain<OSStatus>(noErr, [state] {
                 write_stderr(std::format("refused TransformProcessType({})", static_cast<unsigned int>(state)));
                 return static_cast<OSStatus>(noErr);
             });

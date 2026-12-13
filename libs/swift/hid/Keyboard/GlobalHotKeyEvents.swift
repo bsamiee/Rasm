@@ -1,5 +1,4 @@
 internal import Algorithms
-public import Encoding
 internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -107,9 +106,9 @@ extension GlobalHotKey {
 
     public static func events(
         for shortcuts: some Sequence<SystemShortcut>, sharing: Sharing = .shared, menu: MenuPolicy = .menusTakePrecedence, repeats: RepeatPolicy = .oncePerPress, capacity: Int = 64
-    ) throws(DomainError<KeyboardReason>) -> Events {
+    ) throws(KeyboardError) -> Events {
         let owner = StreamOwner(capacity: capacity)
-        owner.registrations = try shortcuts.uniqued().map { shortcut throws(DomainError<KeyboardReason>) in
+        owner.registrations = try shortcuts.uniqued().map { shortcut throws(KeyboardError) in
             try GlobalHotKey(shortcut: shortcut, sharing: sharing, menu: menu, repeats: repeats) { [weak owner] kind in owner?.offer(GlobalHotKeyEvent(shortcut: shortcut, kind: kind)) }
         }
         switch owner.registrations.first {

@@ -11,11 +11,21 @@ struct Aperture_sample {
     float weight;
 };
 
-static inline auto texture_extent(const metal::texture2d<float> texture) -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture.get_width(), texture.get_height()); }
-
-static inline auto texture_sample(const metal::texture2d<float> texture, const float2 uv) -> float4 {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    return metal::is_null_texture(texture) ? float4(0.0F) : texture.sample(linear, uv);
+template <typename Apply>
+static inline auto pair_texture_transition(const Pair_location location,
+    const shader_paired_transition_uniforms uniforms,
+    const uint2 at,
+    const metal::texture2d<float> from,
+    const metal::texture2d<float> to,
+    const Apply apply,
+    const bool bounded = true) -> float4 {
+    const Pair_pixel_format output(uniforms.pixel_formats.z);
+    const auto end = [&](const bool incoming) {
+        return incoming ? pair_texture_endpoint(to, location.extent, at, uniforms.pixel_formats.y, uniforms.pixel_formats.z)
+                        : pair_texture_endpoint(from, location.extent, at, uniforms.pixel_formats.x, uniforms.pixel_formats.z);
+    };
+    const auto evaluate = [&] { return output.encode(apply()); };
+    return bounded ? pair_transition(uniforms.progress, end, evaluate) : evaluate();
 }
 
 template <typename Sources>
@@ -96,7 +106,7 @@ static inline auto pair_depth_push(const Pair_location location, const shader_pa
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-#define PAIRED_COMPUTE(Name, Apply) \
+#define PAIRED_COMPUTE(Name, Bounded) \
     [[kernel]] void pair_##Name##_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]], \
         const metal::texture2d<float> from [[texture(1)]], \
         const metal::texture2d<float> to [[texture(2)]], \
@@ -105,36 +115,37 @@ static inline auto pair_depth_push(const Pair_location location, const shader_pa
         constant shader_paired_transition_uniforms& uniforms [[buffer(0)]], \
         const uint2 at [[thread_position_in_grid]]) { \
         const float2 extent = float2(output.get_width(), output.get_height()); \
-        const Pair_location location{(float2(at) + 0.5F) / extent, extent, texture_extent(from), texture_extent(to)}; \
-        const auto sample_from = [&](const float2 uv) { return texture_sample(from, uv); }; \
-        const auto sample_to = [&](const float2 uv) { return texture_sample(to, uv); }; \
+        const Pair_location location{(float2(at) + 0.5F) / extent, extent, pair_texture_extent(from), pair_texture_extent(to)}; \
+        const Pair_pixel_format from_format(uniforms.pixel_formats.x); \
+        const Pair_pixel_format to_format(uniforms.pixel_formats.y); \
+        const auto sample_from = [&](const float2 uv) { return pair_texture_sample(from, uv, from_format); }; \
+        const auto sample_to = [&](const float2 uv) { return pair_texture_sample(to, uv, to_format); }; \
         const auto sample_field = [&](const float2 uv) { \
             constexpr metal::sampler depth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::nearest); \
-            const float4 first = uniforms.field_packing == 1U ? field.sample(depth, uv) : texture_sample(field, uv); \
-            const float4 next = uniforms.field_packing == 1U ? auxiliary.sample(depth, uv) : float4(0.0F); \
-            return uniforms.field == shader_paired_transition_field_texture && uniforms.field_packing == 1U ? float4(first.x, next.x, 0.0F, 0.0F) : first; \
+            const bool paired_depth = uniforms.field == shader_paired_transition_field_texture && uniforms.pixel_formats.w == 1U; \
+            return paired_depth ? float4(field.sample(depth, uv).x, auxiliary.sample(depth, uv).x, 0.0F, 0.0F) : pair_texture_sample(field, uv); \
         }; \
         const Pair_sources src{sample_from, sample_to, sample_field}; \
-        output.write(Apply(location, uniforms, src), at); \
+        const auto apply = [&] { \
+            shader_paired_transition_uniforms working = uniforms; \
+            working.tint = float4(display_decoded(uniforms.tint.rgb, 1U), uniforms.tint.a); \
+            working.ground = float4(display_decoded(uniforms.ground.rgb, 1U), uniforms.ground.a); \
+            return pair_##Name(location, working, src); \
+        }; \
+        output.write(pair_texture_transition(location, uniforms, at, from, to, apply, Bounded), at); \
     }
 
-#define PAIR_BOUNDED_COMPUTE(Name) \
-    PAIRED_COMPUTE(Name, [](const Pair_location point, const shader_paired_transition_uniforms state, const auto pair) { \
-        return pair_transition(point, state, pair, [](const Pair_location pixel, const shader_paired_transition_uniforms config, const auto inputs) { return pair_##Name(pixel, config, inputs); }); \
-    })
+PAIRED_COMPUTE(linear_crossfade, true)
+PAIRED_COMPUTE(map_wipe, true)
+PAIRED_COMPUTE(container_morph, false)
+PAIRED_COMPUTE(displace_crossfade, true)
+PAIRED_COMPUTE(cross_zoom, true)
+PAIRED_COMPUTE(whip_pan, true)
+PAIRED_COMPUTE(page_curl, true)
+PAIRED_COMPUTE(tile_flip, true)
+PAIRED_COMPUTE(panel_fold, true)
+PAIRED_COMPUTE(depth_push, true)
 
-PAIR_BOUNDED_COMPUTE(linear_crossfade)
-PAIR_BOUNDED_COMPUTE(map_wipe)
-PAIRED_COMPUTE(container_morph, pair_container_morph)
-PAIR_BOUNDED_COMPUTE(displace_crossfade)
-PAIR_BOUNDED_COMPUTE(cross_zoom)
-PAIR_BOUNDED_COMPUTE(whip_pan)
-PAIR_BOUNDED_COMPUTE(page_curl)
-PAIR_BOUNDED_COMPUTE(tile_flip)
-PAIR_BOUNDED_COMPUTE(panel_fold)
-PAIR_BOUNDED_COMPUTE(depth_push)
-
-#undef PAIR_BOUNDED_COMPUTE
 #undef PAIRED_COMPUTE
 
 [[kernel]] void pair_bokeh_dissolve_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -144,17 +155,19 @@ PAIR_BOUNDED_COMPUTE(depth_push)
     const uint2 at [[thread_position_in_grid]]) {
     constexpr metal::sampler pyramid(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const float2 extent = float2(output.get_width(), output.get_height());
-    const Pair_location location{(float2(at) + 0.5F) / extent, extent, texture_extent(from), texture_extent(to)};
+    const Pair_location location{(float2(at) + 0.5F) / extent, extent, pair_texture_extent(from), pair_texture_extent(to)};
     const float radius = uniforms.parameters.x * metal::sinpi(uniforms.progress);
     const float level = metal::log2(metal::max(radius / (5.0F * metal::min(1.0F, uniforms.parameters.w)), 1.0F));
-    const auto blurred = [&](const metal::texture2d<float> source, const float2 uv) { return metal::is_null_texture(source) ? float4(0.0F) : source.sample(pyramid, uv, metal::level(level)); };
-    const auto old = [&](const float2 uv) { return blurred(from, uv); };
-    const auto incoming = [&](const float2 uv) { return blurred(to, uv); };
+    const auto blurred = [&](const metal::texture2d<float> source, const float2 uv, const Pair_pixel_format format) {
+        return format.needs_linear_filtering()  ? pair_texture_sample(source, uv, format)
+               : metal::is_null_texture(source) ? float4(0.0F)
+                                                : format.decode(source.sample(pyramid, uv, metal::level(level)));
+    };
+    const auto old = [&](const float2 uv) { return blurred(from, uv, Pair_pixel_format(uniforms.pixel_formats.x)); };
+    const auto incoming = [&](const float2 uv) { return blurred(to, uv, Pair_pixel_format(uniforms.pixel_formats.y)); };
     const auto unused = [](const float2) { return float4(0.0F); };
     const Pair_sources images{old, incoming, unused};
-    output.write(
-        pair_transition(location, uniforms, images, [](const Pair_location point, const shader_paired_transition_uniforms config, const auto src) { return pair_bokeh_dissolve(point, config, src); }),
-        at);
+    output.write(pair_texture_transition(location, uniforms, at, from, to, [&] { return pair_bokeh_dissolve(location, uniforms, images); }), at);
 }
 
 [[kernel]] void pair_flow_morph_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -166,14 +179,11 @@ PAIR_BOUNDED_COMPUTE(depth_push)
     constant shader_paired_transition_uniforms& uniforms [[buffer(0)]],
     const uint2 at [[thread_position_in_grid]]) {
     const float2 extent = float2(output.get_width(), output.get_height());
-    const Pair_location location{(float2(at) + 0.5F) / extent, extent, texture_extent(from), texture_extent(to)};
-    const auto old = [&](const float2 uv) { return texture_sample(from, uv); };
-    const auto incoming = [&](const float2 uv) { return texture_sample(to, uv); };
-    const auto field = [&](const float2 uv) { return float4(texture_sample(forward, uv).xy, texture_sample(backward, uv).xy); };
-    const auto reliable = [&](const float2 uv) { return metal::is_null_texture(confidence) ? 1.0F : texture_sample(confidence, uv).r; };
+    const Pair_location location{(float2(at) + 0.5F) / extent, extent, pair_texture_extent(from), pair_texture_extent(to)};
+    const auto old = [&](const float2 uv) { return pair_texture_sample(from, uv, Pair_pixel_format(uniforms.pixel_formats.x)); };
+    const auto incoming = [&](const float2 uv) { return pair_texture_sample(to, uv, Pair_pixel_format(uniforms.pixel_formats.y)); };
+    const auto field = [&](const float2 uv) { return float4(pair_texture_sample(forward, uv).xy, pair_texture_sample(backward, uv).xy); };
+    const auto reliable = [&](const float2 uv) { return metal::is_null_texture(confidence) ? 1.0F : pair_texture_sample(confidence, uv).r; };
     const Pair_sources images{old, incoming, field};
-    output.write(
-        pair_transition(
-            location, uniforms, images, [&](const Pair_location point, const shader_paired_transition_uniforms config, const auto src) { return pair_flow_morph(point, config, src, reliable); }),
-        at);
+    output.write(pair_texture_transition(location, uniforms, at, from, to, [&] { return pair_flow_morph(location, uniforms, images, reliable); }), at);
 }

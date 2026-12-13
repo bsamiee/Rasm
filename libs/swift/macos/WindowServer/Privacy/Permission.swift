@@ -5,9 +5,9 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 package import CoreServices.AE
-package import Darwin
-package import Encoding
-package import Foundation
+public import Darwin
+internal import Encoding
+public import Foundation
 internal import Host
 internal import IOKit.hidsystem
 internal import PrivateSPI
@@ -17,10 +17,10 @@ internal import Applications
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-package enum Permission: String, CaseIterable, Hashable, Sendable {
+public enum Permission: String, CaseIterable, Hashable, Sendable {
     // --- [TYPES]
 
-    package enum Status: Hashable, Sendable {
+    public enum Status: Hashable, Sendable {
         case granted
         case denied
         case notDetermined
@@ -115,11 +115,11 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
 
     private func restricting(_ status: Status) -> Status { status != .granted && isRestricted ? .restricted : status }
 
-    package var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
+    public var settingsURL: URL { URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(traits.anchor)") ?? URL(filePath: "/System/Applications/System Settings.app") }
 
     package var isRestricted: Bool { traits.service.name.map { key in if #_hasSymbol(TCCAccessRestricted) { TCCAccessRestricted(key) } else { false } } ?? false }
 
-    package func status(for process: audit_token_t? = nil) -> Status {
+    public func status(for process: audit_token_t? = nil) -> Status {
         let access: Status =
             switch process {
             case let token?:
@@ -142,10 +142,10 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         of target: NSAppleEventDescriptor, eventClass: AEEventClass = AEEventClass(typeWildCard), eventID: AEEventID = AEEventID(typeWildCard), prompt: Bool = false
     ) -> Status { appleEvents.restricting(automation[unsafe AEDeterminePermissionToAutomateTarget(target.aeDesc, eventClass, eventID, prompt)] ?? appleEvents.preflight) }
 
-    package var missing: DomainError<PrivacyReason>? { missing(for: status()) }
+    package var missing: PrivacyError? { missing(for: status()) }
 
-    package func missing(for access: Status) -> DomainError<PrivacyReason>? {
-        let reason: PrivacyReason? =
+    package func missing(for access: Status) -> PrivacyError? {
+        let reason: PrivacyError.Reason? =
             switch (access, Self.responsible) {
             case (.granted, _): nil
             case (.restricted, _): .restricted(settings: settingsURL)
@@ -153,14 +153,14 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
             case (.denied, .success(let responsible)): .denied(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
             case (.notDetermined, .success(let responsible)): .notDetermined(responsible: ProcessInstance.name(of: responsible), settings: settingsURL)
             }
-        return reason.map { reason in DomainError(subject: rawValue, reason: reason) }
+        return reason.map { reason in PrivacyError(subject: rawValue, reason: reason) }
     }
 
     // --- [REQUESTS]
 
     private static let requests = TurnQueue<ObjectIdentifier>()
 
-    @concurrent package static func request(_ permissions: [Self]) async -> [DomainError<PrivacyReason>] {
+    @concurrent public static func request(_ permissions: [Self]) async -> [PrivacyError] {
         let requested = Set(permissions)
         let ordered = allCases.filter(requested.contains)
         _ = try? await requests.perform(for: ObjectIdentifier(Self.self), cancelled: CancellationError()) { () async throws(CancellationError) in
@@ -171,10 +171,10 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
         return ordered.compactMap(\.missing)
     }
 
-    package static func changes(of permissions: [Self]) throws(DomainError<PrivacyReason>) -> some AsyncSequence<[Self: Status], Never> & Sendable {
+    public static func changes(of permissions: [Self]) throws(PrivacyError) -> some AsyncSequence<[Self: Status], Never> & Sendable {
         let requested = Set(permissions)
         let tracked = allCases.filter(requested.contains)
-        let names = try tracked.map { permission throws(DomainError<PrivacyReason>) -> String in
+        let names = try tracked.map { permission throws(PrivacyError) -> String in
             let name: String? = permission.traits.service.name.flatMap { key in
                 switch unsafe (tcc_service_singleton_for_CF_name, tcc_authorization_changed_for_service_notification_name) {
                 case let (lookup?, notification?):
@@ -197,7 +197,7 @@ package enum Permission: String, CaseIterable, Hashable, Sendable {
             case .some, nil: throw .init(subject: permission.rawValue, reason: .notificationUnavailable)
             }
         }
-        let wakes = try DomainError<PrivacyReason>.catching(subject: String(describing: Self.self), as: PrivacyReason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
+        let wakes = try PrivacyError.catching(subject: String(describing: Self.self), as: PrivacyError.Reason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
         return chain([()].async, wakes).map { _ in Dictionary(uniqueKeysWithValues: tracked.map { permission in (permission, permission.status()) }) }.removeDuplicates()
     }
 }

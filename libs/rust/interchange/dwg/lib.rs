@@ -146,6 +146,8 @@ pub enum Subject {
     Record { handle: Handle, kind: &'static str },
     #[display("element {index} on layer {layer} in {space}")]
     Element { space: Arc<str>, layer: Arc<str>, index: usize },
+    #[display("layer {layer} in {space}")]
+    Layer { space: Arc<str>, layer: Arc<str> },
     #[display("viewport {index} on {layout}")]
     Viewport { layout: Arc<str>, index: usize },
 }

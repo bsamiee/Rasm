@@ -17,8 +17,8 @@ const store = { tables: Sqlite.tables, fault: (error: unknown) => (SqlError.isSq
 // --- [MODELS] --------------------------------------------------------------------------
 
 const records = Table.make('_cf_records', { id: Schema.String });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
-const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: 'trigram' } });
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

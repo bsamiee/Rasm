@@ -149,4 +149,8 @@ auto Protected_region::drain() noexcept -> void {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto on_rhino_main_thread() noexcept -> bool { return pthread_main_np() != 0 && ::RhinoIsMainThread(); }
+
 }

@@ -44,7 +44,7 @@ public struct RulerDial: View {
     // --- [BODY]
 
     public var body: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let resolved = theme.colors.resolved(for: colorScheme, contrast: contrast)
         let clamped = scale.clamp(value)
         let readout = Text(verbatim: scale.formatted(clamped, as: format))
@@ -62,25 +62,24 @@ public struct RulerDial: View {
 
             Canvas { context, size in drawTicks(in: context, size: size, currentValue: clamped, palette: resolved) }.frame(
                 minWidth: breadth, maxWidth: horizontal ? .infinity : breadth, minHeight: breadth, maxHeight: horizontal ? breadth : .infinity
-            ).surface(.control(), in: shape).accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(readout).focusVisibleRing(isFocused: isFocused).focusable(
-                isEnabled
-            ).focused($isFocused).focusEffectDisabled().valueScrubbing(
-                Binding(
-                    get: { value },
-                    set: { updated, transaction in
-                        $value.transaction(transaction).wrappedValue = updated
-                        let mark = closestMark(to: scale.clamp(value))
-                        switch lastHapticMark {
-                        case let previous? where previous != mark:
-                            lastHapticMark = mark
-                            _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
-                        default: break
-                        }
-                    }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
-                onEditingChanged: { editing in
-                    lastHapticMark = editing ? closestMark(to: scale.clamp(value)) : nil
-                    onEditingChanged?(editing)
-                })
+            ).surface(.control(), in: shape).accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(readout).focusVisibleRing(isFocused: isFocused, in: shape)
+                .focusable(isEnabled).focused($isFocused).focusEffectDisabled().valueScrubbing(
+                    Binding(
+                        get: { value },
+                        set: { updated, transaction in
+                            $value.transaction(transaction).wrappedValue = updated
+                            let mark = closestMark(to: scale.clamp(value))
+                            switch lastHapticMark {
+                            case let previous? where previous != mark:
+                                lastHapticMark = mark
+                                _ = HapticGate.shared.trigger(.alignment, policy: motionPolicy)
+                            default: break
+                            }
+                        }), scale: scale, axis: axis, pointsPerStep: tickSpacing,
+                    onEditingChanged: { editing in
+                        lastHapticMark = editing ? closestMark(to: scale.clamp(value)) : nil
+                        onEditingChanged?(editing)
+                    })
         }
     }
 

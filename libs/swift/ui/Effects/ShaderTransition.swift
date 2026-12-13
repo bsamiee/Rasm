@@ -39,7 +39,7 @@ public struct ShaderTransition: Transition, Equatable, Sendable {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-private struct AnimatedShaderTransitionModifier: ViewModifier, @preconcurrency Animatable {
+private nonisolated struct AnimatedShaderTransitionModifier: ViewModifier, Animatable {
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
@@ -53,7 +53,7 @@ private struct AnimatedShaderTransitionModifier: ViewModifier, @preconcurrency A
         set { progress = newValue }
     }
 
-    @ViewBuilder func body(content: Content) -> some View {
+    @MainActor @ViewBuilder func body(content: Content) -> some View {
         let progress = transitionProgress(progress)
         let context = EffectContext(colorScheme: colorScheme, pixelLength: pixelLength, isRTL: layoutDirection == .rightToLeft)
         switch motionPolicy {
@@ -63,7 +63,7 @@ private struct AnimatedShaderTransitionModifier: ViewModifier, @preconcurrency A
         }
     }
 
-    private nonisolated static func resolveTransitionShader(kind: ShaderTransition.Kind, progress: Float, context: EffectContext, size: CGSize) -> InlinePass {
+    private static func resolveTransitionShader(kind: ShaderTransition.Kind, progress: Float, context: EffectContext, size: CGSize) -> InlinePass {
         let p = CGFloat(progress)
         let pass: (EffectShaderID, SIMD4<Float>, UInt32, CGSize) -> InlinePass = { id, params, edge, reach in
             let uniforms = TransitionUniforms(color: .zero, params: params, progress: progress, mode: 0, edge: edge, rtl: context.isRTL ? 1 : 0)
@@ -72,14 +72,17 @@ private struct AnimatedShaderTransitionModifier: ViewModifier, @preconcurrency A
         return switch kind {
         case .liquidWipe(let edge, let amplitude):
             {
+                let refraction: Float = 8
+                let vertical = CGSize(width: 0, height: CGFloat(refraction))
+                let horizontal = CGSize(width: CGFloat(refraction), height: 0)
                 let (edgeIndex, offset): (UInt32, CGSize) =
                     switch edge {
-                    case .bottom: (0, CGSize(width: 0, height: 8))
-                    case .top: (1, CGSize(width: 0, height: 8))
-                    case .leading: (2, CGSize(width: 8, height: 0))
-                    case .trailing: (3, CGSize(width: 8, height: 0))
+                    case .bottom: (0, vertical)
+                    case .top: (1, vertical)
+                    case .leading: (2, horizontal)
+                    case .trailing: (3, horizontal)
                     }
-                return pass(.transitionLiquidWipe, SIMD4(Float(max(0.01, amplitude)), 0, 0, 0), edgeIndex, offset)
+                return pass(.transitionLiquidWipe, SIMD4(Float(max(0.01, amplitude)), refraction, 0, 0), edgeIndex, offset)
             }()
         case .genie(let targetX):
             {

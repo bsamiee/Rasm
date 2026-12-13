@@ -47,7 +47,7 @@ public:
 
     auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    auto edit(std::shared_ptr<Object_binding> binding, std::uint32_t part) -> ON_wString;
+    auto edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t part, std::uint64_t defined) -> ON_wString;
 
 private:
     ON_UUID product_;

@@ -14,6 +14,7 @@ const RUNS = {
     deploy: { args: ['deploy'], afterBuild: true, parallelism: false, configurations: { release } },
     'dry-run': { args: ['deploy', '--operation=preview'], afterBuild: false, configurations: { release, converged: { args: '--expect-no-changes' } } },
 };
+const RUN_TARGETS = Struct.keys(RUNS);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,6 +31,7 @@ const PackageManifest = Schema.fromJsonString(
             metadata: Schema.Struct({
                 pulumi: Schema.Struct({
                     hosts: Schema.optionalKey(Schema.Struct({ config: Schema.NonEmptyString, buildTargetName: Schema.optionalKey(Schema.NonEmptyString) })),
+                    codegenTargets: Schema.optionalKey(Schema.Array(Schema.Literals(RUN_TARGETS))),
                     packages: Schema.Record(Schema.NonEmptyString, Schema.Struct({ source: Schema.NonEmptyString, version: Schema.NonEmptyString, parameters: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
                     assets: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
                 }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
@@ -79,7 +81,7 @@ const plugin = Plugin({
                           ...nx.metadata.pulumi,
                           entry: posix.join(manifest.root, commands[0]),
                           projectName: readProjectName(manifest.root),
-                          hasCodegen: !Record.isEmptyRecord(nx.metadata.pulumi.packages) || targetName('codegen') in readDeclaredTargets(manifest.root),
+                          codegenTargets: new Set(!Record.isEmptyRecord(nx.metadata.pulumi.packages) || targetName('codegen') in readDeclaredTargets(manifest.root) ? (nx.metadata.pulumi.codegenTargets ?? RUN_TARGETS) : []),
                       },
                   ]
                 : [];
@@ -149,13 +151,21 @@ const plugin = Plugin({
             {
                 root,
                 inputs,
+                codegen,
                 before,
                 after,
                 ordered,
-            }: { readonly root: string; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly before: NonNullable<TargetConfiguration['dependsOn']>; readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']>; readonly ordered: NonNullable<TargetConfiguration['inputs']> },
+            }: {
+                readonly root: string;
+                readonly inputs: NonNullable<TargetConfiguration['inputs']>;
+                readonly codegen: NonNullable<TargetConfiguration['dependsOn']>[number];
+                readonly before: NonNullable<TargetConfiguration['dependsOn']>;
+                readonly after: (verb: keyof typeof RUNS) => NonNullable<TargetConfiguration['dependsOn']>;
+                readonly ordered: NonNullable<TargetConfiguration['inputs']>;
+            },
         ) =>
             Record.collect(RUNS, (verb, { args, afterBuild, ...configured }) => {
-                const dependsOn = [...before, ...(afterBuild ? after(verb) : [])];
+                const dependsOn = [...(program.codegenTargets.has(verb) ? [codegen] : []), ...before, ...(afterBuild ? after(verb) : [])];
                 return {
                     verb,
                     target: {
@@ -227,7 +237,7 @@ const plugin = Plugin({
                                                       } satisfies TargetConfiguration,
                                                   },
                                               ]),
-                                        ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], before: [...(program.hasCodegen ? [targetName('codegen')] : []), ...builds], after: (verb) => [`^${targetName(verb)}`], ordered: [] }),
+                                        ...runs(program, { root: program.root, inputs: [input(program.root), ...program.config.inputs], codegen: targetName('codegen'), before: builds, after: (verb) => [`^${targetName(verb)}`], ordered: [] }),
                                     ],
                                 },
                             },
@@ -248,7 +258,8 @@ const plugin = Plugin({
                                 targets: runs(program, {
                                     root,
                                     inputs: NxWorkspace.joinInputs([input(root), ...config.inputs, { input: programInput, projects }, { input: programInput, projects, dependencies: true }, ...program.config.inputs.filter((item) => item !== `^${programInput}`)]),
-                                    before: program.hasCodegen ? [{ projects, target: targetName('codegen') }] : [],
+                                    codegen: { projects, target: targetName('codegen') },
+                                    before: [],
                                     after: (verb) => [buildName, `^${targetName(verb)}`, ...(verb === 'install' ? [{ projects, target: targetName(verb) }] : [])],
                                     ordered: [{ dependentTasksOutputFiles: '**/*' }],
                                 }),

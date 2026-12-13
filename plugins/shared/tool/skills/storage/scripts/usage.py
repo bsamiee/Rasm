@@ -55,9 +55,10 @@ class _Bytes(int):
             raise argparse.ArgumentTypeError(f"invalid byte size: {raw!r}")
         scalar, prefix, unit = hit.groups()
         scale = (1024 if unit and len(unit) == 2 else 1000) ** ("kmgtpe".index(prefix.lower()) + 1) if prefix else 1
+        whole, _, fraction = scalar.partition(".")
         try:
-            return cls(int(scalar) * scale if "." not in scalar else int(float(scalar) * scale))
-        except OverflowError, ValueError:
+            return cls(int(whole + fraction) * scale // 10 ** len(fraction))
+        except ValueError:
             raise argparse.ArgumentTypeError(f"byte size overflow: {raw!r}") from None
 
     @override

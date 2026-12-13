@@ -1,7 +1,7 @@
 public import Darwin
 public import DarwinC.IOMessage
 internal import Dispatch
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
@@ -33,7 +33,7 @@ public struct SystemSleep: Equatable, Sendable {
 
         private let id: IOPMAssertionID
 
-        public init(_ kind: Kind, reason: String, timeout: Duration? = nil) throws(DomainError<HostReason>) {
+        public init(_ kind: Kind, reason: String, timeout: Duration? = nil) throws(HostError) {
             let base: [String: Any] = [kIOPMAssertionTypeKey: kind.rawValue, kIOPMAssertionNameKey: reason]
             let properties: [String: Any] =
                 switch timeout {
@@ -45,7 +45,7 @@ public struct SystemSleep: Equatable, Sendable {
             let status: IOReturn = unsafe IOPMAssertionCreateWithProperties(properties as CFDictionary, &created)
             switch status {
             case kIOReturnSuccess: id = created
-            default: throw DomainError<HostReason>(subject: reason, reason: .mach(MachStatus(status)))
+            default: throw HostError(subject: reason, reason: .mach(MachStatus(status)))
             }
         }
 
@@ -89,12 +89,12 @@ public struct SystemSleep: Equatable, Sendable {
             _ = allow?()
         }
 
-        public func allow() throws(DomainError<HostReason>) { try respond(.allow) }
+        public func allow() throws(HostError) { try respond(.allow) }
 
-        public func vetoIdleSleep() throws(DomainError<HostReason>) { try respond(.veto) }
+        public func vetoIdleSleep() throws(HostError) { try respond(.veto) }
 
-        private func respond(_ response: Response) throws(DomainError<HostReason>) {
-            try acknowledgment.withLock { state throws(DomainError<HostReason>) in
+        private func respond(_ response: Response) throws(HostError) {
+            try acknowledgment.withLock { state throws(HostError) in
                 switch (state, response) {
                 case (.informational, .allow): break
                 case let (.answered(previous), _) where previous == response: break
@@ -129,12 +129,12 @@ private final class RootDomain: Sendable {
 @safe private actor Receiver {
     // --- [STATE]
 
-    private let changes: AsyncStream<Result<SystemSleep.PowerChange, DomainError<HostReason>>>.Continuation
+    private let changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation
     private let acknowledgment: SystemSleep.Acknowledgment
     private let queue = DispatchSerialQueue(label: String(reflecting: SystemSleep.PowerChange.self))
     var registration: Registration?
 
-    init(changes: AsyncStream<Result<SystemSleep.PowerChange, DomainError<HostReason>>>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
+    init(changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation, acknowledgment: SystemSleep.Acknowledgment) {
         self.changes = changes
         self.acknowledgment = acknowledgment
     }
@@ -149,7 +149,7 @@ private final class RootDomain: Sendable {
         registration = Registration(for: self)
         switch registration {
         case nil:
-            changes.yield(.failure(DomainError<HostReason>(subject: "IORegisterForSystemPower", reason: .absent)))
+            changes.yield(.failure(HostError(subject: "IORegisterForSystemPower", reason: .absent)))
             changes.finish()
         case .some: break
         }
@@ -157,7 +157,7 @@ private final class RootDomain: Sendable {
 
     @safe struct Registration: ~Copyable {
         let rootDomain: RootDomain
-        let changes: AsyncStream<Result<SystemSleep.PowerChange, DomainError<HostReason>>>.Continuation
+        let changes: AsyncStream<Result<SystemSleep.PowerChange, HostError>>.Continuation
         let port: IONotificationPortRef
         let notifier: io_object_t
 
@@ -212,7 +212,7 @@ private final class RootDomain: Sendable {
                 let change = SystemSleep.PowerChange(message: message, vetoAction: vetoAction, allowAction: allowAction)
                 switch acknowledgment {
                 case .manual: break
-                case .automatic: do throws(DomainError<HostReason>) { try change.allow() } catch { changes.yield(.failure(error)) }
+                case .automatic: do throws(HostError) { try change.allow() } catch { changes.yield(.failure(error)) }
                 }
                 changes.yield(.success(change))
             }
@@ -223,85 +223,85 @@ private final class RootDomain: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SystemSleep {
-    public init() throws(DomainError<HostReason>) { try self.init(sleepTime: Self.time(of: "kern.sleeptime"), wakeTime: Self.time(of: "kern.waketime"), wakeReason: Self.readWakeReason()) }
+    public init() throws(HostError) { try self.init(sleepTime: Self.time(of: "kern.sleeptime"), wakeTime: Self.time(of: "kern.waketime"), wakeReason: Self.readWakeReason()) }
 
-    private static func readWakeReason() throws(DomainError<HostReason>) -> String? {
-        do throws(DomainError<HostReason>) {
+    private static func readWakeReason() throws(HostError) -> String? {
+        do throws(HostError) {
             let text = try Sysctl.string("kern.wakereason")
             return text.isEmpty ? nil : text
         } catch  where error.reason == .system(.noSuchFileOrDirectory) { return nil }
     }
 
-    public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, DomainError<HostReason>>, Never> & Sendable {
-        let (changes, continuation) = AsyncStream<Result<PowerChange, DomainError<HostReason>>>.makeStream()
+    public static func powerChanges(acknowledgment: Acknowledgment = .automatic) -> some AsyncSequence<Result<PowerChange, HostError>, Never> & Sendable {
+        let (changes, continuation) = AsyncStream<Result<PowerChange, HostError>>.makeStream()
         let receiver = Receiver(changes: continuation, acknowledgment: acknowledgment)
         continuation.onTermination = { _ in receiver.enqueue { receiver in receiver.registration = nil } }
         receiver.enqueue { receiver in receiver.start() }
         return changes
     }
 
-    public static func request() throws(DomainError<HostReason>) {
+    public static func request() throws(HostError) {
         switch IOPMFindPowerManagement(kIOMainPortDefault) {
-        case IO_OBJECT_NULL: throw DomainError<HostReason>(subject: "IOPMFindPowerManagement", reason: .absent)
+        case IO_OBJECT_NULL: throw HostError(subject: "IOPMFindPowerManagement", reason: .absent)
         case let connection:
             defer { _ = IOServiceClose(connection) }
             switch IOPMSleepSystem(connection) {
             case kIOReturnSuccess: break
-            case let status: throw DomainError<HostReason>(subject: "IOPMSleepSystem", reason: .mach(MachStatus(status)))
+            case let status: throw HostError(subject: "IOPMSleepSystem", reason: .mach(MachStatus(status)))
             }
         }
     }
 
-    public static func assertions() throws(DomainError<HostReason>) -> Set<String> {
+    public static func assertions() throws(HostError) -> Set<String> {
         let table = try unsafe readAssertions("IOPMCopyAssertionsStatus", IOPMCopyAssertionsStatus)
         return try parseAssertionsStatus(table)
     }
 
-    package static func parseAssertionsStatus(_ reply: Any) throws(DomainError<HostReason>) -> Set<String> {
+    package static func parseAssertionsStatus(_ reply: Any) throws(HostError) -> Set<String> {
         switch reply as? [String: Int] {
         case let levels?: Set(levels.filter { assertion in assertion.value != kIOPMAssertionLevelOff }.keys)
-        case nil: throw DomainError<HostReason>(subject: "IOPMCopyAssertionsStatus", reason: .malformed(String(describing: reply)))
+        case nil: throw HostError(subject: "IOPMCopyAssertionsStatus", reason: .malformed(String(describing: reply)))
         }
     }
 
-    public static func assertions(of pid: pid_t) throws(DomainError<HostReason>) -> [String: [String]] {
-        let process = try DomainError<HostReason>.catching(subject: String(pid), as: HostReason.system) { () throws(Errno) in try ProcessInstance(of: pid) }
+    public static func assertions(of pid: pid_t) throws(HostError) -> [String: [String]] {
+        let process = try HostError.catching(subject: String(pid), as: HostError.Reason.system) { () throws(Errno) in try ProcessInstance(of: pid) }
         return try assertions(of: process)
     }
 
-    package static func assertions(of process: ProcessInstance) throws(DomainError<HostReason>) -> [String: [String]] {
-        try process.read(exited: DomainError<HostReason>(subject: process.rawValue, reason: .system(.noSuchProcess))) { () throws(DomainError<HostReason>) in
+    package static func assertions(of process: ProcessInstance) throws(HostError) -> [String: [String]] {
+        try process.read(exited: HostError(subject: process.rawValue, reason: .system(.noSuchProcess))) { () throws(HostError) in
             let table = try unsafe readAssertions("IOPMCopyAssertionsByProcess", IOPMCopyAssertionsByProcess)
             return try parseAssertionsByProcess(table, pid: process.pid)
         }
     }
 
-    private static func readAssertions(_ subject: String, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(DomainError<HostReason>) -> CFDictionary {
+    private static func readAssertions(_ subject: String, _ read: (UnsafeMutablePointer<Unmanaged<CFDictionary>?>) -> IOReturn) throws(HostError) -> CFDictionary {
         var output: Unmanaged<CFDictionary>?
         let status = unsafe read(&output)
         let reply = unsafe output?.takeRetainedValue()
         return switch (status, reply) {
         case (kIOReturnSuccess, let table?): table
-        case (kIOReturnSuccess, nil): throw DomainError<HostReason>(subject: subject, reason: .absent)
-        default: throw DomainError<HostReason>(subject: subject, reason: .mach(MachStatus(status)))
+        case (kIOReturnSuccess, nil): throw HostError(subject: subject, reason: .absent)
+        default: throw HostError(subject: subject, reason: .mach(MachStatus(status)))
         }
     }
 
-    package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(DomainError<HostReason>) -> [String: [String]] {
+    package static func parseAssertionsByProcess(_ reply: Any, pid: pid_t) throws(HostError) -> [String: [String]] {
         switch reply as? [NSNumber: [[String: Any]]] {
-        case nil: throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: reply)))
+        case nil: throw HostError(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: reply)))
         case let processes?:
-            let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(DomainError<HostReason>) in
+            let held: [(type: String, name: String, level: Int)] = try (processes[NSNumber(value: pid)] ?? []).map { assertion throws(HostError) in
                 switch (assertion[kIOPMAssertionTypeKey], assertion[kIOPMAssertionNameKey], assertion[kIOPMAssertionLevelKey]) {
                 case (.some(let type as String), .some(let name as String), .some(let level as Int)): (type, name, level)
-                default: throw DomainError<HostReason>(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: assertion)))
+                default: throw HostError(subject: "IOPMCopyAssertionsByProcess", reason: .malformed(String(describing: assertion)))
                 }
             }
             return Dictionary(grouping: held.filter { assertion in assertion.level == kIOPMAssertionLevelOn }, by: \.type).mapValues { assertions in Set(assertions.map(\.name)).sorted() }
         }
     }
 
-    private static func time(of name: String) throws(DomainError<HostReason>) -> Date? {
+    private static func time(of name: String) throws(HostError) -> Date? {
         let time: timeval = try Sysctl.value(name, as: timeval.self)
         return time.tv_sec == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(time.tv_sec) + TimeInterval(time.tv_usec) / TimeInterval(USEC_PER_SEC))
     }

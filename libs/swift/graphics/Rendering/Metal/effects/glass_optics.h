@@ -52,12 +52,6 @@ static inline auto glass_composite(const half4 refracted, const half4 tint, cons
     return edged ? blend_normal_premul(glass, rim) : glass;
 }
 
-static inline auto glass_fresnel(const float cos_theta, const float ior) -> float {
-    const float index = metal::max(1.0F, ior);
-    const float mismatch = (index - 1.0F) / (index + 1.0F);
-    return fresnel_schlick(cos_theta, mismatch * mismatch);
-}
-
 static inline auto glass_frost(const metal::texture2d<half> backdrop, const float2 position, const float radius) -> half4 {
     constexpr metal::sampler pyramid(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
     const float lod = metal::min(metal::log2(metal::max(radius, 1.0F)), float(backdrop.get_num_mip_levels() - 1U));
@@ -69,9 +63,7 @@ static inline auto glass_frost(const metal::texture2d<half> backdrop, const floa
 
 static inline auto glass_light(const half4 glass, const half3 light, const float strength) -> half4 {
     const bool enabled = is_function_constant_defined(glass_specular_enabled) ? glass_specular_enabled : strength > 0.0F;
-    const half3 headroom = metal::max(glass.a - glass.rgb, 0.0H);
-    const half3 emission = enabled ? metal::clamp(light * half(metal::max(strength, 0.0F)) * glass.a, 0.0H, headroom) : half3(0.0H);
-    return half4(metal::max(glass.rgb, 0.0H) + emission, glass.a);
+    return enabled ? optical_highlight(glass, light, strength) : glass;
 }
 
 }

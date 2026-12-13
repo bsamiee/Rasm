@@ -12,10 +12,27 @@ nonisolated enum CodexProtocol {
         case initialize
         case initialized
         case configRead = "config/read"
+        case accountRead = "account/read"
         case accountRateLimitsRead = "account/rateLimits/read"
         case accountLoginStart = "account/login/start"
         case accountLoginCompleted = "account/login/completed"
+        case accountLoginCancel = "account/login/cancel"
         case accountLogout = "account/logout"
+    }
+
+    // --- [PRESENTATION]
+
+    static func planLabel(_ plan: String) -> String? {
+        let value = plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        return switch value.lowercased() {
+        case "": nil
+        case "prolite": "Pro 100"
+        case "pro": "Pro 200"
+        case "promax": "Pro 500"
+        case "self_serve_business_prolite": "Business Premium"
+        case "team", "self_serve_business_usage_based": "Business"
+        default: value.capitalized
+        }
     }
 
     // --- [REQUESTS]
@@ -37,22 +54,52 @@ nonisolated enum CodexProtocol {
 
     struct ConfigReadParams: Encodable, Sendable { let includeLayers: Bool }
 
+    struct AccountReadParams: Encodable, Sendable { let refreshToken: Bool }
+
     struct RateLimitsReadParams: Encodable, Sendable { let excludeResetCreditDetails: Bool }
 
     struct LoginStartParams: Encodable, Sendable { let type: String = authMode }
 
+    struct LoginCancelParams: Encodable, Sendable { let loginId: String }
+
     // --- [MESSAGES]
+
+    struct AccountRead: Decodable, Sendable {
+        struct ProviderAccount: Decodable, Sendable {
+            enum Kind: String, Sendable { case apiKey, chatgpt, amazonBedrock, gcp }
+
+            let type: Lenient<Kind>
+            let email: String?
+            let planType: String?
+            let workspaceName: String?
+        }
+
+        struct WorkspaceRouting: Decodable, Sendable { let chatgptAccountId: String }
+
+        let account: ProviderAccount?
+        let userId: String?
+        let workspaceRouting: WorkspaceRouting?
+        let requiresOpenaiAuth: Bool
+
+        func enrich(_ identity: AccountIdentity) -> AccountIdentity {
+            switch (account, userId, workspaceRouting?.chatgptAccountId) {
+            case (let account?, let user?, let workspace?) where account.type == .known(.chatgpt) && user == identity.accountID && workspace == identity.organizationID:
+                identity.enrich(email: account.email, plan: account.planType == "unknown" ? nil : account.planType, workspaceName: account.workspaceName)
+            default: identity
+            }
+        }
+    }
 
     struct RateLimitWindow: Decodable, Sendable {
         private enum CodingKeys: CodingKey { case usedPercent, windowDurationMins, resetsAt }
 
-        let usedPercent: Double
+        let usedPercent: Int32
         let windowDurationMins: Int?
         let resetsAt: Int?
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            usedPercent = try fields.decode(Double.self, forKey: .usedPercent)
+            usedPercent = try fields.decode(Int32.self, forKey: .usedPercent)
             windowDurationMins = (try? fields.decodeIfPresent(Int.self, forKey: .windowDurationMins)).flatMap { $0 > 0 ? $0 : nil }
             resetsAt = try? fields.decodeIfPresent(Int.self, forKey: .resetsAt)
         }
@@ -61,12 +108,73 @@ nonisolated enum CodexProtocol {
     struct RateLimitSnapshot: Decodable, Sendable {
         static let codexLimitID: String = "codex"
 
+        enum Reached: String, Sendable {
+            case rateLimitReached = "rate_limit_reached"
+            case workspaceOwnerCreditsDepleted = "workspace_owner_credits_depleted"
+            case workspaceMemberCreditsDepleted = "workspace_member_credits_depleted"
+            case workspaceOwnerUsageLimitReached = "workspace_owner_usage_limit_reached"
+            case workspaceMemberUsageLimitReached = "workspace_member_usage_limit_reached"
+
+            var restriction: AccountUsage.Restriction {
+                switch self {
+                case .rateLimitReached: .rateLimit
+                case .workspaceOwnerCreditsDepleted, .workspaceMemberCreditsDepleted: .workspaceCredits
+                case .workspaceOwnerUsageLimitReached, .workspaceMemberUsageLimitReached: .workspaceUsage
+                }
+            }
+        }
+
+        struct SpendControl: Decodable, Sendable {
+            let limit: String
+            let used: String
+            let unit: Lenient<AccountUsage.SpendUnit>?
+            let remainingPercent: Int
+            let resetsAt: Int
+
+            var available: Double? {
+                switch limit {
+                case "unlimited": nil
+                default: Relay.RateLimitWindow.validPercent.contains(Double(remainingPercent)) ? Double(remainingPercent) : nil
+                }
+            }
+
+            var unlimitedSpend: AccountUsage.UnlimitedSpend? {
+                let resolvedUnit: AccountUsage.SpendUnit? =
+                    switch unit {
+                    case .known(let value): value
+                    case .unknown: nil
+                    case nil: .credit
+                    }
+                return switch (limit, Decimal(string: used, locale: Locale(identifier: "en_US_POSIX"))) {
+                case ("unlimited", let amount?): .init(amount: amount, unit: resolvedUnit)
+                default: nil
+                }
+            }
+        }
+
         let limitId: String?
         let limitName: AccountUsage.Reported<String>?
+        let normalModelSlug: String?
         let primary: AccountUsage.Reported<RateLimitWindow>?
         let secondary: AccountUsage.Reported<RateLimitWindow>?
+        let individualLimit: AccountUsage.Reported<SpendControl>?
+        let spendControlReached: Bool?
+        let rateLimitReachedType: Lenient<Reached>?
 
-        var windows: [RateLimitWindow] { [primary?.value, secondary?.value].compactMap(\.self).filter { Relay.RateLimitWindow.validPercent.contains($0.usedPercent) } }
+        func windows(in bucketID: String?) -> [(kind: RateLimitKind, window: RateLimitWindow)] {
+            [(primary?.value, false), (secondary?.value, true)].compactMap { reported, isSecondary in
+                reported.flatMap { window in
+                    let kind: RateLimitKind =
+                        switch (bucketID, window.windowDurationMins, isSecondary) {
+                        case (let id, nil, true): .secondaryInterval(id: id)
+                        case (let id?, let minutes, _): .metered(id: id, minutes: minutes)
+                        case (nil, let minutes?, _) where minutes == RateLimitKind.weeklyMinutes: .weekly
+                        case (nil, let minutes, _): .interval(minutes: minutes)
+                        }
+                    return Relay.RateLimitWindow.validPercent.contains(Double(window.usedPercent)) ? (kind, window) : nil
+                }
+            }
+        }
     }
 
     struct AccountRateLimits: Decodable, Sendable {
@@ -75,57 +183,58 @@ nonisolated enum CodexProtocol {
         let rateLimits: AccountUsage.Reported<RateLimitSnapshot>?
         let rateLimitsByLimitId: AccountUsage.Reported<[String: AccountUsage.Reported<RateLimitSnapshot>]>?
 
-        func usage(identity: AccountIdentity, observedAt: Date) throws(DomainError<AccountReason>) -> AccountUsage {
+        func usage(identity: AccountIdentity, observedAt: Date) throws(AccountError) -> AccountUsage {
             switch accountId {
-            case let account? where account != identity.organizationID: throw .init(.openAI, .signInRequired(.otherAccount))
-            default:
-                let windows = self.windows
-                switch windows.count {
-                case 0: throw .init(.openAI, .usageUnavailable)
-                default:
-                    return try AccountUsage(windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil) {
-                        entry throws(DomainError<AccountReason>) in
-                        try Relay.RateLimitWindow(kind: entry.kind, percent: entry.window.usedPercent, resetsAt: entry.window.resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) })
-                    }
-                }
+            case let account? where account != identity.organizationID: throw .init(.openAI, .usageWorkspaceMismatch)
+            default: return try usage(observedAt: observedAt)
             }
         }
 
-        private var windows: [(kind: RateLimitKind, window: RateLimitWindow)] {
+        private func usage(observedAt: Date) throws(AccountError) -> AccountUsage {
             let codex = RateLimitSnapshot.codexLimitID
             let legacy = rateLimits?.value
             let legacyID = legacy?.limitId ?? codex
             let buckets = rateLimitsByLimitId?.value?.compactMapValues(\.value).filter { id, snapshot in (snapshot.limitId ?? id) == id } ?? [:]
-            let account = Self.windows(preferred: buckets[codex], fallback: legacyID == codex ? legacy : nil)
-            switch account.count {
-            case 0:
-                let ids = Set(buckets.keys).union(legacy == nil ? [] : [legacyID]).sorted()
-                let entries = ids.flatMap { id -> [(id: String, label: String, window: RateLimitWindow)] in
-                    let fallback = id == legacyID ? legacy : nil
-                    let preferred = buckets[id]
-                    let label = [preferred?.limitName?.value, fallback?.limitName?.value].lazy.compactMap(\.self).first { !$0.isEmpty } ?? id
-                    return Self.windows(preferred: preferred, fallback: fallback).map { (id, "\(label) \($0.kind.name)", $0.window) }
+            let ids = Set(buckets.keys).union(legacy == nil ? [] : [legacyID]).sorted { first, second in (first == codex ? 0 : 1, first) < (second == codex ? 0 : 1, second) }
+            let account = [buckets[codex], legacyID == codex ? legacy : nil].compactMap(\.self)
+            let spendReached = account.lazy.compactMap(\.spendControlReached).first
+            let restriction: AccountUsage.Restriction? =
+                switch account.lazy.compactMap(\.rateLimitReachedType).first {
+                case .known(let kind): kind.restriction
+                default: nil
                 }
-                let idsByLabel = Dictionary(grouping: entries, by: \.label).mapValues { Set($0.map(\.id)) }
-                return entries.map { entry in (.model((idsByLabel[entry.label]?.count ?? 0) > 1 ? "\(entry.label) (\(entry.id))" : entry.label), entry.window) }
-            default: return account
+            let unlimited = account.lazy.compactMap { $0.individualLimit?.value }.first?.unlimitedSpend
+            let reports = ids.map { id -> (id: String, sources: [RateLimitSnapshot], name: String?) in
+                let sources = [buckets[id], id == legacyID ? legacy : nil].compactMap(\.self)
+                let label = sources.lazy.flatMap { [$0.limitName?.value, $0.normalModelSlug].compactMap(\.self) }
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+                return (id, sources, id == codex ? nil : label ?? id)
             }
-        }
-
-        private static func windows(preferred: RateLimitSnapshot?, fallback: RateLimitSnapshot?) -> [(kind: RateLimitKind, window: RateLimitWindow)] {
-            let preferredByDuration = Dictionary(grouping: preferred?.windows ?? [], by: \.windowDurationMins)
-            let fallbackByDuration = Dictionary(grouping: fallback?.windows ?? [], by: \.windowDurationMins)
-            let byDuration = preferredByDuration.merging(fallbackByDuration) { preferred, _ in preferred }
-            let durations = byDuration.keys.sorted { ($0 ?? 0) < ($1 ?? 0) }
-            let weekly = durations.filter { ($0 ?? 0) >= 7 * 24 * 60 }
-            return (weekly.isEmpty ? durations : weekly).flatMap { duration in
-                let kind: RateLimitKind =
-                    switch weekly.firstIndex(of: duration) {
-                    case 0?: .weekly
-                    case 1?: .secondaryWeekly
-                    default: .interval(minutes: duration)
-                    }
-                return (byDuration[duration] ?? []).map { (kind, $0) }
+            let repeatedNames = Set(Dictionary(grouping: reports.compactMap(\.name), by: \.self).filter { $0.value.count > 1 }.keys)
+            let windows = reports.flatMap { id, sources, label -> [(kind: RateLimitKind, percent: Double, reset: Int?, bucketName: String?)] in
+                let bucketID = id == codex ? nil : id
+                let name = label.map { repeatedNames.contains($0) ? "\($0) (\(id))" : $0 }
+                let byKind = Dictionary(sources.flatMap { source in Dictionary(grouping: source.windows(in: bucketID), by: \.kind) }, uniquingKeysWith: { preferred, _ in preferred })
+                let spend = sources.lazy.compactMap { $0.individualLimit?.value }.first.flatMap { limit in
+                    limit.available.map { available in (RateLimitKind.spendControl(id: bucketID), 100 - available, Optional(limit.resetsAt), name) }
+                }
+                let secondary = RateLimitKind.secondaryInterval(id: bucketID)
+                let rolling = byKind.values.joined().sorted { lhs, rhs in
+                    (lhs.window.windowDurationMins ?? 0, lhs.kind == secondary ? 1 : 0) < (rhs.window.windowDurationMins ?? 0, rhs.kind == secondary ? 1 : 0)
+                }.map { entry in
+                    (entry.kind, Double(entry.window.usedPercent), entry.window.resetsAt, name)
+                }
+                return rolling + [spend].compactMap(\.self)
+            }
+            switch (windows.isEmpty, ordinaryUsageAllowed, spendReached, restriction, unlimited) {
+            case (true, nil, nil, nil, nil): throw .init(.openAI, .usageUnavailable)
+            default:
+                return try AccountUsage(
+                    windows: windows, subject: "Codex usage", ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: nil, spendControlReached: spendReached,
+                    restriction: restriction, unlimitedSpend: unlimited
+                ) { entry throws(AccountError) in
+                    try Relay.RateLimitWindow(kind: entry.kind, percent: entry.percent, resetsAt: entry.reset.map { Date(timeIntervalSince1970: TimeInterval($0)) }, bucketName: entry.bucketName)
+                }
             }
         }
     }
@@ -174,35 +283,58 @@ nonisolated enum CodexAuthFile {
     private struct Claims: Decodable, Sendable {
         enum CodingKeys: String, CodingKey {
             case email
+            case profile = "https://api.openai.com/profile"
             case auth = "https://api.openai.com/auth"
         }
 
+        struct Profile: Decodable, Sendable { let email: String? }
+
         struct Auth: Decodable, Sendable {
-            let chatgptAccountId: String?
             let chatgptUserId: String?
             let userId: String?
             let chatgptPlanType: String?
         }
 
         let email: String?
+        let profile: Profile?
         let auth: Auth?
     }
 
     static func file(in home: URL) -> URL { home.appending(path: "auth.json") }
 
-    static func read(in home: URL) throws(DomainError<AccountReason>) -> (data: Data, identity: AccountIdentity?)? {
+    static func read(in home: URL) throws(AccountError) -> (data: Data, identity: AccountIdentity?)? {
         let url = file(in: home)
-        guard let data = try url.contents() else { return nil }
-        let subject = "Codex \(url.lastPathComponent)"
-        let document = try DomainError<AccountReason>.catching(subject: subject) { try decoder.decode(Document.self, from: data) }
-        if let mode = document.authMode, mode != CodexProtocol.authMode { throw .init(subject: "ChatGPT", reason: .signInRequired(.missing)) }
-        guard let tokens = document.tokens, let idToken = tokens.idToken else { return (data, nil) }
-        let segments = idToken.split(separator: ".")
-        let encoded: String = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
+        return try url.contents().map { data throws(AccountError) in
+            let subject = "Codex \(url.lastPathComponent)"
+            let document = try AccountError.catching(subject: subject) { try decoder.decode(Document.self, from: data) }
+            switch (document.authMode, document.tokens, document.tokens?.idToken) {
+            case (let mode?, _, _) where mode != CodexProtocol.authMode: return (data, nil)
+            case (_, nil, _): return (data, nil)
+            case (_, _, nil): throw .init(.openAI, .identityUnconfirmed)
+            case (_, let tokens?, let token?):
+                let claims = try decodeClaims(token, subject: subject)
+                let auth = claims.auth
+                switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
+                case (let person?, let workspace?):
+                    return (data, try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType))
+                default: throw .init(.openAI, .identityUnconfirmed)
+                }
+            }
+        }
+    }
+
+    private static func decodeClaims(_ token: String, subject: String) throws(AccountError) -> Claims {
+        let segments = token.split(separator: ".")
+        let payloadError = AccountError(subject: "\(subject) id token payload", reason: .missing)
+        let encoded: String =
+            switch segments.count {
+            case 3: String(segments[1]).replacing("-", with: "+").replacing("_", with: "/")
+            default: throw payloadError
+            }
         let padded: String = encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)
-        guard let payload = Data(base64Encoded: padded), !payload.isEmpty else { throw .init(subject: "\(subject) id token payload", reason: .missing) }
-        let claims = try DomainError<AccountReason>.catching(subject: "\(subject) id token") { try decoder.decode(Claims.self, from: payload) }
-        guard let workspace = claims.auth?.chatgptAccountId ?? tokens.accountId else { throw .init(subject: "OpenAI workspace", reason: .missing) }
-        return (data, try AccountIdentity(accountID: claims.auth?.chatgptUserId ?? claims.auth?.userId, organizationID: workspace, email: claims.email, plan: claims.auth?.chatgptPlanType))
+        switch Data(base64Encoded: padded) {
+        case let payload? where !payload.isEmpty: return try AccountError.catching(subject: "\(subject) id token") { try decoder.decode(Claims.self, from: payload) }
+        default: throw payloadError
+        }
     }
 }

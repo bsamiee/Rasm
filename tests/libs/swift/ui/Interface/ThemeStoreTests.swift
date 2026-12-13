@@ -3,7 +3,6 @@ internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Color
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import TestSupport
 internal import Testing
@@ -23,7 +22,7 @@ internal import Testing
         let right = ThemeDocument(name: "RightBranch", id: rightID, parent: rootID, metrics: MetricsOverride(cornerRadius: 12))
         let leaf = ThemeDocument(name: "Leaf", id: leafID, parent: leftID, colors: [.dark: [.surface: darkSurface]])
         let dagMap = [rootID: root, leftID: left, rightID: right, leafID: leaf]
-        var memo: [UUID: Result<ThemeDocument.Resolved, DomainError<ThemeReason>>] = [:]
+        var memo: [UUID: Result<ThemeDocument.Resolved, ThemeError>] = [:]
         let leafResolved = try leaf.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
         let rightResolved = try right.resolve(lookingUp: { id in dagMap[id] }, memo: &memo).get()
         let leafTheme = leafResolved.applying(to: .default)
@@ -62,9 +61,9 @@ internal import Testing
         #expect(rightInheritedIndependently)
         #expect(memoPopulatedForAll)
         #expect(sanitizedClean)
-        #expect(throws: DomainError<ThemeReason>(document: rootID, reason: .inheritanceCycle(document: rootID, ancestor: rootID))) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
-        #expect(throws: DomainError<ThemeReason>(document: rightID, reason: .inheritanceCycle(document: rightID, ancestor: rootID))) { try cycleA.resolve { id in cycleMap[id] } }
-        #expect(throws: DomainError<ThemeReason>(document: leftID, reason: .missingParent(document: leftID, parent: rootID))) { try left.resolve { _ in nil } }
+        #expect(throws: ThemeError(document: rootID, reason: .inheritanceCycle(document: rootID, ancestor: rootID))) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
+        #expect(throws: ThemeError(document: rightID, reason: .inheritanceCycle(document: rightID, ancestor: rootID))) { try cycleA.resolve { id in cycleMap[id] } }
+        #expect(throws: ThemeError(document: leftID, reason: .missingParent(document: leftID, parent: rootID))) { try left.resolve { _ in nil } }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }
@@ -112,19 +111,19 @@ internal import Testing
 
         #expect(updatePersisted)
 
-        let staleOverwriteError = await #expect(throws: DomainError<ThemeReason>.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
+        let staleOverwriteError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Stale", id: docID), replacing: saved) }
         let isStaleReason = staleOverwriteError?.reason.is(\.staleDocument) == true
         #expect(isStaleReason)
 
-        let mismatchError = await #expect(throws: DomainError<ThemeReason>.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
+        let mismatchError = await #expect(throws: ThemeError.self) { try await store.update(ThemeDocument(name: "Wrong", id: otherID), replacing: updatedSaved) }
         let isMismatchReason = mismatchError?.reason.is(\.mismatchedReplacement) == true
         #expect(isMismatchReason)
 
         let batchIDs: [UUID] = (50..<56).map { byte in UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(byte))) }
-        let concurrentResults = await withTaskGroup(of: Result<Int, DomainError<ThemeReason>>.self) { group in
-            for (index, batchID) in batchIDs.enumerated() {
+        let concurrentResults = await withTaskGroup(of: Result<Int, ThemeError>.self) { group in
+            batchIDs.enumerated().forEach { index, batchID in
                 group.addTask {
-                    await Result { () async throws(DomainError<ThemeReason>) in
+                    await Result { () async throws(ThemeError) in
                         _ = try await store.create(ThemeDocument(name: "Batch \(index)", id: batchID))
                         _ = try await store.read()
                         return index

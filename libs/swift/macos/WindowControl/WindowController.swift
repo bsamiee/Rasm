@@ -7,13 +7,15 @@ internal import Concurrency
 internal import CoreGraphics
 internal import Darwin
 public import Desktop
-internal import Keyboard
-public import Encoding
+public import Keyboard
+internal import Encoding
 internal import Files
 internal import Interface
 public import Foundation
 public import Logging
-internal import WindowServer
+internal import Processes
+internal import OrderedCollections
+public import WindowServer
 internal import os
 public import ServiceLifecycle
 internal import System
@@ -27,8 +29,22 @@ private let ownPID = ProcessInfo.processInfo.processIdentifier
 
 public struct CommandExecutionSummary: Equatable, Codable, Sendable {
     public let command: WindowCommand
-    public let effectCount: Int
+    public let target: WindowTarget
+    public let modifiers: ModifierMask
+    public let resolvedWindowID: WindowSnapshot.ID?
+    public let frames: [WindowFrameChange]
+    public let spaceSwitch: NativeSpaceSwitch?
     public let focusedWindowID: WindowSnapshot.ID?
+}
+
+public struct DesktopInputAvailability: Equatable, Sendable {
+    public let admitsHeldSwitcher: Bool
+    public let trackpadCount: Int
+    public let shortcuts: BindingStore<SystemShortcut>
+    public let shortcutError: DesktopInputError?
+    public let eventTapError: DesktopInputError?
+    public let trackpadError: DesktopInputError?
+    public let permissions: [Permission: Permission.Status]
 }
 
 public struct DesktopSnapshot: Codable, Equatable, Sendable {
@@ -41,15 +57,19 @@ public struct DesktopSnapshot: Codable, Equatable, Sendable {
     public let focusedWindowID: WindowSnapshot.ID?
     public let zones: ZoneStore
     public let stashed: [StashEntry<WindowSnapshot.ID>]
+    public let workspaces: [WorkspaceSnapshot]
     public let workspaceLayouts: [WorkspaceLayoutSnapshot]
-    public let activeVirtualWorkspace: Tagged<VirtualWorkspace, Int>
+    public let activeWorkspace: LogicalWorkspaceKey?
+    public let placement: WorkspacePlacementProgress?
+    public let projectedWindowIDs: Set<WindowSnapshot.ID>
     public let mode: Mode
 }
 
 extension DesktopSnapshot {
     public init() {
         self.init(
-            displays: [], activeDisplayID: nil, activeSpaceID: nil, windows: [], focusedWindowID: nil, zones: ZoneStore(), stashed: [], workspaceLayouts: [], activeVirtualWorkspace: 1, mode: .idle)
+            displays: [], activeDisplayID: nil, activeSpaceID: nil, windows: [], focusedWindowID: nil, zones: ZoneStore(), stashed: [], workspaces: [], workspaceLayouts: [], activeWorkspace: nil,
+            placement: nil, projectedWindowIDs: [], mode: .idle)
     }
 
     fileprivate init(_ state: DesktopState) {
@@ -63,10 +83,24 @@ extension DesktopSnapshot {
             case .capturingWorkspace: .capturingWorkspace
             case .swiping: .swiping
             }
+        let windows = state.orderedWindows
+        let members = Dictionary(grouping: windows, by: { window in state.workspaceKey(for: window) })
+        let projected = Set(
+            members.flatMap { key, group -> [WindowSnapshot.ID] in
+                let projection = key.flatMap { key in state.isWorkspaceVisible(key) ? state.projection(for: key, members: group) : nil }
+                return group.compactMap { window in state.isProjectedVisible(window, in: key, using: projection) ? window.id : nil }
+            })
+        let workspaces = state.workspaceKeys.sorted { lhs, rhs in
+            (lhs.surface.displayUUID.uuidString, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID.uuidString, rhs.surface.spaceID, rhs.slot)
+        }.map { key in
+            WorkspaceSnapshot(
+                id: key, mode: state.layoutWorkspaces[key]?.mode ?? state.policy.defaultLayoutMode, windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key))
+        }
         self.init(
-            displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: state.orderedWindows, focusedWindowID: state.focusedWindowID,
-            zones: state.zones, stashed: state.stash.entries.values.sorted { lhs, rhs in lhs.windowID < rhs.windowID },
-            workspaceLayouts: state.workspaceLayouts.values.sorted { lhs, rhs in (lhs.name, lhs.id) < (rhs.name, rhs.id) }, activeVirtualWorkspace: state.activeVirtualWorkspace, mode: mode)
+            displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
+            stashed: state.stash.entries.values.sorted { lhs, rhs in lhs.windowID < rhs.windowID }, workspaces: workspaces,
+            workspaceLayouts: state.workspaceLayouts.values.sorted { lhs, rhs in (lhs.name, lhs.id) < (rhs.name, rhs.id) }, activeWorkspace: state.activeWorkspace,
+            placement: state.pendingWorkspacePlacement?.progress, projectedWindowIDs: projected, mode: mode)
     }
 }
 
@@ -78,8 +112,9 @@ public actor WindowController: Service {
     private(set) var state: DesktopState {
         didSet {
             latest.withLock { [state] current in current = state }
-            if oldValue.interactionMode.isModal != state.interactionMode.isModal { tap?.refreshAdmission() }
-            let previous = exchange(&published, with: DesktopSnapshot(state))
+            let affectedTap = oldValue.interactionMode.isModal != state.interactionMode.isModal ? tap : nil
+            affectedTap?.refreshAdmission()
+            let previous = exchange(&published, with: changes.hasSubscribers ? DesktopSnapshot(state) : nil)
             _ = (previous == published ? nil : published).map(changes.yield)
         }
     }
@@ -96,14 +131,19 @@ public actor WindowController: Service {
     private let changes = Broadcast<DesktopSnapshot>()
     private let refreshInterval = Broadcast<Duration>()
     private let turns = TurnQueue<UInt8>()
-    private var published: DesktopSnapshot
+    private var published: DesktopSnapshot?
     private var session: WindowServerSession?
     private var registrar: Task<HotkeyRegistrar, Never>?
+    private var shortcutError: DesktopInputError?
+    private var eventTapError: DesktopInputError?
+    private var trackpadError: DesktopInputError?
     private var tap: EventTapRouter?
     private var multitouch: MultitouchRecognizer?
+    private var focusObservation: (pid: pid_t, task: Task<Void, Never>)?
     private var settingsLoaded = false
     private var animations: [LogicalWorkspaceKey: Task<Void, Never>] = [:]
     private var reveals: [WindowSnapshot.ID: Task<Void, Never>] = [:]
+    private var workspacePlacementExpiry: Task<Void, Never>?
 
     // --- [INITIALIZATION]
 
@@ -122,58 +162,58 @@ public actor WindowController: Service {
         self.stateDirectory = stateDirectory
         self.scheme = scheme
         settingsFile = stateDirectory.map { directory in WindowSettingsFile(path: directory.appending("window-settings.json"), defaults: initial.settings) }
-        self.layoutPersistence = layoutPersistence ?? stateDirectory.map { directory in LayoutPersistence.file(directory: directory.appending("layouts")) }
+        self.layoutPersistence = layoutPersistence ?? stateDirectory.map { directory in LayoutPersistence.file(directory: directory.appending("layouts")) { error in logger.warning("\(error)") } }
         self.effects = effects
         self.clock = clock
         self.logger = logger
         self.feedback = feedback
         hud = HUDPresenter(clock: clock, settings: initial.settings.overlays, send: feedback.yield)
         latest = OSAllocatedUnfairLock(initialState: initial)
-        published = DesktopSnapshot(initial)
     }
 
     deinit {
+        focusObservation?.task.cancel()
+        workspacePlacementExpiry?.cancel()
         animations.values.forEach { $0.cancel() }
         reveals.values.forEach { $0.cancel() }
     }
 
     // --- [LIFECYCLE]
 
-    public func run() async throws(DomainError<ControlReason>) {
+    public func run() async throws(ControlError) {
         let inputs = Broadcast<InputEvent>()
         let journal = stateDirectory.map { directory in directory.appending("hotkeys-journal.json") }
         let claimed: Task<HotkeyRegistrar, Never> =
             switch registrar {
             case nil: Task { @MainActor in HotkeyRegistrar(broadcast: inputs, journal: journal) }
-            case _?: throw DomainError(subject: "window controller", reason: .alreadyRunning)
+            case _?: throw ControlError(subject: "window controller", reason: .alreadyRunning)
             }
         registrar = claimed
         defer { registrar = nil }
         unsafe AppDependencyManager.shared.add(dependency: self)
-        await Permission.request([.accessibility, .listenEvent, .screenCapture]).forEach { missing in logger.warning("\(missing)") }
         try loadSettings()
-        try await DomainError<ControlReason>.catching { try await hud.configure(state.settings.overlays) }
+        try await ControlError.catching { try await hud.configure(state.settings.overlays) }
         try await reloadWorkspaceLayouts()
         let session = try liveSession()
+        await Permission.request([.accessibility]).forEach { missing in logger.warning("\(missing)") }
         let hotkeys = await claimed.value
         let host = merge(await Self.applicationEvents(), await Self.frontmostEvents(), await KeyboardLayout.inputSourceChanges().map { _ in DesktopEvent.keyboardLayoutChanged })
         let local = merge(inputs.stream().map(DesktopEvent.input), feedback.stream(), host)
         let displays = DisplayTopology.changes(on: session.connection).map { (snapshot: DisplayTopology) -> DesktopEvent in
             .displaysChanged(
                 displays: snapshot.workAreas.map(\.displayFrame), activeDisplayID: snapshot.activeDisplayID.map(DisplayFrame.ID.init(rawValue:)),
-                spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)))
+                spacesByDisplay: snapshot.spacesByDisplay.mapValues(Tagged<Space, UInt64>.init(rawValue:)),
+                managed: Set(snapshot.managedSpaces.flatMap { display, spaces in spaces.map { space in ZoneSurfaceKey(displayUUID: display, spaceID: .init(rawValue: space)) } }))
         }
         let router = eventTap(for: state.settings.input.eventTap, broadcast: inputs, connection: session.connection, hotkeys: hotkeys)
         tap = router
-        multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in
-            latest.withLock { $0.claims(kind) }
-        }
+        multitouch = MultitouchRecognizer(connection: session.connection, policy: state.settings.input.multitouch, broadcast: inputs) { [latest] kind in latest.withLock { $0.claims(kind) } }
         let socket = state.settings.socket
         let server = Result { try session.connection.notifications(for: Set(WindowServerNotification.allCases)) }
-        let outcome = await withTaskGroup(of: Result<Void, DomainError<ControlReason>>.self) { group in
+        let outcome = await withTaskGroup(of: Result<Void, ControlError>.self) { group in
             group.addTask {
-                await Result { () async throws(DomainError<ControlReason>) in
-                    let notifications = try DomainError<ControlReason>.catching { try server.get() }
+                await Result { () async throws(ControlError) in
+                    let notifications = try ControlError.catching { try server.get() }
                     try await self.installInputs(hotkeys)
                     let native = notifications.compactMap { change -> DesktopEvent? in
                         session.wallpaper.invalidateCache(for: change, on: session.connection)
@@ -185,16 +225,20 @@ public actor WindowController: Service {
                         }
                     }
                     let events = merge(native, displays, local).cancelOnGracefulShutdown()
-                    try await DomainError<ControlReason>.catching(subject: "desktop event stream") { try await events.forEach { event in await self.receive(event, from: session) } }
+                    try await ControlError.catching(subject: "desktop event stream") { try await events.forEach { event in await self.receive(event, from: session) } }
                 }
             }
             group.addTask {
                 await self.monitorDevices()
                 return .success(())
             }
+            group.addTask {
+                await self.monitorEventTap()
+                return .success(())
+            }
             _ = (socket.enabled ? stateDirectory : nil).map { directory in
                 group.addTask { [logger] in
-                    await Result { () async throws(DomainError<ControlReason>) in
+                    await Result { () async throws(ControlError) in
                         try await self.serve(
                             at: directory.appending("window-control.sock"), requestTimeout: socket.requestTimeout, maxConcurrentCalls: socket.maxConcurrentCalls, maxLineBytes: socket.maxLineBytes,
                             allowedUID: socket.allowedUID ?? geteuid(), onDrop: { [logger] error in logger.warning("\(error)") })
@@ -205,33 +249,36 @@ public actor WindowController: Service {
             group.cancelAll()
             return first ?? .success(())
         }
+        focusObservation.take()?.task.cancel()
         tap.take()?.stop()
         multitouch.take()?.stop()
         await hotkeys.unregisterAll()
-        let outcomes = await withTaskCancellationShield { () async -> [Result<Void, DomainError<ControlReason>>] in
+        state.bindings = BindingStore()
+        let outcomes = await withTaskCancellationShield { () async -> [Result<Void, ControlError>] in
             _ = await shutdown()
             await hud.shutdown()
             return [
-                await Result { () async throws(DomainError<ControlReason>) in _ = try await DomainError<ControlReason>.catching { try await hotkeys.restoreSymbolicHotKeys() } },
-                Result { () throws(DomainError<ControlReason>) in try DomainError<ControlReason>.catching { try session.parkRegistry.shutdown() } }
+                await Result { () async throws(ControlError) in _ = try await ControlError.catching { try await hotkeys.restoreSymbolicHotKeys() } },
+                Result { () throws(ControlError) in try ControlError.catching { try session.parkRegistry.shutdown() } }
             ]
         }
         session.workers.shutdown()
         self.session = nil
         state.layoutParkedWindows.removeAll()
-        try ([outcome] + outcomes).reduce(Result<Void, DomainError<ControlReason>>.success(())) { outcome, next in outcome.flatMap { next } }.get()
+        try ([outcome] + outcomes).reduce(Result<Void, ControlError>.success(())) { outcome, next in outcome.flatMap { next } }.get()
     }
 
     public func setShortcutsSuspended(_ suspended: Bool) async {
         await registrar?.value.setSuspended(suspended)
-        if suspended { tap?.cancelSwitcher() }
+        let suspendedTap = suspended ? tap : nil
+        suspendedTap?.cancelSwitcher()
     }
 
-    @discardableResult public func reloadWorkspaceLayouts() async throws(DomainError<ControlReason>) -> [WorkspaceLayoutSnapshot] {
-        try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "workspace layouts", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
+    @discardableResult public func reloadWorkspaceLayouts() async throws(ControlError) -> [WorkspaceLayoutSnapshot] {
+        try await turns.perform(for: 0, cancelled: ControlError(subject: "workspace layouts", reason: .cancelled)) { () async throws(ControlError) in
             let loaded = try await layoutPersistence?.loadAll()
             state.workspaceLayouts = loaded?.keyed(by: \.id) ?? state.workspaceLayouts
-            return published.workspaceLayouts
+            return snapshot.workspaceLayouts
         }
     }
 
@@ -245,17 +292,40 @@ public actor WindowController: Service {
                 }
             })
         }
-        await ticks.forEach { _ in refreshDevices() }
+        await ticks.forEach { _ in _ = refreshDevices() }
     }
 
-    private func refreshDevices(policy: MultitouchPolicy? = nil) {
-        do throws(DomainError<DesktopInputReason>) {
+    @discardableResult private func refreshDevices(policy: MultitouchPolicy? = nil) -> DesktopInputError? {
+        do throws(DesktopInputError) {
             switch policy {
             case let policy?: try multitouch?.configure(policy)
             case nil: try multitouch?.start()
             }
-        } catch where error.reason == .multitouchUnavailable {
-        } catch { logger.warning("\(error)") }
+            trackpadError = nil
+            return nil
+        } catch {
+            switch trackpadError {
+            case error: break
+            default: logger.warning("\(error)")
+            }
+            trackpadError = error
+            return error
+        }
+    }
+
+    private func monitorEventTap() async {
+        await clock.ticks(every: EventTapPolicy.default.cascadeDisableWindow) {
+            switch tap {
+            case let tap? where !tap.isRunning || eventTapError != nil:
+                switch (try? tap.start(policy: state.settings.input.eventTap)) {
+                case .some:
+                    eventTapError = nil
+                    logger.info("Restored desktop event tap")
+                case nil: break
+                }
+            default: break
+            }
+        }
     }
 
     private func eventTap(for policy: EventTapPolicy, broadcast: Broadcast<InputEvent>, connection: ServerConnection, hotkeys: HotkeyRegistrar) -> EventTapRouter {
@@ -275,28 +345,44 @@ public actor WindowController: Service {
                     window.ownerPID != ownPID && window.acceptsPointerInput && !window.tags.contains(.fullscreen)
                         && (activeSpaces.isEmpty || window.spaceIDs.isEmpty || !window.tags.isDisjoint(with: [.sticky, .superSticky]) || !activeSpaces.isDisjoint(with: window.spaceIDs))
                 }
+                let focused = current.resolveWindow(for: .focused).flatMap { window in window.isFullscreen ? nil : window }
                 return DragEnvironmentSnapshot(
-                    displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, focusedWindow: current.resolveWindow(for: .focused).flatMap { window in window.isFullscreen ? nil : window }, dropZones: dropZones, missionControlActive: connection.isMissionControlActive
-                )
-            },
-            isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } },
-            switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(for: shortcut) } },
-            switcherInput: { [latest] in latest.withLock { $0.interactionMode[case: \.switcher]?.input } },
-            switcherInputEnabled: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput }, secureInputChanged: { [feedback] enabled in feedback.yield(.windowServer(.secureInputChanged(enabled: enabled))) }, clock: clock)
+                    displays: current.displays, zonesByDisplay: Dictionary(uniqueKeysWithValues: zones), windows: windows, focusedWindow: focused, dropZones: dropZones,
+                    missionControlActive: connection.isMissionControlActive)
+            }, isModalLayerActive: { [latest] in latest.withLock { $0.interactionMode.isModal } }, switcherBinding: { [latest] shortcut in latest.withLock { $0.bindings.link(for: shortcut) } },
+            switcherInput: { [latest] in latest.withLock { $0.interactionMode[case: \.switcher]?.input } }, switcherInputEnabled: { GlobalHotKey.acceptsInput && hotkeys.acceptsInput },
+            secureInputChanged: { [feedback] enabled in feedback.yield(.windowServer(.secureInputChanged(enabled: enabled))) }, clock: clock)
     }
 
-    private func installInputs(_ hotkeys: HotkeyRegistrar) async throws(DomainError<ControlReason>) {
-        try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "input", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
-            state.bindings = try await configureHotKeys(hotkeys, settings: state.settings)
+    private func installInputs(_ hotkeys: HotkeyRegistrar) async throws(ControlError) {
+        try await turns.perform(for: 0, cancelled: ControlError(subject: "input", reason: .cancelled)) { () async throws(ControlError) in
+            do throws(ControlError) { state.bindings = try await configureHotKeys(hotkeys, settings: state.settings) } catch { logger.warning("Desktop shortcuts unavailable", error: error) }
+            await Permission.request([.listenEvent]).forEach { missing in logger.warning("\(missing)") }
+            configureEventTap(state.settings.input.eventTap)
             refreshDevices(policy: state.settings.input.multitouch)
         }
     }
 
-    private func configureHotKeys(_ hotkeys: HotkeyRegistrar, settings: WindowSettings) async throws(DomainError<ControlReason>) -> BindingStore<SystemShortcut> {
-        try await DomainError<ControlReason>.catching(as: ControlReason.desktopInput) { () async throws(DomainError<DesktopInputReason>) in
-            let resolved = try await hotkeys.configure(bindings: settings.bindings, input: settings.input)
-            try tap?.start(policy: settings.input.eventTap)
-            return resolved
+    private func configureHotKeys(_ hotkeys: HotkeyRegistrar, settings: WindowSettings) async throws(ControlError) -> BindingStore<SystemShortcut> {
+        do throws(DesktopInputError) {
+            let shortcuts = try await hotkeys.configure(bindings: settings.bindings, input: settings.input, eventTap: tap)
+            shortcutError = nil
+            return shortcuts
+        } catch {
+            shortcutError = error
+            throw .init(subject: error.subject, reason: .desktopInput(error))
+        }
+    }
+
+    @discardableResult private func configureEventTap(_ policy: EventTapPolicy) -> DesktopInputError? {
+        do throws(DesktopInputError) {
+            try tap?.start(policy: policy)
+            eventTapError = nil
+            return nil
+        } catch {
+            logger.warning("Desktop event tap could not adopt the requested settings", error: error)
+            eventTapError = error
+            return error
         }
     }
 
@@ -305,32 +391,32 @@ public actor WindowController: Service {
         case .displaysChanged:
             session.wallpaper.invalidateCache()
             _ = await dispatch(event)
-            await dispatch(contentsOf: observations(in: session, frontmost: state.frontmostPID))
+            await refreshObservations(in: session)
             tap?.drag(.refresh)
-        case .frontmostChanged(let pid):
-            _ = await dispatch(event)
-            await dispatch(contentsOf: observations(in: session, frontmost: pid))
+        case .frontmostChanged(let pid): await observeFrontmost(pid, in: session)
         case .windowServer(.missionControlChanged(active: true)):
             tap?.drag(.cancel)
             _ = await dispatch(event)
         case .windowServer(.windowDestroyed(let id)):
             session.frames.invalidate(windowID: id)
             _ = await dispatch(event)
+        case .windowServer(.frontmostApplicationChanged(let pid)) where pid != ownPID:
+            await observeFrontmost(pid, in: session)
+            _ = await dispatch(event)
+        case .windowServer(.applicationResponsive(let pid)) where pid == state.frontmostPID:
+            await observeFrontmost(pid, in: session)
+            _ = await dispatch(event)
+        case .windowServer(.windowReordered): await refreshObservations(in: session)
         case .windowServer(let change):
             let observed: [DesktopEvent] =
                 switch change {
                 case .windowCreated(let id), .windowShown(let id), .windowTitleChanged(let id): await refreshWindow(id, in: session)
                 case .windowMoved(let id), .windowResized(let id), .windowAddedToSpace(_, let id), .windowRemovedFromSpace(_, let id):
                     session.connection.window(id: id).flatMap { record in observation(of: record) }.map { observed in [observed] } ?? []
-                case .windowReordered: await observations(in: session, frontmost: state.frontmostPID)
-                case .frontmostApplicationChanged(let pid, _) where pid != state.frontmostPID && pid != ownPID: [.frontmostChanged(pid)] + (await observations(in: session, frontmost: pid))
-                case .frontmostApplicationChanged: []
+                case .windowReordered, .frontmostApplicationChanged: []
                 case .windowDestroyed, .windowHidden, .missionControlChanged, .activeSpaceChanged, .applicationUnresponsive, .applicationResponsive, .secureInputChanged: []
                 }
             await dispatch(contentsOf: observed + [event])
-        case .input(.trackpadGesture(let gesture)) where gesture.phase != .cancelled && state.claims(gesture.kind):
-            tap?.recordAppGesture(at: gesture.timestamp)
-            _ = await dispatch(event)
         default: _ = await dispatch(event)
         }
     }
@@ -343,7 +429,8 @@ public actor WindowController: Service {
             let applications: [SwitcherApplication] = (change.newValue ?? []).compactMap { application in
                 let pid = application.processIdentifier
                 return application.activationPolicy == .regular && pid != ownPID
-                    ? SwitcherApplication(pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate) : nil
+                    ? SwitcherApplication(
+                        pid: pid, name: application.localizedName ?? "", bundleID: application.bundleIdentifier ?? "", isHidden: application.isHidden, launchDate: application.launchDate) : nil
             }.sorted { lhs, rhs in lhs.pid < rhs.pid }
             observed.yield(.applicationsObserved(applications))
         }
@@ -361,32 +448,101 @@ public actor WindowController: Service {
         return events
     }
 
-    public var snapshot: DesktopSnapshot { published }
+    public var snapshot: DesktopSnapshot {
+        let value = published ?? DesktopSnapshot(state)
+        published = value
+        return value
+    }
 
     public var settings: WindowSettings { state.settings }
 
+    public var inputAvailability: DesktopInputAvailability {
+        let permissions: [Permission] = [.accessibility, .listenEvent, .screenCapture]
+        return DesktopInputAvailability(
+            admitsHeldSwitcher: tap?.admitsHeldInput == true, trackpadCount: multitouch?.activeDeviceCount ?? 0, shortcuts: state.bindings, shortcutError: shortcutError, eventTapError: eventTapError,
+            trackpadError: trackpadError, permissions: Dictionary(uniqueKeysWithValues: permissions.map { permission in (permission, permission.status()) }))
+    }
+
     public func snapshots() -> AsyncStream<DesktopSnapshot> { changes.stream(initial: [snapshot], bufferingPolicy: .bufferingNewest(1)) }
 
-    private func observations(in session: WindowServerSession, frontmost pid: pid_t?) async -> [DesktopEvent] {
-        let records = session.connection.windows(matching: state.settings.input.windows, reading: .all).filter { record in record.ownerPID != ownPID }
-        let unread = records.filter { record in state.windows[WindowSnapshot.ID(rawValue: record.id)]?.pid != record.ownerPID }
+    private func observeFrontmost(_ pid: pid_t?, in session: WindowServerSession) async {
+        switch (focusObservation?.pid, pid) {
+        case let (old?, new?) where old == new: break
+        case (_, let pid):
+            focusObservation.take()?.task.cancel()
+            _ = await dispatch(.frontmostChanged(pid))
+            focusObservation = pid.map { pid in
+                (
+                    pid,
+                    Task { [weak self, logger] in
+                        do throws(WindowServerError) {
+                            let changes = try await session.workers.worker(for: pid).notifications(for: [.focusedWindowChanged])
+                            await changes.forEach { _ in await self?.refreshObservations(in: session, focusOnlyFor: pid) }
+                        } catch  where Task.isCancelled {} catch { logger.debug("\(error)") }
+                        await self?.finishFocusObservation(of: pid)
+                    }
+                )
+            }
+            await refreshObservations(in: session)
+        }
+    }
+
+    private func finishFocusObservation(of pid: pid_t) {
+        switch focusObservation?.pid {
+        case let current? where current == pid && !Task.isCancelled: focusObservation = nil
+        default: break
+        }
+    }
+
+    private func refreshObservations(in session: WindowServerSession, focusOnlyFor owner: pid_t? = nil) async {
+        do throws(ControlError) {
+            try await turns.perform(for: 0, cancelled: ControlError(subject: "desktop observations", reason: .cancelled)) { () async throws(ControlError) in
+                switch owner {
+                case let pid? where state.frontmostPID == pid && !Task.isCancelled:
+                    let focused = await focusCandidate(of: pid, in: session, fallingBackTo: session.connection.windows(matching: state.settings.input.windows, reading: [.spaces]))
+                    switch focused.map(WindowSnapshot.ID.init(rawValue:)) {
+                    case let id? where state.windows[id]?.pid != pid || state.pendingWorkspacePlacement?.expectsProcess(pid) == true: await apply(observations: refreshWindow(id.rawValue, in: session))
+                    default: break
+                    }
+                    let id = focused.map(WindowSnapshot.ID.init(rawValue:)).flatMap { id in state.windows[id]?.pid == pid ? id : nil }
+                    _ = try await apply(.focusObserved(id))
+                case nil: await apply(observations: observations(in: session, frontmost: state.frontmostPID))
+                case .some: break
+                }
+            }
+        } catch  where error.reason == .cancelled {} catch { logger.error("\(error)") }
+    }
+
+    private func observations(in session: WindowServerSession, frontmost pid: pid_t?, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
+        let records = session.connection.windows(matching: state.settings.input.windows, reading: .all).filter { record in
+            record.ownerPID != ownPID && pending?.expectsProcess(record.ownerPID) != false
+        }
+        let unread = records.filter { record in
+            let known = state.windows[WindowSnapshot.ID(rawValue: record.id)]
+            return known?.pid != record.ownerPID || state.pendingWorkspacePlacement?.expectsProcess(record.ownerPID) == true
+        }
         async let identities = session.identities(for: unread)
         let focused: CGWindowID?
         switch pid {
-        case let pid?:
-            switch await Result(catching: { () async throws(DomainError<WindowServerReason>) in try await session.focusedWindow(of: pid) }) {
-            case .success(let id): focused = id
-            case .failure:
-                let spaces = Set(state.activeSpaceByDisplay.values.map(\.rawValue))
-                focused = records.first { record in
-                    record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden]) && (record.spaceIDs.isEmpty || !spaces.isDisjoint(with: record.spaceIDs))
-                }?.id
-            }
+        case let pid?: focused = await focusCandidate(of: pid, in: session, fallingBackTo: records)
         case nil: focused = nil
         }
         let known = await identities
         let observed = records.enumerated().compactMap { rank, record in observation(of: record, rank: rank, identity: known[record.id]) }
-        return observed + [.focusObserved(focused.map(WindowSnapshot.ID.init(rawValue:)))]
+        let candidate = records.first { $0.id == focused && $0.ownerPID == pid }
+        return pending == nil ? observed + [.focusObserved(candidate.map { WindowSnapshot.ID(rawValue: $0.id) })] : observed
+    }
+
+    private func focusCandidate(of pid: pid_t, in session: WindowServerSession, fallingBackTo records: @autoclosure () -> [WindowRecord]) async -> CGWindowID? {
+        switch await Result(catching: { () async throws(WindowServerError) in try await session.focusedWindow(of: pid) }) {
+        case .success(let id): return id
+        case .failure:
+            let spaces = Set(state.activeSpaceByDisplay.values.map(\.rawValue))
+            return records().first { record in
+                record.ownerPID == pid && record.tags.isDisjoint(with: [.minimized, .hidden])
+                    && (record.spaceIDs.isEmpty || spaces.isEmpty || !spaces.isDisjoint(with: record.spaceIDs) || !record.tags.isDisjoint(with: [.sticky, .superSticky]))
+            }?.id
+        }
     }
 
     private func refreshWindow(_ id: CGWindowID, in session: WindowServerSession) async -> [DesktopEvent] {
@@ -400,7 +556,9 @@ public actor WindowController: Service {
 
     private func observation(of record: WindowRecord, rank: Int? = nil, identity: WindowIdentity? = nil) -> DesktopEvent? {
         let application = NSRunningApplication(processIdentifier: record.ownerPID)
-        let managed = record.ownerPID != ownPID && state.settings.input.windows.matches(record, processName: application?.localizedName)
+        let filter = state.settings.input.windows
+        let processName = filter.excludedProcessNames.isEmpty ? nil : application?.localizedName ?? ServerConnection.processDisplayName(of: record.ownerPID)
+        let managed = record.ownerPID != ownPID && filter.matches(record, processName: processName)
         let display = managed ? DisplayFrame.greatestOverlap(for: record.bounds, in: state.displays) ?? state.activeDisplay : nil
         return display.map { (display: DisplayFrame) -> DesktopEvent in
             let id = WindowSnapshot.ID(rawValue: record.id)
@@ -409,68 +567,177 @@ public actor WindowController: Service {
             return .windowObserved(
                 WindowSnapshot(
                     id: id, pid: record.ownerPID, bundleID: application?.bundleIdentifier ?? prior?.bundleID ?? "", appName: application?.localizedName ?? prior?.appName ?? "",
-                    title: record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, role: identity?.role ?? prior?.role,
-                    subrole: identity?.subrole ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii, isMinimized: record.tags.contains(.minimized),
+                    title: identity?.title ?? record.title ?? prior?.title ?? "", frame: record.bounds, displayID: display.id, spaceID: spaceID, nativeMembershipConfirmed: !record.spaceIDs.isEmpty,
+                    role: identity?.role ?? prior?.role, subrole: identity?.subrole ?? prior?.subrole, cornerRadii: record.resolvedCornerRadii, isMinimized: record.tags.contains(.minimized),
                     isHidden: record.tags.contains(.hidden) || application?.isHidden == true, isFullscreen: record.tags.contains(.fullscreen), isSticky: record.tags.contains(.sticky),
-                    opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank,
-                    stackingOrder: rank ?? prior?.stackingOrder ?? .max, creationRank: prior?.creationRank ?? state.nextCreationRank,
-                    tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID), nativeMembershipConfirmed: !record.spaceIDs.isEmpty)
+                    opacity: record.alpha, mruRank: prior?.mruRank ?? rank ?? state.nextMRURank, stackingOrder: rank ?? prior?.stackingOrder ?? .max,
+                    creationRank: prior?.creationRank ?? state.nextCreationRank, tabGroupID: identity.map(\.tabGroupID) ?? prior?.tabGroupID, process: prior?.process,
+                    documentURL: identity.map(\.documentURL) ?? prior?.documentURL))
         }
     }
 
     // --- [DISPATCH]
 
     @discardableResult func dispatch(_ event: DesktopEvent) async -> [DesktopEffect] {
-        do throws(DomainError<ControlReason>) {
-            return try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "desktop event", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
-                try await apply(event)
-            }
+        do throws(ControlError) {
+            return try await turns.perform(for: 0, cancelled: ControlError(subject: "desktop event", reason: .cancelled)) { () async throws(ControlError) in try await apply(event).effects }
         } catch  where error.reason == .cancelled { return [] } catch {
             logger.error("\(error)")
             return []
         }
     }
 
-    private func apply(_ event: DesktopEvent) async throws(DomainError<ControlReason>) -> [DesktopEffect] {
+    @discardableResult private func apply(observations: [DesktopEvent]) async -> [ControlError] {
+        await Array(
+            observations.async.compactMap { @Sendable [self, logger] event -> ControlError? in
+                do throws(ControlError) {
+                    _ = try await apply(event)
+                    return nil
+                } catch {
+                    logger.error("\(error)")
+                    return error
+                }
+            })
+    }
+
+    private func apply(
+        _ received: DesktopEvent, reconciling workspaces: OrderedSet<LogicalWorkspaceKey> = []
+    ) async throws(ControlError) -> (effects: [DesktopEffect], frames: [WindowFrameChange], spaceSwitch: NativeSpaceSwitch?) {
+        let event: DesktopEvent
+        switch (received, session, state.pendingWorkspacePlacement) {
+        case let (.workspacePlacementExpired(revision), session?, placement?) where placement.revision == revision && placement.hasPending:
+            await apply(observations: observations(in: session, frontmost: nil, pending: placement))
+            event = received
+        case let (.windowObserved(window), _, placement?) where placement.expectsProcess(window.pid):
+            event = .windowObserved(window.with { current in current.process = try? ProcessInstance(of: current.pid) })
+        default: event = received
+        }
         var next = state
-        let actions = next.reduce(event)
+        let planned = next.reduce(event) + workspaces.flatMap { key in next.reconcile(key) }
+        let actions: [DesktopEffect]
+        var failures: [ControlError] = []
+        var frames: [WindowFrameChange] = []
+        var spaceSwitch: NativeSpaceSwitch?
+        switch planned.compactMap({ $0[case: \.switchNativeSpace] }).first {
+        case let target? where effects == nil:
+            do throws(ControlError) {
+                let connection = try liveSession().connection
+                let display: UUID? =
+                    switch target {
+                    case .spaceID: next.pendingActivation?.destination.surface.displayUUID
+                    case .space, .next, .previous: next.activeDisplay?.uuid
+                    }
+                let switched = try await ControlError.catching(as: ControlError.Reason.windowServer) { () async throws(WindowServerError) in
+                    try await connection.switchSpace(to: target, settlingWithin: next.policy.spaceSwitchTimeout, on: display, clock: self.clock)
+                }
+                spaceSwitch = switched
+                let space = Tagged<Space, UInt64>(rawValue: switched.spaceID)
+                switch await connection.spaceLayout {
+                case .separate: next.activeSpaceByDisplay[switched.displayUUID] = space
+                case .shared: next.activeSpaceByDisplay = Dictionary(uniqueKeysWithValues: next.displays.map { display in (display.uuid, space) })
+                }
+                let unstashed = next.restoreDeferredStash()
+                let activated = next.completeWorkspaceActivation()
+                actions = planned + unstashed + activated.effects + next.reconcileVisibleWorkspaces(excluding: activated.surface)
+            } catch {
+                failures.append(error)
+                next.pendingActivation = nil
+                actions = planned
+            }
+        default: actions = planned
+        }
+        switch event {
+        case .input(.trackpadGesture(let gesture)):
+            switch gesture.phase {
+            case .began where next.activeGesture == gesture && multitouch?.canClaimSystemGesture(gesture) == true, .ended, .cancelled: tap?.recordAppGesture(gesture)
+            case .began, .changed: break
+            }
+        default: break
+        }
+        let requestedFocus = actions.compactMap { effect in effect[case: \.focusWindow]?.windowID }
+        switch requestedFocus {
+        case []: break
+        default:
+            (next.focusedWindowID, next.nextMRURank) = (state.focusedWindowID, state.nextMRURank)
+            requestedFocus.forEach { id in next.windows[id]?.mruRank = state.windows[id]?.mruRank ?? 0 }
+        }
         let motion: WindowMotion =
             switch (event, next.interactionMode) {
             case (.stripMotionTick, _), (_, .dragging), (_, .swiping): .instant
             default: next.settings.motion
             }
-        let persistence = Result { () throws(DomainError<ControlReason>) in
-            _ = try (state.zones == next.zones ? nil : settingsFile).map { file throws(DomainError<ControlReason>) in try file.save(next.settings) }
+        switch event {
+        case .settingsChanged: break
+        default: try (state.zones == next.zones ? nil : settingsFile)?.save(next.settings)
         }
-        var failure: DomainError<ControlReason>?
-        await actions.async.forEach { effect in
-            do throws(DomainError<ControlReason>) {
+        let (required, remaining) = actions.partitioned { effect in
+            switch effect {
+            case .parkWindow, .unparkWindow, .persistWorkspaceLayout, .deleteWorkspaceLayout: false
+            default: true
+            }
+        }
+        try await prepare(required, in: &next)
+        var focusAccepted = false
+        var unconfirmedFocus: [CGWindowID] = []
+        var restored: OrderedSet<LogicalWorkspaceKey> = []
+        await remaining.async.forEach { effect in
+            do throws(ControlError) {
                 switch effect {
-                case .writeFrames(let requests): try await write(requests, motion: motion, into: &next)
+                case .writeFrames(let requests):
+                    var source = state
+                    switch event {
+                    case .windowObserved(let window): source.windows[window.id] = window
+                    default: break
+                    }
+                    let writes = try await write(requests, motion: motion, from: source, into: &next)
+                    switch event {
+                    case .execute:
+                        frames += requests.compactMap { request in
+                            let id = WindowSnapshot.ID(rawValue: request.windowID)
+                            return switch (source.windows[id], writes[request.windowID]) {
+                            case (let window?, .applied(let achieved)) where window.pid == request.pid:
+                                WindowFrameChange(windowID: request.windowID, previous: window.frame, requested: request.targetFrame, achieved: achieved)
+                            default: nil
+                            }
+                        }
+                    default: break
+                    }
+                case .switchNativeSpace where effects == nil: break
                 case .reconcileHotKeys:
                     switch await registrar?.value {
-                    case let hotkeys?: next.bindings = try await configureHotKeys(hotkeys, settings: next.settings)
+                    case let hotkeys?:
+                        next.bindings = try await configureHotKeys(hotkeys, settings: next.settings)
+                        tap?.cancelSwitcher()
                     case nil: break
                     }
-                case .parkWindow(let id, _):
-                    try await perform(effect, in: next)
-                    next.layoutParkedWindows.insert(id)
-                case .unparkWindow(let id, _):
-                    try await perform(effect, in: next)
-                    next.layoutParkedWindows.remove(id)
-                case .focusWindow(let id, _, _) where next.layoutParkedWindows.contains(id): next.focusedWindowID = state.focusedWindowID
+                case .launchTarget(let target, let bundleID) where effects == nil:
+                    let owner = try await liveSession().launch(target, bundleID: bundleID)
+                    next.acceptWorkspaceLaunch(target, bundleID: bundleID, owner: owner)
+                case .focusWindow(let id, let pid, _):
+                    focusAccepted = false
+                    switch next.windows[id] {
+                    case let window? where window.pid == pid && !next.layoutParkedWindows.contains(id) && window.nativeMembershipConfirmed:
+                        try await perform(effect, in: next)
+                        next.focusedWindowID = id
+                        next.frontmostPID = pid == ownPID ? next.frontmostPID : pid
+                        next.nextMRURank += 1
+                        next.windows[id]?.mruRank = -next.nextMRURank
+                        focusAccepted = true
+                    default: throw ControlError(subject: "window \(id.rawValue) focus", reason: .windowNotFound)
+                    }
+                case .warpCursor where !focusAccepted, .flashToast where !failures.isEmpty: break
                 case .presentFocusBorder: try await perform(next.focusBorder, in: next)
                 default: try await perform(effect, in: next)
                 }
             } catch {
                 switch effect {
-                case .parkWindow(let id, _), .unparkWindow(let id, _):
-                    next.windows[id] = state.windows[id] ?? next.windows[id]
-                    next.focusedWindowID = state.focusedWindowID
-                case .focusWindow: next.focusedWindowID = state.focusedWindowID
+                case .focusWindow(let id, _, _):
+                    unconfirmedFocus.append(id.rawValue)
+                    _ = next.rejectFocus(id, restoring: state).map { key in restored.append(key) }
+                case .launchTarget(let target, let bundleID): next.refuseWorkspaceLaunch(target, bundleID: bundleID)
                 default: break
                 }
-                failure = failure ?? error
+                failures.append(error)
                 logger.error("\(error)")
             }
         }
@@ -478,84 +745,216 @@ public actor WindowController: Service {
             animations.removeValue(forKey: key)?.cancel()
             next.layoutWorkspaces[key]?.stripMotion = nil
         }
-        state = next
-        try persistence.get()
-        _ = try failure.map { error throws(DomainError<ControlReason>) -> Never in throw error }
-        return actions
+        switch next.pendingWorkspacePlacement {
+        case let placement? where placement.hasPending: break
+        default: workspacePlacementExpiry.take()?.cancel()
+        }
+        let previous = exchange(&state, with: next)
+        switch session {
+        case let session? where !unconfirmedFocus.isEmpty:
+            let front = await MainActor.run { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+            let focused: CGWindowID? =
+                switch front {
+                case let pid? where pid != ownPID: try? await session.focusedWindow(of: pid)
+                default: nil
+                }
+            let affected = OrderedSet(unconfirmedFocus + [focused].compactMap(\.self))
+            let observed = session.connection.windows(Array(affected), reading: .all).compactMap { record in observation(of: record) }
+            await apply(observations: [.frontmostChanged(front)] + observed)
+            do throws(ControlError) { _ = try await apply(.focusObserved(focused.map(WindowSnapshot.ID.init(rawValue:))), reconciling: restored) } catch { logger.error("\(error)") }
+        default: break
+        }
+        switch next.workspacePlacementFeedback(since: previous) {
+        case let effect?: do throws(ControlError) { try await perform(effect, in: next) } catch { logger.warning("\(error)") }
+        case nil: break
+        }
+        switch failures.first {
+        case nil: return (actions, frames, spaceSwitch)
+        case let failure? where failures.count == 1: throw failure
+        default: throw .init(subject: "desktop effects", reason: .failures(failures))
+        }
     }
 
     private func dispatch(contentsOf events: [DesktopEvent]) async { await events.async.forEach { event in _ = await dispatch(event) } }
 
-    @discardableResult public func open(_ url: URL) async throws(DomainError<ControlReason>) -> WindowControlReply {
+    @discardableResult public func open(_ url: URL) async throws(ControlError) -> WindowControlReply {
         let request: WindowControlRequest =
             switch scheme {
             case let scheme?: try WindowControlRequest(url, scheme: scheme)
-            case nil: throw DomainError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
+            case nil: throw ControlError(subject: url.absoluteString, reason: .invalidURL(url.absoluteString))
             }
         return try await handle(request)
     }
 
-    public func execute(_ command: WindowCommand, target: WindowTarget = .focused, shiftHeld: Bool = false) async throws(DomainError<ControlReason>) -> CommandExecutionSummary {
-        try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "window command", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
-            try validate(command, for: target, shiftHeld: shiftHeld)
-            let effects = try await apply(.execute(command: command, target: target, shiftHeld: shiftHeld))
-            return CommandExecutionSummary(command: command, effectCount: effects.count, focusedWindowID: state.focusedWindowID)
+    public func execute(_ command: WindowCommand, target: WindowTarget = .focused, modifiers: ModifierMask = []) async throws(ControlError) -> CommandExecutionSummary {
+        try await turns.perform(for: 0, cancelled: ControlError(subject: "window command", reason: .cancelled)) { () async throws(ControlError) in
+            let shiftHeld = modifiers.contains(.shift)
+            let window = command.requiresTargetWindow(shiftHeld: shiftHeld) ? state.resolveWindow(for: target) : nil
+            try validate(command, window: window, shiftHeld: shiftHeld)
+            let resolved = window.map { window in WindowTarget.window(id: window.id) } ?? target
+            let result = try await apply(.execute(command: command, target: resolved, shiftHeld: shiftHeld))
+            return CommandExecutionSummary(
+                command: command, target: target, modifiers: modifiers, resolvedWindowID: window?.id, frames: result.frames, spaceSwitch: result.spaceSwitch, focusedWindowID: state.focusedWindowID)
         }
     }
 
-    private func validate(_ command: WindowCommand, for target: WindowTarget, shiftHeld: Bool) throws(DomainError<ControlReason>) {
+    private func validate(_ command: WindowCommand, window: WindowSnapshot?, shiftHeld: Bool) throws(ControlError) {
         switch command {
-        case .workspace(.applyNamed(let name)) where state.workspaceLayout(named: name) == nil: throw DomainError(subject: name, reason: .layoutNotFound(name))
+        case .paired(let primary, let opposite): try validate(shiftHeld ? opposite : primary, window: window, shiftHeld: false)
+        case .workspace(.setLayoutMode(let destination, _)): try validate(destination)
+        case .workspace(.moveWindow) where window.flatMap(state.workspaceMembershipSource(for:)) == nil: throw ControlError(subject: "workspace member", reason: .windowNotFound)
+        case .workspace(.moveWindow(let destination)): try validate(.logical(key: destination))
+        case .workspace(.switchTo(let slot, _)) where slot < 1: throw ControlError(subject: "workspace", reason: .invalidQueryParameter(name: "slot", value: String(slot.rawValue)))
+        case .workspace(.switchTo(let slot, let surface)):
+            switch surface ?? state.activeDisplay.map(state.surfaceKey(for:)) {
+            case let destination?: try validate(.logical(key: LogicalWorkspaceKey(surface: destination, slot: slot)))
+            case nil: throw .init(subject: "workspace", reason: .windowServer(.init(subject: "display", reason: .absent)))
+            }
+        case .workspace(.applyNamed(let name)) where state.workspaceLayout(named: name) == nil: throw ControlError(subject: name, reason: .layoutNotFound(name))
         case .workspace(.apply(let id)) where state.workspaceLayouts[id] == nil, .workspace(.delete(let id)) where state.workspaceLayouts[id] == nil:
-            throw DomainError(subject: id.rawValue.uuidString, reason: .layoutNotFound(id.rawValue.uuidString))
-        case _ where command.requiresTargetWindow(shiftHeld: shiftHeld) && state.resolveWindow(for: target) == nil: throw DomainError(subject: "window target", reason: .windowNotFound)
+            throw ControlError(subject: id.rawValue.uuidString, reason: .layoutNotFound(id.rawValue.uuidString))
+        case _ where command.requiresTargetWindow(shiftHeld: shiftHeld) && window == nil: throw ControlError(subject: "window target", reason: .windowNotFound)
         default: ()
         }
     }
 
-    public func update(_ edit: @Sendable (inout WindowSettings) -> Void) async throws(DomainError<ControlReason>) {
-        try await turns.perform(for: 0, cancelled: DomainError<ControlReason>(subject: "window settings", reason: .cancelled)) { () async throws(DomainError<ControlReason>) in
+    private func validate(_ destination: WorkspaceTarget) throws(ControlError) {
+        switch state.workspaceKey(for: destination) {
+        case let key? where state.accepts(key): break
+        default: throw ControlError(subject: "workspace", reason: .windowServer(.init(subject: "display or Space", reason: .absent)))
+        }
+    }
+
+    public func update(_ edit: @Sendable (inout WindowSettings) -> Void) async throws(ControlError) {
+        try await turns.perform(for: 0, cancelled: ControlError(subject: "window settings", reason: .cancelled)) { () async throws(ControlError) in
             try loadSettings()
             var next = state.settings
             edit(&next)
             next.clamp()
             let previous = state.settings
+            let hotkeys = await registrar?.value
+            let keyboardChanged =
+                previous.bindings != next.bindings || previous.input.hyperKey != next.input.hyperKey || previous.input.symbolicHotKeys != next.input.symbolicHotKeys
+                || previous.input.reservedShortcutCacheTTL != next.input.reservedShortcutCacheTTL
+            let updatingKeys = keyboardChanged ? hotkeys : nil
             try settingsFile?.save(next)
-            do throws(DomainError<ControlReason>) {
-                switch await registrar?.value {
-                case let hotkeys?: state.bindings = try await configureHotKeys(hotkeys, settings: next)
-                case nil: break
+            let bindings: BindingStore<SystemShortcut>
+            do throws(ControlError) {
+                bindings =
+                    switch updatingKeys {
+                    case let hotkeys?: try await configureHotKeys(hotkeys, settings: next)
+                    case nil: state.bindings
+                    }
+                switch next.overlays {
+                case previous.overlays: break
+                default: try await ControlError.catching { try await hud.configure(next.overlays) }
                 }
-                try await DomainError<ControlReason>.catching { try await hud.configure(next.overlays) }
             } catch {
                 try settingsFile?.save(previous)
-                switch await registrar?.value {
+                switch updatingKeys {
                 case let hotkeys?: state.bindings = try await configureHotKeys(hotkeys, settings: previous)
                 case nil: break
                 }
                 throw error
             }
-            state.settings = next
+            _ = (keyboardChanged ? tap : nil).map { router in router.cancelSwitcher() }
+            state.bindings = bindings
+            let rescanning = previous.input.windows == next.input.windows ? nil : session
+            let exclusionErrors =
+                switch rescanning {
+                case let session?: await removeExcludedWindows(from: session, matching: next.input.windows)
+                case nil: [ControlError]()
+                }
+            let filterPersistence = Result { () throws(ControlError) in
+                switch exclusionErrors {
+                case []: break
+                default:
+                    next.input.windows = previous.input.windows
+                    try settingsFile?.save(next)
+                }
+            }
+            let configured = await Result { () async throws(ControlError) in _ = try await apply(.settingsChanged(next)) }
+            let tapRefusal: DesktopInputError? =
+                switch next.input.eventTap {
+                case previous.input.eventTap: nil
+                default: configureEventTap(next.input.eventTap)
+                }
+            let deviceRefusal: DesktopInputError?
             switch (previous.input.multitouch, next.input.multitouch) {
             case let (before, after) where before != after:
-                refreshDevices(policy: after)
+                deviceRefusal = refreshDevices(policy: after)
                 _ = before.deviceRefreshInterval == after.deviceRefreshInterval ? nil : refreshInterval.yield(after.deviceRefreshInterval)
+            default: deviceRefusal = nil
+            }
+            switch (previous.socket != next.socket, registrar != nil) {
+            case (true, true): logger.notice("Socket settings take effect at the next controller start")
             default: break
             }
-            let accentChanged = previous.overlays.accent != next.overlays.accent
-            let navigation = accentChanged || previous.overlays.navigation != next.overlays.navigation
-                ? state.displays.map { display in DesktopEffect.refreshWorkspaceNavigation(state.workspaceKey(on: state.surfaceKey(for: display))) } : []
-            let border = accentChanged || previous.overlays.focusBorder != next.overlays.focusBorder ? [state.focusBorder] : []
-            let radial = state.interactionMode[case: \.radial]
-            let preview = radial.map { state.showRadial($0) } ?? []
-            try await DomainError<ControlReason>.catching {
-                try await (navigation + border + preview).async.forEach { effect in try await perform(effect, in: state) }
+            let readmission: [ControlError] =
+                switch rescanning {
+                case let session?: await apply(observations: observations(in: session, frontmost: state.frontmostPID))
+                case nil: []
+                }
+            try filterPersistence.get()
+            let inputFailure = (tapRefusal ?? deviceRefusal).map { ControlError(subject: $0.subject, reason: .desktopInput($0)) }
+            switch (exclusionErrors.first, configured, readmission.first ?? inputFailure) {
+            case (let failure?, _, _), (_, .failure(let failure), _), (_, _, let failure?): throw failure
+            case (nil, .success, nil): return
             }
         }
     }
 
-    private func loadSettings() throws(DomainError<ControlReason>) {
-        let saved = try (settingsLoaded ? nil : settingsFile).flatMap { file throws(DomainError<ControlReason>) in try file.load() }
+    private func removeExcludedWindows(from session: WindowServerSession, matching filter: WindowFilterPolicy) async -> [ControlError] {
+        let tracked = state.windows.keys.sorted()
+        let queried = tracked.isEmpty ? [] : session.connection.observedWindows(tracked.map(\.rawValue), reading: .all)
+        let records: [WindowRecord]
+        switch queried {
+        case let confirmed?: records = confirmed
+        case nil:
+            let refusal = WindowServerError(subject: "window filter reconciliation", reason: .unanswered)
+            return [.init(subject: refusal.subject, reason: .windowServer(refusal))]
+        }
+        let excluded = records.filter { record in
+            let id = WindowSnapshot.ID(rawValue: record.id)
+            let name = filter.excludedProcessNames.isEmpty ? nil : session.connection.processDisplayName(of: record.ownerPID)
+            return state.windows[id]?.pid != record.ownerPID || !filter.matches(record, processName: name)
+        }
+        return await Array(
+            excluded.async.compactMap { @Sendable [self, logger] record -> ControlError? in
+                do throws(ControlError) {
+                    try await releaseWindow(record)
+                    return nil
+                } catch {
+                    logger.error("\(error)")
+                    return error
+                }
+            })
+    }
+
+    private func releaseWindow(_ record: WindowRecord) async throws(ControlError) {
+        let id = WindowSnapshot.ID(rawValue: record.id)
+        switch state.windows[id] {
+        case let window? where window.pid == record.ownerPID:
+            switch id {
+            case _ where state.layoutParkedWindows.contains(id):
+                try await perform(.unparkWindow(windowID: id, targetSpaceID: window.spaceID), in: state)
+                state.layoutParkedWindows.remove(id)
+            default: break
+            }
+            switch state.stash.entries[id]?.restoredFrame ?? state.deferredUnstashFrames[id] {
+            case let frame? where frame != window.frame:
+                let request = FrameWriteRequest(windowID: record.id, pid: window.pid, targetFrame: frame)
+                var next = state
+                _ = try await write([request], motion: .instant, from: state, into: &next)
+            default: break
+            }
+        default: break
+        }
+        _ = try await apply(.windowServer(.windowDestroyed(record.id)))
+    }
+
+    private func loadSettings() throws(ControlError) {
+        let saved = try (settingsLoaded ? nil : settingsFile).flatMap { file throws(ControlError) in try file.load() }
         _ = saved.map { settings in
             var loaded = settings
             loaded.clamp()
@@ -567,18 +966,51 @@ public actor WindowController: Service {
     @discardableResult func shutdown() async -> [DesktopEffect] {
         exchange(&animations, with: [:]).values.forEach { $0.cancel() }
         exchange(&reveals, with: [:]).values.forEach { reveal in reveal.cancel() }
+        workspacePlacementExpiry.take()?.cancel()
         return await dispatch(.shutdown)
     }
 
     // --- [EFFECTS]
 
-    private func perform(_ effect: DesktopEffect, in desktop: DesktopState) async throws(DomainError<ControlReason>) {
+    private func prepare(_ required: [DesktopEffect], in next: inout DesktopState) async throws(ControlError) {
+        var undo: [(id: WindowSnapshot.ID, effect: DesktopEffect)] = []
+        do throws(ControlError) {
+            for effect in required {
+                // Register compensation before touching the server. A move may succeed even when its readback fails.
+                switch effect {
+                case .parkWindow(let id, _, _) where !next.layoutParkedWindows.contains(id):
+                    next.layoutParkedWindows.insert(id)
+                    undo.append((id, .unparkWindow(windowID: id, targetSpaceID: state.windows[id]?.spaceID)))
+                case .unparkWindow(let id, _) where next.layoutParkedWindows.contains(id):
+                    next.layoutParkedWindows.remove(id)
+                    _ = (state.windows[id] ?? next.windows[id]).map { window in undo.append((id, state.parking(window))) }
+                default: break
+                }
+                try await perform(effect, in: next)
+            }
+        } catch {
+            await undo.reversed().async.forEach { id, effect in
+                do throws(ControlError) { try await perform(effect, in: state) } catch {
+                    logger.error("\(error)")
+                    state.windows[id]?.nativeMembershipConfirmed = false
+                    _ = session?.connection.window(id: id.rawValue, reading: .all).flatMap { observation(of: $0) }.map(feedback.yield)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func perform(_ effect: DesktopEffect, in desktop: DesktopState) async throws(ControlError) {
         switch (effect, effects) {
         case (.persistWorkspaceLayout(let layout), _): try await layoutPersistence?.save(layout)
         case (.deleteWorkspaceLayout(let id), _): try await layoutPersistence?.delete(id)
         case (.scheduleStashReveal(let windowID, let delay), _):
             reveals.updateValue(Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { _ = await self?.dispatch(.stashRevealDue(windowID: windowID)) } }, forKey: windowID)?.cancel()
         case (.cancelStashReveal(let windowID), _): reveals.removeValue(forKey: windowID)?.cancel()
+        case (.scheduleWorkspacePlacementExpiry(let revision, let delay), _):
+            exchange(
+                &workspacePlacementExpiry, with: Task { [weak self, clock] in await clock.ticks(every: delay, limit: 1) { _ = await self?.dispatch(.workspacePlacementExpired(revision: revision)) } })?
+                .cancel()
         case (_, let injected?): await injected(effect)
         case (.refreshWorkspaceNavigation(let key), nil): try await liveSession().refreshNavigation(key, in: desktop)
         case (.animateStrip(let key, let motion), nil):
@@ -590,10 +1022,11 @@ public actor WindowController: Service {
                     let (ticks, continuation) = AsyncStream<Double>.makeStream(bufferingPolicy: .bufferingNewest(1))
                     let pacer = FramePacer { tick in _ = continuation.yield(tick.elapsed) }
                     pacer.attach(to: screen)
-                    defer { pacer.stop(); continuation.finish() }
-                    await ticks.forEach { elapsed in
-                        _ = await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed))
+                    defer {
+                        pacer.stop();
+                        continuation.finish()
                     }
+                    await ticks.forEach { elapsed in _ = await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed)) }
                 default: _ = await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: motion.duration))
                 }
             }
@@ -602,9 +1035,10 @@ public actor WindowController: Service {
         }
     }
 
-    private func write(_ requests: [FrameWriteRequest], motion: WindowMotion, into next: inout DesktopState) async throws(DomainError<ControlReason>) {
+    private func write(_ requests: [FrameWriteRequest], motion: WindowMotion, from previous: DesktopState, into next: inout DesktopState) async throws(ControlError) -> [CGWindowID: FrameWriteOutcome]
+    {
         let active = requests.filter { !next.layoutParkedWindows.contains(.init(rawValue: $0.windowID)) }
-        let receipt: (writes: [CGWindowID: FrameWriteOutcome], failures: [DomainError<WindowServerReason>])
+        let receipt: (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
         switch (effects, active) {
         case (_, []): receipt = ([:], [])
         case (let injected?, _):
@@ -614,50 +1048,54 @@ public actor WindowController: Service {
             switch Result(catching: liveSession) {
             case .success(let session): receipt = await session.write(active, motion: motion)
             case .failure(let error):
-                requests.forEach { request in next.settle(request, applied: nil, from: state) }
+                requests.forEach { request in _ = next.settle(request, with: nil, from: previous) }
                 throw error
             }
         }
-        let failures = requests.compactMap { request -> DomainError<WindowServerReason>? in
-            let result = receipt.writes[request.windowID]
-            next.settle(request, applied: result?.applied, from: state)
-            return switch result {
-            case .applied: nil
-            case .failure(let error): error
-            case .skippedStale, nil: DomainError(subject: "window \(request.windowID) frame", reason: .cancelled)
-            }
-        } + receipt.failures
+        let transfers = Set(
+            active.compactMap { request -> CGWindowID? in
+                let id = WindowSnapshot.ID(rawValue: request.windowID)
+                let source = previous.windowMembership[id]?.surface ?? previous.windows[id].flatMap(previous.workspaceSurface(for:))
+                let target = next.windows[id].flatMap(next.workspaceSurface(for:))
+                return source != nil && source != target && next.stash.entries[id] == nil ? request.windowID : nil
+            })
+        let records: [WindowRecord] = transfers.isEmpty ? [] : session?.connection.windows(Array(transfers), reading: [.spaces]) ?? []
+        let arrivals = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let failures: [WindowServerError] =
+            requests.compactMap { request in
+                let result = receipt.writes[request.windowID]
+                let verification = effects == nil && transfers.contains(request.windowID) ? arrivals : nil
+                let refused = next.settle(request, with: result, from: previous, confirmingWith: verification)
+                return switch result {
+                case .applied: refused
+                case .failure(let error): error
+                case .skippedStale, nil: WindowServerError(subject: "window \(request.windowID) frame", reason: .cancelled)
+                }
+            } + receipt.failures
         switch failures {
-        case []: break
+        case []: return receipt.writes
         default: throw .init(subject: "frame writes", reason: .windowServer(.init(subject: "frame writes", reason: .attempts(failures))))
         }
     }
 
-    private func liveSession() throws(DomainError<ControlReason>) -> WindowServerSession {
-        let live: WindowServerSession =
-            switch session {
-            case let open?: open
-            case nil: try DomainError<ControlReason>.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
-            }
-        session = live
-        return live
+    private func liveSession() throws(ControlError) -> WindowServerSession {
+        switch session {
+        case let open?: return open
+        case nil:
+            let live = try ControlError.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
+            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch  where error.reason.is(\.attempts) {
+                logger.warning("Parked windows remain pending recovery", error: error)
+            } catch { throw .init(subject: error.subject, reason: .windowServer(error)) }
+            session = live
+            return live
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension DesktopState {
-    fileprivate func claims(_ gesture: TrackpadGestureEvent.Kind) -> Bool {
-        switch interactionMode {
-        case .radial, .swiping: true
-        case .idle: gesture.binding.flatMap { binding in policy.gestureBindings[binding] } != nil
-        case .dragging, .switcher, .zoneEditing, .capturingWorkspace: false
-        }
-    }
-}
-
 extension Clock where Duration == Swift.Duration {
-    fileprivate func ticks(every interval: Duration, limit: Int, _ tick: () async -> Void) async {
+    fileprivate func ticks(every interval: Duration, limit: Int = .max, _ tick: () async -> Void) async {
         await AsyncTimerSequence(interval: interval, clock: self).prefix(limit).forEach { _ in await tick() }
     }
 }

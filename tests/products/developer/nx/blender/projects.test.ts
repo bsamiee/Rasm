@@ -129,10 +129,15 @@ describe('@rasm/nx-blender project inference', () => {
             'tests/libs/python/blender/extension/blender_manifest.toml': MANIFEST('rasm_extension_tests', '0.1.0'),
             'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-extension-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/test_registration.py': 'def test_reg(): pass\n',
+            'tests/libs/python/blender/extension/test_callbacks.py': 'import pytest\n\n@pytest.mark.blender_ui\ndef test_callback(): pass\n',
             'tests/libs/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
         });
         const withoutSupport = await workspace.graph(blender);
-        const graph = await workspace.graph(blender, { testSupport: 'tests/support/python/blender_host', baselinesPath: 'tests/benchmarks/baselines' });
+        const graph = await workspace.graph(blender, {
+            testSupport: 'tests/support/python/blender_host',
+            baselinesPath: 'tests/benchmarks/baselines',
+            suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } },
+        });
 
         const probe = graph.nodes['rasm-extension-tests']?.data;
 
@@ -190,11 +195,15 @@ describe('@rasm/nx-blender project inference', () => {
                 'tests/benchmarks/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-blender-bench"\nversion = "0.1.0"\n',
                 'tests/benchmarks/python/blender/extension/bench_load.py': 'def test_bench(benchmark): pass\n',
                 'custom-suite/pyproject.toml': '[project]\nname = "darkroom-tests"\nversion = "0.1.0"\n',
-                'custom-suite/test_overlay.py': 'def test_o(): pass\n',
+                'custom-suite/test_overlay.py': 'import pytest\n\ndef test_check(): pass\n\n@pytest.mark.blender_ui\ndef test_overlay(): pass\n',
             })
             .graph(blender, {
                 testSupport: 'tests/support/python/blender_host',
-                suites: { 'custom-suite': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/darkroom': 'products/apps/blender/darkroom/blender_manifest.toml', 'tests/benchmarks/python/blender/extension': 'tests/support/python/blender_host/probe_extension/blender_manifest.toml' },
+                suites: {
+                    './custom-suite/': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true },
+                    'tests/benchmarks/python/blender/darkroom': { manifest: 'products/apps/blender/darkroom/blender_manifest.toml', ui: true },
+                    'tests/benchmarks/python/blender/extension': { manifest: 'tests/support/python/blender_host/probe_extension/blender_manifest.toml' },
+                },
             });
 
         const mirrored = graph.nodes['rasm-darkroom-tests']?.data;
@@ -214,7 +223,12 @@ describe('@rasm/nx-blender project inference', () => {
             dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
         });
         expect(mirrored?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
-        expect(explicit?.targets?.['test-host']?.options).toMatchObject({ mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' });
+        expect(mirrored?.targets?.['test-host']?.configurations?.['ui']).toBeUndefined();
+        expect(graph.nodes['rasm-blender-bench']?.data.targets?.['bench']?.configurations?.['viewport']).toBeUndefined();
+        expect(explicit?.targets?.['test-host']).toMatchObject({
+            options: { mode: 'headless', workspace: 'libs/python/blender', testSupport: 'tests/support/python/blender_host' },
+            configurations: { ui: { mode: 'ui' } },
+        });
         expect({
             darkroom: graph.nodes['rasm-darkroom-bench']?.data.targets?.['bench'],
             extension: graph.nodes['rasm-blender-bench']?.data.targets?.['bench'],
@@ -223,6 +237,7 @@ describe('@rasm/nx-blender project inference', () => {
             darkroom: {
                 dependsOn: [{ projects: ['directory:products/apps/blender/darkroom'], target: 'pack' }],
                 options: { mode: 'bench', suitePackage: 'rasm-darkroom-bench', workspace: 'libs/python/blender' },
+                configurations: { viewport: { mode: 'viewport', gpuBackend: 'auto' } },
             },
             extension: {
                 dependsOn: [{ projects: ['directory:tests/support/python/blender_host/probe_extension'], target: 'pack' }],

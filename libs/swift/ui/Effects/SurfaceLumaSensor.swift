@@ -1,5 +1,4 @@
 public import CoreGraphics
-public import Encoding
 public import Rendering
 @unsafe @preconcurrency public import Metal
 internal import ShaderLayout
@@ -55,7 +54,7 @@ public struct SurfaceLumaSensor: Sendable {
     public let maxAnalysisDimension: Int
     private let frameRing: FrameRing
 
-    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = defaultMaxAnalysisDimension) throws(DomainError<MetalPipelineReason>) {
+    public init(device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), maxAnalysisDimension: Int = defaultMaxAnalysisDimension) throws(MetalPipelineError) {
         frameRing =
             switch device {
             case let device?: try Renderer.shared(for: device).offscreen
@@ -77,13 +76,13 @@ public struct SurfaceLumaSensor: Sendable {
 
     @concurrent public func polarity(
         of texture: any MTLTexture, pixels: Pixels = .init(), sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()
-    ) async throws(DomainError<MetalPipelineReason>) -> ColorScheme? { try await measureLuminance(of: texture, pixels: pixels, sampling: sampling).map(hysteresis.resolved(for:)) }
+    ) async throws(MetalPipelineError) -> ColorScheme? { try await measureLuminance(of: texture, pixels: pixels, sampling: sampling).map(hysteresis.resolved(for:)) }
 
-    @concurrent public func polarity(of image: CGImage, sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(DomainError<MetalPipelineReason>) -> ColorScheme? {
+    @concurrent public func polarity(of image: CGImage, sampling: Sampling = .bounded, hysteresis: LumaHysteresis = LumaHysteresis()) async throws(MetalPipelineError) -> ColorScheme? {
         try await measureLuminance(of: image, sampling: sampling).map(hysteresis.resolved(for:))
     }
 
-    @concurrent public func measureLuminance(of texture: any MTLTexture, pixels: Pixels = .init(), sampling: Sampling = .bounded) async throws(DomainError<MetalPipelineReason>) -> Double? {
+    @concurrent public func measureLuminance(of texture: any MTLTexture, pixels: Pixels = .init(), sampling: Sampling = .bounded) async throws(MetalPipelineError) -> Double? {
         switch texture.textureType {
         case _ where texture.device !== frameRing.device: throw .init(subject: Self.label, reason: .invalidPassUsage("Texture belongs to a different device"))
         case .type2D where !texture.isFramebufferOnly && (texture.usage.isEmpty || texture.usage.contains(.shaderRead)): try await reduce(texture, pixels: pixels, sampling: sampling)
@@ -91,12 +90,12 @@ public struct SurfaceLumaSensor: Sendable {
         }
     }
 
-    @concurrent public func measureLuminance(of image: CGImage, sampling: Sampling = .bounded) async throws(DomainError<MetalPipelineReason>) -> Double? {
+    @concurrent public func measureLuminance(of image: CGImage, sampling: Sampling = .bounded) async throws(MetalPipelineError) -> Double? {
         let limit = sampling == .exact ? max(image.width, image.height) : maxAnalysisDimension
         let (width, height) =
             switch Self.analysisDimensions(width: image.width, height: image.height, limit: limit) {
             case let size?: size
-            case nil: throw DomainError<MetalPipelineReason>(subject: Self.label, reason: .invalidPassUsage("Luma analysis requires a nonempty image"))
+            case nil: throw MetalPipelineError(subject: Self.label, reason: .invalidPassUsage("Luma analysis requires a nonempty image"))
             }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
         descriptor.usage = .shaderRead
@@ -117,7 +116,7 @@ public struct SurfaceLumaSensor: Sendable {
         return try await reduce(texture, pixels: .init(), sampling: .exact)
     }
 
-    private func reduce(_ texture: any MTLTexture, pixels: Pixels, sampling: Sampling) async throws(DomainError<MetalPipelineReason>) -> Double? {
+    private func reduce(_ texture: any MTLTexture, pixels: Pixels, sampling: Sampling) async throws(MetalPipelineError) -> Double? {
         let pipeline = try EffectLibrary.computePipeline("surface_luma_reduce", device: frameRing.device)
         let extent = (width: texture.width, height: texture.height)
         let grid = sampling == .bounded ? Self.analysisDimensions(width: extent.width, height: extent.height, limit: maxAnalysisDimension) ?? extent : extent
@@ -128,10 +127,13 @@ public struct SurfaceLumaSensor: Sendable {
             case nil: throw .init(subject: Self.label, reason: .resourceCreationFailed("Luma result buffer"))
             }
         unsafe result.contents().storeBytes(of: LumaReduceResult(), as: LumaReduceResult.self)
-        let submission = try await frameRing.submit(label: Self.label) { graph throws(DomainError<MetalPipelineReason>) in
+        let submission = try await frameRing.submit(label: Self.label) { graph throws(MetalPipelineError) in
             let constants = try graph.scratch.allocate(controls)
-            let table = try graph.argumentTable(buffers: [.buffer(result), .address(constants.gpuAddress)], textures: [texture])
-            let usages = [PassResourceUsage(resource: texture, access: .read(stages: .dispatch)), PassResourceUsage(resource: result, access: .readWrite(stages: .dispatch))]
+            let table = try graph.argumentTable(buffers: [.buffer(result), constants.binding], textures: [texture])
+            let usages = [
+                PassResourceUsage(resource: texture, access: .read(stages: .dispatch)), PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch)),
+                PassResourceUsage(resource: result, access: .readWrite(stages: .dispatch))
+            ]
             try graph.computePass(label: Self.label, usages: usages) { scope in
                 scope.setComputePipelineState(pipeline)
                 scope.setArgumentTable(table)

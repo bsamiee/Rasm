@@ -309,6 +309,7 @@ public sealed class MeshesAndPolyhedraTests {
         using Mesh sheet = Sheet();
         (Mesh mesh, Seq<ComponentIndex> components, Seq<int> walls) = await RhinoHost.RunAsync(MeshConstruction.Extrude(sheet, [new(ComponentIndexType.MeshFace, 0)], static extruder => {
             extruder.KeepOriginalFaces = true;
+            extruder.FaceDirectionMode = MeshExtruderFaceDirectionMode.OrientClosedFrontOut;
             extruder.Transform = Transform.Translation(0, 0, 5);
         }));
         using Mesh prism = mesh;

@@ -56,6 +56,8 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     // --- [SUBSCRIPTIONS]
 
+    package var hasSubscribers: Bool { state.withLock { $0?.continuations.isEmpty == false } }
+
     public func stream(initial: [Element] = [], bufferingPolicy: AsyncStream<Element>.Continuation.BufferingPolicy = .unbounded) -> AsyncStream<Element> {
         subscribe(initial: initial, bufferingPolicy: bufferingPolicy).stream
     }

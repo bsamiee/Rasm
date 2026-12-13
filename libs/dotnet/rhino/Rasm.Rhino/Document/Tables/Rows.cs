@@ -56,6 +56,8 @@ public sealed record TableKind<T>(
 
     public Func<T, Option<Guid>> Parent { get; init; } = static _ => None;
 
+    public Func<RhinoDoc, T, bool> Delete { get; init; } = (doc, row) => Table(doc).Delete(row);
+
     public Option<Func<RhinoDoc, T, bool>> Purge { get; init; }
 }
 
@@ -230,7 +232,7 @@ public static class Rows {
 
     private static IO<ComponentIdentity> Deleted<T>(RhinoDoc doc, TableKind<T> kind, T row, Option<Func<RhinoDoc, T, bool>> purge) where T : ModelComponent =>
         from held in IO.lift(() => (Identity: ComponentIdentity.Of(row), Key: kind.Key(row)))
-        from removal in IO.lift(() => purge.Match(Some: run => run(doc, row), None: () => kind.Table(doc).Delete(row)))
+        from removal in IO.lift(() => purge.IfNone(kind.Delete)(doc, row))
         from gone in IO.lift(Fault.Unless(removal, RhinoReason.Declined, held.Key))
         select held.Identity;
 

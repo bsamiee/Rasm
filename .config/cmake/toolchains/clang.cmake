@@ -10,15 +10,19 @@ if(NOT clang_target_system)
     set(clang_target_system "${CMAKE_HOST_SYSTEM_NAME}")
 endif()
 if(clang_target_system STREQUAL "Darwin")
-    if(NOT DEFINED CMAKE_CXX_COMPILER)
+    if(NOT DEFINED CMAKE_C_COMPILER)
         set(CMAKE_C_COMPILER /usr/bin/clang)
+    endif()
+    if(NOT DEFINED CMAKE_CXX_COMPILER)
         set(CMAKE_CXX_COMPILER /usr/bin/clang++)
-        foreach(language IN ITEMS C CXX)
+    endif()
+    foreach(language IN ITEMS C CXX)
+        if(CMAKE_${language}_COMPILER MATCHES "^/usr/bin/clang([+][+])?$")
             foreach(config IN ITEMS RELEASE RELWITHDEBINFO)
                 string(APPEND CMAKE_${language}_FLAGS_${config}_INIT " -gkey-instructions")
             endforeach()
-        endforeach()
-    endif()
+        endif()
+    endforeach()
     foreach(kind IN ITEMS EXE SHARED MODULE)
         string(APPEND CMAKE_${kind}_LINKER_FLAGS_INIT " -Wl,-dead_strip -Wl,-dead_strip_dylibs")
     endforeach()
@@ -50,6 +54,7 @@ endforeach()
 # --- [SANITIZERS]
 
 set(RASM_SANITIZERS "" CACHE STRING "Sanitizers every target compiles and links with")
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES RASM_SANITIZERS)
 if(RASM_SANITIZERS)
     block(SCOPE_FOR VARIABLES PROPAGATE CMAKE_C_FLAGS_INIT CMAKE_CXX_FLAGS_INIT)
         list(JOIN RASM_SANITIZERS "," sanitizers)
@@ -67,7 +72,7 @@ endif()
 # --- [SOURCE_PATHS]
 
 foreach(language IN ITEMS C CXX)
-    string(APPEND CMAKE_${language}_FLAGS_INIT " -ffile-prefix-map=${CMAKE_SOURCE_DIR}=. -ffile-compilation-dir=.")
+    string(APPEND CMAKE_${language}_FLAGS_INIT " \"-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.\" -ffile-compilation-dir=.")
 endforeach()
 
 # --- [DEBUG_INFO]
@@ -76,15 +81,21 @@ foreach(language IN ITEMS C CXX)
     string(APPEND CMAKE_${language}_FLAGS_RELEASE_INIT " -g")
 endforeach()
 
-# --- [OBJECTIVE_CXX]
+# --- [OBJECTIVE_C]
 
-set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
-foreach(
-    variable
-    IN
-    ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO STANDARD_LIBRARIES
-)
-    if(DEFINED CMAKE_CXX_${variable}_INIT)
-        set(CMAKE_OBJCXX_${variable}_INIT "${CMAKE_CXX_${variable}_INIT}")
-    endif()
+foreach(language IN ITEMS C CXX)
+    foreach(variable IN ITEMS COMPILER COMPILER_TARGET COMPILER_EXTERNAL_TOOLCHAIN)
+        if(DEFINED CMAKE_${language}_${variable} AND NOT DEFINED CMAKE_OBJ${language}_${variable})
+            set(CMAKE_OBJ${language}_${variable} "${CMAKE_${language}_${variable}}")
+        endif()
+    endforeach()
+    foreach(
+        variable
+        IN
+        ITEMS FLAGS FLAGS_DEBUG FLAGS_RELEASE FLAGS_RELWITHDEBINFO STANDARD_LIBRARIES
+    )
+        if(DEFINED CMAKE_${language}_${variable}_INIT)
+            set(CMAKE_OBJ${language}_${variable}_INIT "${CMAKE_${language}_${variable}_INIT}")
+        endif()
+    endforeach()
 endforeach()

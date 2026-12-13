@@ -1,4 +1,3 @@
-public import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -31,11 +30,12 @@ public struct ImageParticles: Sendable {
     private let shutter: ImageColorTable
     private let quadrature: ImageColorTable
 
-    public init(lattice: [Lattice], colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable) throws(DomainError<MetalPipelineReason>) {
+    public init(lattice: [Lattice], colors: ImageColorTable, shutter: ImageColorTable, quadrature: ImageColorTable) throws(MetalPipelineError) {
         let candidates = lattice.reduce(0) { count, cell in count + cell.width }
-        try ImageGPU.require(
+        try PassGraph.require(
             (1...16_384).contains(candidates) && !lattice.isEmpty && lattice.allSatisfy { cell in cell.spacing.isFinite && cell.spacing > 0 && cell.width > 0 } && colors.texture.height == 1
-                && shutter.texture.height == 1 && quadrature.texture.height == 1, "Image particles", "Provide nonempty lattices, surface colors, shutter samples, and aperture quadrature")
+                && shutter.texture.height == 1 && quadrature.texture.height == 1, subject: "Image particles",
+            message: "Provide nonempty lattices, surface colors, shutter samples, and aperture quadrature")
         self.lattice = try ImageColorTable(lattice.flatMap(\.entries), on: colors.texture.device, rowWidth: 3 * lattice.count)
         candidateCount = candidates
         self.colors = colors
@@ -43,12 +43,12 @@ public struct ImageParticles: Sendable {
         self.quadrature = quadrature
     }
 
-    public func passes(_ parameters: ParticleLayer, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> [Pass] {
+    public func passes(_ parameters: ParticleLayer, into target: any MTLTexture) throws(MetalPipelineError) -> [Pass] {
         let count = Int(parameters.colorCount) + Int(parameters.coatingCount) + Int(parameters.glowCount)
-        try ImageGPU.require(
+        try PassGraph.require(
             parameters.band > 0 && parameters.depth > 0 && parameters.cells.disc.squeeze > 0 && parameters.colorCount > 0 && (parameters.covering == 0 || parameters.coatingCount > 0)
-                && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count, "Image particles",
-            "Color, coating, and glow sections must match the table, with positive depth, aperture squeeze, and band height")
+                && (parameters.incandescence == 0 || parameters.glowCount > 0) && count == colors.count, subject: "Image particles",
+            message: "Color, coating, and glow sections must match the table, with positive depth, aperture squeeze, and band height")
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)
         let stages = [
@@ -62,7 +62,7 @@ public struct ImageParticles: Sendable {
         return stages + sorted.passes + [draw]
     }
 
-    private static func sorted(_ source: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> (output: any MTLTexture, passes: [Pass]) {
+    private static func sorted(_ source: any MTLTexture) throws(MetalPipelineError) -> (output: any MTLTexture, passes: [Pass]) {
         let levels = Int.bitWidth - (source.width - 1).leadingZeroBitCount
         let size = 1 << levels
         switch levels {

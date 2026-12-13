@@ -9,10 +9,8 @@ using namespace metal;
     output[position.y * extent.x + position.x] = (source[position.x] + bias) * int(position.y + 1U);
 }
 
-[[kernel]] void texture_probe(texture2d<float, access::read> source [[texture(1)]],
-                              texture2d<float, access::write> output [[texture(0)]],
-                              constant float& scale [[buffer(0)]],
-                              uint2 position [[thread_position_in_grid]]) {
+[[kernel]] void texture_probe(
+    texture2d<float, access::read> source [[texture(1)]], texture2d<float, access::write> output [[texture(0)]], constant float& scale [[buffer(0)]], uint2 position [[thread_position_in_grid]]) {
     const float4 texel = source.read(position);
     output.write(float4(texel.rgb * scale, texel.a + 0.25F), position);
 }

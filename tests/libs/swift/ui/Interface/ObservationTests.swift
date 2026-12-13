@@ -46,8 +46,10 @@ internal import Interface
         firstObserver.synchronize()
         let resizedMatches = firstObserver.state.frame.size == CGSize(width: 480, height: 320)
         let recordedWidthChange = recordedEvents.contains { event in
-            if case .stateChanged(let next) = event { return next.frame.width == 480 }
-            return false
+            switch event {
+            case .stateChanged(let next): next.frame.width == 480
+            default: false
+            }
         }
         #expect(resizedMatches)
         #expect(recordedWidthChange)
@@ -60,9 +62,14 @@ internal import Interface
         #expect(countUnchanged)
 
         var frameChangeObserved = false
-        let frameToken = firstObserver.addHandler { event, state in if case .stateChanged = event, state.frame.width == 540 { frameChangeObserved = true } }
+        let frameToken = firstObserver.addHandler { event, state in
+            switch event {
+            case .stateChanged where state.frame.width == 540: frameChangeObserved = true
+            default: break
+            }
+        }
         window.setFrame(NSRect(x: 60, y: 80, width: 540, height: 320), display: false)
-        if let contentView = window.contentView { NotificationCenter.default.post(NSView.FrameDidChangeMessage(view: contentView), subject: contentView) }
+        _ = window.contentView.map { contentView in NotificationCenter.default.post(NSView.FrameDidChangeMessage(view: contentView), subject: contentView) }
         #expect(frameChangeObserved)
         firstObserver.removeHandler(frameToken)
 
@@ -80,11 +87,11 @@ internal import Interface
         otherWindow.isReleasedWhenClosed = false
         defer { otherWindow.close() }
 
-        let observer = WindowObserver.for(window)
+        let center = NotificationCenter()
+        let observer = WindowObserver(window: window, center: center)
         var events: [WindowEvent] = []
         let token = observer.addHandler { event, _ in events.append(event) }
         defer { observer.removeHandler(token) }
-        let center = NotificationCenter.default
         center.post(NSWindow.WillMiniaturizeMessage(window: otherWindow), subject: otherWindow)
         #expect(!events.contains(.willMiniaturize))
 

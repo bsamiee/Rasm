@@ -354,6 +354,7 @@ public final class ScrollToken: Sendable {
     public var bottomAccessoryView: NSView? { didSet { replaceAccessory(oldValue, with: bottomAccessoryView) } }
 
     public var sizesDocumentToViewport = false
+    fileprivate var documentHeight: (@MainActor (CGFloat) -> CGFloat?)?
     var scrollMotion: MotionScale? {
         didSet {
             switch scrollMotion {
@@ -374,6 +375,7 @@ public final class ScrollToken: Sendable {
     private var observedScrollToken: (token: ScrollToken, id: UUID)?
     private var liveResizeAnchor: CGPoint?
     private var lastObservedTokenGeneration: UInt64 = 0
+    private weak var pendingReveal: ScrollRevealAnchor.Anchor?
     private enum LayoutPass {
         case idle
         case tiling
@@ -427,7 +429,12 @@ public final class ScrollToken: Sendable {
         automaticallyAdjustsContentInsets = false
         drawsBackground = false
         borderType = .noBorder
-        [overlayVerticalScroller, overlayHorizontalScroller].forEach { scroller in scroller.onKnobReleased = { [weak self] in self?.consumeToken(self?.observedScrollToken?.token) } }
+        [overlayVerticalScroller, overlayHorizontalScroller].forEach { scroller in
+            scroller.onKnobReleased = { [weak self] in
+                self?.consumeToken(self?.observedScrollToken?.token)
+                self?.pendingReveal?.schedule()
+            }
+        }
         applyStyle()
     }
 
@@ -474,12 +481,17 @@ public final class ScrollToken: Sendable {
 
     // --- [LAYOUT]
 
-    public override var intrinsicContentSize: NSSize {
+    public override var intrinsicContentSize: NSSize { fittedSize(width: bounds.width) }
+
+    fileprivate func fittedSize(width: CGFloat) -> NSSize {
         switch (style.sizing.fitsContent, documentView) {
         case (true, let document?):
             let insets = accessoryInsets()
             let slot = scrollerStyle == .legacy && style.scrollerChrome == .system && hasHorizontalScroller ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
-            let height = ScrollHostLayout.fittedHeight(contentHeight: document.fittingSize.height, maximumHeight: style.sizing.maxHeight, verticalInsets: insets.top + insets.bottom + slot)
+            let reserved = scrollerStyle == .legacy && style.scrollerChrome == .system && hasVerticalScroller ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
+            let contentWidth = width - insets.left - insets.right - reserved
+            let fitted = contentWidth > 0 ? documentHeight?(contentWidth) : nil
+            let height = ScrollHostLayout.fittedHeight(contentHeight: fitted ?? document.fittingSize.height, maximumHeight: style.sizing.maxHeight, verticalInsets: insets.top + insets.bottom + slot)
             return NSSize(width: NSView.noIntrinsicMetric, height: height)
         default: return NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
         }
@@ -497,6 +509,7 @@ public final class ScrollToken: Sendable {
         defer {
             layoutPass = .idle
             viewportSource?.publish(scrollGeometry)
+            pendingReveal?.schedule()
         }
 
         let previousOrigin = insetClipView.bounds.origin
@@ -550,12 +563,11 @@ public final class ScrollToken: Sendable {
     private func syncDocumentFrame(to clipSize: CGSize) {
         switch (sizesDocumentToViewport && (clipSize.width > 0 || clipSize.height > 0), documentView) {
         case (true, let document?):
-            let wraps = !style.axes.contains(.horizontal) && abs(document.frame.width - clipSize.width) > 0.5
+            let wraps = documentHeight == nil && !style.axes.contains(.horizontal) && abs(document.frame.width - clipSize.width) > 0.5
             let proposal = wraps ? CGSize(width: max(0, clipSize.width), height: document.frame.height) : nil
             proposal.map(document.setFrameSize)
-            let fitted = document.fittingSize
-            let width = style.axes.contains(.horizontal) ? max(clipSize.width, fitted.width) : clipSize.width
-            let height = style.axes.contains(.vertical) ? fitted.height : clipSize.height
+            let width = style.axes.contains(.horizontal) ? max(clipSize.width, document.fittingSize.width) : clipSize.width
+            let height = style.axes.contains(.vertical) ? documentHeight?(width) ?? document.fittingSize.height : clipSize.height
             let frame = CGRect(origin: .zero, size: CGSize(width: max(0, width), height: max(0, height)))
             let resolved = document.frame == frame ? nil : frame
             resolved.map { document.frame = $0 }
@@ -731,6 +743,29 @@ public final class ScrollToken: Sendable {
 
     private func stopResidualMotion() { documentView?.layer.map { ResidualScrollCurve.removeAdditiveFolds(from: $0) } }
 
+    fileprivate func reveal(_ region: CGRect, in source: NSView, for anchor: ScrollRevealAnchor.Anchor) -> Bool {
+        let visible = insetClipView.bounds
+        let target = insetClipView.convert(region, from: source)
+        let available = !visible.isEmpty && !target.isEmpty && !overlayVerticalScroller.isLiveScrolling && !overlayHorizontalScroller.isLiveScrolling
+        switch (available, documentView) {
+        case (true, let document?) where source.isDescendant(of: document) && insetClipView.documentRect.intersects(target):
+            let origin = CGPoint(
+                x: style.axes.contains(.horizontal) ? target.midX - visible.width / 2 : visible.minX, y: style.axes.contains(.vertical) ? target.midY - visible.height / 2 : visible.minY)
+            let destination = insetClipView.constrainBoundsRect(CGRect(origin: origin, size: visible.size)).origin
+            stopResidualMotion()
+            (visible.origin == destination ? nil : destination).map {
+                insetClipView.scroll(to: $0)
+                reflectScrolledClipView(insetClipView)
+            }
+            let revealed = insetClipView.bounds.intersects(target)
+            pendingReveal = revealed ? nil : anchor
+            return revealed
+        default:
+            pendingReveal = anchor
+            return false
+        }
+    }
+
     public override func scrollWheel(with event: NSEvent) {
         switch WheelEvent(event) {
         case let sample? where sample.timing.timestamp.isFinite && (style.forwardsUnhandledWheelEvents || wheelOwnership.owner != nil || pendingWheel != nil):
@@ -894,6 +929,86 @@ extension EnvironmentValues { @Entry var hostScrollViewport: ScrollViewportSourc
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+struct ScrollRevealAnchor: NSViewRepresentable {
+    let isPending: @MainActor () -> Bool
+    let didReveal: @MainActor () -> Void
+
+    func makeNSView(context _: Context) -> Anchor {
+        let view = Anchor(frame: .zero)
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: Anchor, context _: Context) {
+        view.request = self
+        view.schedule()
+    }
+
+    static func dismantleNSView(_ view: Anchor, coordinator _: Void) { view.request = nil }
+
+    final class Anchor: NSView {
+        // --- [STATE]
+
+        var request: ScrollRevealAnchor?
+        private var delivery: Task<Void, Never>?
+
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+
+        // --- [LAYOUT]
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            schedule()
+        }
+
+        override func viewDidUnhide() {
+            super.viewDidUnhide()
+            schedule()
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            schedule()
+        }
+
+        override func layout() {
+            super.layout()
+            schedule()
+        }
+
+        // --- [REVEAL]
+
+        func schedule() {
+            switch (delivery, request, unsafe window) {
+            case (nil, .some, .some):
+                delivery = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    delivery = nil
+                    guard let request, request.isPending(), (unsafe window) != nil, !isHiddenOrHasHiddenAncestor, !bounds.isEmpty, revealInViewport() else { return }
+                    self.request = nil
+                    request.didReveal()
+                }
+            default: break
+            }
+        }
+
+        private func revealInViewport() -> Bool {
+            let sources = sequence(first: self as NSView) { $0.enclosingScrollView }
+            return sources.allSatisfy { source in
+                guard let owner = source.enclosingScrollView, source === self || visibleRect.isEmpty else { return true }
+                let region = source.convert(bounds, from: self).intersection(source.bounds)
+                switch owner {
+                case let native as NativeScrollView: return native.reveal(region, in: source, for: self)
+                default:
+                    _ = source.scrollToVisible(region)
+                    let clip = owner.contentView
+                    return clip.bounds.intersects(clip.convert(region, from: source))
+                }
+            } && !visibleRect.isEmpty
+        }
+    }
+}
+
 public struct ScrollHost<Content: View, LeadingGutter: View, TrailingAccessory: View, Header: View, Footer: View>: View {
     private let explicitStyle: ScrollViewportStyle?
     private let token: ScrollToken?
@@ -975,7 +1090,8 @@ private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, Trail
         scrollView.scrollerPalette = palette
         scrollView.scrollMotion = motion
         scrollView.style = style
-        let document = coordinator.updateHost(&coordinator.document, content: content, environment: environment)
+        let document = coordinator.updateDocument(content: content, environment: environment)
+        scrollView.documentHeight = style.axes == .vertical ? coordinator.height(for:) : nil
         let replacement = scrollView.documentView === document ? nil : document
         replacement.map { scrollView.documentView = $0 }
         scrollView.leadingAccessoryView = coordinator.updateHost(&coordinator.leading, content: style.floatingAccessories.contains(.leadingGutter) ? leadingGutter : nil, environment: environment)
@@ -993,6 +1109,7 @@ private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, Trail
         scrollView.attachToken(nil)
         scrollView.setRefreshAction(nil)
         scrollView.viewportSource = nil
+        scrollView.documentHeight = nil
         coordinator.viewport.detach()
     }
 
@@ -1000,28 +1117,38 @@ private struct ScrollHostRepresentable<Content: View, LeadingGutter: View, Trail
         switch style.sizing {
         case .unbounded: return nil
         case .fitted:
-            switch (proposal.width, style.axes.contains(.horizontal), nsView.documentView) {
-            case (let width?, false, let document?):
-                let insets = nsView.insetClipView.frameInsets
-                let reservesSlot = style.scrollerChrome == .system && nsView.scrollerStyle == .legacy && style.axes.contains(.vertical)
-                let reserved = reservesSlot ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
-                let contentWidth = max(0, width - insets.left - insets.right - reserved)
-                let proposal = abs(document.frame.width - contentWidth) > 0.5 ? CGSize(width: contentWidth, height: document.frame.height) : nil
-                proposal.map(document.setFrameSize)
-            default: break
-            }
-            let width = proposal.width ?? nsView.documentView?.fittingSize.width ?? 0
-            return CGSize(width: max(0, width), height: nsView.intrinsicContentSize.height)
+            let width = max(0, proposal.width ?? nsView.documentView?.fittingSize.width ?? 0)
+            return CGSize(width: width, height: nsView.fittedSize(width: width).height)
         }
     }
 
     @MainActor final class Coordinator {
         let viewport = ScrollViewportSource()
-        var document: NSHostingView<ScrollHostedContent<Content>>?
+        private var document: NSHostingController<ScrollHostedContent<Content>>?
         var leading: NSHostingView<ScrollHostedContent<LeadingGutter>>?
         var trailing: NSHostingView<ScrollHostedContent<TrailingAccessory>>?
         var top: NSHostingView<ScrollHostedContent<Header>>?
         var bottom: NSHostingView<ScrollHostedContent<Footer>>?
+
+        func updateDocument(content: Content, environment: EnvironmentValues) -> NSView {
+            let root = ScrollHostedContent(content: content, environment: environment, viewport: viewport)
+            switch document {
+            case let existing?:
+                existing.rootView = root
+                return existing.view
+            case nil:
+                let created = NSHostingController(rootView: root)
+                created.sizingOptions = [.intrinsicContentSize]
+                document = created
+                return created.view
+            }
+        }
+
+        // An unconstrained fittingSize uses the ideal line count, clipping rows that wrap at the actual viewport width.
+        func height(for width: CGFloat) -> CGFloat? {
+            guard width.isFinite, width > 0 else { return nil }
+            return document?.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
 
         func updateHost<V: View>(_ host: inout NSHostingView<ScrollHostedContent<V>>?, content: V?, environment: EnvironmentValues) -> NSView? {
             switch content {

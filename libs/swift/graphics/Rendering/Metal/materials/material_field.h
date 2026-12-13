@@ -25,7 +25,6 @@ enum class Finish_kind : uint {
 // --- [MODELS] ----------------------------------------------------------------------------
 
 struct Material_field {
-    Surface_words words;
     float4 control;
     float4 first;
     float4 second;
@@ -34,6 +33,7 @@ struct Material_field {
     float4 detail;
     float4 accent;
     float4 finish;
+    Surface_words words;
     uint seed;
 
     auto payload(const uint index) const -> float4 { return words[12U + uint(words[10].y) * 2U + index]; }
@@ -276,7 +276,7 @@ static inline auto machined_metal(const Material_field field, const Surface_loca
 
 static inline auto material_field(const Surface_words words) -> Material_field {
     const float4 control = words[0];
-    return {words, control, words[1], words[2], words[3], words[4], words[5], words[6], words[7], surface_seed(control.yz)};
+    return {control, words[1], words[2], words[3], words[4], words[5], words[6], words[7], words, surface_seed(control.yz)};
 }
 
 static inline auto sample_material(const Material_field field, const Surface_location at) -> Surface_material {

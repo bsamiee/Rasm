@@ -387,19 +387,18 @@ public struct PerceptualColor: Codable, Hashable, Sendable {
 
     // --- [SOLVING]
 
-    package static func solve(curve: (Double) -> Self, accepts: (Self) -> Bool, from start: Double, to end: Double) -> Self? {
-        let initial = curve(start)
-        return accepts(initial) ? initial : boundary(curve: curve, accepts: accepts, from: start, to: end)
-    }
-
-    private static func boundary(curve: (Double) -> Self, accepts: (Self) -> Bool, from start: Double, to end: Double) -> Self? {
-        let endpoint = curve(end)
-        return accepts(endpoint)
-            ? (0..<bisectionSteps).reduce((pass: end, fail: start, best: endpoint)) { state, _ in
-                let middle = (state.pass + state.fail) / 2.0
-                let probe = curve(middle)
-                return accepts(probe) ? (pass: middle, fail: state.fail, best: probe) : (pass: state.pass, fail: middle, best: state.best)
-            }.best : nil
+    package static func solve(curve: (Double) -> Self, accepts: (Self) -> Bool, from start: Double, to end: Double, steps: Int = bisectionSteps) -> Self? {
+        switch curve(start) {
+        case let initial where accepts(initial): return initial
+        default:
+            let endpoint = curve(end)
+            return accepts(endpoint)
+                ? (0..<steps).reduce((pass: end, fail: start, best: endpoint)) { state, _ in
+                    let middle = (state.pass + state.fail) / 2.0
+                    let probe = curve(middle)
+                    return accepts(probe) ? (pass: middle, fail: state.fail, best: probe) : (pass: state.pass, fail: middle, best: state.best)
+                }.best : nil
+        }
     }
 
     public func withContrast(

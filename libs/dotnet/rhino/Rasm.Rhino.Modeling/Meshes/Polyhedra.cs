@@ -56,7 +56,7 @@ public sealed record Hull {
         (Points.Fold(Point3d.Origin, static (sum, point) => sum + point) / Points.Count) switch {
             var inside => Products.Each(Facets, (facet, index) => facet.Map(at => Points[at]).Strict() switch {
                 var corners =>
-                    from fitted in Fault.Unless(Plane.FitPlaneToPoints(corners, out Plane plane) is PlaneFitResult.Success, RhinoReason.Invalid, corners.Count, index).Map(_ => plane)
+                    from fitted in FacetPlane(corners, index)
                     let middle = corners.Fold(Point3d.Origin, static (sum, point) => sum + point) / corners.Count
                     let outward = fitted.ZAxis * double.Sign(fitted.ZAxis * (middle - inside))
                     let distance = outward * (middle - centre)
@@ -64,6 +64,14 @@ public sealed record Hull {
                     select centre + (outward / distance),
             }),
         };
+
+    private static Fin<Plane> FacetPlane(Seq<Point3d> corners, int index) {
+        Point3d origin = corners[0];
+        Point3d farthest = corners.MaxBy(corner => corner.DistanceToSquared(origin));
+        return from defined in Fault.Unless(corners.Exists(corner => Plane.CreateFromPoints(origin, farthest, corner).IsValid), RhinoReason.Invalid, corners.Count, index)
+               from fitted in Fault.Unless(Plane.FitPlaneToPoints(corners, out Plane plane) is PlaneFitResult.Success && plane.IsValid, RhinoReason.Invalid, corners.Count, index).Map(_ => plane)
+               select fitted;
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

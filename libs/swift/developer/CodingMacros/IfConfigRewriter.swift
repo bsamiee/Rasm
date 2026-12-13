@@ -56,7 +56,7 @@ func guaranteedTypes<Value>(in members: [ConditionalMember<Value>], projecting t
         case .member(let value): return types(value)
         case .branches(_, let branches):
             switch (branches.last?.clause.poundKeyword.tokenKind, branches.first) {
-            case (.poundElse?, let first?):
+            case (.some(.poundElse), let first?):
                 let alternatives = branches.dropFirst().map { branch in Set(guaranteedTypes(in: branch.members, projecting: types).map(\.trimmedDescription)) }
                 return guaranteedTypes(in: first.members, projecting: types).filter { type in
                     let spelling = type.trimmedDescription

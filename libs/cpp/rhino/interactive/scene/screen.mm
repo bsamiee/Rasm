@@ -165,65 +165,61 @@ auto outline(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const 
 auto shade(viewport::State& state, const CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const rasm_rhino_shadow& shadow = look.row.get().shadow;
     CRhinoDisplayEngine* const engine = pipeline.Engine();
-    if (engine == nullptr || !std::isgreater(look.opacity, 0.0)) {
-        return;
-    }
-    const auto image = state.images.find(shadow.image);
-    if (!image) {
-        return;
-    }
-    const double reach = shadow.blur * look.dpi;
-    const double corner = std::round(reach + (look.corner * look.dpi));
-    const ON_4iRect frame = [&] {
-        ON_4fRect cast{rectangle};
-        const auto spread = static_cast<float>(reach);
-        cast.OffsetRect(ON_2fVector{look.dpi * std::bit_cast<ON_2dVector>(shadow.offset)});
-        cast.InflateRect(spread, spread);
-        return pixels_of(cast);
-    }();
-    const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
-        const int edge = (size - 1) / 2;
-        const int outer = static_cast<int>(std::min(static_cast<double>(std::max(0, (to - from) / 2)), std::max(0.0, corner)));
-        return {
-            {
-                {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
-                {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
-                {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
-            },
+    const auto image = engine != nullptr && std::isgreater(look.opacity, 0.0) ? state.images.find(shadow.image) : std::unexpected{Refusal::declined};
+    const auto bitmap = image ? image->get().visit(Overloaded{
+                                    [](viewport::Bitmap& found) static { return borrowed(&found); },
+                                    [](const viewport::Svg&) static -> std::optional<viewport::Bitmap&> { return std::nullopt; },
+                                })
+                              : std::nullopt;
+    std::ranges::for_each(bitmap, [&](viewport::Bitmap& pixels) {
+        const double reach = shadow.blur * look.dpi;
+        const double corner = std::round(reach + (look.corner * look.dpi));
+        const ON_4iRect frame = [&] {
+            ON_4fRect cast{rectangle};
+            const auto spread = static_cast<float>(reach);
+            cast.OffsetRect(ON_2fVector{look.dpi * std::bit_cast<ON_2dVector>(shadow.offset)});
+            cast.InflateRect(spread, spread);
+            return pixels_of(cast);
+        }();
+        const auto bands = [corner](int size, int from, int to) -> std::array<Band, 3> {
+            const int edge = (size - 1) / 2;
+            const int outer = static_cast<int>(std::min(static_cast<double>(std::max(0, (to - from) / 2)), std::max(0.0, corner)));
+            return {
+                {
+                    {.source = 0, .source_size = edge, .destination = from, .destination_size = outer},
+                    {.source = edge, .source_size = size - (2 * edge), .destination = from + outer, .destination_size = to - from - (2 * outer)},
+                    {.source = size - edge, .source_size = edge, .destination = to - outer, .destination_size = outer},
+                },
+            };
         };
-    };
-    image->get().visit(Overloaded{
-        [&](viewport::Bitmap& bitmap) {
-            const std::array<Band, 3> rows = bands(bitmap.height, frame.top, frame.bottom);
-            const std::array<Band, 3> columns = bands(bitmap.width, frame.left, frame.right);
-            const auto row = [&](std::size_t index) -> const Band& { return rows[index / columns.size()]; };
-            const auto column = [&](std::size_t index) -> const Band& { return columns[index % columns.size()]; };
-            auto slices = std::views::zip(std::views::indices(rows.size() * columns.size()), bitmap.slices | std::views::join) | std::views::filter([&](const auto& entry) {
-                const auto [cell, cache] = entry;
-                return row(cell).source_size > 0 && column(cell).source_size > 0 && row(cell).destination_size > 0 && column(cell).destination_size > 0;
-            });
-            std::ranges::for_each(slices, [&](const auto& entry) {
-                auto [cell, cache] = entry;
-                const Band& down = row(cell);
-                const Band& across = column(cell);
-                const int first = bitmap.bottom_up ? bitmap.height - down.source - down.source_size : down.source;
-                engine->DrawBitmap(
-                    std::span{bitmap.pixels}
-                        .subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(bitmap.row_stride)) + (static_cast<std::size_t>(across.source) * viewport::bytes_per_pixel(bitmap.format)))
-                        .data(),
-                    across.source_size,
-                    down.source_size,
-                    bitmap.format,
-                    across.destination,
-                    down.destination,
-                    across.destination_size,
-                    down.destination_size,
-                    bitmap.row_stride,
-                    bitmap.bottom_up,
-                    &cache);
-            });
-        },
-        [](const viewport::Svg&) {},
+        const std::array<Band, 3> rows = bands(pixels.height, frame.top, frame.bottom);
+        const std::array<Band, 3> columns = bands(pixels.width, frame.left, frame.right);
+        const auto row = [&](std::size_t index) -> const Band& { return rows[index / columns.size()]; };
+        const auto column = [&](std::size_t index) -> const Band& { return columns[index % columns.size()]; };
+        auto slices = std::views::zip(std::views::indices(rows.size() * columns.size()), pixels.slices | std::views::join) | std::views::filter([&](const auto& entry) {
+            const auto [cell, cache] = entry;
+            return row(cell).source_size > 0 && column(cell).source_size > 0 && row(cell).destination_size > 0 && column(cell).destination_size > 0;
+        });
+        std::ranges::for_each(slices, [&](const auto& entry) {
+            auto [cell, cache] = entry;
+            const Band& down = row(cell);
+            const Band& across = column(cell);
+            const int first = pixels.bottom_up ? pixels.height - down.source - down.source_size : down.source;
+            engine->DrawBitmap(
+                std::span{pixels.pixels}
+                    .subspan((static_cast<std::size_t>(first) * static_cast<std::size_t>(pixels.row_stride)) + (static_cast<std::size_t>(across.source) * viewport::bytes_per_pixel(pixels.format)))
+                    .data(),
+                across.source_size,
+                down.source_size,
+                pixels.format,
+                across.destination,
+                down.destination,
+                across.destination_size,
+                down.destination_size,
+                pixels.row_stride,
+                pixels.bottom_up,
+                &cache);
+        });
     });
 }
 
@@ -272,9 +268,7 @@ auto blit(List& list, viewport::State& state, const rasm_rhino_image& image, CRh
     };
     const std::expected<void, Refusal> drawn = image.svg.count != 0U ? viewport::draw(svg_entry(), pipeline, destination)
                                                                      : state.images.find(image.image).and_then([&](viewport::Image& found) { return viewport::draw(found, pipeline, destination); });
-    if (!drawn) {
-        outline(pipeline, rectangle, look);
-    }
+    std::ranges::for_each(drawn ? std::nullopt : borrowed(&rectangle), [&](const ON_4fRect& placeholder) { outline(pipeline, placeholder, look); });
 }
 
 }

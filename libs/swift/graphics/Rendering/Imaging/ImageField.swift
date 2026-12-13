@@ -1,4 +1,3 @@
-public import Encoding
 public import ImagingLayout
 public import ShadingLayout
 @unsafe @preconcurrency public import Metal
@@ -14,31 +13,31 @@ public enum ImageField: Sendable {
     case grid(GridLayer, colors: ImageColorTable)
     case solid(SIMD4<Float>)
 
-    public func pass(into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public func pass(into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
         switch self {
         case .noise(let settings):
-            try ImageGPU.require(settings.source.scaleX > 0 && settings.source.scaleY > 0, "Noise", "Noise scales must be positive")
+            try PassGraph.require(settings.source.scaleX > 0 && settings.source.scaleY > 0, subject: "Noise", message: "Noise scales must be positive")
             return ImageGPU.kernel("noise", into: target, buffers: [.value(settings)])
         case .gaussian(let seed, let lines):
-            try ImageGPU.require(lines.map { $0 > 0 } ?? true, "Gaussian noise", "Scanline count must be positive")
+            try PassGraph.require(lines.map { $0 > 0 } ?? true, subject: "Gaussian noise", message: "Scanline count must be positive")
             let settings = RandomNormalParameters(seed: seed, hasLines: lines == nil ? 0 : 1, lines: lines ?? 0)
             return ImageGPU.kernel("normals", into: target, buffers: [.value(settings)])
         case .tile(let tile, let frame, let seed):
-            try ImageGPU.require(tile !== target, "Repeated texture", "The tile and destination must use distinct textures")
+            try ImageGPU.requireDisjoint([tile], from: target, "Repeated texture")
             let record = ImageGPU.attach(TiledNoiseParameters(tile: .init(), frame: frame, hasSeed: seed == nil ? 0 : 1, seed: seed ?? .init()), [(\.tile, tile)])
             return ImageGPU.kernel("tiled", into: target, buffers: [.value(record)], indirectReads: [tile])
         case .coloredNoise(let settings, let colors):
-            try ImageGPU.require(
-                colors.texture.height == 1 && settings.colors > 0 && Int(settings.colors) <= colors.count && settings.noise.scaleX > 0 && settings.noise.scaleY > 0, "Colored noise",
-                "Provide a color ramp followed by optional glow samples, with positive noise scales")
+            try PassGraph.require(
+                colors.texture.height == 1 && settings.colors > 0 && Int(settings.colors) <= colors.count && settings.noise.scaleX > 0 && settings.noise.scaleY > 0, subject: "Colored noise",
+                message: "Provide a color ramp followed by optional glow samples, with positive noise scales")
             return ImageGPU.kernel("noise_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
         case .cornerColors(let colors):
-            try ImageGPU.require(colors.texture.height == 1 && colors.count == 4, "Corner colors", "Provide corners clockwise from the upper left")
+            try PassGraph.require(colors.texture.height == 1 && colors.count == 4, subject: "Corner colors", message: "Provide corners clockwise from the upper left")
             return ImageGPU.kernel("corner_colors", into: target, reading: [colors.texture])
         case .grid(let settings, let colors):
-            try ImageGPU.require(
+            try PassGraph.require(
                 colors.texture.height == 1 && colors.count == 3 && settings.rowHeight > 0 && settings.brickWidth > 0 && settings.band > 0 && (settings.squashFrequency <= 0 || settings.squash > 0),
-                "Image grid", "Provide mortar, cell and alternate colors with valid cell dimensions")
+                subject: "Image grid", message: "Provide mortar, cell and alternate colors with valid cell dimensions")
             return ImageGPU.kernel("grid_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
         case .solid(let color): return ImageGPU.kernel("signal_color", into: target, buffers: [.value(SignalColor(color: color)), ImageGPU.origin])
         }
@@ -61,8 +60,8 @@ public struct ImageRamp: Sendable {
         self.offset = offset
     }
 
-    public func passes(into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> [Pass] {
-        try ImageGPU.require(colors.texture.height == 1 && offset.isFinite, "Image ramp", "A ramp needs one row of colors and a finite starting offset")
+    public func passes(into target: any MTLTexture) throws(MetalPipelineError) -> [Pass] {
+        try PassGraph.require(colors.texture.height == 1 && offset.isFinite, subject: "Image ramp", message: "A ramp needs one row of colors and a finite starting offset")
         let (name, profile, parameters): (String, WaveProfile, Pass.Argument) =
             switch pattern {
             case .gradient(let settings) where settings.extent.x > 0 && settings.extent.y > 0: ("ramp_gradient", .sawtooth, .value(settings))
@@ -95,7 +94,7 @@ public struct ImageDistanceProgram: Sendable {
     private let layout: DistanceFieldHeader
     private let steps: [ImageRecord]
 
-    public init(_ instructions: [DistanceFieldInstruction]) throws(DomainError<MetalPipelineReason>) {
+    public init(_ instructions: [DistanceFieldInstruction]) throws(MetalPipelineError) {
         let limit = Int(DistanceFieldLimit.stackDepth.rawValue)
         let depths = instructions.reduce((depth: 0, peak: 0, valid: true)) { state, instruction in
             let required: Int =
@@ -107,21 +106,22 @@ public struct ImageDistanceProgram: Sendable {
             let depth = state.depth + 1 - required
             return (depth, max(state.peak, depth), state.valid && state.depth >= required && depth <= limit && instruction.operation.rawValue <= DistanceFieldOperation.morph.rawValue)
         }
-        try ImageGPU.require(
-            depths.valid && depths.depth == 1 && UInt32(exactly: instructions.count) != nil, "Distance field",
-            "The postfix program must leave one result and fit the shader's \(limit)-slot operand stack")
+        try PassGraph.require(
+            depths.valid && depths.depth == 1 && UInt32(exactly: instructions.count) != nil, subject: "Distance field",
+            message: "The postfix program must leave one result and fit the shader's \(limit)-slot operand stack")
         layout = .init(count: UInt32(instructions.count), depth: UInt32(depths.peak))
         steps = instructions.map { ImageRecord($0) }
     }
 
-    public func distances(into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public func distances(into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
         let program = ImageRecord(layout, prefixed: false, followedBy: steps)
         let data = try ImageGPU.buffer(program.bytes, on: target.device)
         return ImageGPU.kernel("distance", into: target, buffers: [.buffer(data), ImageGPU.origin])
     }
 
-    public func focus(feather: Float, power: Int32, cap: Float, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
-        try ImageGPU.require(feather.isFinite && feather > 0 && power > 0 && cap.isFinite && cap >= 0, "Focus field", "Provide positive feathering and power and a nonnegative blur cap")
+    public func focus(feather: Float, power: Int32, cap: Float, into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
+        try PassGraph.require(
+            feather.isFinite && feather > 0 && power > 0 && cap.isFinite && cap >= 0, subject: "Focus field", message: "Provide positive feathering and power and a nonnegative blur cap")
         let record = DistanceFieldFocusParameters(program: layout, feather: feather, power: power, cap: cap)
         let program = ImageRecord(record, prefixed: false, followedBy: steps)
         let data = try ImageGPU.buffer(program.bytes, on: target.device)
@@ -130,17 +130,17 @@ public struct ImageDistanceProgram: Sendable {
 }
 
 public enum ImageShapeLayer: Sendable {
-    public static func paint(_ distances: any MTLTexture, colors: ImageColorTable, settings: ShapeLayer, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> Pass {
+    public static func paint(_ distances: any MTLTexture, colors: ImageColorTable, settings: ShapeLayer, into target: any MTLTexture) throws(MetalPipelineError) -> Pass {
         try ImageGPU.match([distances], target, "Shape layer")
-        try ImageGPU.require(
-            (1...2).contains(colors.count) && colors.texture.height == 1 && settings.band > 0 && settings.outlineWidth >= 0, "Shape layer",
-            "Provide a positive edge band, an outline color, and optional fill")
+        try PassGraph.require(
+            (1...2).contains(colors.count) && colors.texture.height == 1 && settings.band > 0 && settings.outlineWidth >= 0, subject: "Shape layer",
+            message: "Provide a positive edge band, an outline color, and optional fill")
         return ImageGPU.kernel("shape_layer", into: target, reading: [distances, colors.texture], buffers: [.value(settings)])
     }
 
-    public static func bolt(_ path: BoltPath, frame: PackedFloat3x2, branches: Int, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> [Pass] {
+    public static func bolt(_ path: BoltPath, frame: PackedFloat3x2, branches: Int, into target: any MTLTexture) throws(MetalPipelineError) -> [Pass] {
         let levels = Int(BoltLimit.levels.rawValue)
-        try ImageGPU.require((0..<1 << levels).contains(branches) && (0...Int32(levels)).contains(path.depth), "Bolt", "Branch count and subdivisions must fit the channel topology")
+        try PassGraph.require((0..<1 << levels).contains(branches) && (0...Int32(levels)).contains(path.depth), subject: "Bolt", message: "Branch count and subdivisions must fit the channel topology")
         let paths = try ImageGPU.surface(target, width: (1 << levels) + 1, height: branches + 1)
         return [ImageGPU.kernel("bolt_path", into: paths, buffers: [.value(path)]), ImageGPU.kernel("bolt_field", into: target, reading: [paths], buffers: [.value(BoltField(frame: frame))])]
     }

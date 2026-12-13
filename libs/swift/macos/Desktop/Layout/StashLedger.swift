@@ -42,7 +42,7 @@ extension StashEntry: Codable where WindowID: Codable {}
 public struct StashLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [PROPERTIES]
 
-    public private(set) var entries: [WindowID: StashEntry<WindowID>] = [:]
+    public package(set) var entries: [WindowID: StashEntry<WindowID>] = [:]
 
     public init() {}
 

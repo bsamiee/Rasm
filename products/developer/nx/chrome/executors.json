@@ -8,7 +8,7 @@
         "install": {
             "implementation": "./dist/executors/install/executor#install",
             "schema": "./executors/install/schema.json",
-            "description": "Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it"
+            "description": "Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools"
         },
         "publish": {
             "implementation": "./dist/executors/publish/executor#publish",

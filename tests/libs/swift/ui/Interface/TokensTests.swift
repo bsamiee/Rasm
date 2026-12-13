@@ -2,7 +2,6 @@
 internal import CasePathsCore
 internal import Color
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import SwiftUI
 internal import Testing
@@ -94,19 +93,19 @@ internal import Testing
         let otherID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2))
         let sampleURL = URL(filePath: "/tmp/theme.json")
         let underlying = NSError(domain: "AppearanceTests", code: 42)
-        let allReasons: [ThemeReason] = [
+        let allReasons: [ThemeError.Reason] = [
             .unsupportedVersion(2), .invalidName(sampleID), .invalidColor(sampleID), .missingParent(document: otherID, parent: sampleID), .inheritanceCycle(document: otherID, ancestor: sampleID),
             .duplicateDocument(sampleID), .mismatchedReplacement(original: sampleID, replacement: otherID), .staleDocument(sampleID), .staleFile(sampleURL),
             .oversizedDocument(sampleID, bytes: 2_000_000), .oversizedFile(sampleURL, bytes: 2_000_000), .invalidFileURL(sampleURL), .invalidDirectory(sampleURL), .notRegularFile(sampleURL),
             .decoding(underlying), .encoding(underlying), .filesystem(underlying), .coordination(directory: sampleURL, file: sampleURL, cause: underlying),
-            .colorScheme(DomainError<ColorReason>(subject: "theme", reason: .unsolvedContrast(residual: 0.25)))
+            .colorScheme(ColorError(subject: "theme", reason: .unsolvedContrast(residual: 0.25)))
         ]
         let allHaveRecovery = allReasons.allSatisfy { reason in
-            let suggestion = DomainError<ThemeReason>(subject: "theme", reason: reason).recoverySuggestion
+            let suggestion = ThemeError(subject: "theme", reason: reason).recoverySuggestion
             return !(suggestion?.isEmpty ?? true)
         }
-        let missing = DomainError<ThemeReason>(document: otherID, reason: .missingParent(document: otherID, parent: sampleID))
-        let decoding = DomainError<ThemeReason>(subject: "theme.json", reason: .decoding(underlying))
+        let missing = ThemeError(document: otherID, reason: .missingParent(document: otherID, parent: sampleID))
+        let decoding = ThemeError(subject: "theme.json", reason: .decoding(underlying))
         let hasMissingCase = missing.reason.is(\.missingParent)
         let hasDecodingCase = decoding.reason.is(\.decoding)
         let exposesCause = (decoding.errorUserInfo[NSUnderlyingErrorKey] as? NSError) == underlying

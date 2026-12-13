@@ -6,6 +6,14 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Edge {
+    fileprivate func physical(in direction: LayoutDirection) -> Self {
+        switch (self, direction) {
+        case (.leading, .rightToLeft): .trailing
+        case (.trailing, .rightToLeft): .leading
+        default: self
+        }
+    }
+
     fileprivate var opposite: Self {
         switch self {
         case .bottom: .top
@@ -24,12 +32,23 @@ extension Edge {
         }
     }
 
-    fileprivate func overflows(_ frame: CGRect, beyond bounds: CGRect) -> Bool {
+    fileprivate func overflow(of frame: CGRect, beyond bounds: CGRect) -> CGFloat {
+        let distance =
+            switch self {
+            case .bottom: bounds.minY - frame.minY
+            case .top: frame.maxY - bounds.maxY
+            case .leading: bounds.minX - frame.minX
+            case .trailing: frame.maxX - bounds.maxX
+            }
+        return max(0, distance)
+    }
+
+    fileprivate func space(beyond anchor: CGRect, margin: CGFloat, within bounds: CGRect) -> CGSize {
         switch self {
-        case .bottom: frame.minY < bounds.minY
-        case .top: frame.maxY > bounds.maxY
-        case .leading: frame.minX < bounds.minX
-        case .trailing: frame.maxX > bounds.maxX
+        case .bottom: CGSize(width: bounds.width, height: min(bounds.height, max(0, anchor.minY - margin - bounds.minY)))
+        case .top: CGSize(width: bounds.width, height: min(bounds.height, max(0, bounds.maxY - anchor.maxY - margin)))
+        case .leading: CGSize(width: min(bounds.width, max(0, anchor.minX - margin - bounds.minX)), height: bounds.height)
+        case .trailing: CGSize(width: min(bounds.width, max(0, bounds.maxX - anchor.maxX - margin)), height: bounds.height)
         }
     }
 }
@@ -168,7 +187,7 @@ public enum PanelPlacement: Equatable, Sendable {
                     switch bounds {
                     case let rect
                     where rect.isFiniteNonEmpty && rect.width > minimumAnchorDimension && rect.height > minimumAnchorDimension && screen.frame.intersects(rect)
-                        && statusBand(of: screen).contains(CGPoint(x: rect.midX, y: min(rect.midY, screen.frame.maxY))):
+                        && NotchBehavior.containsInclusiveMaxY(CGPoint(x: rect.midX, y: rect.minY), in: statusBand(of: screen)):
                         (screen, rect)
                     default: nil
                     }
@@ -177,52 +196,44 @@ public enum PanelPlacement: Equatable, Sendable {
         }
     }
 
-    struct StatusPlacement {
-        let bounds: CGRect
-        let centerX: CGFloat?
-        let scale: CGFloat
-
-        func frame(for proposedSize: CGSize) -> CGRect {
-            let size = CGSize(width: min(bounds.width, proposedSize.width), height: min(bounds.height, proposedSize.height))
-            let x = centerX.map { $0 - size.width * 0.5 } ?? bounds.maxX - size.width
-            let frame = CGRect(x: x, y: bounds.maxY - size.height, width: size.width, height: size.height)
-            return DisplayFrame.clampedRect(frame, to: bounds).pixelAligned(scale: scale)
-        }
+    struct Fitting {
+        let availableSize: CGSize?
+        let frame: (CGSize) -> CGRect
     }
 
-    static func below(_ control: NSControl?, fallbackScreen: NSScreen?, retaining anchor: inout PanelPlacement.StatusAnchor?, openingEvent: NSEvent? = nil) -> StatusPlacement {
+    static func pointerLocation(of event: NSEvent) -> CGPoint { event.cgEvent?.unflippedLocation ?? event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow }
+
+    static func below(_ control: NSControl?, fallbackScreen: NSScreen?, retaining anchor: inout PanelPlacement.StatusAnchor?, openingEvent: NSEvent? = nil) -> Fitting {
         let screens = NSScreen.screens
         let pointer = openingEvent.flatMap { event -> (screen: NSScreen, point: CGPoint)? in
             switch event.type {
             case .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp:
-                let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
+                let point = pointerLocation(of: event)
                 return screens.first { NotchBehavior.containsInclusiveMaxY(point, in: statusBand(of: $0)) }.map { ($0, point) }
             default: return nil
             }
         }
-        let retained = anchor.flatMap { saved in
-            screens.first { screen in screen.cgDirectDisplayID == saved.displayID && NotchBehavior.containsInclusiveMaxY(CGPoint(x: saved.centerX, y: saved.bottomY), in: statusBand(of: screen)) }.map
-            { ($0, saved) }
+        let savedScreen = anchor.flatMap { saved in screens.first { $0.cgDirectDisplayID == saved.displayID } }
+        let pinnedScreen = pointer?.screen ?? savedScreen
+        let current = visibleStatusButton(control, in: screens).flatMap { button -> (NSScreen, PanelPlacement.StatusAnchor)? in
+            let sameDisplay = pinnedScreen.map { $0.cgDirectDisplayID == button.screen.cgDirectDisplayID } ?? true
+            let matchesClick = pointer.map { button.bounds.insetBy(dx: -1, dy: -1).contains($0.point) } ?? true
+            return sameDisplay && matchesClick
+                ? button.screen.cgDirectDisplayID.map { (button.screen, PanelPlacement.StatusAnchor(displayID: $0, centerX: button.bounds.midX, bottomY: button.bounds.minY)) } : nil
         }
-        let current: () -> (NSScreen, PanelPlacement.StatusAnchor)? = {
-            let button = visibleStatusButton(control, in: screens)
-            switch (button, pointer) {
-            case (let button?, _) where pointer.map({ button.bounds.insetBy(dx: -1, dy: -1).contains($0.point) }) ?? true:
-                return button.screen.cgDirectDisplayID.map { (button.screen, PanelPlacement.StatusAnchor(displayID: $0, centerX: button.bounds.midX, bottomY: button.bounds.minY)) }
-            case (_, let pointer?):
-                let bottom = pointer.screen.visibleFrame.maxY
-                return pointer.screen.cgDirectDisplayID.map { (pointer.screen, PanelPlacement.StatusAnchor(displayID: $0, centerX: pointer.point.x, bottomY: bottom)) }
-            case (_, nil): return nil
-            }
+        let clicked = pointer.flatMap { click in click.screen.cgDirectDisplayID.map { PanelPlacement.StatusAnchor(displayID: $0, centerX: click.point.x, bottomY: click.screen.visibleFrame.maxY) } }
+        anchor = current?.1 ?? clicked ?? (savedScreen == nil ? nil : anchor)
+        let screen = pinnedScreen ?? current?.0 ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: fallbackScreen)
+        let usableAnchor = screen.flatMap { screen in
+            anchor.flatMap { saved in NotchBehavior.containsInclusiveMaxY(CGPoint(x: saved.centerX, y: saved.bottomY), in: statusBand(of: screen)) ? saved : nil }
         }
-        let anchored = retained ?? current()
-        anchor = anchored?.1
-        let screen = anchored?.0 ?? fallbackScreen ?? NSScreen.main
         let metrics = screenMetrics(for: screen)
         let visible = metrics.visibleFrame
-        let top = min(visible.maxY, (anchor?.bottomY ?? visible.maxY) - PanelPlacement.defaultAnchorMargin)
+        let top = min(visible.maxY, (usableAnchor?.bottomY ?? visible.maxY) - PanelPlacement.defaultAnchorMargin)
         let bounds = top > visible.minY ? CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: top - visible.minY) : visible
-        return StatusPlacement(bounds: bounds, centerX: anchor?.centerX, scale: metrics.scale)
+        let point = CGPoint(x: usableAnchor?.centerX ?? bounds.maxX, y: bounds.maxY)
+        let alignment = CGPoint(x: usableAnchor == nil ? 1 : 0.5, y: 1)
+        return fitting(in: bounds, scale: metrics.scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
 
     private static func statusBand(of screen: NSScreen) -> CGRect {
@@ -231,54 +242,62 @@ public enum PanelPlacement: Equatable, Sendable {
         return CGRect(x: frame.minX, y: frame.maxY - height - PanelPlacement.defaultAnchorMargin, width: frame.width, height: height + PanelPlacement.defaultAnchorMargin)
     }
 
-    static func resolve(_ placement: PanelPlacement, size: CGSize, referenceScreen: NSScreen? = nil) -> CGRect {
+    static func fitting(_ placement: PanelPlacement, referenceScreen: NSScreen?, cursorLocation: CGPoint?, direction: LayoutDirection, constrained: Bool) -> Fitting? {
         let screens = NSScreen.screens
+        let screen: NSScreen? =
+            switch placement {
+            case .frame(let rect), .anchored(let rect, _, _, _): targetScreen(for: rect, in: screens, fallback: referenceScreen)
+            case .cursor: cursorLocation.flatMap { pointer in screens.first { $0.frame.contains(pointer) } } ?? referenceScreen ?? NSScreen.main
+            case .center(let id), .screenEdge(_, _, let id), .corner(_, _, _, let id): matchedScreen(uuid: nil, displayID: id, in: screens, fallback: referenceScreen)
+            case .notch: nil
+            }
+        let (bounds, scale) = screenMetrics(for: screen)
+        let limit = constrained ? bounds : nil
+        let point: CGPoint
+        let alignment: CGPoint
+        let fittingBounds: CGRect?
         switch placement {
-        case .frame(let rect):
-            let metrics = screenMetrics(for: targetScreen(for: rect, in: screens, fallback: referenceScreen))
-            return rect.pixelAligned(scale: metrics.scale)
+        case .frame(let rect): return rect.isFiniteNonEmpty ? Fitting(availableSize: rect.size) { _ in rect.pixelAligned(scale: scale) } : nil
 
-        case .notch(let geometry, let bleed):
-            let screen = matchedScreen(uuid: geometry.displayUUID, displayID: geometry.displayID, in: screens, fallback: referenceScreen)
-            let resolvedGeometry = screen.map { target in NotchGeometry.resolve(for: target, expandedSize: size, clearance: geometry.clearance) } ?? geometry.sized(size)
-            return resolvedGeometry.expandedFrame(bleed: bleed)
+        case .notch: return nil
 
-        case .center(let displayID):
-            let metrics = screenMetrics(for: matchedScreen(uuid: nil, displayID: displayID, in: screens, fallback: referenceScreen))
-            return alignedFrame(
-                size: size, anchorPoint: CGPoint(x: metrics.visibleFrame.midX, y: metrics.visibleFrame.midY), alignment: CGPoint(x: 0.5, y: 0.5), visibleBounds: metrics.visibleFrame,
-                scale: metrics.scale)
+        case .center:
+            point = CGPoint(x: bounds.midX, y: bounds.midY)
+            alignment = CGPoint(x: 0.5, y: 0.5)
+            fittingBounds = limit
 
         case .cursor(let offset):
-            let mouseLocation = NSEvent.mouseLocation
-            let screen = screens.first { screen in screen.frame.contains(mouseLocation) } ?? referenceScreen ?? NSScreen.main
-            let metrics = screenMetrics(for: screen)
-            return alignedFrame(
-                size: size, anchorPoint: CGPoint(x: mouseLocation.x + offset.width, y: mouseLocation.y + offset.height), alignment: CGPoint(x: 0.5, y: 1), visibleBounds: metrics.visibleFrame,
-                scale: metrics.scale)
+            let pointer = cursorLocation ?? NSEvent.mouseLocation
+            point = CGPoint(x: pointer.x + offset.width, y: pointer.y + offset.height)
+            alignment = CGPoint(x: 0.5, y: 1)
+            fittingBounds = limit
 
         case .anchored(let anchorRect, let edge, let margin, let flipIfOverflow):
-            let metrics = screenMetrics(for: targetScreen(for: anchorRect, in: screens, fallback: referenceScreen))
-            let resolved = resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: metrics.visibleFrame)
-            return resolved.pixelAligned(scale: metrics.scale)
+            let edge = edge.physical(in: direction)
+            let available = limit.map { bounds in
+                let preferred = edge.space(beyond: anchorRect, margin: margin, within: bounds)
+                let alternate = flipIfOverflow ? edge.opposite.space(beyond: anchorRect, margin: margin, within: bounds) : preferred
+                let size = CGSize(width: max(preferred.width, alternate.width), height: max(preferred.height, alternate.height))
+                return size.isPositiveFinite ? size : bounds.size
+            }
+            return Fitting(availableSize: available) { size in
+                resolveAnchored(anchorRect: anchorRect, size: size, edge: edge, margin: margin, flipIfOverflow: flipIfOverflow, visibleBounds: bounds, constrained: constrained).pixelAligned(
+                    scale: scale)
+            }
 
-        case .screenEdge(let edge, let inset, let displayID):
-            let metrics = screenMetrics(for: matchedScreen(uuid: nil, displayID: displayID, in: screens, fallback: referenceScreen))
-            let bounds = metrics.visibleFrame
-            let (point, alignment): (CGPoint, CGPoint) =
-                switch edge {
+        case .screenEdge(let edge, let inset, _):
+            (point, alignment) =
+                switch edge.physical(in: direction) {
                 case .leading: (CGPoint(x: bounds.minX + inset, y: bounds.midY), CGPoint(x: 0, y: 0.5))
                 case .trailing: (CGPoint(x: bounds.maxX - inset, y: bounds.midY), CGPoint(x: 1, y: 0.5))
                 case .top: (CGPoint(x: bounds.midX, y: bounds.maxY - inset), CGPoint(x: 0.5, y: 1))
                 case .bottom: (CGPoint(x: bounds.midX, y: bounds.minY + inset), CGPoint(x: 0.5, y: 0))
                 }
-            return alignedFrame(size: size, anchorPoint: point, alignment: alignment, visibleBounds: bounds, scale: metrics.scale)
+            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
 
-        case .corner(let horizontal, let vertical, let inset, let displayID):
-            let metrics = screenMetrics(for: matchedScreen(uuid: nil, displayID: displayID, in: screens, fallback: referenceScreen))
-            let bounds = metrics.visibleFrame
+        case .corner(let horizontal, let vertical, let inset, _):
             let (x, alignX): (CGFloat, CGFloat) =
-                switch horizontal {
+                switch horizontal.physical(in: direction) {
                 case .trailing: (bounds.maxX - inset.width, 1)
                 case .leading, .top, .bottom: (bounds.minX + inset.width, 0)
                 }
@@ -287,23 +306,41 @@ public enum PanelPlacement: Equatable, Sendable {
                 case .top: (bounds.maxY - inset.height, 1)
                 case .bottom, .leading, .trailing: (bounds.minY + inset.height, 0)
                 }
-            return alignedFrame(size: size, anchorPoint: CGPoint(x: x, y: y), alignment: CGPoint(x: alignX, y: alignY), visibleBounds: bounds, scale: metrics.scale)
+            point = CGPoint(x: x, y: y)
+            alignment = CGPoint(x: alignX, y: alignY)
+            fittingBounds = limit.map { insetBounds($0, from: point, alignedAt: alignment) }
         }
+        return fitting(in: fittingBounds, scale: scale) { alignedFrame(size: $0, anchorPoint: point, alignment: alignment) }
     }
 
-    static func resolveAnchored(anchorRect: CGRect, size: CGSize, edge: Edge, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect) -> CGRect {
+    static func resolveAnchored(anchorRect: CGRect, size: CGSize, edge: Edge, margin: CGFloat, flipIfOverflow: Bool, visibleBounds: CGRect, constrained: Bool = true) -> CGRect {
         let primary = edge.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
-        let chosen = flipIfOverflow && edge.overflows(primary, beyond: visibleBounds) ? edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin) : primary
-        return DisplayFrame.clampedRect(chosen, to: visibleBounds)
+        let alternate = edge.opposite.candidateFrame(anchorRect: anchorRect, size: size, margin: margin)
+        let frame = flipIfOverflow && edge.opposite.overflow(of: alternate, beyond: visibleBounds) < edge.overflow(of: primary, beyond: visibleBounds) ? alternate : primary
+        return constrained ? DisplayFrame.clampedRect(frame, to: visibleBounds) : frame
+    }
+
+    private static func fitting(in bounds: CGRect?, scale: CGFloat, candidate: @escaping (CGSize) -> CGRect) -> Fitting {
+        Fitting(availableSize: bounds?.size) { size in
+            let frame = candidate(size)
+            return (bounds.map { DisplayFrame.clampedRect(frame, to: $0) } ?? frame).pixelAligned(scale: scale)
+        }
     }
 
     private static func screenMetrics(for screen: NSScreen?) -> (visibleFrame: CGRect, scale: CGFloat) {
         (screen?.visibleFrame ?? fallbackScreenVisibleBounds, screen?.backingScaleFactor ?? fallbackBackingScale)
     }
 
-    private static func alignedFrame(size: CGSize, anchorPoint: CGPoint, alignment: CGPoint, visibleBounds: CGRect, scale: CGFloat) -> CGRect {
-        let candidate = CGRect(x: anchorPoint.x - size.width * alignment.x, y: anchorPoint.y - size.height * alignment.y, width: size.width, height: size.height)
-        return DisplayFrame.clampedRect(candidate, to: visibleBounds).pixelAligned(scale: scale)
+    private static func alignedFrame(size: CGSize, anchorPoint: CGPoint, alignment: CGPoint) -> CGRect {
+        CGRect(x: anchorPoint.x - size.width * alignment.x, y: anchorPoint.y - size.height * alignment.y, width: size.width, height: size.height)
+    }
+
+    private static func insetBounds(_ bounds: CGRect, from point: CGPoint, alignedAt alignment: CGPoint) -> CGRect {
+        let minX = alignment.x == 0 ? max(bounds.minX, point.x) : bounds.minX
+        let maxX = alignment.x == 1 ? min(bounds.maxX, point.x) : bounds.maxX
+        let minY = alignment.y == 0 ? max(bounds.minY, point.y) : bounds.minY
+        let maxY = alignment.y == 1 ? min(bounds.maxY, point.y) : bounds.maxY
+        return maxX > minX && maxY > minY ? CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY) : bounds
     }
 
     private static func targetScreen(for rect: CGRect, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
@@ -311,12 +348,18 @@ public enum PanelPlacement: Equatable, Sendable {
             let overlap = rect.intersection(screen.frame)
             return overlap.isNull || overlap.isEmpty ? nil : (screen, overlap.width * overlap.height)
         }.max { lhs, rhs in lhs.area < rhs.area }
-        return best?.screen ?? fallback ?? NSScreen.main
+        return best?.screen ?? screens.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) } ?? matchedScreen(uuid: nil, displayID: nil, in: screens, fallback: fallback)
     }
 
     internal static func matchedScreen(uuid: UUID?, displayID: CGDirectDisplayID?, in screens: [NSScreen], fallback: NSScreen?) -> NSScreen? {
-        let byUUID: NSScreen? = uuid.flatMap { target in screens.first { screen in screen.workArea()?.uuid == target } }
-        let byDisplayID: NSScreen? = displayID.flatMap { target in screens.first { screen in screen.cgDirectDisplayID == target } }
-        return (uuid == nil ? byDisplayID : byUUID) ?? fallback ?? NSScreen.main ?? screens.first
+        let requested: NSScreen? =
+            switch uuid {
+            case let uuid?: screens.first { $0.workArea()?.uuid == uuid }
+            case nil: displayID.flatMap { target in screens.first { $0.cgDirectDisplayID == target } }
+            }
+        return requested ?? fallback.flatMap { previous in
+            let id = previous.cgDirectDisplayID
+            return screens.first { $0 === previous || (id != nil && $0.cgDirectDisplayID == id) }
+        } ?? NSScreen.main ?? screens.first
     }
 }

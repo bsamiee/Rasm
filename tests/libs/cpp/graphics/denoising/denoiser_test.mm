@@ -26,6 +26,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <stdexcept>
@@ -40,23 +41,12 @@
 
 namespace {
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-using Pixel = std::array<float, 4>;
-using Half_pixel = std::array<_Float16, 4>;
-using Denoiser = std::unique_ptr<rasm_metal_denoiser, decltype(&rasm_metal_denoiser_destroy)>;
-using Error = std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)>;
-using Kind = rasm_metal_denoise_kind;
-using Flags = rasm_metal_denoise_flags;
-using Quality = rasm_metal_denoise_quality;
-using Status = rasm_metal_status;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr auto width = 61U;
 constexpr auto height = 37U;
 constexpr auto pixels = std::size_t{width} * height;
-constexpr auto no_flags = Flags{};
+constexpr auto no_flags = rasm_metal_denoise_flags{};
 constexpr auto clean_aux = rasm_metal_denoise_flags_clean_aux;
 constexpr auto directional = rasm_metal_denoise_flags_directional;
 constexpr auto beauty = rasm_metal_denoise_kind_beauty;
@@ -80,12 +70,16 @@ constexpr auto permitted = std::array{
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
+struct Destroy_denoiser {
+    static auto operator()(rasm_metal_denoiser* denoiser) noexcept -> void { rasm_metal_denoiser_destroy(denoiser); }
+};
+
 struct Fixture {
     // --- [LIFECYCLE]
 
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> queue = [device newCommandQueue];
-    Denoiser denoiser{nullptr, rasm_metal_denoiser_destroy};
+    std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> denoiser;
 
     Fixture() {
         REQUIRE(device != nil);
@@ -93,7 +87,7 @@ struct Fixture {
         rasm_metal_error stale{.message = "unowned stale error"};
         rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, (__bridge void*)queue, std::out_ptr(denoiser), &error);
-        const Error owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
         INFO(rasm_metal_error_message_read(error));
         REQUIRE(status == done);
         REQUIRE(denoiser != nullptr);
@@ -109,7 +103,7 @@ struct Fixture {
         return result;
     }
 
-    static auto request(id<MTLBuffer> image, Kind kind = beauty, Quality quality = balanced) -> rasm_metal_denoise_request {
+    static auto request(id<MTLBuffer> image, rasm_metal_denoise_kind kind = beauty, rasm_metal_denoise_quality quality = balanced) -> rasm_metal_denoise_request {
         return {
             .image_buffer = (__bridge void*)image,
             .output_buffer = nullptr,
@@ -128,12 +122,12 @@ struct Fixture {
 
     // --- [EXECUTION]
 
-    auto execute(const rasm_metal_denoise_request& request) const -> Status {
+    auto execute(const rasm_metal_denoise_request& request) const -> rasm_metal_status {
         rasm_metal_error stale{.message = "unowned stale error"};
         rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_execute(denoiser.get(), &request, &error);
         REQUIRE(error != &stale);
-        const Error owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         const char* const message = error != nullptr ? rasm_metal_error_message_read(error) : "";
         const bool cleared_on_success = status != done || error == nullptr;
         CHECK(cleared_on_success);
@@ -146,7 +140,7 @@ struct Fixture {
         rasm_metal_error* error = &stale;
         const auto status = rasm_metal_denoiser_sync(denoiser.get(), &error);
         REQUIRE(error != &stale);
-        const Error owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         const char* const message = error != nullptr ? rasm_metal_error_message_read(error) : "";
         INFO(message);
         REQUIRE(status == done);
@@ -156,12 +150,12 @@ struct Fixture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto clean_step = [](std::size_t index) static -> Pixel {
+constexpr auto clean_step = [](std::size_t index) static -> std::array<float, 4> {
     const float intensity = index % width < width / 2U ? 2.0F : 5.0F;
     return {intensity, intensity * 0.75F, intensity * 0.5F, std::bit_cast<float>(0x3E800000U + static_cast<std::uint32_t>(index))};
 };
 
-constexpr auto noisy_step = [](std::size_t index) static -> Pixel {
+constexpr auto noisy_step = [](std::size_t index) static -> std::array<float, 4> {
     const auto [red, green, blue, alpha] = clean_step(index);
     const float noise = (index % 2U == 0U ? 0.9F : -0.9F);
     return {red + noise, green + noise, blue + noise, alpha};
@@ -169,21 +163,21 @@ constexpr auto noisy_step = [](std::size_t index) static -> Pixel {
 
 constexpr auto image_of = [](std::size_t count, auto sample) static { return std::views::iota(std::size_t{}, count) | std::views::transform(sample) | std::ranges::to<std::vector>(); };
 
-constexpr auto alpha_bits = [](const Pixel& pixel) static { return std::bit_cast<std::uint32_t>(pixel.back()); };
+constexpr auto alpha_bits = [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::uint32_t>(pixel.back()); };
 
-constexpr auto rmse = [](std::span<const Pixel> image, auto truth) static {
+constexpr auto rmse = [](std::span<const std::array<float, 4>> image, auto truth) static {
     const auto errors = std::views::iota(std::size_t{}, image.size()) | std::views::transform([image, truth](std::size_t index) {
-                            const auto& pixel = image[index];
-                            const auto expected = truth(index);
-                            const auto squared = std::views::zip_transform(
-                                [](float actual, float target) static {
-                                    const double difference = static_cast<double>(actual) - static_cast<double>(target);
-                                    return difference * difference;
-                                },
-                                pixel | std::views::take(3),
-                                expected | std::views::take(3));
-                            return std::ranges::fold_left(squared, 0.0, std::plus{});
-                        });
+        const auto& pixel = image[index];
+        const auto expected = truth(index);
+        const auto squared = std::views::zip_transform(
+            [](float actual, float target) static {
+                const double difference = static_cast<double>(actual) - static_cast<double>(target);
+                return difference * difference;
+            },
+            pixel | std::views::take(3),
+            expected | std::views::take(3));
+        return std::ranges::fold_left(squared, 0.0, std::plus{});
+    });
     return std::sqrt(std::ranges::fold_left(errors, 0.0, std::plus{}) / (3.0 * static_cast<double>(image.size())));
 };
 
@@ -199,7 +193,7 @@ auto buffer_const_bytes(id<MTLBuffer> buffer, std::size_t size) noexcept -> std:
 #pragma clang unsafe_buffer_usage end
 }
 
-template <typename Value = Pixel>
+template <typename Value = std::array<float, 4>>
 auto read_pixels(id<MTLBuffer> buffer, std::size_t count) -> std::vector<Value> {
     std::vector<Value> output(count);
     const auto destination = std::as_writable_bytes(std::span{output});
@@ -208,32 +202,34 @@ auto read_pixels(id<MTLBuffer> buffer, std::size_t count) -> std::vector<Value> 
 }
 
 struct Execution_statuses {
-    Status executed{};
-    Status synced{};
+    rasm_metal_status executed{};
+    rasm_metal_status synced{};
 
     auto operator==(const Execution_statuses&) const -> bool = default;
 };
 
-auto run_concurrent_slot(const Fixture& fixture, const rasm_metal_denoise_request& request, std::latch& start, Execution_statuses& outcome) -> void {
-    @autoreleasepool {
-        start.arrive_and_wait();
-        const auto executed = rasm_metal_denoiser_execute(fixture.denoiser.get(), &request, nullptr);
-        const auto synced = rasm_metal_denoiser_sync(fixture.denoiser.get(), nullptr);
-        outcome = {.executed = executed, .synced = synced};
-    }
-}
-
 template <std::size_t Count>
-auto execute_concurrently(const Fixture& fixture, const std::array<rasm_metal_denoise_request, Count>& requests) -> std::array<Execution_statuses, Count> {
+auto execute_concurrently(const Fixture& fixture, const std::array<rasm_metal_denoise_request, Count>& requests) -> std::expected<std::array<Execution_statuses, Count>, rasm::denoising::Failure> {
     std::array<Execution_statuses, Count> statuses{};
-    std::latch start{static_cast<std::ptrdiff_t>(Count)};
-    {
-        const auto threads =
-            std::views::indices(Count)
-            | std::views::transform([&](std::size_t index) { return std::jthread{run_concurrent_slot, std::cref(fixture), std::cref(requests[index]), std::ref(start), std::ref(statuses[index])}; })
-            | std::ranges::to<std::vector>();
-    }
-    return statuses;
+    std::latch start{static_cast<std::ptrdiff_t>(Count) + 1};
+    const auto execute = [&](std::size_t index) {
+        @autoreleasepool {
+            start.arrive_and_wait();
+            statuses[index] = {
+                .executed = rasm_metal_denoiser_execute(fixture.denoiser.get(), &requests[index], nullptr),
+                .synced = rasm_metal_denoiser_sync(fixture.denoiser.get(), nullptr),
+            };
+        }
+    };
+    std::array<std::jthread, Count> workers{};
+    const auto launched = rasm::denoising::contain([&] -> std::expected<void, rasm::denoising::Failure> {
+        std::ranges::for_each(std::views::indices(Count), [&](std::size_t index) { workers[index] = std::jthread{execute, index}; });
+        return {};
+    });
+    const auto missing = launched ? 0 : std::ranges::count_if(workers, std::not_fn(&std::jthread::joinable));
+    start.count_down(1 + missing);
+    std::ranges::for_each(workers | std::views::filter(&std::jthread::joinable), &std::jthread::join);
+    return launched.transform([&statuses] { return statuses; });
 }
 
 TEST_CASE("Denoiser rejects a foreign interface digest and clears both stale outputs", "[abi]") {
@@ -245,8 +241,8 @@ TEST_CASE("Denoiser rejects a foreign interface digest and clears both stale out
         rasm_metal_error* error = &stale;
         auto* output = fixture.denoiser.get();
         const auto status = rasm_metal_denoiser_create(digest, (__bridge void*)fixture.queue, &output, &error);
-        const Denoiser unexpected{output == fixture.denoiser.get() ? nullptr : output, rasm_metal_denoiser_destroy};
-        const Error owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
+        const std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> unexpected{output == fixture.denoiser.get() ? nullptr : output};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error == &stale ? nullptr : error, rasm_metal_error_destroy};
         CHECK(status == invalid);
         CHECK(output == nullptr);
         CHECK(error != &stale);
@@ -260,7 +256,7 @@ TEST_CASE("Denoiser rejects absent required arguments before accessing them", "[
         auto request = Fixture::request(image);
         rasm_metal_error stale{.message = "stale"};
         rasm_metal_error* error = &stale;
-        Denoiser output{nullptr, rasm_metal_denoiser_destroy};
+        std::unique_ptr<rasm_metal_denoiser, Destroy_denoiser> output;
         SECTION("queue") {
             void* const queue = nullptr;
             CHECK(rasm_metal_denoiser_create(RASM_DENOISING_INTERFACE_DIGEST, queue, std::out_ptr(output), &error) == invalid);
@@ -287,7 +283,7 @@ TEST_CASE("Denoiser rejects absent required arguments before accessing them", "[
             CHECK(rasm_metal_denoiser_sync(absent, &error) == invalid);
         }
         REQUIRE(error != &stale);
-        const Error owned{error, rasm_metal_error_destroy};
+        const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
         CHECK(read_pixels(image, pixels) == image_of(pixels, noisy_step));
     }
 }
@@ -301,31 +297,31 @@ TEST_CASE("Null error and denoiser handles can be released and null error has no
 }
 
 TEST_CASE("Error containment translates exceptions and transfers only fresh UTF-8 messages", "[abi]") {
-    using Outcome = std::expected<void, rasm::denoising::Failure>;
-    using Throw = Outcome (*)();
-    const auto [operation, expected, message] = GENERATE(table<Throw, Status, std::string_view>({
-        {+[] [[noreturn]] () -> Outcome { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }, rasm_metal_status_out_of_memory, "out of memory"},
-        {+[] [[noreturn]] () -> Outcome { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"filter ∆ failed"})); }, rasm_metal_status_failed, "filter ∆ failed"},
-        {+[] [[noreturn]] () -> Outcome { std::rethrow_exception(std::make_exception_ptr(42)); }, rasm_metal_status_failed, ""},
-        {+[]() -> Outcome {
+    const auto [operation, expected, message] = GENERATE(table<std::expected<void, rasm::denoising::Failure> (*)(), rasm_metal_status, std::string_view>({
+        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); }, rasm_metal_status_out_of_memory, "out of memory"},
+        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"filter ∆ failed"})); },
+            rasm_metal_status_failed,
+            "filter ∆ failed"},
+        {+[] [[noreturn]] () -> std::expected<void, rasm::denoising::Failure> { std::rethrow_exception(std::make_exception_ptr(42)); }, rasm_metal_status_failed, ""},
+        {+[]() -> std::expected<void, rasm::denoising::Failure> {
              [[NSException exceptionWithName:@"DenoiserFailure" reason:@"allocation refused" userInfo:nil] raise];
              std::unreachable();
          },
-         rasm_metal_status_failed,
-         "allocation refused"},
-        {+[]() -> Outcome {
+            rasm_metal_status_failed,
+            "allocation refused"},
+        {+[]() -> std::expected<void, rasm::denoising::Failure> {
              [[NSException exceptionWithName:@"DenoiserFailure" reason:nil userInfo:nil] raise];
              std::unreachable();
          },
-         rasm_metal_status_failed,
-         "DenoiserFailure"},
+            rasm_metal_status_failed,
+            "DenoiserFailure"},
     }));
     CAPTURE(expected, message);
     rasm_metal_error stale{.message = "stale"};
     rasm_metal_error* error = &stale;
     const auto result = rasm::denoising::boundary(rasm::denoising::borrowed(&error), operation);
     REQUIRE(error != &stale);
-    const Error owned{error, rasm_metal_error_destroy};
+    const std::unique_ptr<rasm_metal_error, decltype(&rasm_metal_error_destroy)> owned{error, rasm_metal_error_destroy};
     CHECK(result == expected);
     CHECK(std::string_view{rasm_metal_error_message_read(error)} == message);
 }
@@ -335,16 +331,16 @@ TEST_CASE("Invalid dimensions and enum encodings are refused without writing the
         const Fixture fixture;
         const auto input = image_of(pixels, noisy_step);
         const auto image = fixture.buffer(input);
-        const auto [request_width, request_height, kind, quality, flags] = GENERATE(table<std::uint32_t, std::uint32_t, Kind, Quality, Flags>({
+        const auto [request_width, request_height, kind, quality, flags] = GENERATE(table<std::uint32_t, std::uint32_t, rasm_metal_denoise_kind, rasm_metal_denoise_quality, rasm_metal_denoise_flags>({
             {0U, height, beauty, balanced, no_flags},
             {width, 0U, beauty, balanced, no_flags},
             {UINT32_MAX, UINT32_MAX, beauty, balanced, no_flags},
-            {width, height, std::bit_cast<Kind>(4U), balanced, no_flags},
-            {width, height, std::bit_cast<Kind>(UINT32_MAX), balanced, no_flags},
-            {width, height, beauty, std::bit_cast<Quality>(3U), no_flags},
-            {width, height, beauty, std::bit_cast<Quality>(UINT32_MAX), no_flags},
-            {width, height, beauty, balanced, static_cast<Flags>(8U)},
-            {width, height, beauty, balanced, static_cast<Flags>(UINT32_MAX)},
+            {width, height, std::bit_cast<rasm_metal_denoise_kind>(4U), balanced, no_flags},
+            {width, height, std::bit_cast<rasm_metal_denoise_kind>(UINT32_MAX), balanced, no_flags},
+            {width, height, beauty, std::bit_cast<rasm_metal_denoise_quality>(3U), no_flags},
+            {width, height, beauty, std::bit_cast<rasm_metal_denoise_quality>(UINT32_MAX), no_flags},
+            {width, height, beauty, balanced, static_cast<rasm_metal_denoise_flags>(8U)},
+            {width, height, beauty, balanced, static_cast<rasm_metal_denoise_flags>(UINT32_MAX)},
         }));
         CAPTURE(request_width, request_height, std::to_underlying(kind), std::to_underlying(quality), std::to_underlying(flags));
         auto request = Fixture::request(image, kind, quality);
@@ -359,7 +355,7 @@ TEST_CASE("Invalid dimensions and enum encodings are refused without writing the
 
 TEST_CASE("Denoise rejects unsupported combinations of mode, flags and guides", "[abi][gpu]") {
     @autoreleasepool {
-        const auto [kind, flags, has_albedo, has_normal] = GENERATE(table<Kind, Flags, bool, bool>({
+        const auto [kind, flags, has_albedo, has_normal] = GENERATE(table<rasm_metal_denoise_kind, rasm_metal_denoise_flags, bool, bool>({
             {beauty, directional, false, false},
             {beauty, no_flags, false, true},
             {beauty, clean_aux, false, false},
@@ -379,8 +375,8 @@ TEST_CASE("Denoise rejects unsupported combinations of mode, flags and guides", 
         const Fixture fixture;
         const auto input = image_of(pixels, noisy_step);
         const auto image = fixture.buffer(input);
-        [[clang::objc_precise_lifetime]] const id<MTLBuffer> albedo_guide = fixture.buffer(std::vector<Pixel>(pixels, Pixel{0.4F, 0.6F, 0.8F, 1.0F}));
-        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normal_guide = fixture.buffer(std::vector<Pixel>(pixels, Pixel{0.0F, 0.0F, 1.0F, 1.0F}));
+        [[clang::objc_precise_lifetime]] const id<MTLBuffer> albedo_guide = fixture.buffer(std::vector<std::array<float, 4>>(pixels, std::array<float, 4>{0.4F, 0.6F, 0.8F, 1.0F}));
+        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normal_guide = fixture.buffer(std::vector<std::array<float, 4>>(pixels, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}));
         auto request = Fixture::request(image, kind);
         request.flags = flags;
         request.albedo_buffer = has_albedo ? (__bridge void*)albedo_guide : nullptr;
@@ -400,15 +396,15 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
         CAPTURE(request_width, request_height, delta, channel == &rasm_metal_denoise_request::image_buffer, channel == &rasm_metal_denoise_request::albedo_buffer);
         const Fixture fixture;
         const auto count = std::size_t{request_width} * request_height;
-        const auto input = std::vector<Pixel>(count, Pixel{0.4F, 0.6F, 0.8F, 0.25F});
+        const auto input = std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.4F, 0.6F, 0.8F, 0.25F});
         const auto image = fixture.buffer(input);
         [[clang::objc_precise_lifetime]] const id<MTLBuffer> guide = fixture.buffer(input);
-        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normals = fixture.buffer(std::vector<Pixel>(count, Pixel{0.0F, 0.0F, 1.0F, 1.0F}));
-        const auto bytes = count * sizeof(Pixel);
+        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normals = fixture.buffer(std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}));
+        const auto bytes = count * sizeof(std::array<float, 4>);
         const auto candidate_bytes = delta < 0 ? bytes - 1U : bytes + static_cast<std::size_t>(delta);
         const id<MTLBuffer> candidate = [fixture.device newBufferWithLength:candidate_bytes options:MTLResourceStorageModeShared];
         REQUIRE(candidate != nil);
-        const auto initialized = channel == &rasm_metal_denoise_request::normal_buffer ? std::vector<Pixel>(count, Pixel{0.0F, 0.0F, 1.0F, 1.0F}) : input;
+        const auto initialized = channel == &rasm_metal_denoise_request::normal_buffer ? std::vector<std::array<float, 4>>(count, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}) : input;
         const auto actual_bytes = buffer_bytes(candidate, candidate_bytes);
         std::ranges::fill(actual_bytes, std::byte{0xA5});
         std::ranges::copy(std::as_bytes(std::span{initialized}).first(std::min(bytes, candidate_bytes)), actual_bytes.begin());
@@ -432,23 +428,24 @@ TEST_CASE("Each supplied image and guide must span the full RGBA extent", "[abi]
 TEST_CASE("Denoise mode and quality match direct OIDN filtering without changing alpha", "[gpu]") {
     @autoreleasepool {
         const auto [kind, flags, has_albedo, has_normal] = GENERATE(from_range(permitted));
-        const auto [quality, oidn_quality] = GENERATE(table<Quality, oidn::Quality>({
+        const auto [quality, oidn_quality] = GENERATE(table<rasm_metal_denoise_quality, oidn::Quality>({
             {rasm_metal_denoise_quality_fast, oidn::Quality::Fast},
             {rasm_metal_denoise_quality_balanced, oidn::Quality::Balanced},
             {rasm_metal_denoise_quality_high, oidn::Quality::High},
         }));
         CAPTURE(magic_enum::enum_name(kind), std::to_underlying(flags), has_albedo, has_normal, magic_enum::enum_name(quality));
         const Fixture fixture;
-        const auto input = image_of(pixels, [kind, flags](std::size_t index) -> Pixel {
+        const auto input = image_of(pixels, [kind, flags](std::size_t index) -> std::array<float, 4> {
             const float noise = index % 2U == 0U ? 0.2F : -0.2F;
             const auto alpha = index % 3U == 0U ? 0x80000000U : 0x3F000000U + static_cast<std::uint32_t>(index);
-            return kind == normal || flags == directional ? Pixel{noise, 0.1F, std::sqrt(0.95F), std::bit_cast<float>(alpha)} : Pixel{0.4F + noise, 0.6F - noise, 0.8F, std::bit_cast<float>(alpha)};
+            return kind == normal || flags == directional ? std::array<float, 4>{noise, 0.1F, std::sqrt(0.95F), std::bit_cast<float>(alpha)}
+                                                          : std::array<float, 4>{0.4F + noise, 0.6F - noise, 0.8F, std::bit_cast<float>(alpha)};
         });
         const auto image = fixture.buffer(input);
         const auto reference_input = fixture.buffer(input);
-        const auto reference_output = fixture.buffer(std::vector<Pixel>(pixels, Pixel{-17.0F, -19.0F, -23.0F, -1.0F}));
-        [[clang::objc_precise_lifetime]] const id<MTLBuffer> albedo_guide = fixture.buffer(std::vector<Pixel>(pixels, Pixel{0.4F, 0.6F, 0.8F, 1.0F}));
-        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normal_guide = fixture.buffer(std::vector<Pixel>(pixels, Pixel{0.0F, 0.0F, 1.0F, 1.0F}));
+        const auto reference_output = fixture.buffer(std::vector<std::array<float, 4>>(pixels, std::array<float, 4>{-17.0F, -19.0F, -23.0F, -1.0F}));
+        [[clang::objc_precise_lifetime]] const id<MTLBuffer> albedo_guide = fixture.buffer(std::vector<std::array<float, 4>>(pixels, std::array<float, 4>{0.4F, 0.6F, 0.8F, 1.0F}));
+        [[clang::objc_precise_lifetime]] const id<MTLBuffer> normal_guide = fixture.buffer(std::vector<std::array<float, 4>>(pixels, std::array<float, 4>{0.0F, 0.0F, 1.0F, 1.0F}));
         auto request = Fixture::request(image, kind, quality);
         request.flags = flags;
         request.albedo_buffer = has_albedo ? (__bridge void*)albedo_guide : nullptr;
@@ -464,15 +461,27 @@ TEST_CASE("Denoise mode and quality match direct OIDN filtering without changing
         const auto bind_image = [&](const char* name, id<MTLBuffer> buffer) {
             auto mapped = device.newBuffer(buffer);
             REQUIRE(mapped);
-            filter.setImage(name, mapped, oidn::Format::Float3, width, height, 0U, sizeof(Pixel));
+            filter.setImage(name, mapped, oidn::Format::Float3, width, height, 0U, sizeof(std::array<float, 4>));
         };
         bind_image(kind == albedo ? "albedo" : kind == normal ? "normal" : "color", reference_input);
         bind_image("output", reference_output);
-        has_albedo ? bind_image("albedo", albedo_guide) : void();
-        has_normal ? bind_image("normal", normal_guide) : void();
-        kind == beauty ? filter.set("hdr", true) : void();
-        kind == beauty ? filter.set("cleanAux", flags == clean_aux) : void();
-        kind == lightmap ? filter.set("directional", flags == directional) : void();
+        const auto guides = std::array{
+            std::tuple{has_albedo, "albedo", albedo_guide},
+            std::tuple{has_normal, "normal", normal_guide},
+        };
+        std::ranges::for_each(guides | std::views::filter([](const auto& guide) static { return std::get<0>(guide); }), [&](const auto& guide) {
+            const auto& [_, name, buffer] = guide;
+            bind_image(name, buffer);
+        });
+        const auto options = std::array{
+            std::tuple{beauty, "hdr", true},
+            std::tuple{beauty, "cleanAux", flags == clean_aux},
+            std::tuple{lightmap, "directional", flags == directional},
+        };
+        std::ranges::for_each(options | std::views::filter([kind](const auto& option) { return std::get<0>(option) == kind; }), [&](const auto& option) {
+            const auto& [_, name, value] = option;
+            filter.set(name, value);
+        });
         filter.set("quality", oidn_quality);
         filter.commit();
         filter.execute();
@@ -485,16 +494,16 @@ TEST_CASE("Denoise mode and quality match direct OIDN filtering without changing
         const auto actual = read_pixels(image, pixels);
         const auto expected = read_pixels(reference_output, pixels);
         CHECK(std::ranges::equal(actual, input, std::equal_to{}, alpha_bits, alpha_bits));
-        for (const auto index : std::views::iota(std::size_t{}, pixels)) {
+        std::ranges::for_each(std::views::indices(pixels), [&](std::size_t index) {
             CAPTURE(index % width, index / width);
             CHECK_THAT(std::span{actual[index]}.first<3>(), rasm::test::approx_vec(std::span{expected[index]}.first<3>(), 1.0e-5, 1.0e-5));
-        }
+        });
     }
 }
 
 TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha while matching explicit OIDN color modes", "[gpu][abi]") {
     @autoreleasepool {
-        const auto [flags, input_scale] = GENERATE(table<Flags, float>({
+        const auto [flags, input_scale] = GENERATE(table<rasm_metal_denoise_flags, float>({
             {no_flags, 0.0F},
             {no_flags, 0.35F},
             {rasm_metal_denoise_flags_ldr_srgb, 0.0F},
@@ -502,12 +511,12 @@ TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha whi
         CAPTURE(std::to_underlying(flags), input_scale);
         const bool ldr = flags == rasm_metal_denoise_flags_ldr_srgb;
         const Fixture fixture;
-        const auto input = image_of(pixels, [ldr](std::size_t index) -> Half_pixel {
+        const auto input = image_of(pixels, [ldr](std::size_t index) -> std::array<_Float16, 4> {
             const auto [red, green, blue, _] = noisy_step(index);
             const float scale = ldr ? (1.0F / 6.0F) : 1.0F;
             return {static_cast<_Float16>(red * scale), static_cast<_Float16>(green * scale), static_cast<_Float16>(blue * scale), static_cast<_Float16>(0.25F)};
         });
-        const auto initial_output = std::vector<Half_pixel>(pixels, Half_pixel{-1.0F16, -2.0F16, -3.0F16, 0.75F16});
+        const auto initial_output = std::vector<std::array<_Float16, 4>>(pixels, std::array<_Float16, 4>{-1.0F16, -2.0F16, -3.0F16, 0.75F16});
         const auto image = fixture.buffer(input);
         const auto output = fixture.buffer(initial_output);
         const auto reference = fixture.buffer(initial_output);
@@ -521,13 +530,12 @@ TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha whi
         const auto target = device.newBuffer(reference);
         REQUIRE(source);
         REQUIRE(target);
-        filter.setImage("color", source, oidn::Format::Half3, width, height, 0U, sizeof(Half_pixel));
-        filter.setImage("output", target, oidn::Format::Half3, width, height, 0U, sizeof(Half_pixel));
+        filter.setImage("color", source, oidn::Format::Half3, width, height, 0U, sizeof(std::array<_Float16, 4>));
+        filter.setImage("output", target, oidn::Format::Half3, width, height, 0U, sizeof(std::array<_Float16, 4>));
         filter.set("hdr", !ldr);
         filter.set("srgb", ldr);
-        if (input_scale > 0.0F) {
-            filter.set("inputScale", input_scale);
-        }
+        const auto scale = input_scale > 0.0F ? std::optional{input_scale} : std::nullopt;
+        std::ranges::for_each(scale, [&](float value) { filter.set("inputScale", value); });
         filter.set("quality", oidn::Quality::Balanced);
         filter.commit();
         const char* commit_diagnostic = nullptr;
@@ -550,18 +558,20 @@ TEST_CASE("Half4 out-of-place denoising preserves the input and output alpha whi
 
         REQUIRE(fixture.execute(request) == done);
         fixture.sync();
-        const auto actual = read_pixels<Half_pixel>(output, pixels);
-        const auto expected = read_pixels<Half_pixel>(reference, pixels);
-        CHECK(read_pixels<Half_pixel>(image, pixels) == input);
-        for (const auto index : std::views::indices(pixels)) {
+        const auto actual = read_pixels<std::array<_Float16, 4>>(output, pixels);
+        const auto expected = read_pixels<std::array<_Float16, 4>>(reference, pixels);
+        CHECK(read_pixels<std::array<_Float16, 4>>(image, pixels) == input);
+        std::ranges::for_each(std::views::indices(pixels), [&](std::size_t index) {
             CAPTURE(index % width, index / width);
             CHECK(std::bit_cast<std::uint16_t>(actual[index][3]) == std::bit_cast<std::uint16_t>(initial_output[index][3]));
-            for (const auto channel : std::views::indices(3UZ)) {
+            const auto rgb = std::views::zip(std::views::indices(3UZ), std::span{actual[index]}.first<3>(), std::span{expected[index]}.first<3>());
+            std::ranges::for_each(rgb, [](const auto& sample) static {
+                const auto [channel, value, wanted] = sample;
                 CAPTURE(channel);
-                CHECK(std::isfinite(static_cast<float>(actual[index][channel])));
-                CHECK(std::abs(static_cast<float>(actual[index][channel]) - static_cast<float>(expected[index][channel])) < 1.0e-3F);
-            }
-        }
+                CHECK(std::isfinite(static_cast<float>(value)));
+                CHECK(std::abs(static_cast<float>(value) - static_cast<float>(wanted)) < 1.0e-3F);
+            });
+        });
     }
 }
 
@@ -601,13 +611,14 @@ TEST_CASE("Queued HDR denoising reduces error to an independent clean edge and p
         REQUIRE(fixture.execute(Fixture::request(first)) == done);
         REQUIRE(fixture.execute(Fixture::request(second)) == done);
         fixture.sync();
-        for (const auto& image : std::array<id<MTLBuffer>, 2>{first, second}) {
+        const auto input_error = rmse(input, clean_step);
+        std::ranges::for_each(std::array<id<MTLBuffer>, 2>{first, second}, [&](id<MTLBuffer> image) {
             const auto result = read_pixels(image, pixels);
-            CHECK(rmse(result, clean_step) < rmse(input, clean_step));
-            CHECK(std::ranges::all_of(result, [](const Pixel& pixel) static { return std::ranges::all_of(pixel, [](float value) static { return std::isfinite(value); }); }));
+            CHECK(rmse(result, clean_step) < input_error);
+            CHECK(std::ranges::all_of(result, [](const std::array<float, 4>& pixel) static { return std::ranges::all_of(pixel, [](float value) static { return std::isfinite(value); }); }));
             CHECK(result[((height / 2U) * width) + width - 1U].front() > 1.0F);
             CHECK(std::ranges::equal(result, input, std::equal_to{}, alpha_bits, alpha_bits));
-        }
+        });
         fixture.sync();
     }
 }
@@ -615,11 +626,11 @@ TEST_CASE("Queued HDR denoising reduces error to an independent clean edge and p
 TEST_CASE("Concurrent submissions and synchronization retain independent results", "[gpu][concurrency]") {
     @autoreleasepool {
         const Fixture fixture;
-        const auto alternate = [](std::size_t index) static -> Pixel {
+        const auto alternate = [](std::size_t index) static -> std::array<float, 4> {
             const auto [red, green, blue, alpha] = clean_step(index);
             return {blue, red, green, 1.0F - alpha};
         };
-        const auto alternate_noisy = [alternate](std::size_t index) -> Pixel {
+        const auto alternate_noisy = [alternate](std::size_t index) -> std::array<float, 4> {
             const auto [red, green, blue, alpha] = alternate(index);
             const float noise = index % 2U == 0U ? 0.9F : -0.9F;
             return {red + noise, green + noise, blue + noise, alpha};
@@ -630,7 +641,9 @@ TEST_CASE("Concurrent submissions and synchronization retain independent results
         const auto second = fixture.buffer(second_input);
         const auto requests = std::array{Fixture::request(first), Fixture::request(second)};
         const auto statuses = execute_concurrently(fixture, requests);
-        CHECK(std::ranges::all_of(statuses, std::bind_front(std::equal_to{}, Execution_statuses{.executed = done, .synced = done})));
+        INFO(statuses.error_or(rasm::denoising::Failure{}).message);
+        REQUIRE(statuses.has_value());
+        CHECK(std::ranges::all_of(*statuses, std::bind_front(std::equal_to{}, Execution_statuses{.executed = done, .synced = done})));
         const auto first_result = read_pixels(first, pixels);
         const auto second_result = read_pixels(second, pixels);
         CHECK(rmse(first_result, clean_step) < rmse(first_input, clean_step));

@@ -6,7 +6,7 @@ internal import Concurrency
 package import CoreGraphics
 internal import Darwin
 internal import Dispatch
-package import Encoding
+internal import Encoding
 internal import Foundation
 internal import OrderedCollections
 package import Processes
@@ -33,9 +33,9 @@ package enum AXCallOutcome<Value: Sendable>: Sendable {
     case success(Value)
     case unresponsive(stall: Duration)
     case circuitOpen(retryAfter: Duration)
-    case failed(DomainError<WindowServerReason>)
+    case failed(WindowServerError)
 
-    init(catching operation: () throws(DomainError<WindowServerReason>) -> Value) {
+    init(catching operation: () throws(WindowServerError) -> Value) {
         self =
             switch Result(catching: operation) {
             case .success(let value): .success(value)
@@ -43,10 +43,10 @@ package enum AXCallOutcome<Value: Sendable>: Sendable {
             }
     }
 
-    package func value(for pid: pid_t) throws(DomainError<WindowServerReason>) -> Value {
+    package func value(for pid: pid_t) throws(WindowServerError) -> Value {
         switch self {
         case .success(let value): value
-        case .unresponsive, .circuitOpen: throw DomainError<WindowServerReason>(subject: "pid \(pid)", reason: .unresponsive)
+        case .unresponsive, .circuitOpen: throw WindowServerError(subject: "pid \(pid)", reason: .unresponsive)
         case .failed(let error): throw error
         }
     }
@@ -166,13 +166,13 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     private let stall: @Sendable () -> Duration?
     private let startObserver:
         (
-            @Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable ((notification: NSAccessibility.Notification, window: CGWindowID?)) -> Void) throws(DomainError<WindowServerReason>)
-                -> @Sendable () -> Void
+            @Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable ((notification: NSAccessibility.Notification, window: CGWindowID?)) -> Void) throws(WindowServerError) ->
+                @Sendable () -> Void
         )?
     private let windows: AXWindowIdentityCache
     private let state: Mutex<State>
 
-    private var cancellation: DomainError<WindowServerReason> { DomainError<WindowServerReason>(subject: "AXWorker(\(pid))", reason: .cancelled) }
+    private var cancellation: WindowServerError { WindowServerError(subject: "AXWorker(\(pid))", reason: .cancelled) }
 
     // --- [INITIALIZATION]
 
@@ -180,8 +180,8 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         pid: pid_t, connectionID: Int32, policy: AXWorkerPolicy = .default,
         responsivenessProbe: @escaping @Sendable (pid_t, Int32) -> Duration? = { pid, connection in ProcessSerial.of(pid).flatMap { serial in try? serial.pendingEventAge(connectionID: connection) } },
         startObserver: (
-            @Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable ((notification: NSAccessibility.Notification, window: CGWindowID?)) -> Void) throws(DomainError<WindowServerReason>)
-                -> @Sendable () -> Void
+            @Sendable (pid_t, [NSAccessibility.Notification], @escaping @Sendable ((notification: NSAccessibility.Notification, window: CGWindowID?)) -> Void) throws(WindowServerError) ->
+                @Sendable () -> Void
         )? = nil, clock: ClockType = ContinuousClock(), route: AXWorkerRoute? = nil, identity: ProcessInstance? = nil
     ) {
         (self.pid, self.policy, self.identity, self.clock, self.startObserver) = (pid, policy, identity, clock, startObserver)
@@ -214,7 +214,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
 
     // --- [SCHEDULING]
 
-    package func perform<Value: Sendable>(priority: AXCallPriority = .medium, operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value) async -> AXCallOutcome<Value> {
+    package func perform<Value: Sendable>(priority: AXCallPriority = .medium, operation: @escaping @Sendable () throws(WindowServerError) -> Value) async -> AXCallOutcome<Value> {
         switch state.withLock({ $0.live?.lane }) {
         case .main: await MainActor.run { self.execute(operation) }
         case .caller: execute(operation)
@@ -223,7 +223,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
     }
 
-    package func performSync<Value: Sendable>(priority: AXCallPriority = .medium, operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value) -> AXCallOutcome<Value> {
+    package func performSync<Value: Sendable>(priority: AXCallPriority = .medium, operation: @escaping @Sendable () throws(WindowServerError) -> Value) -> AXCallOutcome<Value> {
         switch state.withLock({ $0.live?.lane }) {
         case .main: CFRunLoopGetMain().run { self.execute(operation) }
         case .caller: execute(operation)
@@ -234,7 +234,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
     }
 
-    private func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value, priority: AXCallPriority) async -> AXCallOutcome<Value> {
+    private func perform<Value: Sendable>(_ operation: @escaping @Sendable () throws(WindowServerError) -> Value, priority: AXCallPriority) async -> AXCallOutcome<Value> {
         let id = UUID()
         let cancelled = Atomic(false)
         return await withTaskCancellationHandler {
@@ -250,11 +250,11 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     package func readAttributes(
         of element: AXUIElement, attributes requested: [NSAccessibility.Attribute], priority: AXCallPriority = .medium
     ) async -> AXCallOutcome<(values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute])> {
-        await perform(priority: priority) { () throws(DomainError<WindowServerReason>) in try self.attributes(requested, of: element) }
+        await perform(priority: priority) { () throws(WindowServerError) in try self.attributes(requested, of: element) }
     }
 
     package func readElementSync(of element: AXUIElement) -> AXCallOutcome<(element: AccessibilityElement, handles: [AXUIElement])> {
-        performSync { () throws(DomainError<WindowServerReason>) in
+        performSync { () throws(WindowServerError) in
             let target = self.timed(element)
             var handles = [target]
             let intern = { (ref: AXUIElement) in
@@ -264,22 +264,20 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
             let (answer, read) = target.element(0, reading: { requested, advertised in self.batch(requested, of: target, advertised: advertised, interning: intern) }, interning: intern)
             switch answer {
             case .success: return (read, handles)
-            case let refused: throw DomainError<WindowServerReason>(refused, subject: "AX element", process: self.pid)
+            case let refused: throw WindowServerError(refused, subject: "AX element", process: self.pid)
             }
         }
     }
 
-    package func access<Value: Sendable>(_ element: AXUIElement, _ operation: @escaping @Sendable (AXUIElement) throws(DomainError<WindowServerReason>) -> Value) async -> AXCallOutcome<Value> {
-        await perform { () throws(DomainError<WindowServerReason>) in try operation(self.timed(element)) }
+    package func access<Value: Sendable>(_ element: AXUIElement, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value) async -> AXCallOutcome<Value> {
+        await perform { () throws(WindowServerError) in try operation(self.timed(element)) }
     }
 
-    package func notifications(
-        for events: [NSAccessibility.Notification]
-    ) async throws(DomainError<WindowServerReason>) -> AsyncStream<(notification: NSAccessibility.Notification, window: CGWindowID?)> {
+    package func notifications(for events: [NSAccessibility.Notification]) async throws(WindowServerError) -> AsyncStream<(notification: NSAccessibility.Notification, window: CGWindowID?)> {
         let (stream, continuation) = AsyncStream.makeStream(of: (notification: NSAccessibility.Notification, window: CGWindowID?).self)
         let id = UUID()
         continuation.onTermination = { [weak self] _ in self?.state.withLock { held in held.live?.observers.removeValue(forKey: id) }?() }
-        try await perform { [self] () throws(DomainError<WindowServerReason>) in
+        try await perform { [self] () throws(WindowServerError) in
             let stop =
                 switch startObserver {
                 case let start?: try start(pid, events) { event in continuation.yield(event) }
@@ -304,7 +302,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
     }
 
     private func submit<Value: Sendable>(
-        _ operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value, priority: AXCallPriority, id: UUID, cancelled: @escaping @Sendable () -> Bool = { false },
+        _ operation: @escaping @Sendable () throws(WindowServerError) -> Value, priority: AXCallPriority, id: UUID, cancelled: @escaping @Sendable () -> Bool = { false },
         deliver: @escaping @Sendable (AXCallOutcome<Value>) -> Void
     ) {
         let cancel: @Sendable () -> Void = { deliver(.failed(self.cancellation)) }
@@ -338,12 +336,12 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
 
     // --- [EXECUTION]
 
-    private func execute<Value: Sendable>(_ operation: () throws(DomainError<WindowServerReason>) -> Value) -> AXCallOutcome<Value> {
+    private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> AXCallOutcome<Value> {
         let now = clock.now
         let (running, circuit) = state.withLock { held in (held.live != nil, held.circuit) }
         let refusals: [() -> AXCallOutcome<Value>?] = [
             { [self] in Task.isCancelled || !running ? .failed(cancellation) : nil },
-            { [self] in identity.flatMap { expected -> AXCallOutcome<Value>? in expected.hasExited ? .failed(DomainError<WindowServerReason>(subject: "pid \(pid)", reason: .noSuchProcess)) : nil } },
+            { [self] in identity.flatMap { expected -> AXCallOutcome<Value>? in expected.hasExited ? .failed(WindowServerError(subject: "pid \(pid)", reason: .noSuchProcess)) : nil } },
             {
                 switch circuit {
                 case .open(let until) where now < until: .circuitOpen(retryAfter: now.duration(to: until))
@@ -376,14 +374,14 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
 
     fileprivate func attributes(
         _ requested: [NSAccessibility.Attribute], of element: AXUIElement
-    ) throws(DomainError<WindowServerReason>) -> (values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute]) {
+    ) throws(WindowServerError) -> (values: [NSAccessibility.Attribute: AttributeValue], dropped: [NSAccessibility.Attribute]) {
         let batch = batch(requested, of: timed(element), advertised: nil, interning: { _ in nil })
         switch batch.answer {
         case .success:
             let dropped = batch.slots.filter(\.observation.isUnanswered).map(\.attribute)
             let unanswered = Set(dropped)
             return (batch.values.filter { attribute, _ in !unanswered.contains(attribute) }, dropped)
-        case let refused: throw DomainError<WindowServerReason>(refused, subject: requested.map(\.rawValue).joined(separator: ","), process: pid)
+        case let refused: throw WindowServerError(refused, subject: requested.map(\.rawValue).joined(separator: ","), process: pid)
         }
     }
 
@@ -417,10 +415,8 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
                     case .unanswered where offered?.contains(slot.attribute) != false: recover(slot.attribute, of: target, interning: intern)
                     default: Optional<AXAttributeBatch.Observation>.none
                     }
-                switch (recovered ?? slot.observation).isUnanswered {
-                case true: break
-                case false: state.withLock { held in held.live?.retries[slot.attribute] = nil }
-                }
+                let answered = (recovered ?? slot.observation).isUnanswered ? nil : slot.attribute
+                _ = answered.map { attribute in state.withLock { held in held.live?.retries[attribute] = nil } }
                 return AXAttributeBatch.Slot(attribute: slot.attribute, initial: slot.initial, recovery: recovered)
             }
             return AXAttributeBatch(answer: batch.answer, slots: slots)
@@ -447,7 +443,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }.first { observation in !observation.isUnanswered }
     }
 
-    fileprivate func window(_ id: CGWindowID) throws(DomainError<WindowServerReason>) -> AXUIElement? {
+    fileprivate func window(_ id: CGWindowID) throws(WindowServerError) -> AXUIElement? {
         switch windows.element(for: id) {
         case let cached?: cached
         case nil:
@@ -457,12 +453,12 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
                     windows.store(element, for: id)
                     return element
                 }
-            case (let refused, _): throw DomainError<WindowServerReason>(refused, subject: "AXWindows of pid \(pid)", process: pid)
+            case (let refused, _): throw WindowServerError(refused, subject: "AXWindows of pid \(pid)", process: pid)
             }
         }
     }
 
-    fileprivate func menuItem(_ identifier: String, for window: CGWindowID) throws(DomainError<WindowServerReason>) -> AXUIElement {
+    fileprivate func menuItem(_ identifier: String, for window: CGWindowID) throws(WindowServerError) -> AXUIElement {
         let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
         let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
             let levels = sequence(first: (frontier: [bar], seen: Set([bar]))) { level in
@@ -475,23 +471,23 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         }
         return switch (bar, item) {
         case (_, let item?): item
-        case (nil, nil): throw DomainError<WindowServerReason>(subject: "AXMenuBar of pid \(pid)", reason: .absent)
-        case (.some, nil): throw DomainError<WindowServerReason>(subject: "menu action \(identifier) for window \(window)", reason: .absent)
+        case (nil, nil): throw WindowServerError(subject: "AXMenuBar of pid \(pid)", reason: .absent)
+        case (.some, nil): throw WindowServerError(subject: "menu action \(identifier) for window \(window)", reason: .absent)
         }
     }
 
-    fileprivate func failure(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) -> DomainError<WindowServerReason> {
+    fileprivate func failure(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) -> WindowServerError {
         let stale: CGWindowID? =
             switch status {
             case .invalidUIElement: window
             default: nil
             }
         _ = stale.map { stale in windows.remove(stale) }
-        return DomainError<WindowServerReason>(status, subject: "\(subject) of window \(window)", process: pid, call: call)
+        return WindowServerError(status, subject: "\(subject) of window \(window)", process: pid, call: call)
     }
 
-    fileprivate func check(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) throws(DomainError<WindowServerReason>) {
-        try (status == .success ? .success(()) : Result<Void, DomainError<WindowServerReason>>.failure(failure(status, subject, window: window, call: call))).get()
+    fileprivate func check(_ status: AXError, _ subject: String, window: CGWindowID, call: AccessibilityCall = .read) throws(WindowServerError) {
+        try (status == .success ? .success(()) : Result<Void, WindowServerError>.failure(failure(status, subject, window: window, call: call))).get()
     }
 }
 
@@ -522,9 +518,9 @@ package final class ProcessAXWorkerPool: Sendable {
 
     package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
-    package func worker(for pid: pid_t) throws(DomainError<WindowServerReason>) -> ProcessAXWorker<ContinuousClock> {
-        let identity = try DomainError<WindowServerReason>.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
-        let (held, retired) = try workers.withLock { table throws(DomainError<WindowServerReason>) -> (Worker, [Worker]) in
+    package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock> {
+        let identity = try WindowServerError.catching(subject: "pid \(pid)", as: { _ in .noSuchProcess }) { try ProcessInstance(of: pid) }
+        let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, [Worker]) in
             switch (table != nil, table?[identity]) {
             case (false, _): throw .init(subject: "AX worker pool", reason: .cancelled)
             case (_, let held?): return (held, [])
@@ -551,15 +547,15 @@ package final class ProcessAXWorkerPool: Sendable {
 package struct AXWindowAccess: Sendable {
     // --- [CALLS]
 
-    package let frame: @Sendable (CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> CGRect?
-    package let role: @Sendable (CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> NSAccessibility.Role?
-    package let isSettable: @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> Bool
-    package let writeFrameAttribute: @Sendable (NSAccessibility.Attribute, AttributeValue.Scalar, CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> Void
-    package let enhancedUserInterface: @Sendable (pid_t) throws(DomainError<WindowServerReason>) -> Bool
-    package let setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(DomainError<WindowServerReason>) -> Void
-    package let performRaise: @Sendable (CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> Void
-    package let performSystemMenuAction: @Sendable (SystemWindowAction, CGWindowID, pid_t) throws(DomainError<WindowServerReason>) -> Void
-    var workers: (@Sendable (pid_t) throws(DomainError<WindowServerReason>) -> ProcessAXWorker<ContinuousClock>)?
+    package let frame: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> CGRect?
+    package let role: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> NSAccessibility.Role?
+    package let isSettable: @Sendable (NSAccessibility.Attribute, CGWindowID, pid_t) throws(WindowServerError) -> Bool
+    package let writeFrameAttribute: @Sendable (NSAccessibility.Attribute, AttributeValue.Scalar, CGWindowID, pid_t) throws(WindowServerError) -> Void
+    package let enhancedUserInterface: @Sendable (pid_t) throws(WindowServerError) -> Bool
+    package let setEnhancedUserInterface: @Sendable (Bool, pid_t) throws(WindowServerError) -> Void
+    package let performRaise: @Sendable (CGWindowID, pid_t) throws(WindowServerError) -> Void
+    package let performSystemMenuAction: @Sendable (SystemWindowAction, CGWindowID, pid_t) throws(WindowServerError) -> Void
+    var workers: (@Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock>)?
 
     // --- [FACTORIES]
 
@@ -568,63 +564,59 @@ package struct AXWindowAccess: Sendable {
     package static func targeted(_ element: AXUIElement, windowID: CGWindowID, pid: pid_t, connectionID: Int32) -> Self {
         let worker = (try? ProcessInstance(of: pid)).map { identity in ProcessAXWorker<ContinuousClock>(pid: pid, connectionID: connectionID, identity: identity) }
         return hosted(
-            by: { requested throws(DomainError<WindowServerReason>) in
+            by: { requested throws(WindowServerError) in
                 switch (worker, requested) {
                 case (let worker?, pid): worker
-                case (.some, _), (nil, _): throw DomainError<WindowServerReason>(subject: "pid \(requested)", reason: .noSuchProcess)
+                case (.some, _), (nil, _): throw WindowServerError(subject: "pid \(requested)", reason: .noSuchProcess)
                 }
             }, target: (element, windowID))
     }
 
     // --- [EXECUTION]
 
-    package func perform<Value: Sendable>(
-        pid: pid_t, priority: AXCallPriority = .high, operation: @escaping @Sendable () throws(DomainError<WindowServerReason>) -> Value
-    ) async throws(DomainError<WindowServerReason>) -> Value {
+    package func perform<Value: Sendable>(pid: pid_t, priority: AXCallPriority = .high, operation: @escaping @Sendable () throws(WindowServerError) -> Value) async throws(WindowServerError) -> Value {
         switch workers {
         case let workers?: try await workers(pid).perform(priority: priority, operation: operation).value(for: pid)
         case nil: try operation()
         }
     }
 
-    private static func hosted(
-        by workers: @escaping @Sendable (pid_t) throws(DomainError<WindowServerReason>) -> ProcessAXWorker<ContinuousClock>, target: (element: AXUIElement, id: CGWindowID)?
-    ) -> Self {
+    private static func hosted(by workers: @escaping @Sendable (pid_t) throws(WindowServerError) -> ProcessAXWorker<ContinuousClock>, target: (element: AXUIElement, id: CGWindowID)?) -> Self {
         @Sendable func run<Value: Sendable>(
-            _ pid: pid_t, _ priority: AXCallPriority, _ body: @escaping @Sendable (ProcessAXWorker<ContinuousClock>) throws(DomainError<WindowServerReason>) -> Value
-        ) throws(DomainError<WindowServerReason>) -> Value {
+            _ pid: pid_t, _ priority: AXCallPriority, _ body: @escaping @Sendable (ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> Value
+        ) throws(WindowServerError) -> Value {
             let worker = try workers(pid)
-            return try worker.performSync(priority: priority) { () throws(DomainError<WindowServerReason>) -> Value in try body(worker) }.value(for: pid)
+            return try worker.performSync(priority: priority) { () throws(WindowServerError) -> Value in try body(worker) }.value(for: pid)
         }
-        @Sendable func window(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(DomainError<WindowServerReason>) -> AXUIElement? {
+        @Sendable func window(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> AXUIElement? {
             switch target {
             case let target?: target.id == id ? worker.timed(target.element) : nil
             case nil: try worker.window(id).map(worker.timed)
             }
         }
-        @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(DomainError<WindowServerReason>) -> AXUIElement {
+        @Sendable func existing(_ id: CGWindowID, of worker: ProcessAXWorker<ContinuousClock>) throws(WindowServerError) -> AXUIElement {
             switch try window(id, of: worker) {
             case let located?: located
-            case nil: throw DomainError<WindowServerReason>(subject: "window \(id)", reason: .absent)
+            case nil: throw WindowServerError(subject: "window \(id)", reason: .absent)
             }
         }
         return Self(
-            frame: { id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .high) { worker throws(DomainError<WindowServerReason>) -> CGRect? in
-                    try window(id, of: worker).flatMap { located throws(DomainError<WindowServerReason>) -> CGRect? in
+            frame: { id, pid throws(WindowServerError) in
+                try run(pid, .high) { worker throws(WindowServerError) -> CGRect? in
+                    try window(id, of: worker).flatMap { located throws(WindowServerError) -> CGRect? in
                         let read = try worker.attributes([.position, .size], of: located)
                         let refusal = read.values.values.lazy.compactMap(\.refused).first.flatMap { refused in AXError(rawValue: refused.rawValue) } ?? .success
                         return switch (read.dropped, refusal) {
                         case ([], .success): read.values.frame
                         case ([], let status): throw worker.failure(status, "frame", window: id)
-                        case (_, _): throw DomainError<WindowServerReason>(subject: "frame of window \(id)", reason: .unanswered)
+                        case (_, _): throw WindowServerError(subject: "frame of window \(id)", reason: .unanswered)
                         }
                     }
                 }
             },
-            role: { id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .medium) { worker throws(DomainError<WindowServerReason>) -> NSAccessibility.Role? in
-                    try window(id, of: worker).flatMap { located throws(DomainError<WindowServerReason>) -> NSAccessibility.Role? in
+            role: { id, pid throws(WindowServerError) in
+                try run(pid, .medium) { worker throws(WindowServerError) -> NSAccessibility.Role? in
+                    try window(id, of: worker).flatMap { located throws(WindowServerError) -> NSAccessibility.Role? in
                         let read = located.value(.role)
                         return switch read.answer {
                         case .success: read.value?.text.map(NSAccessibility.Role.init(rawValue:))
@@ -634,9 +626,9 @@ package struct AXWindowAccess: Sendable {
                     }
                 }
             },
-            isSettable: { attribute, id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .medium) { worker throws(DomainError<WindowServerReason>) -> Bool in
-                    try window(id, of: worker).map { located throws(DomainError<WindowServerReason>) -> Bool in
+            isSettable: { attribute, id, pid throws(WindowServerError) in
+                try run(pid, .medium) { worker throws(WindowServerError) -> Bool in
+                    try window(id, of: worker).map { located throws(WindowServerError) -> Bool in
                         let read = located.isSettable(attribute)
                         return switch read.answer {
                         case .success: read.settable
@@ -646,8 +638,8 @@ package struct AXWindowAccess: Sendable {
                     } ?? false
                 }
             },
-            writeFrameAttribute: { attribute, value, id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .high) { worker throws(DomainError<WindowServerReason>) -> Void in
+            writeFrameAttribute: { attribute, value, id, pid throws(WindowServerError) in
+                try run(pid, .high) { worker throws(WindowServerError) -> Void in
                     let located = try existing(id, of: worker)
                     let encoded: CFTypeRef? =
                         switch (attribute, value) {
@@ -659,35 +651,35 @@ package struct AXWindowAccess: Sendable {
                     let status: AXError =
                         switch encoded {
                         case let encoded?: located.writeAttribute(attribute, value: encoded)
-                        case nil: throw DomainError<WindowServerReason>(subject: attribute.rawValue, reason: .invalidValue(value))
+                        case nil: throw WindowServerError(subject: attribute.rawValue, reason: .invalidValue(value))
                         }
                     try worker.check(status, attribute.rawValue, window: id)
                 }
             },
-            enhancedUserInterface: { pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .high) { worker throws(DomainError<WindowServerReason>) -> Bool in
+            enhancedUserInterface: { pid throws(WindowServerError) in
+                try run(pid, .high) { worker throws(WindowServerError) -> Bool in
                     let read = worker.application.value(.enhancedUserInterface)
                     return switch read.answer {
                     case .success, .attributeUnsupported, .noValue: read.value?.bool ?? false
-                    case let refused: throw DomainError<WindowServerReason>(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid)
+                    case let refused: throw WindowServerError(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid)
                     }
                 }
             },
-            setEnhancedUserInterface: { enabled, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .high) { worker throws(DomainError<WindowServerReason>) -> Void in
+            setEnhancedUserInterface: { enabled, pid throws(WindowServerError) in
+                try run(pid, .high) { worker throws(WindowServerError) -> Void in
                     switch worker.application.writeAttribute(.enhancedUserInterface, value: enabled as NSNumber) {
-                    case .success, .attributeUnsupported: ()
-                    case let refused: throw DomainError<WindowServerReason>(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid)
+                    case .success: ()
+                    case let refused: throw WindowServerError(refused, subject: "AXEnhancedUserInterface of pid \(pid)", process: pid, call: .action)
                     }
                 }
             },
-            performRaise: { id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .high) { worker throws(DomainError<WindowServerReason>) -> Void in
+            performRaise: { id, pid throws(WindowServerError) in
+                try run(pid, .high) { worker throws(WindowServerError) -> Void in
                     try worker.check(existing(id, of: worker).performAction(.raise), NSAccessibility.Action.raise.rawValue, window: id, call: .action)
                 }
             },
-            performSystemMenuAction: { action, id, pid throws(DomainError<WindowServerReason>) in
-                try run(pid, .medium) { worker throws(DomainError<WindowServerReason>) -> Void in
+            performSystemMenuAction: { action, id, pid throws(WindowServerError) in
+                try run(pid, .medium) { worker throws(WindowServerError) -> Void in
                     let located = try existing(id, of: worker)
                     let direct: AXError =
                         switch action {

@@ -1,7 +1,6 @@
 internal import CasePathsCore
 internal import Clocks
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Processes
 internal import Testing
@@ -46,7 +45,7 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
     @Test func firstTimesOutDeterministicallyOnImmediateClock() async throws {
         let current = try ProcessInstance.current()
         let clock = ImmediateClock()
-        let error = await #expect(throws: DomainError<DiagnosticReason>.self) {
+        let error = await #expect(throws: DiagnosticError.self) {
             try await CrashReport.first(writtenBy: current, since: Date(timeIntervalSinceReferenceDate: 0), within: .seconds(5), in: folder, clock: clock)
         }
         expectNoDifference(error?.reason, .timedOut(.seconds(5)))

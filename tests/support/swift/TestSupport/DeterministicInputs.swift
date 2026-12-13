@@ -12,10 +12,11 @@ public enum NeverCompleting: Sendable {
     public static func wait() async throws(CancellationError) {
         let (stream, continuation) = AsyncStream<Never>.makeStream()
         await withTaskCancellationHandler {
-            for await _ in stream {}
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next(isolation: nil)
         } onCancel: {
             continuation.finish()
         }
-        if Task.isCancelled { throw CancellationError() }
+        throw CancellationError()
     }
 }

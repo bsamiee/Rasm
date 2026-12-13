@@ -45,6 +45,8 @@ def check(node: AssignmentStmt | ClassDef, errors: list[Error], settings: Settin
 
     Names are the ones typeshed declares at that version, where the running interpreter can alias them (`types.UnionType` to `typing.Union` from Python 3.14).
     """
+    if settings.get_python_version() >= (3, 14):
+        return
     errors.extend(
         ErrorUnsubscriptableBuiltinError.from_node(evaluated, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted")
         for evaluated in ([node.rvalue] if isinstance(node, AssignmentStmt) else node.base_type_exprs)
@@ -52,7 +54,6 @@ def check(node: AssignmentStmt | ClassDef, errors: list[Error], settings: Settin
         and isinstance(evaluated.base, RefExpr)
         and (name := target.type.fullname if isinstance(evaluated.base.node, TypeAlias) and isinstance(target := get_proper_type(evaluated.base.node.target), Instance) else evaluated.base.fullname)
         in _UNSUBSCRIPTABLE
-        and settings.get_python_version() < (3, 14)
     )
 
 

@@ -4,50 +4,51 @@ Target taxonomy, SwiftPM C and Objective-C++ layout, macro and plugin placement,
 
 ## [01]-[TAXONOMY]
 
-Swift targets sit at 2-level paths, `libs/swift/<category>/<Target>/`, sharing category names with `libs/typescript/` and `libs/cpp/`. Every category enforces one dependency direction and linkage boundary.
+Swift target owners sit at `libs/swift/<category>/<Target>/`. Category names follow the domains shared across `libs/` and dependency direction follows each target's responsibility.
 
-| [INDEX] | [CATEGORY]      | [TARGETS]                                                                   | [BOUNDARY]                               |
-| :-----: | :-------------- | :-------------------------------------------------------------------------- | :--------------------------------------- |
-|  [01]   | `developer`     | `SyntaxMacros`, `MetalShaderPlugin`                                         | Host SwiftSyntax plugins and build tools |
-|  [02]   | `data`          | `Errors`, `Encoding`, `Search`                                              | Error primitives, codecs, search         |
-|  [03]   | `system`        | `DarwinC`, `Concurrency`, `Files`, `Processes`, `Host`                      | Headless OS primitives, zero SPI         |
-|  [04]   | `network`       | `RPC`                                                                       | Transport protocols and codecs           |
-|  [05]   | `observability` | `Diagnostics`, `Telemetry`                                                  | Crash diagnostics, logs, traces          |
-|  [06]   | `graphics`      | `ShaderLayout`, `Color`, `MetalPipeline`, `Imaging`                         | Color science, Metal 4, Core Image       |
-|  [07]   | `macos`         | `PrivateSPI`, `Trust`, `Privacy`, `Desktop`, `WindowControl`, `Interaction` | Apple platform, windowing, automation    |
-|  [08]   | `ui`            | `Motion`, `Appearance`, `Effects`, `Windowing`, `Pointer`, `Interface`      | AppKit and SwiftUI, zero SPI             |
+| [INDEX] | [CATEGORY]      | [TARGETS]                                                | [BOUNDARY]                                    |
+| :-----: | :-------------- | :------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | `developer`     | `CodingMacros`, `MetalShaderPlugin`                      | Compiler macros and shader build tools        |
+|  [02]   | `graphics`      | `Color`, `Rendering`, `ShaderLayout`                     | Color science, rendering, shader data layouts |
+|  [03]   | `hid`           | `Keyboard`, `Pointer`                                    | Keyboard and pointer models                   |
+|  [04]   | `macos`         | `Applications`, `Automation`, `DarwinExports`, `Desktop` | App services and automation                   |
+|  [05]   | `macos`         | `Hosting`, `PrivateSPI`, `WindowControl`, `WindowServer` | Hosting and windowing                         |
+|  [06]   | `network`       | `RPC`                                                    | Transport protocols and codecs                |
+|  [07]   | `serialization` | `Encoding`                                               | Serialization and shared error encoding       |
+|  [08]   | `storage`       | `Caching`                                                | Cache policies and storage                    |
+|  [09]   | `system`        | `Concurrency`, `DarwinC`, `Files`, `Host`, `Processes`   | Headless OS primitives                        |
+|  [10]   | `text`          | `Search`                                                 | Text search and ranking                       |
+|  [11]   | `ui`            | `Canvas`, `Effects`, `Interface`                         | AppKit and SwiftUI components                 |
 
-Category `macos/` holds `Applications`, `AppleEvents`, `Automation`, and `DarwinExports` beside listed targets; `Launchd` folds into `Applications`, `AutomationServer` into `Automation`, and external FFI headers sit beside `DarwinExports` with zero `anchor.c` targets.
-
-Category vocabulary stays shared across `libs/` (`data`, `developer`, `documents`, `drawing`, `geometry`, `graphics`, `macos`, `messaging`, `network`, `observability`, `rhino`, `system`, `typography`, `ui`, `web`). Category boundaries reject upward inversions, mechanism buckets (`runtime`, `services`, `terminal`, `shared`, `common`, `utils`, `helpers`, `misc`, `types`, `internal`, `bridge`), and domain leakage:
-- `libs/swift/ui/` links zero `PrivateFrameworks` and never imports `PrivateSPI` or `WindowControl`; desktop overlays belong in `macos/`
-- `libs/swift/observability/` never imports `macos/Trust`; crash readers accept an optional code-signature closure from callers
-- `data/Errors/` holds every error type modules share, `SearchError` and `MachStatus` included, and imports zero `Search` modules
-- Headless OKLCH, CAM16, CVD, APCA, and WCAG color math belongs in `graphics/Color/` in place of `ui/Appearance/`
-- Desktop window algebra and server control (`WindowControl`) and input synthesis (`Interaction`) belong in `macos/` in place of POSIX `system/`
+- Apple events and trust belong to `Applications`, the automation server to `Automation`, and launchd, diagnostics, and telemetry to `Hosting`
+- `Desktop` owns window layout, `WindowServer` owns server operations and permissions, and `WindowControl` owns window workflows and their overlays
+- `ui/` owns reusable views and interactions. `macos/` composes them with the host's window and input services and owns private framework linkage
 
 ## [02]-[PROMOTION]
 
-Target splits, merges, promotions, and renames follow dependency, linkage, and consumer boundaries:
+Target splits, merges, and promotions follow dependency, linkage, and consumer boundaries.
 
-| [INDEX] | [ACTION]         | [CONDITION]                                         | [EXAMPLE]                                                       |
-| :-----: | :--------------- | :-------------------------------------------------- | :-------------------------------------------------------------- |
-|  [01]   | Create category  | Targets enter an unrepresented shared domain        | Host plugins move to `developer/`, never `runtime/`             |
-|  [02]   | Promote nested   | Domain module inside `ui/` omits AppKit and SwiftUI | `Appearance/Color/` -> `graphics/Color/`                        |
-|  [03]   | Split by linkage | Target links `PrivateFrameworks` in App-Store apps  | `system/DarwinC` (`libSystem`) vs `macos/PrivateSPI`            |
-|  [04]   | Merge targets    | Child has one consumer and no linkage boundary      | `Launchd` -> `Applications`, `AutomationServer` -> `Automation` |
-|  [05]   | Merge macros     | Macro executables share `SwiftSyntax` helpers       | `CodingMacros` + `ErrorsMacros` -> `developer/SyntaxMacros`     |
-|  [06]   | Dissolve orphan  | Folder holds one file, or C target uses `anchor.c`  | Delete `DarwinExportsABI`; move header to `DarwinExports`       |
-|  [07]   | Rename target    | Name repeats category or uses a mechanism suffix    | `ShaderABI` -> `ShaderLayout`, `SystemSPI` -> `DarwinC`         |
+| [INDEX] | [ACTION]         | [CONDITION]                                       | [EXAMPLE]                                               |
+| :-----: | :--------------- | :------------------------------------------------ | :------------------------------------------------------ |
+|  [01]   | Create category  | Targets enter an unrepresented shared domain      | Compiler and build plugins belong in `developer/`       |
+|  [02]   | Promote nested   | Reusable domain has independent dependencies      | Headless color math belongs in `graphics/Color/`        |
+|  [03]   | Split by linkage | Part of a domain requires distinct native linkage | `macos/PrivateSPI` isolates weak framework linkage      |
+|  [04]   | Merge targets    | Child has one consumer and shares its linkage     | Launchd operations live in `Hosting/Launchd/`           |
+|  [05]   | Merge macros     | Macro executables share `SwiftSyntax` helpers     | `CodingMacros` registers error and tagged coding macros |
 
 ## [03]-[TARGET_LAYOUT]
 
-SwiftPM C, Objective-C++, macro, and Swift targets follow Apple Swift 6 package layouts without wrapper directories:
 - Pure Swift targets place root types flat in `libs/swift/<category>/<Target>/` and group sibling files into domain folders (`Tokens/`, `Documents/`)
-- C and Objective-C++ targets place public headers, `module.modulemap`, and `.apinotes` in `include/`, with `.c`, `.m`, `.mm`, and `.hpp` at root
-- Omit `publicHeadersPath: "include"` in `Package.swift`; SwiftPM reads `include/` by default, and `src/` and `internal/` folders stay banned
-- Zero `anchor.c` orphan C targets exist; `DarwinC` compiles `io_message.h` and `quarantine.mm`, and FFI codegen headers sit beside `DarwinExports`
-- One `.macro` target `SyntaxMacros` registers all attached macros in one `CompilerPlugin` (`providingMacros`), keeping syntax helpers `internal`
+- Clang targets under `libs/swift/` place public headers, module maps, and API notes in default `include/` and sources at the target root
+- `ShaderLayout/layout.c` asserts shader buffer size limits
+- Header-only imports use `.systemLibrary` at the module map directory
+- `DarwinC` and `DarwinExportsABI` point at their owners' `include/` directories
+- `ShadingLayout` and `VectorLayout` import header sets in `libs/cpp/graphics/`
+- `ImagingLayout` compiles `libs/cpp/graphics/imaging/pixel_format.m`, with module map and API notes beside public headers and `publicHeadersPath` `.`
+- One `.macro` target uses one `CompilerPlugin` to register its attached macros, with `internal` syntax helpers
+- `MetalShaderPlugin` compiles target shaders, the excluded `Metal/` directory, and direct layout dependency kernels into one `default.metallib`
+- Dependencies holding their own library contribute headers alone
+- `MetalCompiler` reuses AIR files by tracking the compiler's transitive inputs
 - Per-target `Localizable.xcstrings` catalogs belong in UI targets displaying user-facing strings alone
 
 ```text
@@ -61,44 +62,47 @@ libs/swift/macos/PrivateSPI/
 
 ## [04]-[VISIBILITY_AND_LINKAGE]
 
-Swift 6 access control (`SE-0386` and `SE-0409`) replaces barrel files and export maps:
-- Every C and Objective-C++ target (`DarwinC`, `PrivateSPI`, `ShaderLayout`) stays out of `products:` and uses `internal import`
-- Exporting a target in `Package.swift` `products:` requires a complete `public` API including thrown errors; `package`-only targets stay private
-- `TestSupport` stays out of `products:` unless a local benchmark package consumes `TestSupport` directly
-- `PrivateSPI` alone declares `-Xlinker -F/System/Library/PrivateFrameworks` and `-weak_framework` flags; consumers omit duplicate `linkerSettings`
-- SwiftPM links all `.mm` units of one Clang target into one object and propagates `linkerSettings`, keeping `DarwinC` separate from `PrivateSPI`
+`Package.swift` declares products consumed across packages. Swift library products expose the complete `public` API, including thrown errors. Clients import native layout modules and `DarwinC` through products of the same name. For C calls, link `DarwinExports` alongside the declarations in `DarwinExportsABI`. The benchmark package uses `ShaderLayout` and `TestSupport`.
+
+- `WindowServer` imports `PrivateSPI` internally. `PrivateSPI` owns the private framework search path and weak links
+- Use `public import` for dependencies whose types appear in public signatures, SDK and layout types included
+- Use `internal import` for implementation dependencies
 
 ## [05]-[API_REDUCTION]
 
 Library modules compress boilerplate through macros, generics, and value witnesses in place of OOP wrappers:
 
-| [INDEX] | [BLOAT_PATTERN]                                    | [REBUILD]                                                 |
-| :-----: | :------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | Single-implementation `*Backend` mock protocol     | Pass closures or a value witness struct                   |
-|  [02]   | Copy-pasted `struct <X>Error` or `typealias` shells | Use `DomainError<<X>Reason>` directly at every signature  |
-|  [03]   | Split `.macro` executables with `MacroSupport`     | One `.macro` target with `internal` syntax helpers        |
-|  [04]   | God file mixing unrelated algebraic concepts       | Split along model, solver, and store seams                |
-|  [05]   | `public import` of C or SPI module                 | `internal import` with nominal Swift value wrappers       |
-|  [06]   | Imperative `if`/`else` chains or `do/catch` sprawl | `switch`/`if` expressions, typed `throws(E)`, combinators |
+| [INDEX] | [BLOAT_PATTERN]                                     | [REBUILD]                                                 |
+| :-----: | :-------------------------------------------------- | :-------------------------------------------------------- |
+|  [01]   | Single-implementation `*Backend` mock protocol      | Pass closures or a value witness struct                   |
+|  [02]   | Copy-pasted `struct <X>Error` or `typealias` shells | Apply `@ErrorStorage` to the module’s error type          |
+|  [03]   | Split `.macro` executables with `MacroSupport`      | One `.macro` target with `internal` syntax helpers        |
+|  [04]   | God file mixing unrelated algebraic concepts        | Split along model, solver, and store seams                |
+|  [05]   | Imperative `if`/`else` chains or `do/catch` sprawl  | `switch`/`if` expressions, typed `throws(E)`, combinators |
 
 ## [06]-[ERRORS]
 
-Error subtraction follows four tiers: narrow input types (`RawRepresentable` or validated structs), `Optional` for non-actionable absence, direct host errors (`System.Errno`, `DecodingError`, `CancellationError`), and `DomainError<Reason>` for domain failures:
-- `data/Errors/` declares `DomainError<Reason: ErrorReason>`, `ErrorReason`, `AggregateError`, `ErrorCauseWalker` (`maxDepth = 2`), and `StatusCode`
-- `@ErrorReason` synthesizes `wireCase` and derives serialized `_tag` (`FileReason` -> `"FileError"`); modules expose `<X>Reason` and throw `DomainError<<X>Reason>` directly with zero `typealias` wrappers
-- `@ErrorReason` generates `init(classifying:)` on reasons with a `filesystem(NSError)` or `foundation(NSError)` case, and `DomainError.catching(subject:_:)` lifts a throwing body through it
-- `DomainError.catching(subject:as:_:)` takes the reason from its caller, for reasons without a fallback case or errors a site names itself
-- `ui/` throws `DomainError<ThemeReason>` for theme file I/O; pure layout, motion, effect, overlay, and drawing APIs return `Optional` or narrow inputs
+Narrow inputs prevent invalid states. Use `Optional` for non-actionable absence, direct host errors such as `System.Errno`, `DecodingError`, and `CancellationError` where callers can act on them, and a concrete module error in typed `throws` for domain failures.
+
+- `serialization/Encoding/Error/` owns `DomainError`, `ErrorReason`, `AggregateError`, `EncodedError`, and `StatusCode`
+- Domain failures sit with their operations (`SearchError` in `Search`, `MachStatus` in `Processes`)
+- Declare `DomainError` on the concrete error type (`ThemeStore` throws `ThemeError`)
+- `@ErrorStorage` supplies `subject`, `reason`, their initializer, and Foundation witnesses, so clients importing one module see full error details
+- `@ErrorReason` on a nested `Reason` enum derives the enclosing type's wire tag, case name, payload, and causes
+- `StatusCode` types supply their native name
+- Native enums use `@ErrorStorage(CGError.self, value: \.rawValue)`, and integers use `@ErrorStorage(OSStatus.self, domain: NSOSStatusErrorDomain)`
+- `ClassifyingError` types implement `init(subject:classifying:)`, and `catching(subject:_:)` keeps failures already of that type
+- Use `catching(subject:as:_:)` for an operation-specific mapping
 
 ## [07]-[ENFORCEMENT]
 
-Checks verify Swift targets, C23 headers, and Objective-C++ units without disable directives:
+Checks cover Swift targets and their native boundaries.
 
-| [INDEX] | [CHECKER]              | [ENFORCED_INVARIANTS]                                                                                   |
-| :-----: | :--------------------- | :------------------------------------------------------------------------------------------------------ |
-|  [01]   | `swiftc` 6.4 strict    | `InternalImportsByDefault`, `MemberImportVisibility`, `ExistentialAny`, `.strictMemorySafety()`         |
-|  [02]   | `swiftlint`            | `only_rules` and `analyzer_rules` (`unused_import`, `typesafe_array_init`) in `.config/swiftlint.yml`   |
-|  [03]   | `swift-format lint`    | `AlwaysUseLowerCamelCase` and formatting under `.config/swift-format.json`                              |
-|  [04]   | `ast-grep`             | Concurrency, Metal, SwiftUI, and syntax rules in `tools/ast-grep/rules/swift/`                          |
-|  [05]   | `clang-tidy`           | C23 `-x c-header` and ObjC++26 checks on C targets (`AllowedPad: 0`, `custom-*`)                        |
-|  [06]   | `nx conformance:check` | Target rules to add: ban `src/`/`internal/`/`anchor.c`, block `ui/` -> `PrivateSPI`, verify `products:` |
+| [INDEX] | [CHECKER]                    | [ENFORCED_INVARIANTS]                                                                            |
+| :-----: | :--------------------------- | :----------------------------------------------------------------------------------------------- |
+|  [01]   | `swiftc`                     | Language features, strict memory safety, and warnings as errors from `Package.swift`             |
+|  [02]   | `swiftlint lint`             | `only_rules` in `.config/swiftlint.yml`                                                          |
+|  [03]   | `swift format lint --strict` | Formatting and rules in `.config/swift-format.json`                                              |
+|  [04]   | `ast-grep`                   | Concurrency, Metal, SwiftUI, and syntax rules in `tools/ast-grep/rules/swift/`                   |
+|  [05]   | `clang-tidy` via Nx          | Importer C dialect on `.systemLibrary` headers, manifest C23 and Objective-C++26 flags elsewhere |
+|  [06]   | `nx conformance:check`       | Workspace project boundaries, target and task configuration, and test layout                     |

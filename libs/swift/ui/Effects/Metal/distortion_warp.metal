@@ -75,18 +75,18 @@
 
 [[stitchable]] half4 multi_wave_ripple(const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size) {
     const auto uniforms = load_uniforms<shader_ripple_uniforms>(ptr, size);
-    const auto wave = [&](const float4 origin_time, const float4 shape) {
+    const auto wave = [&](const float4 origin_time_crest, const float4 shape) {
         const auto [amplitude, frequency, speed, decay] = shape;
-        const float elapsed = origin_time.z;
-        const float2 delta = position - bounds.xy - origin_time.xy;
+        const float elapsed = origin_time_crest.z;
+        const float2 delta = position - bounds.xy - origin_time_crest.xy;
         const float lag = metal::fast::length(delta) - speed * elapsed;
-        const float ring = elapsed > 0.0F ? metal::fast::exp(-metal::abs(lag) * decay - 0.9F * elapsed) : 0.0F;
-        const float crest = metal::saturate(metal::abs(amplitude) / 32.0F) * metal::max(metal::fast::cos(lag * frequency), 0.0F);
+        const float ring = elapsed > 0.0F ? metal::fast::exp(-metal::abs(lag) * decay) : 0.0F;
+        const float crest = origin_time_crest.w * metal::max(metal::fast::cos(lag * frequency), 0.0F);
         return ring * float3(safe_normalize(delta) * (amplitude * metal::fast::sin(lag * frequency)), crest);
     };
     const auto summed = [&](const auto& self, const float3 sum, const uint index) -> float3 {
         return index < metal::min(uniforms.count, uint(sizeof(uniforms.waves) / sizeof(uniforms.waves[0])))
-                   ? self(self, sum + wave(uniforms.waves[index].origin_time, uniforms.waves[index].amp_freq_speed_decay), index + 1U)
+                   ? self(self, sum + wave(uniforms.waves[index].origin_time_crest, uniforms.waves[index].amp_freq_speed_decay), index + 1U)
                    : sum;
     };
     const float3 ripple = summed(summed, float3(0.0F), 0U);

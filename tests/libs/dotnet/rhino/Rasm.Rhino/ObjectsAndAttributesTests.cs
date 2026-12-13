@@ -65,9 +65,11 @@ public sealed class ObjectsAndAttributesTests {
         Seq<Guid> actual = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attributes in use(static () => new ObjectAttributes())
             from setup in IO.lift(() => {
-                Assert.True(attributes.AddHideInDetailOverride(removed));
-                Assert.True(attributes.AddHideInDetailOverride(retained));
-                return doc.Objects.AddPoint(Point3d.Origin, attributes);
+                attributes.AddHideInDetailOverride(removed);
+                attributes.AddHideInDetailOverride(retained);
+                Guid target = doc.Objects.AddPoint(Point3d.Origin, attributes);
+                Assert.Equal(toHashSet(Seq(removed, retained)), toHashSet(doc.Objects.FindId(target).Attributes.GetHideInDetailOverrides()));
+                return target;
             })
             from modified in AttributeEdits.Modify(doc, [doc.Objects.FindId(setup)], _ => [AttributeEdits.HiddenInDetails([retained, added, retained])], quiet: true)
             select toSeq(doc.Objects.FindId(setup).Attributes.GetHideInDetailOverrides()).Strict()));

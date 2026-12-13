@@ -117,7 +117,7 @@ public actor SoundEffectPlayer {
         let buffer = try loadBuffer(for: source)
         let index = try acquireVoice(for: buffer.format)
         let node = voices[index].node
-        if !engine.isRunning { try engine.start() }
+        try (engine.isRunning ? nil : engine)?.start()
         try Task.checkCancellation()
         playbackSequence &+= 1
         let id = playbackSequence

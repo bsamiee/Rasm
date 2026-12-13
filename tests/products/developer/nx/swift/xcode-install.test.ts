@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { install } from '@rasm/nx-swift/executors/install/executor';
@@ -19,16 +18,15 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }, { onClean
 });
 
 describe('live Xcode application archive and install', () => {
-    test('installs the application into the applications folder xcodebuild names, its bundle identifier approved for screen capture in the replayd ledger under the home xcodebuild states', async ({ graph, fileWorkspace }) => {
+    test('installs the archived application and its symbols into the requested folders without changing user preferences', async ({ graph, fileWorkspace }) => {
         const applications = join(fileWorkspace.root, 'installed');
+        const symbols = join(fileWorkspace.root, 'symbols');
         vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
         vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
 
-        const { success } = await fileWorkspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { __unparsed__: [`LOCAL_APPS_DIR=${applications}`] });
+        const { success } = await fileWorkspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
 
         const ledger = join(fileWorkspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist');
-        const approved = ['kScreenCaptureApprovalLastAlerted', 'kScreenCapturePrivacyHintDate'].map((field) => execFileSync(...fileWorkspace.spawned('plutil', ['-extract', `example\\.fixture\\.viewer.${field}`, 'raw', '-o', '-', ledger], { encoding: 'utf-8' })).trim());
-
-        expect({ success, installed: readdirSync(applications), approved }).toStrictEqual({ success: true, installed: ['Viewer.app'], approved: ['4000-01-01T00:00:00Z', '4000-01-01T00:00:00Z'] });
+        expect({ success, installed: readdirSync(applications), symbols: readdirSync(symbols), changedPreferences: existsSync(ledger) }).toStrictEqual({ success: true, installed: ['Viewer.app'], symbols: ['Viewer.app.dSYM'], changedPreferences: false });
     });
 });

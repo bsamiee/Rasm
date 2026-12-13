@@ -178,7 +178,7 @@ inline auto jpeg_transform(const threadgroup float (&source)[jpeg_coded_samples]
             const float sum = window_fold(0.0F, int4(int2(0), (int2(1) << int2(shift)) - 1), [&](const float total, const int2 tap) {
                 const uint2 pixel = metal::min(corner + uint2(tap), inside - 1U);
                 const uint at = (pixel.y << order.x) + pixel.x;
-                return total + metal::select(pixels[at][component], spectra[at], component == 3U);
+                return total + (component == 3U ? spectra[at] : pixels[at][component]);
             });
             planes[item] = metal::ldexp(sum, -int(shift.x + shift.y)) - 128.0F;
         });

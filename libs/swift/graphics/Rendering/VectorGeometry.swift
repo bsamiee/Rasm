@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Caching
 internal import Dispatch
-public import Encoding
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
@@ -11,9 +10,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension ShaderBlendMode: @retroactive CaseIterable {
-    public static let allCases = Array(sequence(first: Self.normal) { mode in Self(rawValue: mode.rawValue + 1) })
-}
+extension ShaderBlendMode: @retroactive CaseIterable { public static let allCases = Array(sequence(first: Self.normal) { mode in Self(rawValue: mode.rawValue + 1) }) }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -115,10 +112,11 @@ public struct VectorSceneBuffers: Sendable {
     public let viewportSize: MTLSize
     public let primitiveCount: Int
 
-    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
+    var resolveBuffers: [any MTLBuffer] { [uniformBuffer, primitiveBuffer, moleculeBuffer, tileBinBuffer, tilePrimitiveBuffer, clipSpanBuffer, clipBuffer] }
+
+    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(MetalPipelineError) -> any MTL4ArgumentTable {
         switch (output.width, output.height) {
-        case (viewportSize.width, viewportSize.height):
-            try VectorGeometry.bindBuffers([uniformBuffer, primitiveBuffer, moleculeBuffer, tileBinBuffer, tilePrimitiveBuffer, clipSpanBuffer, clipBuffer], into: &graph, output: output)
+        case (viewportSize.width, viewportSize.height): try VectorGeometry.bindBuffers(resolveBuffers, into: &graph, output: output)
         default: throw .init(subject: "VectorSceneBuffers", reason: .invalidPassUsage("Vector resolve requires the scene viewport extent"))
         }
     }
@@ -168,7 +166,7 @@ public struct VectorSceneData: Hashable, Sendable {
 
     public var tilesY: UInt32 { (viewportHeight - 1) / tileSize + 1 }
 
-    func makeGeometryBuffers(device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> VectorGeometryBuffers {
+    func makeGeometryBuffers(device: any MTLDevice) throws(MetalPipelineError) -> VectorGeometryBuffers {
         let primitiveCount: UInt32 =
             switch UInt32(exactly: primitives.count) {
             case let count?: count
@@ -202,18 +200,16 @@ public struct VectorSceneData: Hashable, Sendable {
             clips: try VectorGeometry.makeSharedBuffer(device: device, array: clips, label: "VectorClips"))
     }
 
-    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(DomainError<MetalPipelineReason>) -> VectorSceneBuffers {
+    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(MetalPipelineError) -> VectorSceneBuffers {
         try await makeBuffers(frameRing: frameRing, pipelineLibrary: pipelineLibrary, geometry: makeGeometryBuffers(device: frameRing.device))
     }
 
-    func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(DomainError<MetalPipelineReason>) -> VectorSceneBuffers {
+    func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(MetalPipelineError) -> VectorSceneBuffers {
         let device = frameRing.device
         let tileCount = UInt64(tilesX) * UInt64(tilesY)
-        let _: Void =
-            switch tileCount {
-            case 1...UInt64(UInt32.max) where tileCount * UInt64(MemoryLayout<VectorTileBin>.stride) <= UInt64(device.maxBufferLength): ()
-            default: throw .init(subject: "VectorSceneData", reason: .invalidPassUsage("Vector tile count exceeds GPU addressable capacity"))
-            }
+        try PassGraph.require(
+            (1...UInt64(UInt32.max)).contains(tileCount) && tileCount <= UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride), subject: "VectorSceneData",
+            message: "Vector tile count exceeds GPU addressable capacity")
         let tileBinBuffer = try VectorGeometry.makeSharedBuffer(device: device, length: Int(tileCount) * MemoryLayout<VectorTileBin>.stride, label: "VectorTileBins")
         let baseBuffers = [geometry.uniforms, geometry.primitives, geometry.molecules, tileBinBuffer]
 
@@ -222,7 +218,7 @@ public struct VectorSceneData: Hashable, Sendable {
         let countWidth = min(count.threadExecutionWidth, count.maxTotalThreadsPerThreadgroup)
         let prefixWidth = min(prefix.threadExecutionWidth, prefix.maxTotalThreadsPerThreadgroup)
         let tileGroups = MTLSize(width: Int(tileCount), height: 1, depth: 1)
-        let ticket = try await frameRing.submit(label: "VectorTileCount") { graph throws(DomainError<MetalPipelineReason>) in
+        let ticket = try await frameRing.submit(label: "VectorTileCount") { graph throws(MetalPipelineError) in
             let table = try VectorGeometry.bindBuffers(baseBuffers, into: &graph)
             let usages =
                 [geometry.uniforms, geometry.primitives].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
@@ -252,7 +248,7 @@ public struct VectorSceneData: Hashable, Sendable {
         default:
             let scatter = try await pipelineLibrary.computePipeline(functionName: "vector_tile_scatter")
             let scatterWidth = min(scatter.threadExecutionWidth, scatter.maxTotalThreadsPerThreadgroup)
-            let scatterTicket = try await frameRing.submit(label: "VectorTileScatter") { graph throws(DomainError<MetalPipelineReason>) in
+            let scatterTicket = try await frameRing.submit(label: "VectorTileScatter") { graph throws(MetalPipelineError) in
                 let table = try VectorGeometry.bindBuffers(baseBuffers + [tilePrimitiveBuffer], into: &graph)
                 let usages =
                     [geometry.uniforms, geometry.primitives, tileBinBuffer].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [
@@ -279,11 +275,11 @@ actor VectorPreparation {
     private let device: any MTLDevice
     private var geometry = BoundedCache<VectorSceneData, VectorGeometryBuffers>(capacity: 8)
     private var bins = BoundedCache<VectorSceneData, VectorSceneBuffers>(capacity: 8)
-    private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, DomainError<MetalPipelineReason>>, Never>] = [:]
+    private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, MetalPipelineError>, Never>] = [:]
 
     init(device: any MTLDevice) { self.device = device }
 
-    func raster(for scene: VectorSceneData) throws(DomainError<MetalPipelineReason>) -> VectorGeometryBuffers {
+    func raster(for scene: VectorSceneData) throws(MetalPipelineError) -> VectorGeometryBuffers {
         switch geometry.touch(scene) {
         case let held?: return held
         case nil:
@@ -293,7 +289,7 @@ actor VectorPreparation {
         }
     }
 
-    func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(DomainError<MetalPipelineReason>) -> VectorSceneBuffers {
+    func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(MetalPipelineError) -> VectorSceneBuffers {
         switch bins.touch(scene) {
         case let result?: return result
         case nil: break
@@ -302,7 +298,7 @@ actor VectorPreparation {
         case let task?: return try await task.value.get()
         case nil:
             let geometry = try raster(for: scene)
-            let task = Task { await Result { () async throws(DomainError<MetalPipelineReason>) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
+            let task = Task { await Result { () async throws(MetalPipelineError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
             pending[scene] = task
             let outcome = await task.value
             pending[scene] = nil
@@ -542,11 +538,11 @@ public enum VectorGeometry: Sendable {
 
     private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
 
-    fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
+    fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(MetalPipelineError) -> any MTL4ArgumentTable {
         try graph.argumentTable(buffers: buffers.map { .buffer($0) }, textures: [output])
     }
 
-    static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+    static func makeSharedBuffer(device: any MTLDevice, length: Int, label: String) throws(MetalPipelineError) -> any MTLBuffer {
         switch device.makeBuffer(length: length, options: .storageModeShared) {
         case let buffer?:
             buffer.label = label
@@ -555,24 +551,27 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, value: T, label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, value: T, label: String) throws(MetalPipelineError) -> any MTLBuffer {
         let buffer = try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
         withUnsafeBytes(of: value) { source in unsafe copySharedBytes(source, into: buffer) }
         return buffer
     }
 
-    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
-        guard !array.isEmpty else { return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label) }
-        return try array.span.withUnsafeBytes { source throws(DomainError<MetalPipelineReason>) in
-            switch source.count {
-            case let length where length <= device.maxBufferLength:
-                switch unsafe source.baseAddress.flatMap({ unsafe device.makeBuffer(bytes: $0, length: length, options: .storageModeShared) }) {
-                case let buffer?:
-                    buffer.label = label
-                    return buffer
-                case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+    static func makeSharedBuffer<T: BitwiseCopyable>(device: any MTLDevice, array: [T], label: String) throws(MetalPipelineError) -> any MTLBuffer {
+        switch array.count {
+        case 0: return try makeSharedBuffer(device: device, length: MemoryLayout<T>.stride, label: label)
+        default:
+            return try array.span.withUnsafeBytes { source throws(MetalPipelineError) in
+                switch source.count {
+                case let length where length <= device.maxBufferLength:
+                    switch unsafe source.baseAddress.flatMap({ unsafe device.makeBuffer(bytes: $0, length: length, options: .storageModeShared) }) {
+                    case let buffer?:
+                        buffer.label = label
+                        return buffer
+                    case nil: throw .init(subject: label, reason: .resourceCreationFailed("MTLBuffer (\(length) bytes)"))
+                    }
+                case let length: throw .init(subject: label, reason: .invalidPassUsage("MTLBuffer (\(length) bytes) exceeds this device's maximum buffer length"))
                 }
-            case let length: throw .init(subject: label, reason: .invalidPassUsage("MTLBuffer (\(length) bytes) exceeds this device's maximum buffer length"))
             }
         }
     }

@@ -40,9 +40,15 @@ private func makeMetricReportJSON(hitchSeconds: Double) -> String {
         let store = InMemoryLogHandler()
         let reports = MetricKitReports(to: Logger(label: String(reflecting: Self.self)) { _ in store })
         let decoded = try diagnostics.map { json in try JSONDecoder().decode(MetricKit.DiagnosticReport.self, from: Data(json.utf8)) }
-        let hang = try #require(decoded.lazy.compactMap { (report: MetricKit.DiagnosticReport) -> HangDiagnostic? in if case .hang(let hang) = report.result { hang } else { nil } }.first)
+        let hang = try #require(
+            decoded.lazy.compactMap { (report: MetricKit.DiagnosticReport) -> HangDiagnostic? in
+                switch report.result {
+                case .hang(let hang): hang
+                default: nil
+                }
+            }.first)
         let (stream, continuation) = AsyncStream.makeStream(of: MetricKit.DiagnosticReport.self)
-        for report in decoded { continuation.yield(report) }
+        decoded.forEach { report in continuation.yield(report) }
         continuation.finish()
         await reports.log(stream)
         expectNoDifference(store.entries.map { entry in "\(entry.level) \(entry.message)" }, ["error Hang of \(hang.hangDuration.formatted()) reported by MetricKit"])

@@ -43,14 +43,28 @@ static inline auto bounded(const rasm_metal_wrap_mode_code wrap, const rasm_meta
     return folded(wrap, sampling == rasm_metal_sampling_code_nearest ? metal::floor(unwrapped) + 0.5F : unwrapped, size, 0.0F);
 }
 
+static inline auto wrapped_index(const rasm_metal_wrap_mode_code wrap, const int index, const int extent) -> int {
+    const auto cycled = [&] {
+        const bool mirror = wrap == rasm_metal_wrap_mode_code_mirror;
+        const int period = mirror ? 2 * extent : extent;
+        const int remainder = index % period;
+        const int positive = metal::select(remainder, remainder + period, remainder < 0);
+        return mirror ? metal::min(positive, period - 1 - positive) : positive;
+    };
+    return uint(index) < uint(extent) ? index
+           : wrap == rasm_metal_wrap_mode_code_black ? -1
+           : wrap == rasm_metal_wrap_mode_code_clamp ? metal::clamp(index, 0, extent - 1)
+                                                    : cycled();
+}
+
 template <typename Texture>
-static inline auto fetched(const Texture texture, const float2 column, const float2 row) -> float4 {
-    return column.y > 0.0F && row.y > 0.0F ? texture.read(uint2(uint(column.x), uint(row.x))) : float4(0.0F);
+static inline auto fetched(const Texture texture, const int2 index) -> float4 {
+    return metal::all(index >= 0) ? texture.read(uint2(index)) : float4(0.0F);
 }
 
 template <typename Texture>
 static inline auto texel(const Texture texture, const int2 index, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
-    return fetched(texture, folded(across, float(index.x), float(texture.get_width()), 0.5F), folded(down, float(index.y), float(texture.get_height()), 0.5F));
+    return fetched(texture, int2(wrapped_index(across, index.x, int(texture.get_width())), wrapped_index(down, index.y, int(texture.get_height()))));
 }
 
 template <typename T>
@@ -76,13 +90,13 @@ static inline auto bilinear(const Texture texture, const float2 point, const ras
 template <typename Texture>
 static inline auto sampled(
     const Texture texture, const float2 point, const rasm_metal_sampling_code sampling, const int reach, const rasm_metal_wrap_mode_code across, const rasm_metal_wrap_mode_code down) -> float4 {
-    const float2 size = float2(texture.get_width(), texture.get_height());
+    const int2 size = int2(texture.get_width(), texture.get_height());
     const float support = float(reach);
     const auto confined = [pad = support + 1.0F](const rasm_metal_wrap_mode_code wrap, const float at, const float extent) {
         const float period = wrap == rasm_metal_wrap_mode_code_mirror ? 2.0F * extent : extent;
         return wrap == rasm_metal_wrap_mode_code_periodic || wrap == rasm_metal_wrap_mode_code_mirror ? (metal::abs(at) < period ? at : metal::fmod(at, period)) : metal::clamp(at, -pad, extent + pad);
     };
-    const float2 at = float2(confined(across, point.x, size.x), confined(down, point.y, size.y));
+    const float2 at = float2(confined(across, point.x, float(size.x)), confined(down, point.y, float(size.y)));
     const float2 origin = metal::floor(at - 0.5F);
     const float2 share = at - 0.5F - origin;
     const auto weight = [&](const auto distance) {
@@ -101,11 +115,11 @@ static inline auto sampled(
     const auto strip = [&](const float4 sum, const int first) __attribute__((always_inline)) {
         const int4 lane = int4(first) + int4(0, 1, 2, 3);
         const float4 weights = metal::select(float4(0.0F), weight(share.x - float4(lane)), lane <= reach);
-        const metal::float4x2 columns = [&](const auto... index) { return metal::float4x2(folded(across, float(int(origin.x) + index), size.x, 0.5F)...); }(lane.x, lane.y, lane.z, lane.w);
+        const int4 columns = [&](const auto... index) { return int4(wrapped_index(across, int(origin.x) + index, size.x)...); }(lane.x, lane.y, lane.z, lane.w);
         const auto added = [&](const float4 held, const int row) __attribute__((always_inline)) {
             const float4 gains = weight(share.y - float(row)) * weights;
-            const float2 line = folded(down, float(int(origin.y) + row), size.y, 0.5F);
-            const auto tap = [&](const float2 column, const float gain) { return gain != 0.0F ? fetched(texture, column, line) * gain : float4(0.0F); };
+            const int line = wrapped_index(down, int(origin.y) + row, size.y);
+            const auto tap = [&](const int column, const float gain) { return gain != 0.0F ? fetched(texture, int2(column, line)) * gain : float4(0.0F); };
             return held + tap(columns[0], gains.x) + tap(columns[1], gains.y) + tap(columns[2], gains.z) + tap(columns[3], gains.w);
         };
         const auto rows = [&](const auto& self, const float4 held, const int row) __attribute__((always_inline)) -> float4 { return row <= reach ? self(self, added(held, row), row + 1) : held; };

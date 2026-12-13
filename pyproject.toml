@@ -394,7 +394,7 @@ visualization  = [
 # --- [BEHAVIOR]
 
 default-groups   = ["dev", "test"]
-preview-features = ["build-lazy-imports", "content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-metadata"]
+preview-features = ["content-addressed-cache", "detect-module-conflicts", "extra-build-dependencies", "lock-without-metadata", "lockfile-format-check", "lockfile-normalization", "venv-safe-clear", "workspace-metadata"]
 
 # --- [RESOLUTION]
 
@@ -549,6 +549,9 @@ line-length = 200
 preview     = true
 src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "tools/refurb", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
+[tool.ruff.per-file-target-version]
+"plugins/shared/blender/skills/*/templates/*.py" = "py313" # Blender loads these templates with its embedded interpreter
+
 [tool.ruff.lint]
 select                    = ["ALL"]
 ignore                    = [
@@ -655,7 +658,7 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [LIBRARIES]
 
-"{libs/python/*/*,products/cli/*,tests/support/python/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
+"{libs/python/*/*,products/cli/*,tools/refurb}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
 
 "libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
 "libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
@@ -665,7 +668,7 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 # --- [TEMPLATES]
 
-"plugins/*/*/skills/debugging/templates/*.py" = ["debugger"] # Debugging skill templates open the debugger endpoints the rule reports as leftovers
+"plugins/shared/blender/skills/debugging/templates/debug_endpoint.py" = ["debugger"] # This startup template opens the Blender debugger endpoint on demand
 
 # --- [PRODUCTS]
 
@@ -873,16 +876,10 @@ key-value-equals-sign-alignment = true
 trailing-comment-alignment      = true
 trailing-comment-space-width    = 1
 
-[tool.tombi.extensions."tombi-toml/cargo".lsp.inlay-hint.default-features]
-enabled = false
-
-[tool.tombi.extensions."tombi-toml/pyproject".lsp.inlay-hint.dependency-version]
-enabled = false
+[tool.tombi.extensions]
+"tombi-toml/cargo".lsp.inlay-hint.default-features.enabled       = false
+"tombi-toml/pyproject".lsp.inlay-hint.dependency-version.enabled = false
 
 [tool.tombi.schema.format.rules]
 table-keys-order.enabled   = false
 array-values-order.enabled = false
-
-[[tool.tombi.schemas]]
-path    = "https://www.schemastore.org/cargo.json" # Bundled copy lacks the artifact dependency fields SchemaStore holds
-include = ["**/Cargo.toml"]

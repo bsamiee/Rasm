@@ -1,6 +1,6 @@
 package import AppKit
 internal import CoreServices.AE
-package import Encoding
+internal import Encoding
 internal import Files
 package import Foundation
 internal import Processes
@@ -15,9 +15,9 @@ extension Installation { package enum StateRestoration: Sendable { case system, 
 extension Installation {
     package func open(
         documents: [URL] = [], stateRestoration: StateRestoration = .discard, configure: (NSWorkspace.OpenConfiguration) -> Void = { _ in }
-    ) async throws(DomainError<ApplicationReason>) -> RunningApplication {
-        _ = try documents.filter(\.isFileURL).map { document throws(DomainError<ApplicationReason>) in
-            try DomainError<ApplicationReason>.catching(subject: document.path(percentEncoded: false)) { try document.checkResourceIsReachable() }
+    ) async throws(ApplicationError) -> RunningApplication {
+        _ = try documents.filter(\.isFileURL).map { document throws(ApplicationError) in
+            try ApplicationError.catching(subject: document.path(percentEncoded: false)) { try document.checkResourceIsReachable() }
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configure(configuration)
@@ -35,7 +35,7 @@ extension Installation {
             ?? restoration.map { option in
                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
             }
-        let opened = try await DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) {
+        let opened = try await ApplicationError.catching(subject: url.path(percentEncoded: false)) {
             try await documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration) : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration)
         }
@@ -43,7 +43,7 @@ extension Installation {
         case 1...: try RunningApplication(opened)
         default:
             try RunningApplication(
-                DomainError<ApplicationReason>.catching(subject: url.path(percentEncoded: false)) { () throws -> ProcessInstance in
+                ApplicationError.catching(subject: url.path(percentEncoded: false)) { () throws -> ProcessInstance in
                     let newest: ProcessInstance? = try executable.flatMap { (executable: URL) throws(Errno) -> ProcessInstance? in
                         let canonical = try executable.canonical().filePath
                         return try ProcessInstance.all { path in path == canonical }.max { first, second in first.started < second.started }

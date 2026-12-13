@@ -455,7 +455,7 @@ private struct CodeEntry: View {
 
     private var segmented: some View {
         let positions = Array(text.indices)
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         return HStack(spacing: theme.spacing.xxs) {
             ForEach(0..<format.length, id: \.self) { offset in
                 let isSelected = isEnabled && focus.wrappedValue == .plain && highlightsCell(at: offset, positions: positions)

@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import AppKit
 internal import Applications
-internal import AsyncAlgorithms
 internal import Concurrency
 public import CoreGraphics
 internal import Darwin
@@ -94,10 +93,10 @@ extension InputRoute {
         let keyCode: CGKeyCode?
         let modifiers: Set<Modifier>
         private let terminals: Mutex<[Terminal]>
-        private let deliver: @Sendable (CGEvent, Int64) -> Result<Void, DomainError<AutomationReason>>
+        private let deliver: @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>
         private let cursor: CursorController?
 
-        fileprivate init(stateID: CGEventSourceStateID, terminals: sending [Terminal], cursor: CursorController?, deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, DomainError<AutomationReason>>) {
+        fileprivate init(stateID: CGEventSourceStateID, terminals: sending [Terminal], cursor: CursorController?, deliver: @escaping @Sendable (CGEvent, Int64) -> Result<Void, AutomationError>) {
             self.stateID = stateID
             keyCode =
                 terminals.lazy.compactMap { terminal in
@@ -114,14 +113,12 @@ extension InputRoute {
 
         func discard(_ control: Input.Control) { terminals.withLock { pending in pending.removeAll { terminal in terminal.control == control } } }
 
-        func post() -> (last: Int64?, errors: [DomainError<AutomationReason>]) {
+        func post() -> (last: Int64?, errors: [AutomationError]) {
             let events = terminals.withLock { pending in exchange(&pending, with: []) }
             let point = events.contains { terminal in !InputRoute.keyed.contains(terminal.event.type) } ? cursor?.cursorLocation() : nil
             let sent = events.map { terminal in (id: terminal.id, failure: deliver(terminal.event, terminal.id).error) }
             let last = sent.last { terminal in terminal.failure == nil }?.id
-            let restored = last.flatMap { _ in
-                point.flatMap { point in Result { () throws(DomainError<WindowServerReason>) in try cursor?.warp(to: point) }.error.map(DomainError<AutomationReason>.init) }
-            }
+            let restored = last.flatMap { _ in point.flatMap { point in Result { () throws(WindowServerError) in try cursor?.warp(to: point) }.error.map(AutomationError.init) } }
             return (last, sent.compactMap(\.failure) + [restored].compactMap(\.self))
         }
     }
@@ -130,14 +127,14 @@ extension InputRoute {
         static let subject = "\(CGEvent.self) session tap"
         private static let disabling: Set<CGEventType> = [.tapDisabledByTimeout, .tapDisabledByUserInput]
 
-        let receipts: AsyncStream<Result<Int64, DomainError<AutomationReason>>>
+        let receipts: AsyncStream<Result<Int64, AutomationError>>
         let tap: EventTap
 
-        static func watching(_ types: Set<CGEventType>, stateID: Int64, ids: ClosedRange<Int64>) throws(DomainError<AutomationReason>) -> Self? {
-            try types.first.map { _ throws(DomainError<AutomationReason>) in
-                let (receipts, continuation) = AsyncStream.makeStream(of: Result<Int64, DomainError<AutomationReason>>.self, bufferingPolicy: .bufferingNewest(ids.count))
-                let refusal = DomainError<AutomationReason>(subject: subject, reason: .refused)
-                let tap = try DomainError<AutomationReason>.catching {
+        static func watching(_ types: Set<CGEventType>, stateID: Int64, ids: ClosedRange<Int64>) throws(AutomationError) -> Self? {
+            try types.first.map { _ throws(AutomationError) in
+                let (receipts, continuation) = AsyncStream.makeStream(of: Result<Int64, AutomationError>.self, bufferingPolicy: .bufferingNewest(ids.count))
+                let refusal = AutomationError(subject: subject, reason: .refused)
+                let tap = try AutomationError.catching {
                     try EventTap(
                         location: .cgSessionEventTap, eventsOfInterest: types.reduce(0) { mask, type in mask | CGEventMask(1) << type.rawValue }, options: .listenOnly,
                         thread: DedicatedRunLoopThread(name: subject, qualityOfService: .userInteractive)
@@ -166,11 +163,10 @@ extension InputRoute {
 
     func post<Proof: Sendable>(
         _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, timeout: Duration, clock: some Clock<Duration>, cursor: Cursor = .restored,
-        beforeKeyboard: () async throws(DomainError<AutomationReason>) -> Void = {},
-        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(DomainError<AutomationReason>) -> Proof, onReleased: (Input.Control) -> Void = { _ in },
-        onPosted: (Release?) -> Void = { _ in }
-    ) async throws(DomainError<AutomationReason>) -> (proof: Result<Proof, DomainError<AutomationReason>>, posted: Int, tapped: Bool, restored: DomainError<AutomationReason>?) {
-        let failure = { @Sendable (reason: AutomationReason) in DomainError<AutomationReason>(subject: kind.rawValue, reason: reason) }
+        beforeKeyboard: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
+        onReleased: (Input.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
+    ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, tapped: Bool, restored: AutomationError?) {
+        let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(subject: kind.rawValue, reason: reason) }
         let (source, timeline) = (input.source, input.events)
         let stateID = Int64(source.sourceStateID.rawValue)
         let capacity = timeline.count * 2 + 1
@@ -179,41 +175,40 @@ extension InputRoute {
         let ids = id(0)...id(capacity - 1)
         let pointed = timeline.firstIndex { sample in !Self.keyed.contains(sample.event.type) }
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
-        let keyed = keyboard != nil
         let (target, barrier): (Target?, Barrier?) =
             switch self {
-            case .process(let receiver): (try Self.aimed(serving: receiver ?? process, window: nil, focusing: nil, keyed: keyed, connection: connection), nil)
-            case .window(let number): (try Self.aimed(serving: process, window: number, focusing: nil, keyed: keyed, connection: connection), nil)
-            case .focused(let number): (try Self.aimed(serving: process, window: number, focusing: number, keyed: keyed, connection: connection), nil)
+            case .process(let receiver): (try Self.aimed(serving: receiver ?? process, window: nil, focusing: nil, authenticating: keyboard, connection: connection), nil)
+            case .window(let number): (try Self.aimed(serving: process, window: number, focusing: nil, authenticating: keyboard, connection: connection), nil)
+            case .focused(let number): (try Self.aimed(serving: process, window: number, focusing: number, authenticating: keyboard, connection: connection), nil)
             case .system: (nil, try await Self.screened(timeline, pointed: pointed, for: process, connection: connection, subject: kind.rawValue, stateID: stateID, ids: ids))
             }
         defer { barrier?.tap.invalidate() }
         let receiving =
             switch target {
             case let target?: target.process
-            case nil: try DomainError<AutomationReason>.catching { try ProcessInstance(of: process) }
+            case nil: try AutomationError.catching { try ProcessInstance(of: process) }
             }
         let receiver = receiving.pid
         let controller = CursorController(connection: connection)
         let pointer = cursor == .restored && pointed != nil ? controller.cursorLocation() : nil
-        let opened: (serial: ProcessSerial, window: CGWindowID)? = try target?.activation.flatMap { activation throws(DomainError<AutomationReason>) in
-            try DomainError<AutomationReason>.catching {
+        let opened: (serial: ProcessSerial, window: CGWindowID)? = try target?.activation.flatMap { activation throws(AutomationError) in
+            try AutomationError.catching {
                 try ProcessSerial.frontProcess().map { front in front == receiver } ?? RunningApplication.all { application in application.processIdentifier == receiver }.contains(where: \.isActive)
             } ? nil : activation
         }
         let cancelled = failure(.cancelled)
-        try DomainError<AutomationReason>.catching(subject: kind.rawValue, Task.checkCancellation)
-        try opened.map { activation throws(DomainError<AutomationReason>) in
-            switch Result(catching: { () throws(DomainError<WindowServerReason>) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: true) }) {
+        try AutomationError.catching(subject: kind.rawValue, Task.checkCancellation)
+        try opened.map { activation throws(AutomationError) in
+            switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: true) }) {
             case .success: break
             case .failure(let error):
-                let restored = Result { () throws(DomainError<WindowServerReason>) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error
-                    .map(DomainError<AutomationReason>.init)
-                throw .init(subject: kind.rawValue, reason: .attempts([failure(.unansweredMayHaveRun), DomainError<AutomationReason>(error)] + [restored].compactMap(\.self)))
+                let restored = Result { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(
+                    AutomationError.init)
+                throw .init(subject: kind.rawValue, reason: .attempts([failure(.unansweredMayHaveRun), AutomationError(error)] + [restored].compactMap(\.self)))
             }
         }
 
-        let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, DomainError<AutomationReason>> in
+        let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
             switch target {
             case let target? where !receiving.hasExited:
@@ -239,11 +234,11 @@ extension InputRoute {
         var start = clock.now
         var sent = 0
         var led = false
-        var stopped: DomainError<AutomationReason>?
+        let stopped: AutomationError?
         var pending: OrderedDictionary<Input.Control, CGEvent> = [:]
-        for (index, sample) in timeline.indexed() {
-            do throws(DomainError<AutomationReason>) {
-                try await DomainError<AutomationReason>.catching(subject: kind.rawValue) {
+        do throws(AutomationError) {
+            for (index, sample) in timeline.indexed() {
+                try await AutomationError.catching(subject: kind.rawValue) {
                     try await clock.sleep(until: start.advanced(by: sample.offset), tolerance: .zero)
                     try Task.checkCancellation()
                 }
@@ -254,7 +249,7 @@ extension InputRoute {
                 switch keyboard {
                 case .some(index):
                     try await beforeKeyboard()
-                    try DomainError<AutomationReason>.catching(subject: kind.rawValue, Task.checkCancellation)
+                    try AutomationError.catching(subject: kind.rawValue, Task.checkCancellation)
                     switch self {
                     case .system: try Self.requireKeyFocus(of: receiving, connection: connection, subject: kind.rawValue)
                     case .process, .window, .focused: break
@@ -278,24 +273,21 @@ extension InputRoute {
                     onReleased(control)
                 case .update, nil: break
                 }
-            } catch {
-                stopped = error
-                break
             }
-        }
-        let closing = { @Sendable () -> DomainError<AutomationReason>? in
+            stopped = nil
+        } catch { stopped = error }
+        let closing = { @Sendable () -> AutomationError? in
             opened.flatMap { activation in
-                Result { () throws(DomainError<WindowServerReason>) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(
-                    DomainError<AutomationReason>.init)
+                Result { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }.error.map(AutomationError.init)
             }
         }
         let last = sent > 0 ? id(sent - 1) : nil
         let flags = timeline.prefix(sent).last?.event.flags ?? []
         let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
         let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
-                let (held, flags) = pair
-                return held.key.release(from: held.value, source: source, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
-            }
+            let (held, flags) = pair
+            return held.key.release(from: held.value, source: source, flags: flags).map { event in Release.Terminal(control: held.key, id: id(timeline.count + index), event: event) }
+        }
         let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
         let release = terminals.isEmpty ? nil : Release(stateID: source.sourceStateID, terminals: terminals, cursor: cursor == .restored && stopped == nil ? controller : nil, deliver: deliver)
         let restoredInput = stopped.flatMap { _ in release?.post() }
@@ -305,19 +297,19 @@ extension InputRoute {
         }
         let settlementID = restoredInput?.last ?? last
         let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
-        let proof = await Result { () async throws(DomainError<AutomationReason>) -> Proof in
+        let proof = await Result { () async throws(AutomationError) -> Proof in
             switch stopped {
             case let stopped?: throw stopped
             case nil: try await verify(proving)
             }
         }
         let closed = closing()
-        let unanswered = DomainError<AutomationReason>(subject: Barrier.subject, reason: .unanswered)
-        let settlement = await withTaskCancellationShield { () async -> Result<Void, DomainError<AutomationReason>>? in
+        let unanswered = AutomationError(subject: Barrier.subject, reason: .unanswered)
+        let settlement = await withTaskCancellationShield { () async -> Result<Void, AutomationError>? in
             switch (barrier?.receipts, settlementID) {
             case let (receipts?, awaited?):
-                await Result { () async throws(DomainError<AutomationReason>) in
-                    try await Task.withTimeout(timeout, expired: unanswered, clock: clock) { () async throws(DomainError<AutomationReason>) in
+                await Result { () async throws(AutomationError) in
+                    try await Task.withTimeout(timeout, expired: unanswered, clock: clock) { () async throws(AutomationError) in
                         try
                             (await receipts.first { receipt in
                                 switch receipt {
@@ -331,20 +323,19 @@ extension InputRoute {
             }
         }
         let posted = sent + (led ? 1 : 0)
-        let warped =
-            posted > 0 ? pointer.flatMap { point in Result { () throws(DomainError<WindowServerReason>) in try controller.warp(to: point) }.error.map(DomainError<AutomationReason>.init) } : nil
+        let warped = posted > 0 ? pointer.flatMap { point in Result { () throws(WindowServerError) in try controller.warp(to: point) }.error.map(AutomationError.init) } : nil
         let released = incomplete + (restoredInput?.errors ?? [])
-        let restored = DomainError<AutomationReason>.joined([closed, settlement?.error, warped] + released.map(Optional.some), subject: kind.rawValue)
+        let restored = AutomationError.joined([closed, settlement?.error, warped] + released.map(Optional.some), subject: kind.rawValue)
         switch (posted, opened, proof) {
-        case (0, nil, .failure(let refusal)): throw DomainError<AutomationReason>.joined([refusal, restored], subject: kind.rawValue) ?? refusal
+        case (0, nil, .failure(let failure)): throw AutomationError.joined([failure, restored], subject: kind.rawValue) ?? failure
         default: return (proof, posted, settlement?.error == nil && settlement != nil, restored)
         }
     }
 
     // --- [RESOLUTION]
 
-    private static func requireKeyFocus(of process: ProcessInstance, connection: ServerConnection, subject: String) throws(DomainError<AutomationReason>) {
-        let front = try DomainError<AutomationReason>.catching(subject: subject) { try ProcessSerial.keyFocusProcess() }
+    private static func requireKeyFocus(of process: ProcessInstance, connection: ServerConnection, subject: String) throws(AutomationError) {
+        let front = try AutomationError.catching(subject: subject) { try ProcessSerial.keyFocusProcess() }
         switch front {
         case .some(process.pid) where !process.hasExited: break
         case let front?: throw .init(subject: subject, reason: .keyFocusElsewhere(connection.processDisplayName(of: front)))
@@ -352,18 +343,18 @@ extension InputRoute {
         }
     }
 
-    private static func aimed(serving: pid_t, window number: CGWindowID?, focusing: CGWindowID?, keyed: Bool, connection: ServerConnection) throws(DomainError<AutomationReason>) -> Target {
-        let described: InstanceState.Window? = try number.map { number throws(DomainError<AutomationReason>) in
+    private static func aimed(serving: pid_t, window number: CGWindowID?, focusing: CGWindowID?, authenticating keyboard: Int?, connection: ServerConnection) throws(AutomationError) -> Target {
+        let described: InstanceState.Window? = try number.map { number throws(AutomationError) in
             switch InstanceState.Window.described(number, in: connection) {
             case let described?: described
             case nil: throw .init(subject: "window \(number)", reason: .absent)
             }
         }
         let receiver = described?.owner ?? serving
-        let process = try DomainError<AutomationReason>.catching { try ProcessInstance(of: receiver) }
+        let process = try AutomationError.catching { try ProcessInstance(of: receiver) }
         let serial = ProcessSerial.of(receiver)
-        let unserved = DomainError<AutomationReason>(subject: "window server serial of pid \(receiver)", reason: .absent)
-        let window: (number: CGWindowID, origin: CGPoint, stamps: [(field: CGEventField, value: Int64)])? = try described.map { described throws(DomainError<AutomationReason>) in
+        let unserved = AutomationError(subject: "window server serial of pid \(receiver)", reason: .absent)
+        let window: (number: CGWindowID, origin: CGPoint, stamps: [(field: CGEventField, value: Int64)])? = try described.map { described throws(AutomationError) in
             switch CGEventField.windowNumber {
             case let field?:
                 (
@@ -376,16 +367,13 @@ extension InputRoute {
             case nil: throw .init(subject: "window server event fields", reason: .absent)
             }
         }
-        let version: UInt32? =
-            switch keyed {
-            case true:
-                switch try DomainError<AutomationReason>.catching({ try serial?.owner()?.version }) {
-                case let version?: version
-                case nil: throw unserved
-                }
-            case false: nil
+        let version = try keyboard.map { _ throws(AutomationError) -> UInt32 in
+            switch try AutomationError.catching({ try serial?.owner()?.version }) {
+            case let version?: version
+            case nil: throw unserved
             }
-        let activation: (serial: ProcessSerial, window: CGWindowID)? = try focusing.map { number throws(DomainError<AutomationReason>) in
+        }
+        let activation: (serial: ProcessSerial, window: CGWindowID)? = try focusing.map { number throws(AutomationError) in
             switch serial {
             case let serial?: (serial, number)
             case nil: throw unserved
@@ -396,8 +384,8 @@ extension InputRoute {
 
     private static func screened(
         _ timeline: [Input.TimedEvent], pointed: Int?, for process: pid_t, connection: ServerConnection, subject: String, stateID: Int64, ids: ClosedRange<Int64>
-    ) async throws(DomainError<AutomationReason>) -> Barrier? {
-        let reserved: Set<SystemShortcut> = try await DomainError<AutomationReason>.catching { try await KeyboardLayout.reservedShortcuts }
+    ) async throws(AutomationError) -> Barrier? {
+        let reserved: Set<SystemShortcut> = try await AutomationError.catching { try await KeyboardLayout.reservedShortcuts }
         let fn = Modifier.function.key.flag
         let held = timeline.reductions(false) { holding, sample in
             switch sample.transition {
@@ -410,11 +398,11 @@ extension InputRoute {
         let chords = keys.compactMap { sample, functionHeld in SystemShortcut(event: sample.event, functionHeld: functionHeld) }
         let chord = chords.first { candidate in reserved.contains { shortcut in shortcut.matchesEvent(candidate) } }
         let claimed: String? = chord.map(\.chord.description)
-        let front: pid_t? = try DomainError<AutomationReason>.catching { try ProcessSerial.frontProcess() }.flatMap { front in front == process ? nil : front }
+        let front: pid_t? = try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap { front in front == process ? nil : front }
         let focus: pid_t? =
             switch pointed {
             case .some: nil
-            case nil: try DomainError<AutomationReason>.catching { try ProcessSerial.keyFocusProcess() }.flatMap { focus in focus == process ? nil : focus }
+            case nil: try AutomationError.catching { try ProcessSerial.keyFocusProcess() }.flatMap { focus in focus == process ? nil : focus }
             }
         let pressed = Set(timeline.filter { sample in pressing.contains(sample.event.type) }.map(\.event.location))
         let covered = pressed.lazy.filter(\.isFinite).map { point in (point: point, owner: connection.window(at: point)?.ownerPID) }.first { hit in hit.owner != process }

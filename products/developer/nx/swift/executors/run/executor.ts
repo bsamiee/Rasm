@@ -28,16 +28,36 @@ const run = executor(
                       concurrency: 'unbounded',
                   }).pipe(Effect.map((flags) => flags.flat()))
                 : [];
-        const invoked = (argv: readonly [string, ...string[]], index: number) => {
+        const inspecting = words.some((option) => option.startsWith('-show') || ['-list', '-usage', '-help', '-version', '-enumerate-tests'].includes(option));
+        const invoked = ([program, ...args]: readonly [string, ...string[]], index: number) => {
             const bundle = bundles[index];
-            const compilerFlags = sdkFlags.length > 0 && basename(argv[0]) === 'clang-tidy' ? [...(argv.includes('--') ? [] : ['--']), ...sdkFlags] : [];
             const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
-            return [...argv, ...compilerFlags, ...words, ...resultFlags] as const;
+            const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
+            const products = ['-testProductsPath', join(stage, `${index}.xctestproducts`)];
+            // A workspace refresh can invalidate Swift package test bundles between suites. Run the built plan independently.
+            const steps =
+                basename(program) === 'xcodebuild' && args[0] === 'test' && args.includes('-workspace') && !inspecting
+                    ? [
+                          ['build-for-testing', ...args.slice(1), ...products],
+                          ['test-without-building', ...products, ...args.flatMap((flag, at) => (flag === '-destination' ? args.slice(at, at + 2) : []))],
+                      ]
+                    : [[...args, ...compilerFlags]];
+            return Effect.forEach(
+                steps,
+                (step, phase) => {
+                    const command = [program, ...step, ...words, ...resultFlags] as const;
+                    return dryRun
+                        ? Console.log(`would run: ${CommandLine.display(command)}`)
+                        : Effect.andThen(phase > 0 && bundle !== undefined ? fs.remove(bundle.written, { recursive: true, force: true }) : Effect.void, runSanitized(command, { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' })).pipe(Effect.asVoid);
+                },
+                { discard: true },
+            );
         };
+        const execute = Effect.forEach(runs, invoked, { discard: true });
         yield* dryRun
-            ? Effect.forEach(runs, (argv, index) => Console.log(`would run: ${CommandLine.display(invoked(argv, index))}`), { discard: true })
+            ? execute
             : Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }).pipe(
-                  Effect.andThen(Effect.forEach(runs, (argv, index) => runSanitized(invoked(argv, index), { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }), { discard: true })),
+                  Effect.andThen(execute),
                   Effect.ensuring(
                       Effect.forEach(
                           bundles,

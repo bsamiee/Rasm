@@ -87,26 +87,36 @@ public enum OffscreenCanvas: Sendable {
     // --- [FACTORIES]
 
     public static func makeColorSpace(_ gamut: Gamut) throws(OffscreenCanvasError) -> CGColorSpace {
-        guard let colorSpace = CGColorSpace(name: gamut.colorSpaceName) else { throw .colorSpaceUnavailable(gamut) }
-        return colorSpace
+        switch CGColorSpace(name: gamut.colorSpaceName) {
+        case let colorSpace?: colorSpace
+        case nil: throw .colorSpaceUnavailable(gamut)
+        }
     }
 
     public static func makeContext(_ spec: Spec) throws(OffscreenCanvasError) -> CGContext {
         let colorSpace: CGColorSpace = try makeColorSpace(spec.gamut)
-        guard let context = unsafe CGContext(data: nil, width: spec.width, height: spec.height, bitsPerComponent: 8, bytesPerRow: spec.width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo)
-        else { throw .contextCreationFailed(spec) }
-        return context
+        switch unsafe CGContext(data: nil, width: spec.width, height: spec.height, bitsPerComponent: 8, bytesPerRow: spec.width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo) {
+        case let context?: return context
+        case nil: throw .contextCreationFailed(spec)
+        }
     }
 
     public static func makeImage(_ spec: Spec, draw: (CGContext) -> Void) throws(OffscreenCanvasError) -> CGImage {
         let context: CGContext = try makeContext(spec)
         draw(context)
-        guard let image = context.makeImage() else { throw .imageCreationFailed(spec) }
-        return image
+        switch context.makeImage() {
+        case let image?: return image
+        case nil: throw .imageCreationFailed(spec)
+        }
     }
 
     public static func makeSolidImage(_ spec: Spec, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1) throws(OffscreenCanvasError) -> CGImage {
-        guard let color = try unsafe CGColor(colorSpace: makeColorSpace(spec.gamut), components: [red, green, blue, alpha]) else { throw .colorSpaceUnavailable(spec.gamut) }
+        let colorSpace = try makeColorSpace(spec.gamut)
+        let color =
+            switch unsafe CGColor(colorSpace: colorSpace, components: [red, green, blue, alpha]) {
+            case let color?: color
+            case nil: throw OffscreenCanvasError.colorSpaceUnavailable(spec.gamut)
+            }
         return try makeImage(spec) { context in
             context.setFillColor(color)
             context.fill(CGRect(x: 0, y: 0, width: spec.width, height: spec.height))
@@ -118,7 +128,7 @@ public enum OffscreenCanvas: Sendable {
         return try makeImage(spec) { context in
             let width: Int = context.width
             let height: Int = context.height
-            for band in 0..<count {
+            (0..<count).forEach { band in
                 let level = CGFloat(band) / CGFloat(count - 1)
                 let top: Int = band * height / count
                 let nextTop: Int = (band + 1) * height / count
@@ -133,8 +143,8 @@ public enum OffscreenCanvas: Sendable {
         let height: Int = spec.height
         let buffer = vImage.PixelBuffer<vImage.Interleaved8x4>(width: width, height: height)
         unsafe buffer.withUnsafeMutableBufferPointer { pixels in
-            for y in 0..<height {
-                for x in 0..<width {
+            (0..<height).forEach { y in
+                (0..<width).forEach { x in
                     let base: Int = (y * width + x) * 4
                     let red = UInt8((x * 255) / max(1, width - 1))
                     let green = UInt8((y * 255) / max(1, height - 1))
@@ -162,16 +172,15 @@ public enum OffscreenCanvas: Sendable {
         let spec = Spec(width: width, height: height, gamut: gamut, layout: .rgba32Big)
         let colorSpace: CGColorSpace = try makeColorSpace(gamut)
         var bytes = [UInt8](repeating: 0, count: width * height * 4)
-        let drawn: Bool = bytes.withUnsafeMutableBytes { rawBuffer in
-            guard
-                let context = unsafe CGContext(
-                    data: rawBuffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo)
-            else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
+        let drawn: Void? = bytes.withUnsafeMutableBytes { rawBuffer in
+            let context = unsafe CGContext(
+                data: rawBuffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace, bitmapInfo: spec.layout.bitmapInfo)
+            return context.map { context in context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height)) }
         }
-        guard drawn else { throw .contextCreationFailed(spec) }
-        return bytes
+        switch drawn {
+        case .some: return bytes
+        case nil: throw .contextCreationFailed(spec)
+        }
     }
 }
 

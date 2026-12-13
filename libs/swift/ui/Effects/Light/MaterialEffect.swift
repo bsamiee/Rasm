@@ -1,4 +1,3 @@
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -84,9 +83,17 @@ public struct MaterialEffect: InlineSurfaceEffect {
             self.warpOnTop = warpOnTop
         }
 
-        public static let plain = Weave([true, false, false, true], columns: 2, rows: 2)
-        public static let twill = Weave((0..<16).map { index in (index % 4 - index / 4 + 4) % 4 < 2 }, columns: 4, rows: 4)
-        public static let satin = Weave((0..<25).map { index in (index % 5 + 2 * (index / 5)) % 5 != 0 }, columns: 5, rows: 5)
+        private init(period: Int, rowShift: Int, warpRun: Range<Int>) {
+            let cells = (0..<(period * period)).map { index in
+                let (row, column) = index.quotientAndRemainder(dividingBy: period)
+                return warpRun.contains((column + rowShift * row) % period)
+            }
+            self.init(cells, columns: period, rows: period)
+        }
+
+        public static let plain = Self(period: 2, rowShift: 1, warpRun: 0..<1)
+        public static let twill = Self(period: 4, rowShift: 3, warpRun: 0..<2)
+        public static let satin = Self(period: 5, rowShift: 2, warpRun: 1..<5)
     }
 
     public enum Pattern: Equatable, Sendable {
@@ -156,48 +163,47 @@ public struct MaterialEffect: InlineSurfaceEffect {
     }
 
     public func encode(
-        to output: any MTLTexture, positions: (any MTLTexture)? = nil, channels: Output = .litColor, context: EffectContext = .idle, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
-        try VisualShaderParameters.require(
-            (channels != .surfaceProperties && channels != .normal) || !output.pixelFormat.appliesSRGBTransfer, "MaterialEffect", "Material data channels require a linear texture format")
+        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: Output = .litColor, context: EffectContext = .idle
+    ) throws(MetalPipelineError) {
+        try PassGraph.require(
+            (channels != .surfaceProperties && channels != .normal) || !output.pixelFormat.appliesSRGBTransfer, subject: "MaterialEffect",
+            message: "Material data channels require a linear texture format")
         let parameters = parameters(context, output: channels, destination: output.pixelFormat)
         switch positions {
         case nil: try parameters.encode("finish_material_planar", output: output, into: &graph)
         case let positions? where positions.width == output.width && positions.height == output.height:
-            try parameters.encode("finish_material_projected", output: output, inputs: [positions], into: &graph)
+            try parameters.encode("finish_material_projected", output: output, into: &graph, inputs: [positions])
         case .some: throw .init(subject: "MaterialEffect", reason: .invalidPassUsage("A world-position texture must match the output extent"))
         }
     }
 
     public func encode(
-        base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, heightScale: Float = 1, to output: any MTLTexture, context: EffectContext = .idle,
-        sourceColorSpace: PixelColorSpace? = nil, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
+        base: any MTLTexture, geometry: any MTLTexture, geometryKind: Geometry, to output: any MTLTexture, into graph: inout PassGraph, heightScale: Float = 1, context: EffectContext = .idle,
+        sourceColorSpace: PixelColorSpace? = nil
+    ) throws(MetalPipelineError) {
         try encodeMapped(
-            base: base, field: geometry, output: output, name: "finish_lit_field",
-            parameters: parameters(
-                context, output: .litColor, destination: output.pixelFormat,
-                field: SIMD4(heightScale, 0, geometryKind.rawValue, (sourceColorSpace ?? context.destination).textureEncoding(base.pixelFormat))), into: &graph)
+            base: base, field: geometry, output: output, function: "finish_lit_field", controls: SIMD3(heightScale, 0, geometryKind.rawValue), context: context, sourceColorSpace: sourceColorSpace,
+            into: &graph)
     }
 
     public func encode(
-        base: any MTLTexture, thicknessAndAngle: any MTLTexture, to output: any MTLTexture, context: EffectContext = .idle, sourceColorSpace: PixelColorSpace? = nil, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
+        base: any MTLTexture, thicknessAndAngle: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle, sourceColorSpace: PixelColorSpace? = nil
+    ) throws(MetalPipelineError) {
         switch pattern {
         case .thinFilm:
-            try encodeMapped(
-                base: base, field: thicknessAndAngle, output: output, name: "finish_film_map",
-                parameters: parameters(context, output: .litColor, destination: output.pixelFormat, field: SIMD4(0, 0, 0, (sourceColorSpace ?? context.destination).textureEncoding(base.pixelFormat))),
-                into: &graph)
+            try encodeMapped(base: base, field: thicknessAndAngle, output: output, function: "finish_film_map", controls: .zero, context: context, sourceColorSpace: sourceColorSpace, into: &graph)
         default: throw .init(subject: "MaterialEffect", reason: .invalidPassUsage("Thickness and angle maps require a thin-film pattern"))
         }
     }
 
     private func encodeMapped(
-        base: any MTLTexture, field: any MTLTexture, output: any MTLTexture, name: String, parameters: VisualShaderParameters, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
-        try VisualShaderParameters.require([base, field].allSatisfy { $0.width == output.width && $0.height == output.height }, name, "Material maps must match the output extent")
-        try parameters.encode(name, output: output, inputs: [base, field], into: &graph)
+        base: any MTLTexture, field: any MTLTexture, output: any MTLTexture, function: String, controls: SIMD3<Float>, context: EffectContext, sourceColorSpace: PixelColorSpace?,
+        into graph: inout PassGraph
+    ) throws(MetalPipelineError) {
+        try PassGraph.require([base, field].allSatisfy { $0.width == output.width && $0.height == output.height }, subject: function, message: "Material maps must match the output extent")
+        let transfer = (sourceColorSpace ?? context.destination).textureEncoding(base.pixelFormat)
+        let constants = parameters(context, output: .litColor, destination: output.pixelFormat, field: SIMD4(controls, transfer))
+        try constants.encode(function, output: output, into: &graph, inputs: [base, field])
     }
 
     // --- [PARAMETERS]

@@ -14,11 +14,7 @@ public enum AccessibilityCall: Sendable { case read, action }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct AccessibilityStatus: StatusCode {
-    public let code: AXError
-
-    public init(_ code: AXError) { self.code = code }
-
+@ErrorStorage(AXError.self, value: \.rawValue) public struct AccessibilityStatus: StatusCode {
     public var name: String {
         switch code {
         case .success: "kAXErrorSuccess"
@@ -42,49 +38,53 @@ public struct AccessibilityStatus: StatusCode {
     }
 }
 
-@CasePathable @ErrorReason public enum WindowServerReason: ClassifyingReason {
-    case privacy(DomainError<PrivacyReason>)
-    case accessibility(AccessibilityStatus)
-    case windowServer(GraphicsStatus)
-    case system(Errno)
-    case foundation(NSError)
-    case imaging(DomainError<ImagingReason>)
-    case absent
-    case invalidValue(AttributeValue.Scalar)
-    case unanswered
-    case unansweredMayHaveRun
-    case notOpen
-    case refused
-    case readBack(AttributeValue.Scalar?)
-    case attempts([DomainError<Self>])
-    case noSuchProcess
-    case unresponsive
-    case noBackingStore
-    case cancelled
+@ErrorStorage public struct WindowServerError: ClassifyingError {
+    @CasePathable @ErrorReason public enum Reason {
+        case privacy(PrivacyError)
+        case accessibility(AccessibilityStatus)
+        case windowServer(GraphicsStatus)
+        case system(Errno)
+        case foundation(NSError)
+        case imaging(ImagingError)
+        case absent
+        case invalidValue(AttributeValue.Scalar)
+        case unanswered
+        case unansweredMayHaveRun
+        case notOpen
+        case refused
+        case readBack(AttributeValue.Scalar?)
+        case attempts([WindowServerError])
+        case noSuchProcess
+        case unresponsive
+        case noBackingStore
+        case cancelled
+    }
 
-    public init(classifying error: any Error) {
-        self = switch error {
-        case is CancellationError: .cancelled
-        case let value as DomainError<PrivacyReason>: .privacy(value)
-        case let value as AccessibilityStatus: .accessibility(value)
-        case let value as GraphicsStatus: .windowServer(value)
-        case let value as Errno: .system(value)
-        case let value as DomainError<ImagingReason>: .imaging(value)
-        default: .foundation(error as NSError)
-        }
+    public init(subject: String, classifying error: any Error) {
+        self.subject = subject
+        self.reason =
+            switch error {
+            case is CancellationError: .cancelled
+            case let value as PrivacyError: .privacy(value)
+            case let value as AccessibilityStatus: .accessibility(value)
+            case let value as GraphicsStatus: .windowServer(value)
+            case let value as Errno: .system(value)
+            case let value as ImagingError: .imaging(value)
+            default: .foundation(error as NSError)
+            }
     }
 }
 
-extension DomainError where Reason == WindowServerReason {
+extension WindowServerError {
     public init(_ code: CGError, subject: String) { self.init(subject: subject, reason: .windowServer(GraphicsStatus(code))) }
 
     public init(_ error: AXError, subject: String, process: pid_t? = nil, call: AccessibilityCall = .read) {
         let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
-        let reason: WindowServerReason =
+        let reason: WindowServerError.Reason =
             switch (error, call) {
             case (.apiDisabled, _):
-                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }))
-                    .map(WindowServerReason.privacy) ?? .accessibility(AccessibilityStatus(error))
+                Permission.accessibility.missing(for: Permission.accessibilityStatus(for: process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(
+                    Self.Reason.privacy) ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun
             case (.cannotComplete, .read): .unanswered

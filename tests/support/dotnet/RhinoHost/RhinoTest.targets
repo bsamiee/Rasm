@@ -23,7 +23,8 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Mac" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == ''">
-        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks', 'RhCore.framework', 'Resources'))</_RhinoResources>
+        <_RhinoFrameworks>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(RhinoApplication)', 'Contents', 'Frameworks'))</_RhinoFrameworks>
+        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoFrameworks)', 'RhCore.framework', 'Resources'))</_RhinoResources>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoBoot)' == 'windows'">
@@ -130,6 +131,7 @@
         <ItemGroup Condition="'$(_RhinoBoot)' == ''">
             <_InsertedLibrary Include="@(_CheckerLibrary);@(NativeAsset->WithMetadataValue('Inserted', 'true')->'$(TargetDir)%(Filename)%(Extension)'->Distinct())" />
             <RuntimeEnvironmentVariable Include="DYLD_INSERT_LIBRARIES" Value="@(_InsertedLibrary, ':')" />
+            <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH" Value="$(_RhinoFrameworks)" />
         </ItemGroup>
         <PropertyGroup Condition="'$(_RhinoBoot)' == 'windows'">
             <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(_RhinoArchitecture)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>

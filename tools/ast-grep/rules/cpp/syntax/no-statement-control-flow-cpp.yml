@@ -3,8 +3,22 @@ language: cpp
 severity: error
 rule:
     any:
-        - kind: if_statement, for_statement, for_range_loop, while_statement, do_statement
+        - pattern: if ($C) { return $A; } else { return $B; }
+        - pattern: if ($C) { return $A; }
+          precedes: { kind: return_statement, has: { regex: '.+' } }
+        - pattern: if ($C) { $DEST = $A; } else { $DEST = $B; }
+        - kind: for_range_loop
+          not: { has: { stopBy: end, kind: 'return_statement, break_statement, co_return_statement' } }
+        - kind: for_statement, while_statement
+          has:
+              field: condition
+              any:
+                  - pattern: $INDEX < $RANGE.size()
+                  - pattern: $INDEX != $RANGE.end()
+                  - pattern: $INDEX < std::size($RANGE)
         - kind: conditional_expression
           has: { regex: '^(?:void\(\)|\(void\)0)$' }
-message: 'statement control flow: visit a variant, continue through `expected` or `optional`, traverse with a ranges algorithm, select a value'
-note: 'A ternary ending in `void()` hides the same branch: change the type that made the question'
+        - pattern: 'std::ranges::for_each($LEND($C ? &$VALUE : nullptr), $EFFECT)'
+        - pattern: 'std::ranges::for_each($LEND($C ? nullptr : &$VALUE), $EFFECT)'
+message: 'Select a value in one expression, continue a typed outcome or traverse with a ranges algorithm'
+note: 'Keep conditional side effects at their host boundary. A void ternary or a manufactured one-element range hides the same branch.'

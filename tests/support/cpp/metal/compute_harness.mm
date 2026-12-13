@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "catch2/matchers.hpp"
+#include "graphics/imaging/pixel_format.h"
 
 namespace rasm::test::metal {
 
@@ -43,12 +44,6 @@ auto valid_group(MTLSize size, MTLSize limit, NSUInteger max_threads) -> bool {
            && volume <= max_threads;
 }
 
-auto checked_row_bytes(MTLSize extent, std::size_t byte_count, NSUInteger requested) -> std::optional<NSUInteger> {
-    const NSUInteger row = requested == 0 ? (byte_count % extent.height == 0 ? byte_count / extent.height : 0) : requested;
-    NSUInteger total{};
-    return row != 0 && !ckd_mul(&total, row, extent.height) && total == byte_count ? std::optional{row} : std::nullopt;
-}
-
 auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& library_path) -> std::expected<id<MTLLibrary>, Compute_error> {
     return require(!library_path.empty(), Compute_failure::library, "Missing metallib path").and_then([device, &library_path] {
         NSURL* const url = [NSURL fileURLWithFileSystemRepresentation:library_path.c_str() isDirectory:NO relativeToURL:nil];
@@ -56,13 +51,6 @@ auto load_library(id<MTLDevice> _Nonnull device, const std::filesystem::path& li
         const auto library = [device newLibraryWithURL:url error:&error];
         return present(library, Compute_failure::library, library_path.string(), error);
     });
-}
-
-auto upload_texture(id<MTLTexture> _Nonnull texture, MTLSize extent, std::span<const std::byte> initial, NSUInteger row_bytes) -> id<MTLTexture> _Nonnull {
-    if (!initial.empty()) {
-        [texture replaceRegion:MTLRegionMake2D(0, 0, extent.width, extent.height) mipmapLevel:0 withBytes:initial.data() bytesPerRow:row_bytes];
-    }
-    return texture;
 }
 
 auto load_function(id<MTLLibrary> _Nonnull library, std::string_view entry) -> std::expected<id<MTLFunction>, Compute_error> {
@@ -131,20 +119,40 @@ auto Compute_harness::buffer(std::span<const std::byte> bytes) const -> std::exp
     }
 }
 
+auto Compute_harness::footprint(MTLSize extent, MTLPixelFormat format, NSUInteger pitch) const -> std::optional<Footprint> {
+    const auto [block, component, channels] = pixel_format_layout(format, MTLBlitOptionNone);
+    NSUInteger row{};
+    const bool fits = nonempty(extent) && extent.depth == 1 && block.bytes != 0 && !ckd_mul(&row, 1 + (extent.width - 1) / block.width, block.bytes);
+    const auto stride = pitch == 0 ? row : pitch;
+    const auto maximum_row_blocks = pixel_transfer_maximum_row_blocks(device_, MTLTextureType2D, block);
+    NSUInteger preceding{};
+    NSUInteger total{};
+    return fits && stride >= row && stride % block.bytes == 0 && stride / block.bytes <= maximum_row_blocks && !ckd_mul(&preceding, stride, (extent.height - 1) / block.height)
+               && !ckd_add(&total, preceding, row)
+               ? std::optional{Footprint{.row_bytes = stride, .required_bytes = total, .block_bytes = block.bytes, .component = component, .channels = channels}}
+               : std::nullopt;
+}
+
 auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial, NSUInteger bytes_per_row) const
     -> std::expected<id<MTLTexture>, Compute_error> {
     @autoreleasepool {
-        return require(nonempty(extent) && extent.depth == 1U, Compute_failure::texture, "Expected a nonempty 2D texture").and_then([&] {
-            const auto row = initial.empty() ? std::optional<NSUInteger>{0U} : checked_row_bytes(extent, initial.size(), bytes_per_row);
-            return require(row.has_value(), Compute_failure::texture, "Initial image has an invalid row stride")
-                .and_then([&] {
-                    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
-                    descriptor.storageMode = MTLStorageModeShared;
-                    descriptor.usage = usage;
-                    return present([device_ newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture");
-                })
-                .transform([&](id<MTLTexture> _Nonnull texture) { return upload_texture(texture, extent, initial, *row); });
-        });
+        const auto layout = initial.empty() ? std::nullopt : footprint(extent, format, bytes_per_row);
+        const bool upload = initial.empty() ? bytes_per_row == 0 : layout && layout->required_bytes <= initial.size();
+        return require(nonempty(extent) && extent.depth == 1 && format != MTLPixelFormatInvalid && format != MTLPixelFormatUnspecialized,
+            Compute_failure::texture,
+            "Expected a nonempty 2D texture with a concrete format")
+            .and_then([&] { return require(upload, Compute_failure::texture, "Initial image has an invalid size or row stride"); })
+            .and_then([&] {
+                MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:extent.width height:extent.height mipmapped:NO];
+                descriptor.storageMode = MTLStorageModeShared;
+                descriptor.usage = usage;
+                return present([device_ newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate shared texture");
+            })
+            .transform([&](id<MTLTexture> _Nonnull texture) {
+                std::ranges::for_each(layout,
+                    [&](const Footprint& image) { [texture replaceRegion:MTLRegionMake2D(0, 0, extent.width, extent.height) mipmapLevel:0 withBytes:initial.data() bytesPerRow:image.row_bytes]; });
+                return texture;
+            });
     }
 }
 
@@ -164,14 +172,15 @@ auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<c
 
 auto rgba32f_pass(const Compute_harness& harness, std::string_view entry, MTLSize extent, std::span<const Buffer_binding> buffers, std::span<const std::array<float, 4>> input_pixels)
     -> std::vector<std::array<float, 4>> {
-    const id<MTLTexture> output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
-    const id<MTLTexture> input = input_pixels.empty() ? nil : checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(input_pixels)));
+    constexpr auto format = MTLPixelFormatRGBA32Float;
+    const id<MTLTexture> output = checked(harness.texture(extent, format, MTLTextureUsageShaderWrite));
+    const id<MTLTexture> input = input_pixels.empty() ? nil : checked(harness.texture(extent, format, MTLTextureUsageShaderRead, std::as_bytes(input_pixels)));
     const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
     const auto active = std::span{textures}.first(input_pixels.empty() ? 1UZ : textures.size());
     const auto dispatched = harness.dispatch(entry, extent, buffers, std::nullopt, active);
     INFO(dispatched.error_or(Compute_error{}).detail);
     REQUIRE_THAT(dispatched, expected_value());
-    return checked(harness.read_texture<std::array<float, 4>>(output));
+    return checked(harness.read_texture<std::array<float, 4>>(output, format));
 }
 
 auto assert_pixels(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, double tolerance) -> void {

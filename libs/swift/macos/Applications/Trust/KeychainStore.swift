@@ -1,5 +1,4 @@
 package import CasePaths
-package import Encoding
 package import Foundation
 package import LocalAuthentication
 package import Security
@@ -22,7 +21,7 @@ package import Security
             }
         }
 
-        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet], subject: String = "access control") throws(DomainError<TrustReason>) -> SecAccessControl {
+        package func accessControl(_ flags: SecAccessControlCreateFlags = [.biometryCurrentSet], subject: String = "access control") throws(TrustError) -> SecAccessControl {
             switch try obtain(subject, { unsafe SecAccessControlCreateWithFlags(nil, constant, flags, $0) }) {
             case let control?: control
             case nil: throw .init(subject: subject, status: errSecParam)
@@ -102,11 +101,11 @@ package import Security
 
     // --- [OPERATIONS]
 
-    package func read(_ item: Item, context: LAContext? = nil) throws(DomainError<TrustReason>) -> Data? {
+    package func read(_ item: Item, context: LAContext? = nil) throws(TrustError) -> Data? {
         try matching(item.attributes, [kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne], context: context, subject: item.subject)
     }
 
-    package func accounts(forService service: String, context: LAContext? = nil) throws(DomainError<TrustReason>) -> [String] {
+    package func accounts(forService service: String, context: LAContext? = nil) throws(TrustError) -> [String] {
         let items: [[String: Any]]? = try matching(
             [kSecClass: kSecClassGenericPassword, kSecAttrService: service], [kSecReturnAttributes: true, kSecMatchLimit: kSecMatchLimitAll], context: context, subject: service)
         return (items ?? []).compactMap { item in item[kSecAttrAccount as String] as? String }.sorted()
@@ -114,7 +113,7 @@ package import Security
 
     @discardableResult package func save(
         _ data: Data, for item: Item, accessibility: Accessibility = .afterFirstUnlock, accessControl flags: SecAccessControlCreateFlags? = nil, context: LAContext? = nil
-    ) throws(DomainError<TrustReason>) -> Bool {
+    ) throws(TrustError) -> Bool {
         let match = query(item.attributes, context: context)
         let changes = try protection(accessibility, accessControl: flags, subject: item.subject).merging([kSecValueData: data]) { _, value in value }
         let entry = match.merging(changes) { _, value in value } as CFDictionary
@@ -133,7 +132,7 @@ package import Security
         }
     }
 
-    @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(DomainError<TrustReason>) -> Bool {
+    @discardableResult package func delete(_ item: Item, context: LAContext? = nil) throws(TrustError) -> Bool {
         switch SecItemDelete(query(item.attributes, context: context) as CFDictionary) {
         case errSecSuccess: true
         case errSecItemNotFound: false
@@ -150,7 +149,7 @@ package import Security
         return Dictionary((parts + [scope, [kSecUseAuthenticationContext: context]]).joined().compactMap { key, value in value.map { present in (key, present) } }) { _, value in value }
     }
 
-    func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?, subject: String) throws(DomainError<TrustReason>) -> [CFString: Any] {
+    func protection(_ accessibility: Accessibility, accessControl flags: SecAccessControlCreateFlags?, subject: String) throws(TrustError) -> [CFString: Any] {
         switch (self, flags) {
         case (.fileBased, _): [:]
         case (.dataProtection, nil): [kSecAttrAccessible: accessibility.constant]
@@ -158,7 +157,7 @@ package import Security
         }
     }
 
-    private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?, subject: String) throws(DomainError<TrustReason>) -> Value? {
+    private func matching<Value>(_ attributes: [CFString: Any?], _ request: [CFString: Any?], context: LAContext?, subject: String) throws(TrustError) -> Value? {
         switch copied({ (result: UnsafeMutablePointer<CFTypeRef?>) in unsafe SecItemCopyMatching(query(attributes, request, context: context) as CFDictionary, result) }) {
         case (errSecSuccess, let value as Value): value
         case (errSecSuccess, _): throw .init(subject: subject, reason: .invalidData)

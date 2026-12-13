@@ -1,5 +1,6 @@
+internal import CoreFoundation
 public import CoreGraphics
-public import Encoding
+@unsafe @preconcurrency internal import CoreImage
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -25,7 +26,7 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 
     public init?(columns: Int, rows: Int, values: [Float]) { self.init(columns: columns, rows: rows, vectors: values.map { SIMD2($0, 0) }) }
 
-    fileprivate func texture(on device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+    fileprivate func texture(on device: any MTLDevice) throws(MetalPipelineError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: columns, height: rows, mipmapped: false)
         descriptor.usage = .shaderRead
         descriptor.storageMode = .shared
@@ -44,6 +45,56 @@ public struct TransitionFieldGrid: Equatable, Sendable {
 }
 
 public enum ImageTransition: Equatable, Sendable {
+    public struct Pixels: Sendable {
+        public let space: PixelColorSpace
+        public let alpha: ImageTexture.Alpha
+
+        public init(space: PixelColorSpace, alpha: ImageTexture.Alpha = .premultiplied) {
+            self.space = space
+            self.alpha = alpha
+        }
+
+        public init?(contract: PixelContract, role: ColorRole) {
+            let space = contract.colorSpaceName(for: role).flatMap { name in PixelColorSpace.allCases.first { CFEqual($0.name, name) } }
+            switch (space, contract.alphaMode(for: role)) {
+            case (let space?, .premultiplied): self.init(space: space, alpha: .premultiplied)
+            case (let space?, .unpremultiplied): self.init(space: space, alpha: .straight)
+            case (let space?, .none): self.init(space: space, alpha: .opaque)
+            default: return nil
+            }
+        }
+
+        private static func storage(_ format: MTLPixelFormat) -> Self {
+            let space: PixelColorSpace =
+                switch format {
+                case _ where format.appliesSRGBTransfer: .sRGB
+                case .r8Unorm, .rg8Unorm, .rgba8Unorm, .bgra8Unorm: .sRGB
+                case PixelContract.sdr.drawablePixelFormat: PixelContract.sdr.drawableColorSpace
+                default: .extendedLinearDisplayP3
+                }
+            return Self(space: space)
+        }
+
+        private func binding(for format: MTLPixelFormat) -> UInt8 {
+            let association: PairedTransitionAlpha =
+                switch alpha {
+                case .premultiplied: .premultiplied
+                case .straight: .straight
+                case .opaque: .opaque
+                }
+            return UInt8(space.textureEncoding(format)) | association.rawValue
+        }
+
+        fileprivate static func bindings(
+            _ pixels: (source: Self?, destination: Self?, output: Self?), from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture
+        ) -> SIMD4<UInt8> {
+            SIMD4(
+                (pixels.source ?? .storage(source.pixelFormat)).binding(for: source.pixelFormat),
+                destination.map { image in (pixels.destination ?? .storage(image.pixelFormat)).binding(for: image.pixelFormat) } ?? 0,
+                (pixels.output ?? .storage(output.pixelFormat)).binding(for: output.pixelFormat), 0)
+        }
+    }
+
     public enum Map: Equatable, Sendable {
         case direction(Angle)
         case radial(UnitPoint = .center)
@@ -114,28 +165,36 @@ public enum ImageTransition: Equatable, Sendable {
         let field = frame.field?.values ?? []
         let suffix = destination == nil ? "clear" : "image"
         let name = "transition_\(frame.name.rawValue)_\(suffix)"
-        let shaders: [Shader.Argument] = [.boundingRect, .data(bytes), .floatArray(field), .workingColors(frame.uniforms.tint, frame.uniforms.ground)] + (destination.map { [.image($0)] } ?? [])
+        let palette = VisualShaderParameters.destinationColorProbes + [frame.uniforms.tint, frame.uniforms.ground].map(EffectContext.color(inLinearDisplayP3:))
+        let shaders: [Shader.Argument] = [.boundingRect, .data(bytes), .floatArray(field), .colorArray(palette)] + (destination.map { [.image($0)] } ?? [])
         let shader = Shader(function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: name), arguments: shaders)
         return .layer(shader, maxSampleOffset: CGSize(width: frame.reach.x, height: frame.reach.y))
     }
 
+    /// Each texture can declare its own gamut, transfer function, and alpha association.
+    /// Omitted roles use premultiplied alpha and infer sRGB for sRGB formats and eight-bit UNorm,
+    /// the SDR drawable color space for its packed format, and extended linear Display P3 otherwise.
+    /// Declare a role explicitly whenever its color space or alpha association differs.
+    /// Metal sRGB formats apply their transfer to shader-domain RGB. For premultiplied textures, this RGB is already associated.
+    /// An opaque output composites coverage over black.
     public func encode(
         from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, field: (any MTLTexture)? = nil,
-        context: EffectContext = .idle, budget: EffectBudget = .full
-    ) throws(DomainError<MetalPipelineReason>) {
+        pixels: (source: Pixels?, destination: Pixels?, output: Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+    ) throws(MetalPipelineError) {
         let transition = budget.prefersTransitionCrossfade ? Self.linearCrossfade() : self
         let frame = transition.resolve(at: progress, size: CGSize(width: output.width, height: output.height), context: context, budget: budget)
-        let (uniforms, input): (PairedTransitionUniforms, (any MTLTexture)?) = try { () throws(DomainError<MetalPipelineReason>) in
+        let bindings = Pixels.bindings(pixels, from: source, to: destination, into: output)
+        let (uniforms, input): (PairedTransitionUniforms, (any MTLTexture)?) = try { () throws(MetalPipelineError) in
+            var uniforms = frame.uniforms
+            uniforms.pixelFormats = bindings
             switch (budget.prefersTransitionCrossfade ? nil : field, transition) {
             case (.some(let texture), .mapWipe), (.some(let texture), .displaceCrossfade), (.some(let texture), .tileFlip):
-                var uniforms = frame.uniforms
                 uniforms.field = .texture
                 return (uniforms, texture)
-            case (.some, _): throw DomainError<MetalPipelineReason>(subject: frame.name.rawValue, reason: .invalidPassUsage("This transition has no external field"))
+            case (.some, _): throw MetalPipelineError(subject: frame.name.rawValue, reason: .invalidPassUsage("This transition has no external field"))
             case (.none, _):
-                var uniforms = frame.uniforms
                 uniforms.field = frame.field == nil ? uniforms.field : .texture
-                return (uniforms, try frame.field.map { value throws(DomainError<MetalPipelineReason>) in try value.texture(on: output.device) })
+                return (uniforms, try frame.field.map { value throws(MetalPipelineError) in try value.texture(on: output.device) })
             }
         }()
         try dispatchEffectKernel("pair_\(frame.name.rawValue)_kernel", uniforms: uniforms, output: output, reads: [source, destination, input, nil], graph: &graph)
@@ -268,12 +327,13 @@ extension ImageTransition.Map {
 extension PairedTransitionUniforms {
     internal init(
         progress: Float, parameters: SIMD4<Float> = .zero, timing: SIMD4<Float> = .zero, fromRect: SIMD4<Float> = .zero, toRect: SIMD4<Float> = .zero, tint: SIMD4<Float> = .zero,
-        ground: SIMD4<Float> = .zero, field: PairedTransitionField = .direction, grid: TransitionFieldGrid? = nil, taps: UInt32 = 1, seed: UInt32 = 0, inverted: Bool = false, fieldPacking: UInt32 = 0
+        ground: SIMD4<Float> = .zero, field: PairedTransitionField = .direction, grid: TransitionFieldGrid? = nil, taps: UInt32 = 1, seed: UInt32 = 0, inverted: Bool = false,
+        pixelFormats: SIMD4<UInt8> = .zero
     ) {
         self.init(
             parameters: parameters, timing: timing, fromRect: fromRect, toRect: toRect, tint: tint, ground: ground,
             fieldSize: grid.map { grid in SIMD2(UInt32(grid.columns), UInt32(grid.rows)) } ?? .zero, progress: progress, taps: taps, field: field, seed: seed, invert: inverted ? 1 : 0,
-            fieldPacking: fieldPacking)
+            pixelFormats: pixelFormats)
     }
 }
 
@@ -309,32 +369,39 @@ public enum RenderedImageTransition: Sendable {
     case depthPush(from: any MTLTexture, to: any MTLTexture, direction: Angle = .zero, strength: CGFloat = 80, steps: Int = 24)
     case shardBreak(ShardTransition.Prepared)
 
+    /// Pixel roles and storage-based defaults match `ImageTransition.encode`.
+    /// Shards blend in linear premultiplied color before conversion to the output role.
+    /// The destination fades in beneath moving shards, and the rim tint preserves their source coverage.
     public func encode(
-        from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil, context: EffectContext = .idle,
-        budget: EffectBudget = .full
-    ) throws(DomainError<MetalPipelineReason>) {
+        from source: any MTLTexture, progress: CGFloat, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
+        pixels: (source: ImageTransition.Pixels?, destination: ImageTransition.Pixels?, output: ImageTransition.Pixels?) = (nil, nil, nil), context: EffectContext = .idle, budget: EffectBudget = .full
+    ) throws(MetalPipelineError) {
         let p = transitionProgress(progress)
+        let formats = ImageTransition.Pixels.bindings(pixels, from: source, to: destination, into: output)
         switch self {
         case _ where budget.prefersTransitionCrossfade:
-            try ImageTransition.linearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, context: context, budget: budget)
+            try ImageTransition.linearCrossfade().encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, context: context, budget: budget)
         case .bokehDissolve(let aperture, let radius, let highlightGain, let seed):
             let reach = max(0, radius) * budget.sampleScale
-            let footprint = reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze)
-            let from = try bokehPyramid(source, radius: footprint, graph: &graph)
-            let to = try destination.map { source throws(DomainError<MetalPipelineReason>) in try bokehPyramid(source, radius: footprint, graph: &graph) }
+            let footprint = p > 0 && p < 1 ? reach * sin(CGFloat(p) * .pi) / min(1, aperture.squeeze) : 0
+            let from = try bokehPyramid(source, format: formats.x, radius: footprint, graph: &graph)
+            let to = try destination.map { image throws(MetalPipelineError) in try bokehPyramid(image, format: formats.y, radius: footprint, graph: &graph) }
             let uniforms = PairedTransitionUniforms(
                 progress: p, parameters: SIMD4(Float(reach), Float(max(0, highlightGain)), Float(aperture.roundness), Float(aperture.squeeze)),
-                timing: SIMD4(Float(aperture.rotation.radians), 0, 0, Float(aperture.obstruction)), taps: UInt32(aperture.blades), seed: seed)
-            try dispatchEffectKernel("pair_bokeh_dissolve_kernel", uniforms: uniforms, output: output, reads: [from, to], graph: &graph)
+                timing: SIMD4(Float(aperture.rotation.radians), 0, 0, Float(aperture.obstruction)), taps: UInt32(aperture.blades), seed: seed,
+                pixelFormats: SIMD4(from.format, to?.format ?? 0, formats.z, 0))
+            try dispatchEffectKernel("pair_bokeh_dissolve_kernel", uniforms: uniforms, output: output, reads: [from.texture, to?.texture], graph: &graph)
         case .flowMorph(let forward, let backward, let confidence, let strength, let consistency, let maximumTravel):
-            let uniforms = PairedTransitionUniforms(progress: p, parameters: SIMD4(Float(max(0.0001, consistency)), transitionProgress(strength), Float(max(0.0002, maximumTravel)), 0))
+            let uniforms = PairedTransitionUniforms(
+                progress: p, parameters: SIMD4(Float(max(0.0001, consistency)), transitionProgress(strength), Float(max(0.0002, maximumTravel)), 0), pixelFormats: formats)
             try dispatchEffectKernel("pair_flow_morph_kernel", uniforms: uniforms, output: output, reads: [source, destination, forward, backward, confidence], graph: &graph)
         case .depthPush(let fromDepth, let toDepth, let direction, let strength, let steps):
             let samples = min(64, max(4, Int(Double(min(64, max(4, steps))) * budget.sampleScale)))
             let uniforms = PairedTransitionUniforms(
-                progress: p, parameters: SIMD4(Float(max(0, strength) * budget.sampleScale), Float(direction.radians), 0, 0), field: .texture, taps: UInt32(samples), fieldPacking: 1)
+                progress: p, parameters: SIMD4(Float(max(0, strength) * budget.sampleScale), Float(direction.radians), 0, 0), field: .texture, taps: UInt32(samples),
+                pixelFormats: SIMD4(formats.x, formats.y, formats.z, 1))
             try dispatchEffectKernel("pair_depth_push_kernel", uniforms: uniforms, output: output, reads: [source, destination, fromDepth, toDepth], graph: &graph)
-        case .shardBreak(let prepared): try prepared.encode(from: source, to: destination, progress: p, into: output, context: context, graph: &graph)
+        case .shardBreak(let prepared): try prepared.encode(from: source, to: destination, progress: p, into: output, pixelFormats: formats, context: context, graph: &graph)
         }
     }
 }
@@ -348,33 +415,45 @@ extension EffectBudget {
     }
 }
 
-private func bokehPyramid(_ source: any MTLTexture, radius: CGFloat, graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> any MTLTexture {
+private func bokehPyramid(_ source: any MTLTexture, format: UInt8, radius: CGFloat, graph: inout PassGraph) throws(MetalPipelineError) -> (texture: any MTLTexture, format: UInt8) {
     let footprint = min(max(1, radius / 5), CGFloat(max(source.width, source.height)))
     let levels = Int(ceil(log2(footprint))) + 1
     switch source.textureType {
     case .type2D where source.device === graph.commandQueue.device && !source.isFramebufferOnly: break
     default: throw .init(subject: "BokehDissolve", reason: .invalidPassUsage("The source must be a readable two-dimensional texture on the graph device"))
     }
-    switch levels {
-    case ...source.mipmapLevelCount: return source
+    let linearize = format & 3 >= 2 || format & PairedTransitionAlpha.straight.rawValue != 0
+    switch (levels, linearize) {
+    case (...1, _), (...source.mipmapLevelCount, false): return (source, format)
     default:
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: source.pixelFormat, width: source.width, height: source.height, mipmapped: true)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: linearize ? PixelContract.sdr.pixelFormat(for: .working) : source.pixelFormat, width: source.width, height: source.height, mipmapped: true)
         descriptor.mipmapLevelCount = min(descriptor.mipmapLevelCount, levels)
         descriptor.storageMode = .private
-        descriptor.usage = .shaderRead
+        descriptor.usage = linearize ? [.shaderRead, .shaderWrite] : .shaderRead
         let pyramid: any MTLTexture =
             switch source.device.makeTexture(descriptor: descriptor) {
             case .some(let texture): texture
             case .none: throw .init(subject: "BokehDissolve", reason: .resourceCreationFailed("Bokeh mip pyramid"))
             }
-        graph.residency.retain(source)
         graph.residency.retain(pyramid)
-        let dependencies = [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: pyramid, access: .write(stages: .blit))]
+        let copySource = linearize ? nil : source
+        switch copySource {
+        case nil:
+            try dispatchEffectKernel(
+                "pair_linear_crossfade_kernel", uniforms: PairedTransitionUniforms(progress: 0, pixelFormats: SIMD4(format, 0, 0, 0)), output: pyramid, reads: [source, nil, nil, nil], graph: &graph)
+        case let texture?: graph.residency.retain(texture)
+        }
+        let dependencies = [PassResourceUsage(resource: pyramid, access: .readWrite(stages: .blit))] + (linearize ? [] : [PassResourceUsage(resource: source, access: .read(stages: .blit))])
         try graph.computePass(label: "Bokeh mip pyramid", usages: dependencies) { scope in
-            scope.encoder.copy(sourceTexture: source, sourceSlice: 0, sourceLevel: 0, destinationTexture: pyramid, destinationSlice: 0, destinationLevel: 0, sliceCount: 1, levelCount: 1)
-            scope.barrier(afterEncoderStages: .blit, beforeEncoderStages: .blit)
+            switch copySource {
+            case nil: ()
+            case let source?:
+                scope.encoder.copy(sourceTexture: source, sourceSlice: 0, sourceLevel: 0, destinationTexture: pyramid, destinationSlice: 0, destinationLevel: 0, sliceCount: 1, levelCount: 1)
+                scope.barrier(afterEncoderStages: .blit, beforeEncoderStages: .blit)
+            }
             scope.encoder.generateMipmaps(texture: pyramid)
         }
-        return pyramid
+        return (pyramid, linearize ? 0 : format)
     }
 }

@@ -100,7 +100,7 @@ describe('static catalog validation (zero DB)', () => {
             },
             {
                 label: 'SQLite text search over non-integer key',
-                tables: Array.make(Table.make('notes', { id: Column.Uuid, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } })),
+                tables: Array.make(Table.make('notes', { id: Column.Uuid, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } })),
                 findings: [{ table: 'notes', columns: ['id'], reason: { _tag: 'Unsupported', refusal: 'search' } }],
             },
             {
@@ -175,7 +175,7 @@ describe('static catalog validation (zero DB)', () => {
             },
             {
                 label: 'declared text search',
-                tables: Array.make(Table.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } })),
+                tables: Array.make(Table.make('worded', { id: Schema.String, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } })),
                 findings: [{ table: 'worded', columns: ['title'], reason: { _tag: 'Unsupported', refusal: 'fulltext' } }],
             },
             {
@@ -233,7 +233,7 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
         assert.isTrue(Equal.equals(original.rename(Function.identity), original));
         assert.strictEqual(snaked.name, 'user_profiles');
         assert.strictEqual(snaked.columns['planName']?.name, 'plan_name');
-        assert.deepStrictEqual(original.jsonPaths, ['$."plan"', '$."nested"."tier"']);
+        assert.deepStrictEqual(original.jsonPaths(), ['$."plan"', '$."nested"."tier"']);
     });
 
     it.effect(
@@ -255,7 +255,7 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
                         { columns: ['noteId'], table: second },
                         { columns: ['otherId'], table: second },
                     ],
-                    search: { columns: ['status'], tokenizer: { configuration: 'english', filters: ['unaccent'], tokenize: 'unicode61' } },
+                    search: { columns: ['status'], tokenizer: Table.Tokenizer.Words({ configuration: 'english', filters: ['unaccent'], tokenize: 'unicode61' }) },
                     retired: ['legacy_a', 'legacy_b'],
                     retiredIndexes: [['b'], ['a']],
                     mergeTree: { expires: { column: 'at', after: '1 hour' }, codecs: { amount: ['Delta', 'ZSTD'], at: ['DoubleDelta', 'ZSTD'] } },
@@ -274,7 +274,7 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
                         { columns: ['otherId'], table: second },
                         { columns: ['noteId'], table: second },
                     ],
-                    search: { columns: ['status'], tokenizer: { tokenize: 'unicode61', filters: ['unaccent'], configuration: 'english' } },
+                    search: { columns: ['status'], tokenizer: Table.Tokenizer.Words({ tokenize: 'unicode61', filters: ['unaccent'], configuration: 'english' }) },
                     retired: ['legacy_b', 'legacy_a'],
                     retiredIndexes: [['a'], ['b']],
                     mergeTree: { expires: { column: 'at', after: Duration.nanos(3_600_000_000_000n) }, codecs: { at: ['DoubleDelta', 'ZSTD'], amount: ['Delta', 'ZSTD'] } },

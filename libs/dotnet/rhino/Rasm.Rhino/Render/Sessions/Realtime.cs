@@ -172,7 +172,7 @@ public abstract class DefinedRealtimeEngine<TSelf> : RealtimeDisplayMode where T
     private IO<Unit> Started(RealtimeTarget target, RhinoDoc doc, ViewInfo view, ViewportInfo viewport) =>
         (from opened in Products.Replace(_sessions,
              from sized in IO.lift(() => target.Window.SetSize(target.Size))
-             from added in RenderWindows.AddRequested(target.Window)
+             from added in RenderWindowScope.Borrow(target.Window).AddRequested()
              from now in IO.lift(TSelf.Definition.Clock.GetCurrentInstant)
              let passes = MaxPasses
              from attached in Attached

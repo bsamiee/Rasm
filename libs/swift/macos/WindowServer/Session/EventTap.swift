@@ -1,9 +1,43 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
-package import Encoding
 internal import Foundation
+internal import PrivateSPI
 internal import Synchronization
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+package struct DockSwipe: Equatable, Sendable {
+    package enum Motion: Int64, Equatable, Sendable { case horizontal = 1, vertical = 2, pinch = 3 }
+
+    package enum Phase: Int64, Equatable, Sendable { case began = 1, changed = 2, ended = 4, cancelled = 8 }
+
+    private static let hidType = CGEventField(rawValue: 110)
+    private static let motionField = CGEventField(rawValue: 123)
+    private static let phaseField = CGEventField(rawValue: 132)
+    private static let dockSwipeHIDType: Int64 = 23
+
+    package let senderID: UInt64
+    package let motion: Motion
+    package let phase: Phase
+
+    package init(senderID: UInt64, motion: Motion, phase: Phase) { (self.senderID, self.motion, self.phase) = (senderID, motion, phase) }
+
+    package init?(_ event: CGEvent) {
+        switch unsafe (
+            Self.hidType.map(event.getIntegerValueField), Self.motionField.map(event.getIntegerValueField).flatMap(Motion.init(rawValue:)),
+            Self.phaseField.map(event.getIntegerValueField).flatMap(Phase.init(rawValue:)), event.getIntegerValueField(.eventSourceUnixProcessID), CGEventCopyIOHIDEvent, IOHIDEventGetSenderID
+        ) {
+        case let (type?, motion?, phase?, 0, copy?, senderID?) where event.type == .dockControl && type == Self.dockSwipeHIDType:
+            let sender = unsafe copy(event).map { hid in unsafe senderID(hid.takeRetainedValue()) } ?? 0
+            switch sender {
+            case 0: return nil
+            default: self.init(senderID: sender, motion: motion, phase: phase)
+            }
+        default: return nil
+        }
+    }
+}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,7 +67,7 @@ package final class EventTap: Sendable {
     package init(
         location: CGEventTapLocation, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap,
         thread: DedicatedRunLoopThread = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive), handler: @escaping @Sendable (CGEventType, CGEvent) -> CGEvent?
-    ) throws(DomainError<WindowServerReason>) {
+    ) throws(WindowServerError) {
         let registration = tapHandlers.register(handler)
         let port: CFMachPort =
             switch unsafe CGEvent.tapCreate(
@@ -44,14 +78,14 @@ package final class EventTap: Sendable {
                 }, userInfo: registration.context)
             {
             case let port?: port
-            case nil: throw DomainError<WindowServerReason>(subject: "CGEventTapCreate", reason: .refused)
+            case nil: throw WindowServerError(subject: "CGEventTapCreate", reason: .refused)
             }
         let source: RunLoopSource
         switch CFMachPortCreateRunLoopSource(nil, port, 0) {
         case let created?: source = RunLoopSource(source: created, runLoop: thread.runLoop, port: port)
         case nil:
             CFMachPortInvalidate(port)
-            throw DomainError<WindowServerReason>(subject: "CFMachPortCreateRunLoopSource", reason: .refused)
+            throw WindowServerError(subject: "CFMachPortCreateRunLoopSource", reason: .refused)
         }
         CGEvent.tapEnable(tap: port, enable: true)
         live = Mutex(Live(port: port, source: source, registration: registration, thread: thread))

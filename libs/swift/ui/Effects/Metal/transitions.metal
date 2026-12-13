@@ -21,14 +21,15 @@ static inline auto transition_mask(const float progress, const float moving) -> 
     const bool horizontal = uniforms.edge >= 2U;
     const bool mirrored = metal::select(uniforms.edge == 0U, (uniforms.edge == 2U) == (uniforms.rtl != 0U), horizontal);
     const float2 axis = float2(bool2(horizontal, !horizontal));
-    const float along = metal::dot(uv, axis);
-    const float wave = gradient_noise(2, float4(uv * 6.0F, 0.0F, 0.0F), 71U, gradient_shift(71U)) * metal::max(uniforms.params.x, 0.01F);
+    const float2 flow = mirrored ? -axis : axis;
+    const float2 flow_uv = metal::select(uv, 1.0F - uv, flow < 0.0F);
+    const float wave = gradient_noise(2, float4(flow_uv * 6.0F, 0.0F, 0.0F), 71U, gradient_shift(71U)) * uniforms.params.x;
     const float edge_pos = progress * 1.15F - 0.075F;
-    const float signed_d = metal::select(along, 1.0F - along, mirrored) + wave - edge_pos;
+    const float signed_d = metal::dot(flow_uv, axis) + wave - edge_pos;
     const float mask = metal::smoothstep(-0.04F, 0.04F, signed_d);
     const float meniscus = metal::fast::exp(-576.0F * signed_d * signed_d);
     const half4 base = swiftui_sample_clamped(layer, position, bounds);
-    const half4 sampled = meniscus == 0.0F ? base : swiftui_sample_clamped(layer, position + axis * (meniscus * 8.0F), bounds);
+    const half4 sampled = meniscus == 0.0F ? base : swiftui_sample_clamped(layer, position + flow * (meniscus * uniforms.params.y), bounds);
     const half alpha = metal::min(sampled.a, base.a);
     const half scale = alpha / metal::max(sampled.a, 1e-4H);
     const half4 wiped = half4(sampled.rgb * scale, alpha) * half(mask);
@@ -162,6 +163,7 @@ static inline auto transition_layer(const float2 position,
     const float2 to_extent,
     const To to,
     const Step step,
+    const bool bounded,
     const device void* const uniforms_ptr,
     const int uniforms_size,
     const device float* const samples,
@@ -169,23 +171,23 @@ static inline auto transition_layer(const float2 position,
     const device half4* const palette,
     const int palette_count) -> half4 {
     const Pair_location location{swiftui_normalized_uv(position, bounds), metal::max(bounds.zw, 1e-4F), bounds.zw, to_extent};
-    const bool encoded = palette_count < 3 || pair_encoded_working_space(palette[0]);
+    const Pair_pixel_format format(palette_count >= 4 ? swiftui_display_encoding(palette[0], palette[1]) : 3U);
     const shader_paired_transition_uniforms stored = load_uniforms<shader_paired_transition_uniforms>(uniforms_ptr, uniforms_size);
-    const auto with_palette = [&] {
+    const auto apply = [&] {
         shader_paired_transition_uniforms result = stored;
-        result.tint = unpremultiply(pair_linearize(float4(palette[1]), encoded));
-        result.ground = unpremultiply(pair_linearize(float4(palette[2]), encoded));
-        return result;
+        result.tint = palette_count >= 4 ? unpremultiply(format.decode(float4(palette[2]))) : float4(display_decoded(stored.tint.rgb, 1U), stored.tint.a);
+        result.ground = palette_count >= 4 ? unpremultiply(format.decode(float4(palette[3]))) : float4(display_decoded(stored.ground.rgb, 1U), stored.ground.a);
+        const auto from = [&](const float2 uv) { return format.decode(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw))); };
+        const auto incoming = [&](const float2 uv) { return format.decode(to(uv)); };
+        const auto field = [&](const float2 uv) { return transition_field(samples, sample_count, stored.field_size, uv); };
+        const Pair_sources inputs{from, incoming, field};
+        return format.encode(step(location, result, inputs));
     };
-    const shader_paired_transition_uniforms uniforms = palette_count >= 3 ? with_palette() : stored;
-    const auto from = [&](const float2 uv) { return pair_linearize(float4(layer.sample(bounds.xy + metal::saturate(uv) * bounds.zw)), encoded); };
-    const auto incoming = [&](const float2 uv) { return pair_linearize(to(uv), encoded); };
-    const auto field = [&](const float2 uv) { return transition_field(samples, sample_count, uniforms.field_size, uv); };
-    const Pair_sources inputs{from, incoming, field};
-    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(pair_encode_srgb(step(location, uniforms, inputs), encoded)) : half4(0.0H);
+    const auto endpoint = [&](const bool incoming) { return incoming ? to(location.uv) : float4(layer.sample(position)); };
+    return metal::all(location.uv == metal::saturate(location.uv)) ? half4(bounded ? pair_transition(stored.progress, endpoint, apply) : apply()) : half4(0.0H);
 }
 
-#define PAIRED_TRANSITION_ENTRY(Name, Apply) \
+#define PAIRED_TRANSITION_ENTRY(Name, Bounded) \
     [[stitchable]] half4 transition_##Name##_clear(const float2 position, \
         const SwiftUI::Layer layer, \
         const float4 bounds, \
@@ -196,8 +198,8 @@ static inline auto transition_layer(const float2 position,
         const device half4* const palette, \
         const int colors) { \
         const auto clear = [](const float2) { return float4(0.0F); }; \
-        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return Apply(point, state, input); }; \
-        return transition_layer(position, layer, bounds, float2(0.0F), clear, apply, uniforms, size, values, count, palette, colors); \
+        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return pair_##Name(point, state, input); }; \
+        return transition_layer(position, layer, bounds, float2(0.0F), clear, apply, Bounded, uniforms, size, values, count, palette, colors); \
     } \
     [[stitchable]] half4 transition_##Name##_image(const float2 position, \
         const SwiftUI::Layer layer, \
@@ -211,25 +213,19 @@ static inline auto transition_layer(const float2 position,
         const metal::texture2d<half> destination) { \
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear); \
         const auto to = [&](const float2 uv) { return float4(destination.sample(linear, uv)); }; \
-        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return Apply(point, state, input); }; \
+        const auto apply = [](const Pair_location point, const shader_paired_transition_uniforms state, const auto input) { return pair_##Name(point, state, input); }; \
         const float2 extent = float2(destination.get_width(), destination.get_height()); \
-        return transition_layer(position, layer, bounds, extent, to, apply, uniforms, size, values, count, palette, colors); \
+        return transition_layer(position, layer, bounds, extent, to, apply, Bounded, uniforms, size, values, count, palette, colors); \
     }
 
-#define TRANSITION_BOUNDED(Name) \
-    PAIRED_TRANSITION_ENTRY(Name, [](const Pair_location loc, const shader_paired_transition_uniforms config, const auto pair) { \
-        return pair_transition(loc, config, pair, [](const Pair_location at, const shader_paired_transition_uniforms settings, const auto src) { return pair_##Name(at, settings, src); }); \
-    })
+PAIRED_TRANSITION_ENTRY(linear_crossfade, true)
+PAIRED_TRANSITION_ENTRY(map_wipe, true)
+PAIRED_TRANSITION_ENTRY(container_morph, false)
+PAIRED_TRANSITION_ENTRY(displace_crossfade, true)
+PAIRED_TRANSITION_ENTRY(cross_zoom, true)
+PAIRED_TRANSITION_ENTRY(whip_pan, true)
+PAIRED_TRANSITION_ENTRY(page_curl, true)
+PAIRED_TRANSITION_ENTRY(tile_flip, true)
+PAIRED_TRANSITION_ENTRY(panel_fold, true)
 
-TRANSITION_BOUNDED(linear_crossfade)
-TRANSITION_BOUNDED(map_wipe)
-PAIRED_TRANSITION_ENTRY(container_morph, pair_container_morph)
-TRANSITION_BOUNDED(displace_crossfade)
-TRANSITION_BOUNDED(cross_zoom)
-TRANSITION_BOUNDED(whip_pan)
-TRANSITION_BOUNDED(page_curl)
-TRANSITION_BOUNDED(tile_flip)
-TRANSITION_BOUNDED(panel_fold)
-
-#undef TRANSITION_BOUNDED
 #undef PAIRED_TRANSITION_ENTRY

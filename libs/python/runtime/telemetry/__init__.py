@@ -1,6 +1,6 @@
 """Log settings, entries as JSON records in rotated files through structlog and stdlib handlers, child process output relayed as records, unhandled exceptions as entries, and trace context on entries."""
 
-__lazy_modules__ = frozenset({"rasm.telemetry._entries"})
+__lazy_modules__ = (f"{__name__}._entries",)
 
 from ._entries import correlated, logger, LogSettings, PROCESSORS, relayed, unhandled
 

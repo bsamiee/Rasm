@@ -12,14 +12,14 @@ extension Configuration {
 
     // --- [OUTPUT]
 
-    public func text(within timeout: Duration? = nil, limit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit) async throws(DomainError<ProcessReason>) -> String {
+    public func text(within timeout: Duration? = nil, limit: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit) async throws(ProcessError) -> String {
         try await run(input: .none, output: .string(limit: max(0, limit)), error: .string(limit: max(0, errorLimit)), within: timeout) { _ in }.standardOutput
     }
 
     public func lines<Value: Sendable>(
         maxLineBytes: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit, errors receive: @Sendable (String) -> Void = { _ in },
         _ body: (any AsyncSequence<String, any Error>) async throws -> Value
-    ) async throws(DomainError<ProcessReason>) -> Value {
+    ) async throws(ProcessError) -> Value {
         let result = try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit)), accepting: { _ in true }) { execution in
             try await body(JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes).map { line in String(decoding: line, as: UTF8.self) })
         }
@@ -30,7 +30,7 @@ extension Configuration {
     public func values<Item: Decodable & Sendable, Value: Sendable>(
         _ type: Item.Type, maxLineBytes: Int = Configuration.outputByteLimit, errorLimit: Int = Configuration.outputByteLimit, using decoder: JSONDecoder = JSONDecoder(dateDecodingStrategy: .iso8601),
         _ body: (any AsyncSequence<Item, any Error>) async throws -> Value
-    ) async throws(DomainError<ProcessReason>) -> Value {
+    ) async throws(ProcessError) -> Value {
         try await run(input: .none, output: .sequence, error: .string(limit: max(0, errorLimit))) { execution in
             try await body(JSONLines.chunks(execution.standardOutput.map(Data.init(buffer:)), maxBytes: maxLineBytes).map { line in try JSONLines.decode(type, from: line, using: decoder) })
         }.closureResult
@@ -38,25 +38,27 @@ extension Configuration {
 
     // --- [EXECUTION]
 
-    @discardableResult public func launch() async throws(DomainError<ProcessReason>) -> ProcessIdentifier {
+    @discardableResult public func launch() async throws(ProcessError) -> ProcessIdentifier {
         let started = Deferred<Result<ProcessIdentifier, any Error>>()
-        return try await DomainError<ProcessReason>.catching(subject: subject) {
+        return try await ProcessError.catching(subject: subject) {
             try Task.checkCancellation()
             let monitor = Task {
-                do {
-                    _ = try await Subprocess.run(self, input: .none, output: .discarded, error: .discarded) { process in
-                        started.resolve(.success(process.processIdentifier))
-                    }
-                } catch { started.resolve(.failure(error)) }
+                do { _ = try await Subprocess.run(self, input: .none, output: .discarded, error: .discarded) { process in started.resolve(.success(process.processIdentifier)) } } catch {
+                    started.resolve(.failure(error))
+                }
             }
-            return try await withTaskCancellationHandler { try await started.wait().get() } onCancel: { monitor.cancel() }
+            return try await withTaskCancellationHandler {
+                try await started.wait().get()
+            } onCancel: {
+                monitor.cancel()
+            }
         }
     }
 
     @discardableResult public func run<Input: InputProtocol, Output: OutputProtocol, ErrorOutput: ErrorOutputProtocol, Value: Sendable>(
         input: Input, output: Output, error: ErrorOutput, subject: String? = nil, accepting accepts: ((TerminationStatus) -> Bool)? = nil,
         renderStandardError: ((ErrorOutput.OutputType) -> String)? = nil, body: (Execution<Input, Output, ErrorOutput>) async throws -> Value
-    ) async throws(DomainError<ProcessReason>) -> ExecutionResult<Value, Output, ErrorOutput> {
+    ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
         try await Self.execute(subject: subject ?? self.subject, accepting: accepts) {
             try await Subprocess.run(self, input: input, output: output, error: error, body: body).outcome(rendering: renderStandardError)
         }
@@ -66,7 +68,7 @@ extension Configuration {
         input: Input, output: Output, error: ErrorOutput, within timeout: Duration?, subject: String? = nil, clock: some Clock<Duration> & Sendable = ContinuousClock(),
         accepting accepts: (@Sendable (TerminationStatus) -> Bool)? = nil, renderStandardError: (@Sendable (ErrorOutput.OutputType) -> String)? = nil,
         body: @escaping @Sendable (Execution<Input, Output, ErrorOutput>) async throws -> Value
-    ) async throws(DomainError<ProcessReason>) -> ExecutionResult<Value, Output, ErrorOutput> {
+    ) async throws(ProcessError) -> ExecutionResult<Value, Output, ErrorOutput> {
         try await Self.execute(subject: subject ?? self.subject, within: timeout, clock: clock, accepting: accepts) {
             try await Subprocess.run(self, input: input, output: output, error: error, body: body).outcome(rendering: renderStandardError)
         }
@@ -74,8 +76,8 @@ extension Configuration {
 
     package static func execute<Value>(
         subject: String, accepting accepts: ((TerminationStatus) -> Bool)? = nil, _ spawn: () async throws -> (status: TerminationStatus, standardError: String, value: Value)
-    ) async throws(DomainError<ProcessReason>) -> Value {
-        try await DomainError<ProcessReason>.catching(subject: subject) {
+    ) async throws(ProcessError) -> Value {
+        try await ProcessError.catching(subject: subject) {
             try Task.checkCancellation()
             let outcome = await Result(catching: spawn)
             try Task.checkCancellation()
@@ -87,30 +89,29 @@ extension Configuration {
     package static func execute<Value: Sendable>(
         subject: String, within timeout: Duration?, clock: some Clock<Duration> & Sendable = ContinuousClock(), accepting accepts: (@Sendable (TerminationStatus) -> Bool)? = nil,
         _ spawn: @escaping @Sendable () async throws -> (status: TerminationStatus, standardError: String, value: Value)
-    ) async throws(DomainError<ProcessReason>) -> Value {
-        switch (Task.isCancelled, timeout) {
-        case (true, _): throw .init(subject: subject, reason: .cancelled)
-        case (false, nil): return try await execute(subject: subject, accepting: accepts, spawn)
-        case (false, let timeout?) where timeout <= .zero: throw .init(subject: subject, reason: .timedOut(timeout))
-        case (false, let timeout?):
-            do throws(DomainError<ProcessReason>) {
-                let result = try await Task.withTimeout(timeout, expired: DomainError<ProcessReason>(subject: subject, reason: .timedOut(timeout)), clock: clock) {
-                    () async throws(DomainError<ProcessReason>) in try await execute(subject: subject, accepting: accepts, spawn)
+    ) async throws(ProcessError) -> Value {
+        try ProcessError.catching(subject: subject, Task.checkCancellation)
+        switch timeout {
+        case nil: return try await execute(subject: subject, accepting: accepts, spawn)
+        case let timeout? where timeout <= .zero: throw .init(subject: subject, reason: .timedOut(timeout))
+        case let timeout?:
+            let outcome = await Result { () async throws(ProcessError) in
+                try await Task.withTimeout(timeout, expired: ProcessError(subject: subject, reason: .timedOut(timeout)), clock: clock) { () async throws(ProcessError) in
+                    try await execute(subject: subject, accepting: accepts, spawn)
                 }
-                return switch Task.isCancelled {
-                case true: throw .init(subject: subject, reason: .cancelled)
-                case false: result
-                }
-            } catch { throw Task.isCancelled ? .init(subject: subject, reason: .cancelled) : error }
+            }
+            try ProcessError.catching(subject: subject, Task.checkCancellation)
+            return try outcome.get()
         }
     }
 
     private static func accepted<Value>(
         status: TerminationStatus, standardError: String, value: Value, subject: String, accepting accepts: ((TerminationStatus) -> Bool)?
-    ) throws(DomainError<ProcessReason>) -> Value {
-        switch accepts?(status) ?? status.isSuccess {
-        case true: value
-        case false: throw .init(subject: subject, reason: .exit(status, standardError: standardError))
+    ) throws(ProcessError) -> Value {
+        switch accepts {
+        case let accepts? where accepts(status): value
+        case nil where status.isSuccess: value
+        default: throw .init(subject: subject, reason: .exit(status, standardError: standardError))
         }
     }
 }

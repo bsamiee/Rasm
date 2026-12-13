@@ -40,14 +40,14 @@ extension ApplicationSession {
 
         private enum CodingKeys: CodingKey { case outcomes, state, diagnosis, written, pasteboard, pasteboardChange, frames, released }
 
-        public let outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>]
+        public let outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
         public let state: InstanceState
         public let diagnosis: Diagnosis?
-        public let written: Result<[URL], DomainError<AutomationReason>>?
-        public let pasteboard: Result<Pasteboard, DomainError<AutomationReason>>?
+        public let written: Result<[URL], AutomationError>?
+        public let pasteboard: Result<Pasteboard, AutomationError>?
         public let pasteboardChange: PasteboardChange?
-        public let frames: Result<[Recording.KeyFrame], DomainError<AutomationReason>>?
-        public let released: [DomainError<AutomationReason>]
+        public let frames: Result<[Recording.KeyFrame], AutomationError>?
+        public let released: [AutomationError]
 
         public func encode(to encoder: any Encoder) throws {
             var fields = encoder.container(keyedBy: CodingKeys.self)
@@ -63,37 +63,37 @@ extension ApplicationSession {
     }
 
     private struct BatchRun {
-        var entries: [(outcome: Result<ActionStep.StepOutcome, DomainError<AutomationReason>>, opened: [CGWindowID])]
+        var entries: [(outcome: Result<ActionStep.StepOutcome, AutomationError>, opened: [CGWindowID])]
         var current: [CGWindowID]
         var blockedBy: Int?
     }
 
     private enum StepRun: Sendable {
-        case finished(Result<ActionStep.StepOutcome, DomainError<AutomationReason>>)
-        case interrupted(AutomationReason)
+        case finished(Result<ActionStep.StepOutcome, AutomationError>)
+        case interrupted(AutomationError.Reason)
     }
 
     private struct BatchReport: Sendable {
-        let outcomes: [Result<ActionStep.StepOutcome, DomainError<AutomationReason>>]
+        let outcomes: [Result<ActionStep.StepOutcome, AutomationError>]
         let state: InstanceState
         let diagnosis: PerformedAction.Diagnosis?
-        let released: [DomainError<AutomationReason>]
+        let released: [AutomationError]
     }
 
     // --- [ACTING]
 
     @concurrent private nonisolated func act(
         _ steps: [ActionStep], policy: ActionPolicy, clock: some Clock<Duration>, stepping: @escaping @Sendable (Int) -> Void = { _ in }
-    ) async throws(DomainError<AutomationReason>) -> BatchReport {
-        try await self.step { [self] () async throws(DomainError<AutomationReason>) in
+    ) async throws(AutomationError) -> BatchReport {
+        try await self.step { [self] () async throws(AutomationError) in
             let process = instance.process
             let started =
                 policy.observations.contains(.diagnostics)
-                ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(DomainError<HostReason>) in try SystemLoad() }) : nil
+                ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
             let environment = ActionStep.InputEnvironment(connection: connection, policy: policy, clock: clock)
             let clipboard = await pasteboardReference
             let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], current: popUps())) { batch, indexed in
-                let outcome: Result<ActionStep.StepOutcome, DomainError<AutomationReason>>
+                let outcome: Result<ActionStep.StepOutcome, AutomationError>
                 switch batch.blockedBy {
                 case let blocked?: outcome = .success(ActionStep.StepOutcome(proof: .skipped, blockedBy: blocked))
                 case nil:
@@ -135,25 +135,22 @@ extension ApplicationSession {
                 case let started?:
                     PerformedAction.Diagnosis(
                         usage: EncodedResult(started.usage.flatMap { start in Result { () throws(Errno) in try ResourceUsage.Interval(since: start) } }),
-                        powerAssertions: EncodedResult(Result { () throws(DomainError<HostReason>) in try SystemSleep.assertions(of: process) }),
-                        load: EncodedResult(started.load.flatMap { start in Result { () throws(DomainError<HostReason>) in try SystemLoad.Interval(since: start) } }),
-                        faults: EncodedResult(
-                            await Result { () async throws(DomainError<DiagnosticReason>) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, levels: [.fault]) }))
+                        powerAssertions: EncodedResult(Result { () throws(HostError) in try SystemSleep.assertions(of: process) }),
+                        load: EncodedResult(started.load.flatMap { start in Result { () throws(HostError) in try SystemLoad.Interval(since: start) } }),
+                        faults: EncodedResult(await Result { () async throws(DiagnosticError) in try await LogEntry.history(of: .process(process), since: started.at, limit: .max, levels: [.fault]) }))
                 case nil: nil
                 }
             return BatchReport(outcomes: outcomes, state: state, diagnosis: diagnosis, released: released)
         }
     }
 
-    private nonisolated func run(
-        _ step: ActionStep, clipboard: Int?, environment: ActionStep.InputEnvironment<some Clock<Duration>>
-    ) async -> Result<ActionStep.StepOutcome, DomainError<AutomationReason>> {
+    private nonisolated func run(_ step: ActionStep, clipboard: Int?, environment: ActionStep.InputEnvironment<some Clock<Duration>>) async -> Result<ActionStep.StepOutcome, AutomationError> {
         let exits = live.stream()
         let stops = stopping.stream()
         return await withTaskGroup(of: StepRun?.self) { group in
             group.addTask { [self] in
                 await .finished(
-                    Result { () async throws(DomainError<AutomationReason>) in
+                    Result { () async throws(AutomationError) in
                         try await requireOpen()
                         return try await step.run(on: self, clipboard: clipboard, environment: environment)
                     })
@@ -168,7 +165,7 @@ extension ApplicationSession {
             case .finished(let result): return result
             case .interrupted(let reason):
                 group.cancelAll()
-                let interruption = DomainError<AutomationReason>(subject: instance.displayName, reason: reason)
+                let interruption = AutomationError(subject: instance.displayName, reason: reason)
                 let finished = await group.compactMap { run in
                     switch run {
                     case .finished(let result): result
@@ -200,7 +197,7 @@ extension ApplicationSession {
 
     nonisolated func arrangeWindow(
         at ref: Int, _ arrangement: WindowArrangement, motion: ActionStep.WindowMotion = .immediate, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(DomainError<AutomationReason>) -> CGRect {
+    ) async throws(AutomationError) -> CGRect {
         let step = ActionStep.arrange(arrangement, at: ref, motion: motion)
         let outcome = try await perform([step], policy: policy, clock: clock).outcomes.first?.get()
         return switch (outcome?.proof, outcome?.frame) {
@@ -211,7 +208,7 @@ extension ApplicationSession {
 
     public nonisolated func perform(
         _ steps: [ActionStep], record options: Recording.Options? = nil, policy: ActionPolicy = ActionPolicy(), clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(DomainError<AutomationReason>) -> PerformedAction {
+    ) async throws(AutomationError) -> PerformedAction {
         try await requireOpen()
         let limits: [(name: String, value: Double)] = [
             ("step limit", Double(policy.stepLimit)), ("row search budget", Double(policy.rowSearchBudget)), ("menu depth", Double(policy.menuDepth)), ("host depth", Double(policy.hostDepth)),
@@ -226,25 +223,22 @@ extension ApplicationSession {
         case .source: throw .init(subject: "action route ceiling", reason: .invalidValue(.text(InputRoute.Kind.source.rawValue)))
         case .accessibility, .process, .window, .focused, .system, nil: break
         }
-        let cancelled = DomainError<AutomationReason>(subject: instance.displayName, reason: .cancelled)
-        return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(DomainError<AutomationReason>) -> PerformedAction in
+        let cancelled = AutomationError(subject: instance.displayName, reason: .cancelled)
+        return try await actionTurns.perform(for: 0, cancelled: cancelled) { [self] () async throws(AutomationError) -> PerformedAction in
             try await requireOpen()
             let observations = policy.observations
             let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
             let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
             let pid = instance.process.pid
-            let work = { () async throws(DomainError<AutomationReason>) in
-                let run = { () async -> (Result<BatchReport, DomainError<AutomationReason>>, Result<[Recording.KeyFrame], DomainError<AutomationReason>>?, DomainError<AutomationReason>?) in
+            let work = { () async throws(AutomationError) in
+                let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
                     switch options {
-                    case let options?:
-                        await self.record(options, unrecorded: .run) { began async throws(DomainError<AutomationReason>) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
-                    case nil: (await Result { () async throws(DomainError<AutomationReason>) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
+                    case let options?: await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
+                    case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
                     }
                 }
-                return switch observations.contains(.foreground) {
-                case true: try await self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run)
-                case false: (value: Result<_, Never>.success(await run()), released: DomainError<AutomationReason>?.none)
-                }
+                return try await observations.contains(.foreground)
+                    ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)
             }
             let observed = try await observations.contains(.files) ? FileEvent.written(await documentFiles, during: work) : nil
             let hold =
@@ -252,17 +246,17 @@ extension ApplicationSession {
                 case let observed?: observed.value
                 case nil: try await work()
                 }
-            let written = observed.map { monitored in monitored.written.mapError { error in DomainError<AutomationReason>(subject: instance.displayName, error) } }
+            let written = observed.map { monitored in monitored.written.mapError { error in AutomationError(subject: instance.displayName, error) } }
             let (outcome, frames, unrestored) = hold.value.get()
             let acted = try outcome.get()
             let change = before.flatMap { baseline in
                 let after = NSPasteboard.general.changeCount
                 return baseline == after ? nil : PerformedAction.PasteboardChange(before: baseline, after: after, attribution: .unknown)
             }
-            let snapshot: Result<Pasteboard, DomainError<AutomationReason>>? =
+            let snapshot: Result<Pasteboard, AutomationError>? =
                 switch change {
                 case let change?:
-                    await Result { () async throws(DomainError<AutomationReason>) in
+                    await Result { () async throws(AutomationError) in
                         let snapshot = try await Pasteboard(reading: observations.contains(.pasteboardText))
                         return switch snapshot.changeCount {
                         case change.after: snapshot

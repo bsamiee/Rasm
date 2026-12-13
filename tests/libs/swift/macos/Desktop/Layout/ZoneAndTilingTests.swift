@@ -47,7 +47,7 @@ internal import Desktop
 
         let workspace = TilingWorkspace<Int>().inserting(1).inserting(2, beside: 1, axis: .horizontal).inserting(3, beside: 2, axis: .vertical)
         expectNoDifference(workspace.neighbor(of: 1, direction: .right, in: CGRect(x: 0, y: 0, width: 1200, height: 800)), 2)
-        let swapped = workspace.moving(1, direction: .right, in: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let swapped = workspace.swapping(1, toward: .right, in: CGRect(x: 0, y: 0, width: 1200, height: 800))
         expectNoDifference(swapped.neighbor(of: 2, direction: .right, in: CGRect(x: 0, y: 0, width: 1200, height: 800)), 1)
         let flattened = workspace.flattening(style: .tabbed)
         expectNoDifference(flattened.root?.windowIDs, [1, 2, 3])

@@ -1,5 +1,5 @@
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Synchronization
 public import System
@@ -33,7 +33,7 @@ private final class Copying: Sendable {
     let elapsed: @Sendable () -> Duration
     let cancelled = Atomic<Bool>(false)
     let finished = Atomic<UInt64>(0)
-    let failure = Mutex<DomainError<FileReason>?>(nil)
+    let failure = Mutex<FileError?>(nil)
 
     init(
         _ source: FilePath, to destination: FilePath, options: FilePath.CopyOptions, ignoreExtendedAttribute: (@Sendable (String) -> Bool)?, progress: ProgressManager?,
@@ -54,21 +54,19 @@ private final class Copying: Sendable {
     private var measuresData: Bool { options.isDisjoint(with: [.pack, .unpack]) && !options.isDisjoint(with: [.data, .dataSparse, .clone, .cloneForce]) }
 
     private var totals: Totals {
-        get throws(DomainError<FileReason>) {
+        get throws(FileError) {
             let root = try statSource()
             return switch root.type {
             case .directory where options.contains(.recursive): try treeTotals()
             case .directory: Totals(bytes: 0, files: 0)
-            default: try DomainError<FileReason>.catching(subject: source.string) { try Totals(bytes: 0, files: 0).including(size: measuresData && root.type == .regular ? root.size : 0) }
+            default: try FileError.catching(subject: source.string) { try Totals(bytes: 0, files: 0).including(size: measuresData && root.type == .regular ? root.size : 0) }
             }
         }
     }
 
-    private func statSource() throws(DomainError<FileReason>) -> Stat {
-        try DomainError<FileReason>.catching(subject: source.url.path(percentEncoded: false)) { try source.stat(followTargetSymlink: followsSourceLinks) }
-    }
+    private func statSource() throws(FileError) -> Stat { try FileError.catching(subject: source.url.path(percentEncoded: false)) { try source.stat(followTargetSymlink: followsSourceLinks) } }
 
-    private func treeTotals() throws(DomainError<FileReason>) -> Totals {
+    private func treeTotals() throws(FileError) -> Totals {
         let flags = FTS_NOCHDIR | FTS_PHYSICAL | (followsSourceLinks ? FTS_COMFOLLOW : 0)
         let (opened, openError) = unsafe source.withPlatformString { path in
             let opened = unsafe fts_open([UnsafeMutablePointer(mutating: path), nil], flags, nil)
@@ -78,15 +76,15 @@ private final class Copying: Sendable {
         case nil: throw .init(file: source.url, openError)
         case let tree?:
             return try AggregateError.withCleanup(
-                { () throws(DomainError<FileReason>) -> Totals in try unsafe readTotals(tree) },
-                cleanup: { () throws(DomainError<FileReason>) in try DomainError<FileReason>.catching(subject: source.string) { _ = try fileCall { unsafe fts_close(tree) } } },
-                combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+                { () throws(FileError) -> Totals in try unsafe readTotals(tree) },
+                cleanup: { () throws(FileError) in try FileError.catching(subject: source.string) { _ = try fileCall { unsafe fts_close(tree) } } },
+                combine: { primary, closing in FileError(file: source.url, AggregateError(first: primary, remaining: [closing])) })
         }
     }
 
-    private func readTotals(_ tree: UnsafeMutablePointer<FTS>) throws(DomainError<FileReason>) -> Totals {
-        let entries = sequence(state: ()) { [self] _ -> Result<(size: Int64, file: URL)?, DomainError<FileReason>>? in
-            do throws(DomainError<FileReason>) {
+    private func readTotals(_ tree: UnsafeMutablePointer<FTS>) throws(FileError) -> Totals {
+        let entries = sequence(state: ()) { [self] _ -> Result<(size: Int64, file: URL)?, FileError>? in
+            do throws(FileError) {
                 try checkCancellation()
                 errno = 0
                 return switch (unsafe fts_read(tree), errno) {
@@ -97,18 +95,18 @@ private final class Copying: Sendable {
                     case (FTS_D, _), (FTS_DP, _): .success(nil)
                     case (_, nil): .failure(.init(file: source.url, Errno.ioError))
                     case let (kind, path?):
-                        Result { () throws(DomainError<FileReason>) in
+                        Result { () throws(FileError) in
                             let file = unsafe FilePath(platformString: path).url
-                            let size = try DomainError<FileReason>.catching(subject: file.path(percentEncoded: false)) { try unsafe entrySize(node: node, kind: kind, path: path) }
+                            let size = try FileError.catching(subject: file.path(percentEncoded: false)) { try unsafe entrySize(node: node, kind: kind, path: path) }
                             return (size, file)
                         }
                     }
                 }
             } catch { return .failure(error) }
         }
-        return try DomainError<FileReason>.catching(subject: source.string) {
+        return try FileError.catching(subject: source.string) {
             try entries.reduce(Totals(bytes: 0, files: 0)) { totals, entry in
-                try entry.get().map { item in try DomainError<FileReason>.catching(subject: item.file.path(percentEncoded: false)) { try totals.including(size: item.size) } } ?? totals
+                try entry.get().map { item in try FileError.catching(subject: item.file.path(percentEncoded: false)) { try totals.including(size: item.size) } } ?? totals
             }
         }
     }
@@ -162,14 +160,14 @@ private final class Copying: Sendable {
 
     // --- [TRANSFER]
 
-    private func checkCancellation() throws(DomainError<FileReason>) {
-        let result: Result<Void, DomainError<FileReason>> = cancelled.load(ordering: .relaxed) ? .failure(.init(file: source.url, reason: .cancelled)) : .success(())
+    private func checkCancellation() throws(FileError) {
+        let result: Result<Void, FileError> = cancelled.load(ordering: .relaxed) ? .failure(.init(file: source.url, reason: .cancelled)) : .success(())
         try result.get()
     }
 
-    func copy() throws(DomainError<FileReason>) {
+    func copy() throws(FileError) {
         try checkCancellation()
-        let expected = try progress.map { (progress: ProgressManager) throws(DomainError<FileReason>) -> Totals in
+        let expected = try progress.map { (progress: ProgressManager) throws(FileError) -> Totals in
             let measured = try totals
             progress.totalByteCount = measured.bytes
             progress.totalFileCount = measured.files
@@ -182,9 +180,9 @@ private final class Copying: Sendable {
         case nil: throw .init(file: source.url, Errno(rawValue: errno))
         case let state?:
             try AggregateError.withCleanup(
-                { () throws(DomainError<FileReason>) in try unsafe executeCopy(state: state) },
-                cleanup: { () throws(DomainError<FileReason>) in try DomainError<FileReason>.catching(subject: destination.string) { _ = try fileCall { unsafe copyfile_state_free(state) } } },
-                combine: { primary, closing in DomainError<FileReason>(file: source.url, AggregateError(first: primary, remaining: [closing])) })
+                { () throws(FileError) in try unsafe executeCopy(state: state) },
+                cleanup: { () throws(FileError) in try FileError.catching(subject: destination.string) { _ = try fileCall { unsafe copyfile_state_free(state) } } },
+                combine: { primary, closing in FileError(file: source.url, AggregateError(first: primary, remaining: [closing])) })
         }
         switch (progress, expected) {
         case let (progress?, expected?):
@@ -198,14 +196,14 @@ private final class Copying: Sendable {
         }
     }
 
-    private func executeCopy(state: copyfile_state_t) throws(DomainError<FileReason>) {
+    private func executeCopy(state: copyfile_state_t) throws(FileError) {
         let callback: copyfile_callback_t = { what, stage, state, from, to, context in
             let error = Errno(rawValue: errno)
             let owner = unsafe context.map { address in unsafe Unmanaged<Copying>.fromOpaque(address).takeUnretainedValue() }
             return owner.map { copying in unsafe copying.receiveCopyEvent(what, stage: stage, state: state, from: from, to: to, error: error) } ?? COPYFILE_QUIT
         }
         let callbackPointer = withUnsafeBytes(of: callback) { bytes in unsafe bytes.loadUnaligned(as: UnsafeRawPointer.self) }
-        try DomainError<FileReason>.catching(subject: source.string) {
+        try FileError.catching(subject: source.string) {
             _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CB), callbackPointer) }
             _ = try fileCall { unsafe copyfile_state_set(state, UInt32(COPYFILE_STATE_STATUS_CTX), Unmanaged.passUnretained(self).toOpaque()) }
         }
@@ -243,7 +241,7 @@ private final class Copying: Sendable {
         }
         switch (action, cancelled.load(ordering: .relaxed), what, stage) {
         case (.failure(let error), _, _, _):
-            let failed = DomainError<FileReason>(
+            let failed = FileError(
                 file: unsafe from.map { path in unsafe FilePath(platformString: path).url } ?? source.url,
                 reason: .copyFailed(to: unsafe to.map { path in unsafe FilePath(platformString: path) } ?? destination, cause: (error.rawValue == 0 ? Errno.ioError : error) as NSError))
             failure.withLock { $0 = $0 ?? failed }
@@ -347,7 +345,7 @@ extension FilePath {
     @concurrent public func copy(
         to destination: FilePath, options: CopyOptions, ignoreExtendedAttribute: (@Sendable (String) -> Bool)? = nil, subprogress: consuming Subprogress? = nil,
         clock: some Clock<Duration> & Sendable = ContinuousClock()
-    ) async throws(DomainError<FileReason>) {
+    ) async throws(FileError) {
         switch (ignoreExtendedAttribute, options.isDisjoint(with: [.clone, .cloneForce])) {
         case (.some, false): throw .init(file: self.url, reason: .system(.invalidArgument))
         default: break
@@ -359,8 +357,8 @@ extension FilePath {
             }
         let start = clock.now
         let copying = Copying(self, to: destination, options: options, ignoreExtendedAttribute: ignoreExtendedAttribute, progress: progress) { start.duration(to: clock.now) }
-        try await withTaskExecutorPreference(Copying.queue) { () async throws(DomainError<FileReason>) -> Void in
-            try await withTaskCancellationHandler { () async throws(DomainError<FileReason>) -> Void in
+        try await withTaskExecutorPreference(Copying.queue) { () async throws(FileError) -> Void in
+            try await withTaskCancellationHandler { () async throws(FileError) -> Void in
                 try copying.copy()
             } onCancel: {
                 copying.cancelled.store(true, ordering: .relaxed)

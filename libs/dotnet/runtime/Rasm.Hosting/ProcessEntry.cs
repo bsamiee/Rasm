@@ -85,7 +85,7 @@ public static partial class ProcessEntry {
             .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(["System.Runtime", ConfiguredExporterExtensions.LibraryScope, .. meters]).AddProcessInstrumentation());
 
     private static void Logged(ILoggingBuilder logging, IConfiguration settings, string name) {
-        logging.AddJsonLines(settings, name, Optional(Version), [name], mirrorWarnings: true);
+        logging.AddJsonLines(settings, name, Optional(Version), [name], mirror: LogLevel.Warning);
         if (settings.GetSection("RandomProbabilisticSampler").Exists()) logging.AddRandomProbabilisticSampler(settings);
     }
 

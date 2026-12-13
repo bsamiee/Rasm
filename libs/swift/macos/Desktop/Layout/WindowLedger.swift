@@ -48,9 +48,9 @@ public struct WindowLedger<WindowID: Hashable & Sendable>: Hashable, Sendable {
     // --- [HISTORY]
 
     public consuming func recording(_ frame: CGRect, previousFrame: CGRect?, for windowID: WindowID, in display: DisplayFrame) -> Self {
-        switch previousFrame == frame {
-        case true: break
-        case false:
+        switch previousFrame {
+        case let previous? where previous == frame: break
+        case .some, nil:
             entries[windowID, default: LedgerEntry(initialFrame: previousFrame ?? frame, initialDisplayBounds: display.usableBounds, lastAppliedFrame: frame)].record(
                 frame, after: previousFrame, keeping: undoDepth)
         }

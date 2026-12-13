@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Concurrency
 internal import AppKit
+internal import CasePathsCore
 internal import Interface
 internal import Color
 internal import CoreGraphics
@@ -70,9 +71,10 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private lazy var focusBorder = FocusBorderOverlayController(configuration: settings.focusBorder, makePanel: makePanel, spaceBinder: bindSpace)
     private var navigation: [UUID: WorkspaceNavigationController] = [:]
     private lazy var switcher: SurfacePanel<SwitcherPanelView?> = panel(SwitcherPanelView.profile)
-    private var switcherID: UInt64?
-    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(.launcher, cancelling: .zoneEditCancel)
-    private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(.launcher, cancelling: .workspaceCaptureCancel)
+    private var switcherPresentation: (session: UInt64, columns: Int, display: DisplayFrame.ID?)?
+    private var latestSwitcherSession: UInt64?
+    private lazy var zoneEditor: SurfacePanel<ZoneEditorPanel?> = panel(Self.editorProfile, cancelling: .zoneEditCancel)
+    private lazy var workspaceCapture: SurfacePanel<DesktopCapturePanel?> = panel(Self.editorProfile, cancelling: .workspaceCaptureCancel)
     private lazy var toast: SurfacePanel<FlashToast?> = panel(.hud)
     private var menuSample: MenuBarClearance?
     private lazy var notchBehavior = NotchBehavior { [weak self] screen in
@@ -87,6 +89,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         return SurfacePanel(profile: profile, notchBehavior: notchBehavior, makePanel: makePanel, spaceBinder: bindSpace) { FlashToast?.none }
     }()
     private var toastDismissal: Task<Void, any Error>?
+    private var toastSwitcherSession: UInt64?
 
     private var makePanel: @MainActor () -> SurfacePanelWindow {
         { [weak self] in
@@ -112,8 +115,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
     // --- [PRESENTATION]
 
     func animateProxy(
-        _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection, apply: @Sendable () async -> [CGWindowID: FrameWriteOutcome]
-    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [DomainError<WindowServerReason>]) {
+        _ items: [ProxyAnimationItem], policy: FrameMotionPolicy, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
+        apply: @Sendable () async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
+    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
         let strategy: ProxyAnimatorStrategy =
             switch (rendering, captures.isEmpty) {
@@ -124,8 +128,8 @@ final class ActiveGlassPanel: GlassVariantPanel {
         let items = captures.isEmpty ? items : proxyPaintOrder(items, on: connection)
         let canvas = items.reduce(CGRect.null) { bounds, item in bounds.union(item.proxy.bounds).union(item.proxy.targetBounds) }
         let animation = ProxyAnimatorController(strategy: strategy, captures: captures, makePanel: makePanel, spaceBinder: bindSpace)
-        let results = await Result { () async throws(DomainError<WindowServerReason>) in
-            try await DomainError<WindowServerReason>.catching {
+        let animationResult = await Result { () async throws(WindowServerError) in
+            try await WindowServerError.catching {
                 try await policy.timings(clock: self.clock).prefix(while: { !items.isEmpty && !$0.isFinal }).forEach { timing in
                     let presented = items.map { item in
                         var next = item
@@ -138,28 +142,21 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
         defer { animation.dismiss() }
         let written = await apply()
-        let restoration = Result { () throws(DomainError<WindowServerReason>) in try animation.restore(items) }
-        return (
-            written,
-            [results, restoration].compactMap { result in
-                switch result {
-                case .success: nil
-                case .failure(let error): error
-                }
-            }
-        )
+        let restoration = Result { () throws(WindowServerError) in try animation.restore(items) }
+        let failures = [animationResult[case: \.failure]].compactMap(\.self) + written.failures + [restoration[case: \.failure]].compactMap(\.self)
+        return (written.writes, failures)
     }
 
-    func configure(_ next: WindowSettings.Overlays) throws(DomainError<WindowServerReason>) {
+    func configure(_ next: WindowSettings.Overlays) throws(WindowServerError) {
         let supportedLevel = next.lockScreenLevel.flatMap { LockScreenSpace.isAvailable() ? $0 : nil }
         switch supportedLevel {
         case let level? where settings.lockScreenLevel != level || lockScreen == nil:
             let replacement = try LockScreenSpace(level: level)
             let windows = managedPanels.allObjects.filter(\.isVisible)
             let ids = windows.compactMap { window in CGWindowID(exactly: window.windowNumber) }.filter { $0 != kCGNullWindowID }
-            let rejected: DomainError<WindowServerReason>? = ids.isEmpty || replacement.bind(ids) ? nil : .init(subject: "Lock-screen space \(replacement.spaceID), panels \(ids)", reason: .refused)
-            _ = try rejected.map { error throws(DomainError<WindowServerReason>) in
-                let rollback: DomainError<WindowServerReason>? = lockScreen?.bind(ids) == false ? .init(subject: "Restore previous panel membership", reason: .refused) : nil
+            let rejected: WindowServerError? = ids.isEmpty || replacement.bind(ids) ? nil : .init(subject: "Lock-screen space \(replacement.spaceID), panels \(ids)", reason: .refused)
+            _ = try rejected.map { error throws(WindowServerError) in
+                let rollback: WindowServerError? = lockScreen?.bind(ids) == false ? .init(subject: "Restore previous panel membership", reason: .refused) : nil
                 throw rollback.map { failure in .init(subject: "Lock-screen panel binding", reason: .attempts([error, failure])) } ?? error
             }
             lockScreen = consume replacement
@@ -173,7 +170,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
         _ = (previous.radial == next.radial ? nil : next.radial).map(radial.configure)
         _ = (previous.zones == next.zones ? nil : next.zones).map { configuration in zonePreview.configuration = configuration }
-        switch Result(catching: { () throws(DomainError<WindowServerReason>) in _ = try (previous.focusBorder == next.focusBorder ? nil : next.focusBorder).map(focusBorder.configure) }) {
+        switch Result(catching: { () throws(WindowServerError) in _ = try (previous.focusBorder == next.focusBorder ? nil : next.focusBorder).map(focusBorder.configure) }) {
         case .success: break
         case .failure(let error): logger.error("\(String(describing: error), privacy: .public)")
         }
@@ -186,7 +183,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         return items.filter { !orderedIDs.contains($0.id) } + ordered
     }
 
-    private func bindingFailure(for window: NSWindow) -> DomainError<WindowServerReason>? {
+    private func bindingFailure(for window: NSWindow) -> WindowServerError? {
         switch (lockScreen?.spaceID, window.windowNumber) {
         case (let space?, 1...) where lockScreen?.bind(window) == false: .init(subject: "Lock-screen space \(space), panel \(window.windowNumber)", reason: .refused)
         default: nil
@@ -204,15 +201,23 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
 
     func shutdown() {
-        toastDismissal.take()?.cancel()
-        toast.dismiss(animated: false)
-        notchToast.dismiss(animated: false)
+        latestSwitcherSession = nil
+        dismissToast()
         lockScreen = nil
     }
 
-    func perform(
-        _ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil
-    ) throws(DomainError<WindowServerReason>) {
+    func presentSwitcherActivationFailure(_ failure: ControlError, session: UInt64, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+        let detail: String? =
+            switch (failure.reason, failure.reason[case: \.windowServer]?.reason) {
+            case _ where latestSwitcherSession != session: nil
+            case (.cancelled, _), (_, .cancelled): nil
+            case (.windowNotFound, _), (_, .absent), (_, .noSuchProcess): String(localized: "The selected target is no longer available.")
+            default: failure.localizedDescription
+            }
+        _ = detail.map { subtitle in flash(FlashToast(title: String(localized: "Couldn’t switch"), subtitle: subtitle), on: displayID, for: duration, clearance: clearance, switcherSession: session) }
+    }
+
+    func perform(_ effect: DesktopEffect, policy: DesktopPolicy, connection: ServerConnection, accent: PerceptualColor? = nil, clearance: MenuBarClearance? = nil) throws(WindowServerError) {
         switch effect {
         case .presentRadialMenu(let state, let selection, let canAdvance):
             radial.show(state, selection: selection, metrics: policy.radialMetrics, canAdvance: canAdvance, accent: accent.map(AdaptiveColor.init(uniform:)))
@@ -223,19 +228,24 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .hideFocusBorder: focusBorder.hide()
         case .hideWorkspaceNavigation: exchange(&navigation, with: [:]).values.forEach { $0.hide() }
         case .presentSwitcher(let state):
+            latestSwitcherSession = state.id
+            switch toastSwitcherSession {
+            case let session? where session != state.id: dismissToast()
+            default: break
+            }
             let view = SwitcherPanelView(state: state, policy: policy, capture: CaptureService(connection: connection), send: send)
             switcher.updateContent(view)
-            switch switcherID {
-            case state.id: break
+            switch switcherPresentation {
+            case let current? where current == (state.id, policy.switcherColumns, state.displayID): break
             default:
-                switcherID = state.id
+                switcherPresentation = (state.id, policy.switcherColumns, state.displayID)
                 switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
                 let screen = NSScreen.screens.first { $0.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
                 let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns)
                 switcher.show(at: .center(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen)
             }
         case .hideSwitcher:
-            switcherID = nil
+            switcherPresentation = nil
             switcher.onInteractiveDismissRequest = nil
             hide(switcher)
         case .presentZoneEditor(let edit):
@@ -248,13 +258,14 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .flashToast(let title, let subtitle, let displayID): flash(FlashToast(title: title, subtitle: subtitle), on: displayID, for: policy.flashDuration, clearance: clearance)
         case .animateStrip, .refreshWorkspaceNavigation, .writeFrames, .focusWindow, .activateApplication, .hideApplication, .quitApplication, .warpCursor, .setWindowAlpha, .performSystemCommand,
             .parkWindow, .unparkWindow, .switchNativeSpace, .launchTarget, .persistWorkspaceLayout, .deleteWorkspaceLayout, .syncWindowNotifications, .reconcileHotKeys, .scheduleStashReveal,
-            .cancelStashReveal:
+            .cancelStashReveal, .scheduleWorkspacePlacementExpiry:
             ()
         }
     }
 
-    private func flash(_ content: FlashToast, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?) {
+    private func flash(_ content: FlashToast, on displayID: DisplayFrame.ID?, for duration: Duration, clearance: MenuBarClearance?, switcherSession: UInt64? = nil) {
         menuSample = clearance
+        toastSwitcherSession = switcherSession
         let clearAnchor = clearance.flatMap { clearance in
             clearance.clearSpan.map { span in
                 let display = CGDisplayBounds(clearance.displayID)
@@ -282,6 +293,13 @@ final class ActiveGlassPanel: GlassVariantPanel {
                 } : nil)?.cancel()
     }
 
+    private func dismissToast() {
+        toastDismissal.take()?.cancel()
+        toastSwitcherSession = nil
+        toast.dismiss(animated: false)
+        notchToast.dismiss(animated: false)
+    }
+
     private func show<Content: View>(_ panel: SurfacePanel<Content?>, _ content: Content, at placement: PanelPlacement, size: CGSize? = nil) {
         panel.updateContent(content)
         panel.show(at: placement, size: size)
@@ -290,6 +308,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private func hide<Content: View>(_ panel: SurfacePanel<Content?>) {
         panel.dismiss(animated: false)
         panel.updateContent(nil)
+    }
+
+    private static var editorProfile: PanelProfile {
+        var profile = PanelProfile.launcher
+        profile.dismissal = PanelDismissalPolicy(dismissOnResignKey: false, dismissOnOutsideClick: false)
+        return profile
     }
 
     private func panel<Content: View>(_ profile: PanelProfile, cancelling cancel: DesktopEvent? = nil) -> SurfacePanel<Content?> {
@@ -346,12 +370,12 @@ private struct DesktopCapturePanel: View {
     }
 
     var body: some View {
+        let canSave = draft.hasValidLaunchTargets && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack {
             DesktopCaptureEditorView(model: $draft)
             HStack {
                 Button("Cancel", role: .cancel) { send(.workspaceCaptureCancel) }
-                Button("Save") { send(.execute(command: .workspace(action: .save(layout: draft.snapshot)))) }.disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
+                Button("Save") { send(.execute(command: .workspace(action: .save(layout: draft.snapshot)))) }.disabled(!canSave).keyboardShortcut(.defaultAction)
             }
         }
     }

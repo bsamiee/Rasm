@@ -90,10 +90,9 @@ struct Frame_state {
     static constexpr int width = 4;
     static constexpr int height = 7;
     static constexpr std::size_t pixel_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-    using Pixels = std::array<float, pixel_count>;
 
-    Pixels depth = [] {
-        Pixels values{};
+    std::array<float, pixel_count> depth = [] {
+        std::array<float, pixel_count> values{};
         std::ranges::transform(std::views::iota(1, (width * height) + 1), values.begin(), [](int value) { return static_cast<float>(value) / 32.0F; });
         return values;
     }();
@@ -113,7 +112,6 @@ class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:
     static constexpr int width = Frame_state::width;
     static constexpr int height = Frame_state::height;
-    using Pixels = Frame_state::Pixels;
 
     // --- [FRAMEBUFFER]
 
@@ -232,7 +230,7 @@ private:
 
     Frame_state state_{};
     std::vector<ON_Light> lights_{};
-    std::vector<Pixels> saved_depth_{};
+    std::vector<decltype(Frame_state::depth)> saved_depth_{};
     std::vector<int> saved_back_{};
     std::vector<bool> saved_color_{};
 };
@@ -723,7 +721,7 @@ TEST_CASE("Missing document and object refusals clear value outputs without chan
           == rasm_rhino_status_missing);
     CHECK_FALSE(received);
     ON_Point geometry{ON_3dPoint::Origin};
-    CHECK(rasm_rhino_document_override_clear(&geometry, product) == rasm_rhino_status_mismatched);
+    CHECK(rasm_rhino_document_override_write(&geometry, product, {}) == rasm_rhino_status_mismatched);
 }
 
 TEST_CASE("Gumball document refusal clears the frame output without starting a drag", "[abi][rhino][gumball]") {

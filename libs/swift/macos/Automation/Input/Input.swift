@@ -128,9 +128,9 @@ extension Input {
     ]
 
     func timeline(
-        doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>?) throws(DomainError<AutomationReason>) -> Duration,
-        layout: (Character, Set<Modifier>) -> [Stroke]?, clickState first: Int64, source: CGEventSource? = nil, using generator: inout some RandomNumberGenerator
-    ) throws(DomainError<AutomationReason>) -> [TimedEvent] {
+        doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>?) throws(AutomationError) -> Duration, layout: (Character, Set<Modifier>) -> [Stroke]?,
+        clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil
+    ) throws(AutomationError) -> [TimedEvent] {
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
         let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, .milliseconds(80)))
         let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>?], Int, Duration, [Stroke], Duration) =
@@ -138,7 +138,7 @@ extension Input {
             case .button: (travelled, traced, max(walked.count, hold == .zero && travelled > 0 ? min(max(Int((travelled / 24).rounded(.up)), 3), 12) : 0), pacing, [], .zero)
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
             case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.isEmpty ? [nil] : path.map(\.at), 1, pacing, [], .zero)
-            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try DomainError<AutomationReason>.catching { try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
+            case .key(let key): (0, [], 0, keyRepeat?.interval ?? .zero, try AutomationError.catching { try KeyChord(key, modifiers).strokes(on: layout) }, .zero)
             case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), .milliseconds(1))
             case .modifiers: (0, [], 0, pacing, [], .zero)
             }
@@ -266,7 +266,7 @@ extension Input {
         return try bracket(
             Modifier.allCases.filter(modifiers.contains), holding: [],
             around: proximity(.down, 1, path.first?.at, .zero) + generated + proximity(.up, 0, path.last?.at, generated.last?.offset ?? .zero), edges: edges, source: source
-        ).map { offset, event throws(DomainError<AutomationReason>) -> TimedEvent in
+        ).map { offset, event throws(AutomationError) -> TimedEvent in
             switch event {
             case let event?: TimedEvent(offset: offset, event: event, transition: transition(of: event, button: button, up: up))
             case nil: throw .init(subject: "\(contact)", reason: .refused)

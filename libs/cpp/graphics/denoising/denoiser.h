@@ -90,13 +90,13 @@ typedef struct rasm_metal_denoiser rasm_metal_denoiser;
 
 [[gnu::nothrow]] void rasm_metal_error_destroy(rasm_metal_error* _Nullable error);
 
-[[gnu::nothrow]] rasm_metal_status
-rasm_metal_denoiser_create(uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_create(
+    uint64_t interface_digest, void* _Nullable command_queue, rasm_metal_denoiser* _Nullable* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void rasm_metal_denoiser_destroy(rasm_metal_denoiser* _Nullable denoiser);
 
-[[gnu::nothrow]] rasm_metal_status
-rasm_metal_denoiser_execute(rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_execute(
+    rasm_metal_denoiser* _Nullable denoiser, const rasm_metal_denoise_request* _Nullable request, rasm_metal_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] rasm_metal_status rasm_metal_denoiser_sync(rasm_metal_denoiser* _Nullable denoiser, rasm_metal_error* _Nullable* _Nullable error);
 

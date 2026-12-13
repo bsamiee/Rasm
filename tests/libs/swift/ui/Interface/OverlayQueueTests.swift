@@ -120,8 +120,13 @@ internal import Testing
         (.install(id: firstID, mountID: mountID, now: now), []), (.escapePressed(mountID: mountID, now: now), [.publishEscapeArmed(id: firstID, isArmed: true)]),
         (.invalidate(now: now), [.publishEscapeArmed(id: firstID, isArmed: false)])
     ]
-    for (event, expected) in initialEvents + lifecycleEvents {
-        let publications = OverlayReducer.reduce(&state, event: event).filter { effect in if case .publishEscapeArmed = effect { true } else { false } }
+    (initialEvents + lifecycleEvents).forEach { event, expected in
+        let publications = OverlayReducer.reduce(&state, event: event).filter { effect in
+            switch effect {
+            case .publishEscapeArmed: true
+            default: false
+            }
+        }
         let matches = publications == expected
         #expect(matches, "\(event)")
     }

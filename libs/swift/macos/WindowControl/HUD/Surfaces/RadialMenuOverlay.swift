@@ -205,6 +205,7 @@ private extension WindowCommand {
         case .workspace(.redoLayout): String(localized: "Redo Workspace Layout")
         case .workspace(.toggleScratchpad): String(localized: "Toggle Scratchpad")
         case .workspace(.setLayoutMode): String(localized: "Change Layout Mode")
+        case .workspace(.moveWindow): String(localized: "Move Window to Workspace")
         case .display: String(localized: "Move to Display")
         case .space: String(localized: "Switch Space")
         case .stash: String(localized: "Stash Window")
@@ -320,7 +321,8 @@ struct RadialMenuOverlayView: View {
             switch icon {
             case .symbol(let name):
                 Image(systemName: name).font(.system(size: scale * 0.8, weight: .semibold)).contentTransition(.symbolEffect(.replace)).symbolEffect(
-                    .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion)
+                    .drawOn, isActive: centered && motionPolicy.permitsSpatialMotion
+                ).accessibilityLabel(Text(title))
             case .region(let region):
                 Canvas { context, size in
                     let stroke = theme.spacing.xxs / 2

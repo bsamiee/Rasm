@@ -1,0 +1,105 @@
+diff --git a/dist/src/command-line/affected/affected.js b/dist/src/command-line/affected/affected.js
+--- a/dist/src/command-line/affected/affected.js
++++ b/dist/src/command-line/affected/affected.js
+@@ -39,6 +39,7 @@
+         ].filter((requirement) => !!requirement)));
+     }
+     // Outside the try so errors reach handleErrors, as they did from inside runCommand.
++    const affectedFiles = useTasks || !nxArgs.all ? (await (0, command_line_utils_1.parseFiles)(nxArgs)).files : undefined;
+     let projectGraph;
+     let taskSelection;
+     let projects = [];
+@@ -47,7 +48,7 @@
+         ({ projectGraph, taskSelection, explanation } = await (0, affected_tasks_1.computeAffectedTasks)({
+             nxJson,
+             targets,
+-            touchedFiles: (0, file_utils_1.calculateFileChanges)((await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs),
++            touchedFiles: (0, file_utils_1.calculateFileChanges)(affectedFiles, nxArgs),
+             fileChangeArgs: {
+                 base: nxArgs.base,
+                 head: nxArgs.head,
+@@ -76,7 +77,7 @@
+     }
+     else {
+         projectGraph = await (0, project_graph_1.createProjectGraphAsync)({ exitOnError: true });
+-        projects = await getAffectedGraphNodes(nxArgs, projectGraph);
++        projects = await getAffectedGraphNodes(nxArgs, projectGraph, affectedFiles);
+         if (command === 'affected' && !nxArgs.graph) {
+             taskSelection = (0, run_command_1.selectTasksForProjects)(projectGraph, projectsWithTarget(projects, nxArgs), nxArgs, overrides, extraTargetDependencies, extraOptions.excludeTaskDependencies);
+             taskSelection.ultracacheSkippedTaskIds = [];
+@@ -108,7 +109,7 @@
+                     if (!taskSelection) {
+                         throw new Error('No tasks were selected to run.');
+                     }
+-                    const status = await (0, run_command_1.runCommand)(taskSelection, projectGraph, { nxJson }, nxArgs, overrides, null, extraTargetDependencies, extraOptions);
++                    const status = await (0, run_command_1.runCommand)(taskSelection, projectGraph, { nxJson, affectedFiles }, nxArgs, overrides, null, extraTargetDependencies, extraOptions);
+                     await output_1.output.drain();
+                     process.exit(status);
+                 }
+@@ -122,10 +123,10 @@
+         process.exit(1);
+     }
+ }
+-async function getAffectedGraphNodes(nxArgs, projectGraph) {
++async function getAffectedGraphNodes(nxArgs, projectGraph, affectedFiles) {
+     let affectedGraph = nxArgs.all
+         ? projectGraph
+-        : await (0, affected_project_graph_1.filterAffected)(projectGraph, (0, file_utils_1.calculateFileChanges)((await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs));
++        : await (0, affected_project_graph_1.filterAffected)(projectGraph, (0, file_utils_1.calculateFileChanges)(affectedFiles ?? (await (0, command_line_utils_1.parseFiles)(nxArgs)).files, nxArgs));
+     if (nxArgs.exclude) {
+         const excludedProjects = new Set((0, find_matching_projects_1.findMatchingProjects)(nxArgs.exclude, affectedGraph.nodes));
+         return Object.entries(affectedGraph.nodes)
+diff --git a/dist/src/command-line/affected/affected.d.ts b/dist/src/command-line/affected/affected.d.ts
+--- a/dist/src/command-line/affected/affected.d.ts
++++ b/dist/src/command-line/affected/affected.d.ts
+@@ -7,4 +7,4 @@
+     excludeTaskDependencies: boolean;
+     loadDotEnvFiles: boolean;
+ }): Promise<void>;
+-export declare function getAffectedGraphNodes(nxArgs: NxArgs, projectGraph: ProjectGraph): Promise<ProjectGraphProjectNode[]>;
++export declare function getAffectedGraphNodes(nxArgs: NxArgs, projectGraph: ProjectGraph, affectedFiles?: string[]): Promise<ProjectGraphProjectNode[]>;
+diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-command.js
+--- a/dist/src/tasks-runner/run-command.js
++++ b/dist/src/tasks-runner/run-command.js
+@@ -352,13 +352,14 @@
+     }
+     return taskGraph;
+ }
+-async function runCommand(taskSelection, currentProjectGraph, { nxJson }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
++async function runCommand(taskSelection, currentProjectGraph, { nxJson, affectedFiles }, nxArgs, overrides, initiatingProject, extraTargetDependencies, extraOptions) {
+     const status = await (0, handle_errors_1.handleErrors)(process.env.NX_VERBOSE_LOGGING === 'true', async () => {
+         const id = (0, native_1.hashArray)([...process.argv, Date.now().toString()]);
+         await (0, tasks_execution_hooks_1.runPreTasksExecution)({
+             id,
+             workspaceRoot: workspace_root_1.workspaceRoot,
+             nxJsonConfiguration: nxJson,
++            affectedFiles,
+             argv: process.argv,
+         });
+         const startTime = Date.now();
+diff --git a/dist/src/tasks-runner/run-command.d.ts b/dist/src/tasks-runner/run-command.d.ts
+--- a/dist/src/tasks-runner/run-command.d.ts
++++ b/dist/src/tasks-runner/run-command.d.ts
+@@ -32,8 +32,9 @@
+  * projects' targets and what they depend on, with those tasks initiating.
+  */
+ export declare function selectTasksForProjects(projectGraph: ProjectGraph, projectNames: string[], nxArgs: NxArgs, overrides: any, extraTargetDependencies: TargetDependencies, excludeTaskDependencies: boolean): TaskSelection;
+-export declare function runCommand(taskSelection: TaskSelection, currentProjectGraph: ProjectGraph, { nxJson }: {
++export declare function runCommand(taskSelection: TaskSelection, currentProjectGraph: ProjectGraph, { nxJson, affectedFiles }: {
+     nxJson: NxJsonConfiguration;
++    affectedFiles?: string[];
+ }, nxArgs: NxArgs, overrides: any, initiatingProject: string | null, extraTargetDependencies: Record<string, (TargetDependencyConfig | string)[]>, extraOptions: {
+     excludeTaskDependencies: boolean;
+     loadDotEnvFiles: boolean;
+diff --git a/dist/src/project-graph/plugins/public-api.d.ts b/dist/src/project-graph/plugins/public-api.d.ts
+--- a/dist/src/project-graph/plugins/public-api.d.ts
++++ b/dist/src/project-graph/plugins/public-api.d.ts
+@@ -119,6 +119,8 @@
+     readonly workspaceRoot: string;
+     readonly nxJsonConfiguration: NxJsonConfiguration;
+     readonly argv: string[];
++    /** The file set used for affected selection, including piped paths. */
++    readonly affectedFiles?: readonly string[];
+ };
+ export type PostTasksExecutionContext = {
+     readonly id: string;

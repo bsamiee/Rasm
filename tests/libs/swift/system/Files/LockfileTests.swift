@@ -17,18 +17,23 @@ private struct WorkError: Error, Equatable {}
     @Test func heartbeatFailureStillReleasesTheLocksItUpdated() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let (kept, lost) = (folder.appending(component: "kept.lock"), folder.appending(component: "lost.lock"))
-        let outcome = await Result { () async throws(AggregateError<DomainError<FileReason>>) in
+        let outcome = await Result { () async throws(AggregateError<FileError>) in
             try await Lockfile.withLocks([Lockfile(kept, stale: .seconds(2)), Lockfile(lost, stale: .seconds(2))]) { () async throws(WorkError) in
                 do { try FileManager.default.removeItem(at: lost) } catch { Issue.record(error) }
                 _ = await Result { () async throws(CancellationError) in try await NeverCompleting.wait() }
             }
         }
-        guard case .failure(let aggregate) = outcome, case .lockLost = aggregate.first.reason else {
-            Issue.record("withLocks ended with \(outcome)")
-            return
+        let failure: AggregateError<FileError>? =
+            switch outcome {
+            case .failure(let aggregate): aggregate
+            case .success: nil
+            }
+        switch (failure, failure?.first.reason) {
+        case (let aggregate?, .lockLost):
+            #expect(!aggregate.remaining.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)))
+        default: Issue.record("withLocks ended with \(outcome)")
         }
-        #expect(!aggregate.remaining.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: kept.path(percentEncoded: false)))
     }
 
     @Test func staleTakeoverLeavesADirectoryWithContentsWhole() async throws {
@@ -38,14 +43,18 @@ private struct WorkError: Error, Equatable {}
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
         try Data().write(to: inside)
         try FileManager.default.setAttributes([.modificationDate: Date.testEpoch.addingTimeInterval(-60)], ofItemAtPath: lock.path(percentEncoded: false))
-        let outcome = await Result { () async throws(AggregateError<DomainError<FileReason>>) in
+        let outcome = await Result { () async throws(AggregateError<FileError>) in
             try await Lockfile.withLocks([Lockfile(lock)], clock: ImmediateClock(), wallClock: { .testEpoch }) { () async throws(WorkError) in }
         }
-        guard case .failure(let aggregate) = outcome, case .system(.directoryNotEmpty) = aggregate.first.reason else {
-            Issue.record("withLocks ended with \(outcome)")
-            return
+        let reason: FileError.Reason? =
+            switch outcome {
+            case .failure(let aggregate): aggregate.first.reason
+            case .success: nil
+            }
+        switch reason {
+        case .system(.directoryNotEmpty): #expect(FileManager.default.fileExists(atPath: inside.path(percentEncoded: false)))
+        default: Issue.record("withLocks ended with \(outcome)")
         }
-        #expect(FileManager.default.fileExists(atPath: inside.path(percentEncoded: false)))
     }
 
     @Test func waiterAcquiresOnTheReleaseOfTheHolderBeforeItsDeadline() async throws {

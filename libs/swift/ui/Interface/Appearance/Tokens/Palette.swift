@@ -1,7 +1,7 @@
 internal import Algorithms
 private import AppKit
 public import Color
-public import Encoding
+internal import Encoding
 internal import Foundation
 public import SwiftUI
 
@@ -14,7 +14,8 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
         indirect case layered([ThemeDocument.Appearance: PerceptualColor], fallback: AdaptiveColor)
         indirect case elevation(preferred: AdaptiveColor, canvas: AdaptiveColor, ink: AdaptiveColor, distance: Double)
         indirect case wash(ink: AdaptiveColor, grounds: [AdaptiveColor], distance: Double)
-        indirect case contrasted(ink: AdaptiveColor, grounds: [AdaptiveColor], washes: [AdaptiveColor], requirement: ContrastRequirement, gamut: ColorGamut, increasedOnly: Bool)
+        indirect case contrasted(
+            ink: AdaptiveColor, opaque: AdaptiveColor?, grounds: [AdaptiveColor], washes: [AdaptiveColor], requirement: ContrastRequirement, gamut: ColorGamut, increasedOnly: Bool)
     }
 
     private let source: Source
@@ -27,6 +28,10 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 
     public init(_ color: SwiftUI.Color) { source = .native(color) }
 
+    fileprivate var variants: Self {
+        Self(light: light, dark: dark, lightIncreasedContrast: lightIncreasedContrast, darkIncreasedContrast: darkIncreasedContrast)
+    }
+
     public var light: PerceptualColor { color(for: .light) }
     public var dark: PerceptualColor { color(for: .dark) }
     public var lightIncreasedContrast: PerceptualColor { color(for: .light, contrast: .increased) }
@@ -38,8 +43,8 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
 
     init(washing ink: Self, over grounds: [Self], distance: Double) { source = .wash(ink: ink, grounds: grounds, distance: distance) }
 
-    init(contrasting ink: Self, on grounds: [Self], washes: [Self], requirement: ContrastRequirement, gamut: ColorGamut, increasedOnly: Bool) {
-        source = .contrasted(ink: ink, grounds: grounds, washes: washes, requirement: requirement, gamut: gamut, increasedOnly: increasedOnly)
+    fileprivate init(contrasting ink: Self, opaque: Self?, on grounds: [Self], washes: [Self], requirement: ContrastRequirement, gamut: ColorGamut, increasedOnly: Bool) {
+        source = .contrasted(ink: ink, opaque: opaque, grounds: grounds, washes: washes, requirement: requirement, gamut: gamut, increasedOnly: increasedOnly)
     }
 
     public func color(for colorScheme: ColorScheme, contrast: ColorSchemeContrast = .standard) -> PerceptualColor { color(in: Self.environment(for: colorScheme, contrast: contrast)) }
@@ -70,7 +75,7 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
             let sharesDirection = darker ? color.luminance <= canvas.luminance : color.luminance >= canvas.luminance
             return sharesDirection && sight.distance(from: canvas, to: color) >= distance ? color : sight.toward(canvas, foreground, step: distance)
         case (.wash(let ink, let grounds, let distance), _): return SightModel.reference.wash(ink.color(in: environment), minimumDistance: distance, over: Self.backdrops(grounds, in: environment))
-        case (.contrasted(let ink, let grounds, let washes, let requirement, let gamut, let increasedOnly), _):
+        case (.contrasted(let ink, let opaque, let grounds, let washes, let requirement, let gamut, let increasedOnly), _):
             let preferred = ink.color(in: environment)
             let contrast = SchemeContrast(environment.colorSchemeContrast)
             return increasedOnly && contrast == .standard
@@ -80,9 +85,15 @@ public struct AdaptiveColor: ShapeStyle, Hashable, Sendable {
                     let washes = washes.map { wash in wash.color(in: environment) }
                     let backdrops = grounds.flatMap { ground in [ground] + washes.map { wash in wash.composited(over: ground) } }
                     let promoted = requirement.promoted(for: contrast)
-                    let adjusted = preferred.withContrast(against: backdrops, requirement: promoted, gamut: gamut)
+                    // AppKit differentiates labels by opacity. Forcing them opaque erases the hierarchy.
+                    let candidate: PerceptualColor =
+                        switch opaque {
+                        case let fallback? where preferred.alpha < 1 && !preferred.meetsMinimum(against: backdrops, requirement: promoted): fallback.color(in: environment)
+                        default: preferred
+                        }
+                    let adjusted = candidate.withContrast(against: backdrops, requirement: promoted, gamut: gamut)
                     return switch adjusted {
-                    case .closest(let color, _) where color.alpha < 1: preferred.withAlpha(1).withContrast(against: backdrops, requirement: promoted, gamut: gamut).color
+                    case .closest(let color, _) where color.alpha < 1: preferred.composited(over: grounds.first ?? .clear).withContrast(against: backdrops, requirement: promoted, gamut: gamut).color
                     default: adjusted.color
                     }
                 }()
@@ -239,12 +250,36 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     // --- [STORAGE]
 
+    // Materialize AppKit roles together. Authored colors still resolve in their view's environment.
+    struct SystemColors: Hashable, Sendable {
+        let native: [Role: AdaptiveColor]
+        private(set) var colors: [Role: AdaptiveColor] = [:]
+        private(set) var washes: [InteractionWash: AdaptiveColor] = [:]
+
+        init(accent: AdaptiveColor, reusing previous: Self? = nil) {
+            let sampled = Dictionary(uniqueKeysWithValues: Role.allCases.compactMap { role in
+                (role == .accent ? accent : role.native?.variants).map { color in (role, color) }
+            })
+            switch previous {
+            case let previous? where previous.native == sampled:
+                self = previous
+                return
+            default: native = sampled
+            }
+            var palette = Theme.system.colors
+            palette.systemColors = self
+            washes = Dictionary(uniqueKeysWithValues: InteractionWash.allCases.map { wash in (wash, palette[wash].variants) })
+            palette.systemColors = self
+            colors = Dictionary(uniqueKeysWithValues: Role.allCases.map { role in (role, palette[role].variants) })
+        }
+    }
+
     private static let grounds: [Role] = [.canvas, .surface, .panel, .overlay, .raisedSurface]
 
     public static let `default`: Self = {
         let standard = SolvedColorScheme.default
         return
-            switch Result(catching: { () throws(DomainError<ColorReason>) in
+            switch Result(catching: { () throws(ColorError) in
                 try SolvedColorScheme.solve(seeds: standard.seeds, variant: standard.variant, contrast: .high, distinction: standard.distinction, gamut: standard.gamut)
             })
         {
@@ -260,8 +295,13 @@ public struct Palette: Equatable, Hashable, Sendable {
     public var washOverrides: [InteractionWash: AdaptiveColor]
     public var chartOverride: [AdaptiveColor]?
     private let usesNativeColors: Bool
+    private let usesSystemSchemes: Bool
     var scopedAccent: AdaptiveColor?
-    var systemAccent: AdaptiveColor?
+    var systemColors: SystemColors?
+
+    private var system: SystemColors? {
+        usesSystemSchemes && scopedAccent == nil && accentSource == .system && overrides.isEmpty && washOverrides.isEmpty ? systemColors : nil
+    }
 
     public init(
         standardScheme: SolvedColorScheme, highContrastScheme: SolvedColorScheme, accent: Accent = .scheme, overrides: [Role: AdaptiveColor] = [:],
@@ -274,9 +314,10 @@ public struct Palette: Equatable, Hashable, Sendable {
         self.washOverrides = washOverrides
         self.chartOverride = chartOverride
         self.usesNativeColors = usesNativeColors
+        usesSystemSchemes = usesNativeColors && standardScheme == Self.default.standardScheme && highContrastScheme == Self.default.highContrastScheme
     }
 
-    public init(seeds: SchemeSeeds, variant: SchemeVariant = .fidelity, gamut: ColorGamut = .displayP3) throws(DomainError<ColorReason>) {
+    public init(seeds: SchemeSeeds, variant: SchemeVariant = .fidelity, gamut: ColorGamut = .displayP3) throws(ColorError) {
         let standard = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .standard, gamut: gamut)
         let high = try SolvedColorScheme.solve(seeds: seeds, variant: variant, contrast: .high, gamut: gamut)
         self.init(standardScheme: standard, highContrastScheme: high)
@@ -286,14 +327,19 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     public subscript(role: Role) -> AdaptiveColor {
         get {
+            switch system?.colors[role] {
+            case let prepared?: return prepared
+            case nil: break
+            }
             let color = unresolved(role)
             let requirement = standardScheme.requirement(for: role.schemeKey)
             let adjustsContrast = usesNativeColors || !overrides.isEmpty || !washOverrides.isEmpty || accentSource != .scheme || scopedAccent != nil
             return adjustsContrast
                 ? requirement.map { requirement in
                     AdaptiveColor(
-                        contrasting: color, on: Self.grounds.map(raw), washes: InteractionWash.allCases.map { wash in self[wash] }, requirement: requirement,
-                        gamut: usesNativeColors ? .displayP3 : standardScheme.gamut, increasedOnly: role == .accent)
+                        contrasting: color, opaque: usesNativeColors && overrides[role] == nil && role != .accent && (systemColors?.native[role] ?? role.native) != nil ? solved(role.schemeKey) : nil, on: Self.grounds.map(raw),
+                        washes: InteractionWash.allCases.map { wash in self[wash] }, requirement: requirement, gamut: usesNativeColors ? .displayP3 : standardScheme.gamut,
+                        increasedOnly: role == .accent)
                 } ?? color : color
         }
         set { overrides[role] = newValue }
@@ -301,7 +347,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     public subscript(wash: InteractionWash) -> AdaptiveColor {
         get {
-            washOverrides[wash] ?? (wash == .selected ? overrides[.selection] : nil)
+            system?.washes[wash] ?? washOverrides[wash] ?? (wash == .selected ? overrides[.selection] : nil)
                 ?? {
                     let customGrounds = usesNativeColors || Self.grounds.contains { overrides[$0] != nil }
                     let needsDynamicWash =
@@ -329,7 +375,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         default:
             overrides[role]
                 ?? (usesNativeColors
-                    ? role.native.map { preferred in
+                    ? (systemColors?.native[role] ?? role.native).map { preferred in
                         Self.grounds.dropFirst().firstIndex(of: role).map { index in
                             AdaptiveColor(elevating: preferred, above: raw(.canvas), toward: raw(.primary), distance: Double(index) * standardScheme.distinction)
                         } ?? preferred
@@ -341,7 +387,7 @@ public struct Palette: Equatable, Hashable, Sendable {
 
     private var configuredAccent: AdaptiveColor? {
         switch accentSource {
-        case .system: systemAccent ?? AdaptiveColor(.accentColor)
+        case .system: systemColors?.native[.accent] ?? AdaptiveColor(.accentColor)
         case .scheme: nil
         case .fixed(let color): color
         }
@@ -418,7 +464,9 @@ extension PerceptualColor {
     fileprivate func legible(on backdrop: Self, requirement: ContrastRequirement) -> Self { composited(over: backdrop).withContrast(against: [backdrop], requirement: requirement).color }
 
     public init(resolved: SwiftUI.Color.ResolvedHDR) {
-        self.init(gamut: .sRGB, linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)), alpha: Double(resolved.opacity), headroom: resolved.headroom.map(Double.init))
+        self.init(
+            gamut: .sRGB, linear: SIMD3(Double(resolved.linearRed), Double(resolved.linearGreen), Double(resolved.linearBlue)), alpha: Double(resolved.opacity),
+            headroom: resolved.headroom.map(Double.init))
     }
 
     public var resolved: SwiftUI.Color.ResolvedHDR {
@@ -456,18 +504,23 @@ extension ColorGradient {
                     gradient: swiftUIGradient, center: UnitPoint(x: center.x.isFinite ? center.x : 0.5, y: center.y.isFinite ? center.y : 0.5),
                     angle: .degrees(angleDegrees.isFinite ? constrainAngle(angleDegrees) : 0)))
         case .mesh(let grid):
-            let locations: MeshGradient.Locations = switch grid.points.first?.handles {
-            case nil: .points(grid.points.map { point in SIMD2<Float>(point.position) })
-            case .some:
-                .bezierPoints(grid.points.compactMap { point in
-                    point.handles.map { handles in
-                        MeshGradient.BezierPoint(position: SIMD2(point.position), leadingControlPoint: SIMD2(handles.leading), topControlPoint: SIMD2(handles.top),
-                            trailingControlPoint: SIMD2(handles.trailing), bottomControlPoint: SIMD2(handles.bottom))
-                    }
-                })
-            }
-            return AnyShapeStyle(MeshGradient(width: grid.columns, height: grid.rows, locations: locations, colors: .colors(grid.points.map(\.color.swiftUIColor)),
-                background: grid.background.swiftUIColor, smoothsColors: grid.smoothsColors, colorSpace: grid.colorSpace == .perceptual ? .perceptual : .device))
+            let locations: MeshGradient.Locations =
+                switch grid.points.first?.handles {
+                case nil: .points(grid.points.map { point in SIMD2<Float>(point.position) })
+                case .some:
+                    .bezierPoints(
+                        grid.points.compactMap { point in
+                            point.handles.map { handles in
+                                MeshGradient.BezierPoint(
+                                    position: SIMD2(point.position), leadingControlPoint: SIMD2(handles.leading), topControlPoint: SIMD2(handles.top), trailingControlPoint: SIMD2(handles.trailing),
+                                    bottomControlPoint: SIMD2(handles.bottom))
+                            }
+                        })
+                }
+            return AnyShapeStyle(
+                MeshGradient(
+                    width: grid.columns, height: grid.rows, locations: locations, colors: .colors(grid.points.map(\.color.swiftUIColor)), background: grid.background.swiftUIColor,
+                    smoothsColors: grid.smoothsColors, colorSpace: grid.colorSpace == .perceptual ? .perceptual : .device))
         }
     }
 }

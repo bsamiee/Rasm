@@ -1,4 +1,4 @@
-package import Encoding
+internal import Encoding
 internal import AppKit
 package import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
@@ -41,11 +41,11 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
     // --- [STATE]
 
     private enum Sample: Sendable {
-        case reading(id: UUID, task: Task<Result<AccentPalette, DomainError<WindowServerReason>>, Never>)
+        case reading(id: UUID, task: Task<Result<AccentPalette, WindowServerError>, Never>)
         case ready(taken: ClockType.Instant, palette: AccentPalette)
     }
 
-    private let captureWallpaper: @Sendable (CGRect?) async throws(DomainError<WindowServerReason>) -> (windowID: CGWindowID, image: CGImage)?
+    private let captureWallpaper: @Sendable (CGRect?) async throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)?
     private let systemAccent: @MainActor @Sendable () -> ImagePalette.Swatch
     private let imagingQueue: ImagingQueue?
     private let clock: ClockType
@@ -55,13 +55,13 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
     // --- [INITIALIZATION]
 
     init(
-        captureWallpaper: @escaping @Sendable (CGRect?) async throws(DomainError<WindowServerReason>) -> (windowID: CGWindowID, image: CGImage)?,
+        captureWallpaper: @escaping @Sendable (CGRect?) async throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)?,
         systemAccent: @escaping @MainActor @Sendable () -> ImagePalette.Swatch, imagingQueue: ImagingQueue?, clock: ClockType, swatchCount: Int
     ) { (self.captureWallpaper, self.systemAccent, self.imagingQueue, self.clock, self.swatchCount) = (captureWallpaper, systemAccent, imagingQueue, clock, max(2, swatchCount)) }
 
     package convenience init(captureService: CaptureService, imagingQueue: ImagingQueue? = nil, clock: ClockType = ContinuousClock(), swatchCount: Int = 5) {
         self.init(
-            captureWallpaper: { area throws(DomainError<WindowServerReason>) -> (windowID: CGWindowID, image: CGImage)? in
+            captureWallpaper: { area throws(WindowServerError) -> (windowID: CGWindowID, image: CGImage)? in
                 let overlap = { (window: WindowRecord) -> CGFloat in
                     let shared = area.map(window.bounds.intersection) ?? window.bounds
                     return shared.isFiniteNonEmpty ? shared.width * shared.height : 0
@@ -127,7 +127,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
         (changed ? invalidateCache : nil)?()
     }
 
-    @concurrent package func palette(for mode: AccentMode, on display: DisplayFrame? = nil, maximumAge: Duration = .seconds(5)) async throws(DomainError<WindowServerReason>) -> AccentPalette {
+    @concurrent package func palette(for mode: AccentMode, on display: DisplayFrame? = nil, maximumAge: Duration = .seconds(5)) async throws(WindowServerError) -> AccentPalette {
         switch mode {
         case .system: await .system(systemAccent())
         case .custom(let primary, let secondary): .custom(primary: primary, secondary: secondary)
@@ -135,7 +135,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
         }
     }
 
-    private func wallpaperPalette(on display: DisplayFrame?, maximumAge: Duration) async throws(DomainError<WindowServerReason>) -> AccentPalette {
+    private func wallpaperPalette(on display: DisplayFrame?, maximumAge: Duration) async throws(WindowServerError) -> AccentPalette {
         let now = clock.now
         let selected = samples.withLock { held in
             let prior = held[display?.id].flatMap { entry in entry.bounds == display?.bounds ? entry.sample : nil }
@@ -143,8 +143,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
                 switch prior {
                 case let .ready(taken, palette) where taken.duration(to: now) < maximumAge: .ready(taken: taken, palette: palette)
                 case let .reading(id, task) where maximumAge > .zero: .reading(id: id, task: task)
-                case .ready, .reading, nil:
-                    .reading(id: UUID(), task: Task { [self] in await Result { () async throws(DomainError<WindowServerReason>) -> AccentPalette in try await sample(display) } })
+                case .ready, .reading, nil: .reading(id: UUID(), task: Task { [self] in await Result { () async throws(WindowServerError) -> AccentPalette in try await sample(display) } })
                 }
             held[display?.id] = (display?.bounds, chosen)
             return chosen
@@ -155,7 +154,7 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
         }
     }
 
-    private func store(_ result: Result<AccentPalette, DomainError<WindowServerReason>>, id: UUID, for display: DisplayFrame?) throws(DomainError<WindowServerReason>) -> AccentPalette {
+    private func store(_ result: Result<AccentPalette, WindowServerError>, id: UUID, for display: DisplayFrame?) throws(WindowServerError) -> AccentPalette {
         let now = clock.now
         samples.withLock { held in
             switch held[display?.id]?.sample {
@@ -167,14 +166,14 @@ package final class WallpaperPaletteService<ClockType: Clock<Duration>>: Sendabl
             case .reading, .ready, nil: break
             }
         }
-        try DomainError<WindowServerReason>.catching(subject: "wallpaper palette") { try Task.checkCancellation() }
+        try WindowServerError.catching(subject: "wallpaper palette") { try Task.checkCancellation() }
         return try result.get()
     }
 
-    private func sample(_ display: DisplayFrame?) async throws(DomainError<WindowServerReason>) -> AccentPalette {
+    private func sample(_ display: DisplayFrame?) async throws(WindowServerError) -> AccentPalette {
         let shot = try await captureWallpaper(display?.bounds)
-        let extracted: AccentPalette? = try shot.flatMap { shot throws(DomainError<WindowServerReason>) -> AccentPalette? in
-            try DomainError<WindowServerReason>.catching(subject: "wallpaper palette \(shot.windowID)", as: WindowServerReason.imaging) { () throws(DomainError<ImagingReason>) -> ImagePalette? in
+        let extracted: AccentPalette? = try shot.flatMap { shot throws(WindowServerError) -> AccentPalette? in
+            try WindowServerError.catching(subject: "wallpaper palette \(shot.windowID)", as: WindowServerError.Reason.imaging) { () throws(ImagingError) -> ImagePalette? in
                 try ImagePalette.extract(from: CIImage(cgImage: shot.image), count: swatchCount, context: imagingQueue?.ciContext)
             }.map { palette in .wallpaper(windowID: shot.windowID, palette: palette) }
         }

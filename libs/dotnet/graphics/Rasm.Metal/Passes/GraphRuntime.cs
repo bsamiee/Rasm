@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Foundation;
@@ -51,21 +52,29 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
     // --- [COMPILATION]
 
     private Fin<Executable> Compile(GraphPass pass) {
+        using NSAutoreleasePool pool = new();
         using MPSGraph graph = MPSGraph.Create();
-        Seq<MPSGraphTensor> feeds = pass.Feeds.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
+        Seq<TensorImage> inputs = pass.Feeds.Strict();
+        Seq<MPSGraphTensor> feeds = inputs.Map(feed => graph.Placeholder(feed.Shape, MPSDataType.Float32, name: null)).Strict();
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
-        using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = new([.. feeds], [.. pass.Feeds.Map(static feed => new MPSGraphShapedType(feed.Shape, MPSDataType.Float32))]);
-        using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
-        MPSGraphExecutable compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
-        return (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
-            .Apply((inputs, outputs) => new Executable(compiled, inputs, outputs)).As()
-            .ToFin(Fault.Of(MetalReason.Refused, pass))
-            .Match(
-                Succ: static executable => (Fin<Executable>)executable,
-                Fail: error => {
-                    compiled.Dispose();
-                    return error;
-                });
+        MPSGraphShapedType[] types = new MPSGraphShapedType[inputs.Count];
+        MPSGraphExecutable compiled;
+        try {
+            foreach ((int index, TensorImage feed) in inputs.Index())
+                types[index] = new MPSGraphShapedType(feed.Shape, MPSDataType.Float32);
+            using NSDictionary<MPSGraphTensor, MPSGraphShapedType> shapes = NSDictionary<MPSGraphTensor, MPSGraphShapedType>.FromObjectsAndKeys(types, [.. feeds]);
+            using MPSGraphCompilationDescriptor descriptor = new() { OptimizationLevel = MPSGraphOptimization.Level1, WaitForCompilationCompletion = true };
+            compiled = graph.Compile(_target, shapes, [.. targets], targetOperations: null, descriptor);
+        } finally {
+            foreach (MPSGraphShapedType? type in types)
+                type?.Dispose();
+        }
+        return Try.lift<Executable>(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
+            .Apply((feedOrder, targetOrder) => new Executable(compiled, feedOrder, targetOrder)).As()
+            .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
+                compiled.Dispose();
+                return error;
+            });
     }
 
     private static Option<Seq<int>> Ordered(MPSGraphTensor[]? ordered, Seq<MPSGraphTensor> stated) =>
@@ -100,10 +109,16 @@ internal static class Tensors {
              from executable in use(IO.lift(() => scope.Encoder.Graphs.Cached(pass)))
              from inputs in Data(executable.Value.Feeds.Map(at => feeds[at]))
              from outputs in Data(executable.Value.Targets.Map(at => targets[at]))
-             from results in use(() => executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null), static results => toSeq(results).Iter(static result => result.Dispose()))
              from flushed in IO.lift(() => {
-                 scope.Buffer.CommitAndContinue();
-                 return unit;
+                 using NSAutoreleasePool pool = new();
+                 MPSGraphTensorData[] results = executable.Value.Compiled.Encode(scope.Buffer, [.. inputs], [.. outputs], executionDescriptor: null);
+                 try {
+                     scope.Buffer.CommitAndContinue();
+                     return unit;
+                 } finally {
+                     foreach (MPSGraphTensorData result in results.Except<MPSGraphTensorData>(inputs + outputs, ReferenceEqualityComparer.Instance))
+                         result.Dispose();
+                 }
              })
              select unit).Bracket();
     }

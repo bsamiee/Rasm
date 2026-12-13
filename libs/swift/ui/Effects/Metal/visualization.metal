@@ -5,6 +5,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "visualization/comparison.h"
+#include "visualization/visualization.h"
 
 using namespace metal;
 
@@ -43,18 +44,21 @@ static inline auto reveal_slot(const device float* const slots, const int column
             const float offset = -styling.x * (1.0F - eased);
             const float radius = styling.y * (1.0F - eased);
             const auto tap = [&](const float step) {
-                const float v = axes.y + step;
-                return v >= span.x && v < span.y ? layer.sample(position + transverse * step) : half4(0.0h);
+                const float shifted = offset + step;
+                const float v = axes.y + shifted;
+                return v >= span.x && v < span.y ? layer.sample(position + transverse * shifted) : half4(0.0h);
             };
-            const half4 center = tap(offset);
-            const half4 blurred = styling.y > 0.0F ? center * 0.4h + (tap(offset - radius) + tap(offset + radius)) * 0.3h : center;
-            const float noise = ign_dither(floor(local / timing.w));
-            const float printed = smootherstep(noise - 0.16F, noise + 0.16F, eased);
-            return blurred * half(t <= 0.0F ? 0.0F : t >= 1.0F ? 1.0F : mix(eased, printed, styling.w));
+            return glyph_reveal_sample<half>(tap, radius) * half(glyph_reveal_opacity(local, eased, timing.w * styling.w));
         };
         return index < limits.y && axes.x >= slots[3 * index] ? shade() : layer.sample(position);
     };
     return row < line_count / 4 && axes.y >= lines[4 * row] ? line() : layer.sample(position);
+}
+
+[[stitchable]] auto glyph_reveal_group(const float2 position, const SwiftUI::Layer layer, const float4 controls) -> half4 {
+    const float2 transverse = controls.w > 0.5F ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
+    const auto tap = [&](const float step) { return layer.sample(position + transverse * step); };
+    return glyph_reveal_sample<half>(tap, controls.y) * half(glyph_reveal_opacity(position, controls.x, controls.z));
 }
 
 static inline auto gauge_arc(const float2 local, const float distance, const float angle, const float start, const float radius, const float sweep, const float half_width) -> float {

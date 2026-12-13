@@ -252,16 +252,13 @@ public struct ColorGradient: Codable, Hashable, Sendable {
         func matching(_ color: PerceptualColor) -> CGColor? { color.cgColor.converted(to: space, intent: .relativeColorimetric, options: nil) }
         return sampledColors(maximumDeltaE: maximumDeltaE, project: { color in usesWorkingSpace ? color : (matching(color).flatMap(PerceptualColor.init(cgColor:)) ?? color) }) { lhs, rhs, ratio in
             let straight = lhs.mixed(with: rhs, ratio: ratio, in: .xyzD65, premultiplied: false)
-            switch usesWorkingSpace {
-            case true: return straight
-            case false:
-                switch (matching(lhs)?.components, matching(rhs)?.components) {
-                case let (from?, to?) where from.count == to.count:
-                    let components = zip(from, to).map { start, end in start + (end - start) * CGFloat(ratio) }
-                    let interpolated = unsafe CGColor(colorSpace: space, components: components)
-                    return interpolated.flatMap(PerceptualColor.init(cgColor:)) ?? straight
-                default: return straight
-                }
+            let matched = usesWorkingSpace ? nil : (matching(lhs)?.components, matching(rhs)?.components)
+            switch matched {
+            case let (from?, to?)? where from.count == to.count:
+                let components = zip(from, to).map { start, end in start + (end - start) * CGFloat(ratio) }
+                let interpolated = unsafe CGColor(colorSpace: space, components: components)
+                return interpolated.flatMap(PerceptualColor.init(cgColor:)) ?? straight
+            default: return straight
             }
         }
     }

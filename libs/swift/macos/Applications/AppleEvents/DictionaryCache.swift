@@ -1,7 +1,7 @@
 internal import Caching
 internal import CoreServices.AE
 internal import CryptoKit
-package import Encoding
+internal import Encoding
 internal import Files
 package import Foundation
 internal import Logging
@@ -17,11 +17,11 @@ package actor DictionaryCache {
         case file(URL)
         case bundle(URL)
 
-        func read() async throws(DomainError<AppleEventReason>) -> ScriptingDictionary? {
+        func read() async throws(AppleEventError) -> ScriptingDictionary? {
             switch self {
             case .running(let process, _, _) where process.hasExited: nil
             case .running(let process, let deadline, let cache): try await ScriptingDictionary.liveDefinition(of: process, within: deadline, cachingAt: cache)
-            case .file(let file): try DomainError<AppleEventReason>.catching(subject: file.path(percentEncoded: false)) { try file.ifPresent { try ScriptingDictionary(contentsOf: file) } }
+            case .file(let file): try ScriptingDictionary(ifPresent: file)
             case .bundle(let bundle): try await ScriptingDictionary.definition(terminology: bundle).map(ScriptingDictionary.init(definition:))
             }
         }
@@ -39,7 +39,7 @@ package actor DictionaryCache {
 
     private let cacheDirectory: URL?
     private var files: BoundedCache<URL, (modified: Date, dictionary: ScriptingDictionary)>
-    private var bundles: BoundedCache<URL, (definition: Definition, reading: Task<Result<ScriptingDictionary, DomainError<AppleEventReason>>, Never>)>
+    private var bundles: BoundedCache<URL, (definition: Definition, reading: Task<Result<ScriptingDictionary, AppleEventError>, Never>)>
 
     package init(cacheDirectory: URL? = nil, capacity: Int = 64) {
         self.cacheDirectory = cacheDirectory
@@ -49,10 +49,10 @@ package actor DictionaryCache {
 
     // --- [READING]
 
-    func dictionary(at file: URL) throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
+    func dictionary(at file: URL) throws(AppleEventError) -> ScriptingDictionary {
         let key = file.standardizedFileURL
         let subject = key.path(percentEncoded: false)
-        let modified = try DomainError<AppleEventReason>.catching(subject: subject) { try key.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        let modified = try AppleEventError.catching(subject: subject) { try key.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         let dictionary =
             switch files[key] {
             case let hit? where hit.modified == modified: hit.dictionary
@@ -64,7 +64,7 @@ package actor DictionaryCache {
 
     package func dictionary(
         for installation: Installation, running processes: Set<ProcessInstance> = [], fallbackDefinition: URL? = nil, within deadline: Duration? = nil
-    ) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
+    ) async throws(AppleEventError) -> ScriptingDictionary {
         let key = installation.url
         let installed = Bundle(url: key)
         let resources = [
@@ -89,7 +89,7 @@ package actor DictionaryCache {
                     let declared = [Source.bundle(key)] + resources.map(Source.file)
                     let live = [running.map { process in Source.running(process, within: deadline, cache: cache) }, cache.map(Source.file), fallbackDefinition.map(Source.file)].compactMap(\.self)
                     let sources = dynamic ? live + declared : declared + live
-                    return await Result { () async throws(DomainError<AppleEventReason>) in try await Self.read(sources[...], of: key) }
+                    return await Result { () async throws(AppleEventError) in try await Self.read(sources[...], of: key) }
                 }
             }
         bundles[key] = (definition, reading)
@@ -98,13 +98,13 @@ package actor DictionaryCache {
         case (.success, false): break
         case (.failure, _), (.success, true): bundles[key] = bundles[key].flatMap { entry in entry.reading == reading ? nil : entry }
         }
-        try DomainError<AppleEventReason>.catching(subject: key.path(percentEncoded: false)) { try Task.checkCancellation() }
+        try AppleEventError.catching(subject: key.path(percentEncoded: false)) { try Task.checkCancellation() }
         return try outcome.get()
     }
 
-    private static func read(_ sources: ArraySlice<Source>, of bundle: URL, refused: DomainError<AppleEventReason>? = nil) async throws(DomainError<AppleEventReason>) -> ScriptingDictionary {
+    private static func read(_ sources: ArraySlice<Source>, of bundle: URL, refused: AppleEventError? = nil) async throws(AppleEventError) -> ScriptingDictionary {
         switch sources.first {
-        case nil: throw refused ?? DomainError<AppleEventReason>(file: bundle, reason: .undeclared)
+        case nil: throw refused ?? AppleEventError(file: bundle, reason: .undeclared)
         case let source?:
             switch await Result(catching: source.read) {
             case .success(let dictionary?): dictionary
@@ -120,7 +120,7 @@ package actor DictionaryCache {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ScriptingDictionary {
-    fileprivate static func liveDefinition(of process: ProcessInstance, within deadline: Duration?, cachingAt cache: URL?) async throws(DomainError<AppleEventReason>) -> Self {
+    fileprivate static func liveDefinition(of process: ProcessInstance, within deadline: Duration?, cachingAt cache: URL?) async throws(AppleEventError) -> Self {
         let data = try await definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
         let dictionary = try Self(definition: data)
         do { try cache?.writeAtomically(data) } catch { Logger(label: String(reflecting: DictionaryCache.self)).error("cache write failed", error: error) }

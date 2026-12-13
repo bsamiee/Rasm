@@ -10,7 +10,6 @@
 #include <memory>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -68,21 +67,36 @@ auto write_geometries(CRhinoHistory& history, const rasm_rhino_history_input& in
 }
 
 template <typename Object, typename Geometry>
-auto replace_control(CRhinoObjectPair& result, const Geometry& geometry, std::type_identity_t<bool (Object::*)(const Geometry&)> set) -> std::expected<void, Refusal> {
+auto replace_result(CRhinoObjectPair& result, const Geometry& geometry, std::predicate<Object&, const Geometry&> auto set) -> std::expected<void, Refusal> {
     auto object = result.m_object[0] == nullptr ? std::make_unique<Object>() : std::make_unique<Object>(result.m_object[0]->Attributes());
     return require(std::invoke(set, *object, geometry), Refusal::invalid).transform([&] { const std::unique_ptr<CRhinoObject> replaced{std::exchange(result.m_object[1], object.release())}; });
 }
 
-auto replace_history_control(CRhinoObjectPair& result, const ON_Geometry& geometry) -> std::expected<void, Refusal> {
-    const auto control = borrowed(ON_MorphControl::Cast(&geometry));
+template <typename Object, typename Geometry>
+auto replace_dimension(CRhinoObjectPair& result, const Geometry& geometry) -> std::expected<void, Refusal> {
+    return replace_result<Object>(result, geometry, [](Object& object, const Geometry& source) static {
+        object.SetDimension(&source);
+        return object.GetDimension() != nullptr;
+    });
+}
+
+auto replace_history_result(CRhinoObjectPair& result, const ON_Geometry& geometry) -> std::expected<void, Refusal> {
     const auto preserve_captives = [&](const ON_MorphControl& replacement) {
         const auto original = borrowed(CRhinoMorphControl::Cast(result.m_object[0])).and_then([](const CRhinoMorphControl& object) static { return borrowed(object.Control()); });
         ON_MorphControl staged{replacement};
         staged.m_captive_id = original ? original->m_captive_id : ON_UuidList{};
-        return replace_control<CRhinoMorphControl>(result, staged, &CRhinoMorphControl::SetControl);
+        return replace_result<CRhinoMorphControl>(result, staged, [](CRhinoMorphControl& object, const ON_MorphControl& control) static { return object.SetControl(control); });
     };
-    return control ? preserve_captives(*control)
-                   : cast<ON_NurbsCage>(geometry).and_then([&](const ON_NurbsCage& cage) { return replace_control<CRhinoCageObject>(result, cage, &CRhinoCageObject::SetCage); });
+    return borrowed(ON_MorphControl::Cast(&geometry))
+        .transform(preserve_captives)
+        .or_else([&] {
+            return borrowed(ON_NurbsCage::Cast(&geometry)).transform([&](const ON_NurbsCage& cage) {
+                return replace_result<CRhinoCageObject>(result, cage, [](CRhinoCageObject& object, const ON_NurbsCage& source) static { return object.SetCage(source); });
+            });
+        })
+        .or_else([&] { return borrowed(ON_Centermark::Cast(&geometry)).transform([&](const ON_Centermark& mark) { return replace_dimension<CRhinoCentermark>(result, mark); }); })
+        .or_else([&] { return borrowed(ON_DimOrdinate::Cast(&geometry)).transform([&](const ON_DimOrdinate& dimension) { return replace_dimension<CRhinoDimOrdinate>(result, dimension); }); })
+        .value_or(std::unexpected{Refusal::mismatched});
 }
 
 auto write_history_input(CRhinoHistory& history, const rasm_rhino_history_input& values) -> std::expected<void, Refusal> {
@@ -223,11 +237,11 @@ extern "C" rasm_rhino_status rasm_rhino_document_history_inputs_write(void* reco
         borrowed(input));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_document_history_control_update(void* results, int32_t index, const void* geometry) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_document_history_result_update(void* results, int32_t index, const void* geometry) noexcept {
     return boundary(
         [index, geometry](ON_SimpleArray<CRhinoObjectPair>& pairs) {
             return require(index >= 0 && index < pairs.Count(), Refusal::out_of_range).and_then([&] {
-                return geometry_of<ON_Geometry>(geometry).and_then([&](const ON_Geometry& held) { return replace_history_control(pairs[index], held); });
+                return geometry_of<ON_Geometry>(geometry).and_then([&](const ON_Geometry& held) { return replace_history_result(pairs[index], held); });
             });
         },
         borrowed(static_cast<ON_SimpleArray<CRhinoObjectPair>*>(results)));

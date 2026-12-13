@@ -2,7 +2,7 @@ internal import Algorithms
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
-package import Encoding
+internal import Encoding
 internal import Files
 package import Foundation
 package import Processes
@@ -142,14 +142,14 @@ package struct CrashReport: Encodable, Hashable, Sendable {
 extension CrashReport {
     // --- [DECODING]
 
-    package init?(_ file: URL) throws(DomainError<DiagnosticReason>) {
+    package init?(_ file: URL) throws(DiagnosticError) {
         let subject = file.path(percentEncoded: false)
         do {
             switch try file.ifPresent({ try Data(contentsOf: file, options: .mappedIfSafe) }).flatMap({ data in try Self.decode(data, from: file) }) {
             case let report?: self = report
             case nil: return nil
             }
-        } catch { throw DomainError<DiagnosticReason>(subject: subject, error) }
+        } catch { throw DiagnosticError(subject: subject, error) }
     }
 
     private static func decode(_ data: Data, from file: URL) throws -> Self? {
@@ -193,8 +193,8 @@ extension CrashReport {
         }
     }
 
-    private static func read(_ file: URL, since earliest: Date) -> Result<Self, DomainError<DiagnosticReason>>? {
-        do throws(DomainError<DiagnosticReason>) { return try Self(file).flatMap { report in report.date >= earliest ? .success(report) : nil } } catch { return .failure(error) }
+    private static func read(_ file: URL, since earliest: Date) -> Result<Self, DiagnosticError>? {
+        do throws(DiagnosticError) { return try Self(file).flatMap { report in report.date >= earliest ? .success(report) : nil } } catch { return .failure(error) }
     }
 
     private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
@@ -226,7 +226,7 @@ extension CrashReport {
 
     package static func reports(
         since earliest: Date = .distantPast, limit: Int = .max, in directories: [URL] = directories, where matching: (Self) -> Bool
-    ) -> (reports: [Self], failures: [DomainError<DiagnosticReason>]) {
+    ) -> (reports: [Self], failures: [DiagnosticError]) {
         let listed = directories.map { directory in list(directory, since: earliest) }
         let reads = listed.flatMap(\.files).compactMap { file in read(file, since: earliest) }
         let reports = reads.compactMap { result in result[case: \.success] }.filter(matching).min(count: max(limit, 0)) { first, second in first.date > second.date }
@@ -234,54 +234,53 @@ extension CrashReport {
         return (reports, failures)
     }
 
-    private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [DomainError<DiagnosticReason>]) {
+    private static func list(_ directory: URL, since earliest: Date) -> (files: [URL], failures: [DiagnosticError]) {
         do {
             let entries = try directory.ifPresent { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) } ?? []
             return modified(entries, since: earliest)
-        } catch { return ([], [DomainError<DiagnosticReason>(subject: directory.path(percentEncoded: false), error)]) }
+        } catch { return ([], [DiagnosticError(subject: directory.path(percentEncoded: false), error)]) }
     }
 
-    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [DomainError<DiagnosticReason>]) {
-        let checks: [Result<URL?, DomainError<DiagnosticReason>>] = entries.map { url in
+    private static func modified(_ entries: some Sequence<URL>, since earliest: Date) -> (files: [URL], failures: [DiagnosticError]) {
+        let checks: [Result<URL?, DiagnosticError>] = entries.map { url in
             do {
                 let values = try url.ifPresent { try url.resourceValues(forKeys: keys) }
                 return .success(values.flatMap { values in values.isRegularFile == true && values.isHidden == false && (values.contentModificationDate ?? .distantPast) >= earliest ? url : nil })
-            } catch { return .failure(DomainError<DiagnosticReason>(subject: url.path(percentEncoded: false), error)) }
+            } catch { return .failure(DiagnosticError(subject: url.path(percentEncoded: false), error)) }
         }
         return (checks.compactMap { check in check[case: \.success].flatMap(\.self) }, checks.compactMap { check in check[case: \.failure] })
     }
 
     // --- [STREAM]
 
-    package static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, DomainError<DiagnosticReason>>, Never> & Sendable {
-        let initial: (read: Set<URL>, found: [Result<Self, DomainError<DiagnosticReason>>]) = ([], [])
+    package static func written(since earliest: Date, in directory: URL = directories[0]) -> some AsyncSequence<Result<Self, DiagnosticError>, Never> & Sendable {
+        let initial: (read: Set<URL>, found: [Result<Self, DiagnosticError>]) = ([], [])
         let folder = directory.filePath
         let written: FileEvent.Flags = [.itemCreated, .itemRenamed, .itemModified]
         let direct: @Sendable (FileEvent) -> Bool = { event in event.flags.contains(.itemIsFile) && !event.flags.isDisjoint(with: written) && event.url.filePath.removingLastComponent() == folder }
         return FileEvent.events(of: [directory]).reductions(into: initial) { held, change in
-            let listed: (files: [URL], failures: [DomainError<DiagnosticReason>]) =
+            let listed: (files: [URL], failures: [DiagnosticError]) =
                 switch change {
                 case .success(.resumed): ([], [])
                 case .success(.fresh): list(directory, since: earliest)
                 case .success(.events(let batch, _)) where batch.contains(where: \.mustScanSubDirs): list(directory, since: earliest)
                 case .success(.events(let batch, _)): modified(Set(batch.filter(direct).map(\.url)), since: earliest)
-                case .failure(let failure): ([], [DomainError<DiagnosticReason>(subject: failure.subject, reason: .file(failure))])
+                case .failure(let failure): ([], [DiagnosticError(subject: failure.subject, reason: .file(failure))])
                 }
-            let reads: [(url: URL, report: Result<Self, DomainError<DiagnosticReason>>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in (file, read(file, since: earliest))
-            }
+            let reads: [(url: URL, report: Result<Self, DiagnosticError>?)] = listed.files.filter { file in !held.read.contains(file) }.map { file in (file, read(file, since: earliest)) }
             held.read.formUnion(reads.filter { entry in entry.report?[case: \.failure] == nil }.map(\.url))
-            held.found = listed.failures.map(Result<Self, DomainError<DiagnosticReason>>.failure) + reads.compactMap(\.report)
+            held.found = listed.failures.map(Result<Self, DiagnosticError>.failure) + reads.compactMap(\.report)
         }.flatMap(\.found.async)
     }
 
     package static func first(
         writtenBy process: ProcessInstance, since launch: Date, within limit: Duration = .seconds(60), in directory: URL = directories[0], clock: some Clock<Duration> = ContinuousClock()
-    ) async throws(DomainError<DiagnosticReason>) -> Self {
-        try await Task.withTimeout(limit, expired: DomainError<DiagnosticReason>(subject: process.rawValue, reason: .timedOut(limit)), clock: clock) { () async throws(DomainError<DiagnosticReason>) in
-            let exhaustion: [Result<Self, DomainError<DiagnosticReason>>?] = [nil]
+    ) async throws(DiagnosticError) -> Self {
+        try await Task.withTimeout(limit, expired: DiagnosticError(subject: process.rawValue, reason: .timedOut(limit)), clock: clock) { () async throws(DiagnosticError) in
+            let exhaustion: [Result<Self, DiagnosticError>?] = [nil]
             let reports = chain(written(since: launch, in: directory).map(Optional.some), exhaustion.async)
-            let stopped = DomainError<DiagnosticReason>(subject: process.rawValue, reason: .cancelled)
-            let initial: (failure: DomainError<DiagnosticReason>?, result: Result<Self, DomainError<DiagnosticReason>>?) = (nil, nil)
+            let stopped = DiagnosticError(subject: process.rawValue, reason: .cancelled)
+            let initial: (failure: DiagnosticError?, result: Result<Self, DiagnosticError>?) = (nil, nil)
             let last = await reports.reductions(initial) { previous, found in
                 switch found {
                 case .success(let report) where report.kind == .crash && report.isWritten(by: process): (previous.failure, .success(report))

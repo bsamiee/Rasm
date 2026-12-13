@@ -4,6 +4,7 @@
 #include <metal_stdlib>
 
 #include "color.h"
+#include "fields.h"
 #include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,6 +27,26 @@ struct Optical_refraction {
     Optical_material material;
 };
 
+struct Rounded_lens {
+    float2 half_size;
+    float corner_radius;
+    float thickness;
+    bool continuous;
+
+    auto distance(const float2 point) const -> float { return sdf_shape_distance(point, half_size, float4(corner_radius), continuous); }
+};
+
+struct Optical_surface {
+    float3 normal;
+    float height;
+};
+
+struct Optical_spectrum {
+    Optical_material material;
+    float base_ior;
+    float dispersion;
+};
+
 struct Sellmeier_coefficients {
     float4 strengths;
     float4 squared_resonances_um;
@@ -41,7 +62,8 @@ constexpr constant Sellmeier_coefficients optical_sellmeier[] = {
     {float4(0.5684027565F, 0.1726177391F, 0.02086189578F, 0.1130748688F), float4(0.005101829712F, 0.01821153936F, 0.02620722293F, 10.69792721F)},
 };
 
-constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, 0.550F, 0.605F, 0.660F};
+constexpr constant float optical_reference_wavelength_um = 0.550F;
+constexpr constant float optical_cie_d65_lambdas[5] = {0.440F, 0.495F, optical_reference_wavelength_um, 0.605F, 0.660F};
 constexpr constant float3 optical_cie_d65_weights[5] = {
     float3(0.05F, 0.08F, 0.65F),
     float3(0.08F, 0.35F, 0.30F),
@@ -69,13 +91,15 @@ static inline auto dielectric_fresnel(const float cos_theta, const float refract
     return metal::select(0.0F, fresnel_schlick(cos_theta, mismatch * mismatch), index > 1.0F);
 }
 
-template <typename Field>
-static inline auto convex_lens_normal(const float2 point, const float2 bezel_thickness, const float pitch, const Field distance) -> float3 {
-    const auto height = [&](const float2 at) {
-        const float edge = metal::smoothstep(-bezel_thickness.x, 0.0F, distance(at));
-        return metal::sqrt((1.0F - edge) * (1.0F + edge));
+static inline auto convex_lens_surface(const Rounded_lens lens, const float2 point, const float2 distance_pixel_width) -> Optical_surface {
+    const float pitch = 0.75F * distance_pixel_width.y;
+    const float bezel = metal::max3(lens.corner_radius, 0.25F * metal::min(lens.half_size.x, lens.half_size.y), pitch);
+    const auto height = [&](const float distance) {
+        const float edge = metal::smoothstep(-bezel, 0.0F, distance);
+        return lens.thickness * metal::sqrt((1.0F - edge) * (1.0F + edge));
     };
-    return safe_normalize(float3(-bezel_thickness.y * central_difference(height, point, pitch), 2.0F * pitch));
+    const auto profile = [&](const float2 at) { return height(lens.distance(at)); };
+    return {safe_normalize(float3(-central_difference(profile, point, pitch), 2.0F * pitch)), height(distance_pixel_width.x)};
 }
 
 static inline auto sellmeier_ior(const Sellmeier_coefficients coefficients, const float lambda_um) -> float {
@@ -88,19 +112,22 @@ static inline auto sellmeier_ior(const Optical_material material, const float la
     return sellmeier_ior(optical_sellmeier[index < sizeof(optical_sellmeier) / sizeof(optical_sellmeier[0]) ? index : uint(Optical_material::bk7)], lambda_um);
 }
 
-static inline auto optical_refraction_position(const float2 position, const Optical_refraction optics, const float ior) -> float2 {
-    const float eta = 1.0F / metal::max(ior, 1.0F);
-    return position + metal::refract(float3(0.0F, 0.0F, -1.0F), float3(optics.normal), eta).xy * optics.depth;
+static inline auto optical_reference_ior(const Optical_material material, const float authored_index = 0.0F) -> float {
+    return authored_index > 0.0F ? metal::max(authored_index, 1.0F) : sellmeier_ior(material, optical_reference_wavelength_um);
 }
 
-template <typename Sampler>
-static inline auto spectral_refraction(const Sampler sample, const float2 position, const Optical_refraction optics) -> float4 {
+static inline auto optical_refraction_position(const float2 position, const Optical_refraction optics, const float ior) -> float2 {
+    return ior > 1.0F ? position + metal::refract(float3(0.0F, 0.0F, -1.0F), float3(optics.normal), 1.0F / ior).xy * optics.depth : position;
+}
+
+template <typename Ray>
+static inline auto spectral_refraction(const Ray ray, const Optical_spectrum spectrum) -> float4 {
     const auto dispersed = [&](const auto... index) {
-        const float reference = sellmeier_ior(optics.material, optical_cie_d65_lambdas[2]);
+        const float reference = optical_reference_ior(spectrum.material);
         const auto tap = [&](const uint band) {
             const float3 weight = optical_cie_d65_weights[band];
-            const float ior = metal::fma(optics.dispersion, sellmeier_ior(optics.material, optical_cie_d65_lambdas[band]) - reference, optics.base_ior);
-            const float4 color = float4(sample(optical_refraction_position(position, optics, ior)));
+            const float ior = metal::fma(spectrum.dispersion, sellmeier_ior(spectrum.material, optical_cie_d65_lambdas[band]) - reference, spectrum.base_ior);
+            const float4 color = ray(ior);
             return metal::float2x4(color * float4(weight, 0.2F), float4(color.a * weight, 0.0F));
         };
         const metal::float2x4 integrated = (... + tap(index));
@@ -108,7 +135,40 @@ static inline auto spectral_refraction(const Sampler sample, const float2 positi
         const float3 coverage = integrated[1].rgb;
         return float4(weighted.rgb * safe_div(float3(weighted.a), coverage), weighted.a);
     };
-    return optics.dispersion != 0.0F ? dispersed(0U, 1U, 2U, 3U, 4U) : float4(sample(optical_refraction_position(position, optics, optics.base_ior)));
+    return spectrum.dispersion != 0.0F ? dispersed(0U, 1U, 2U, 3U, 4U) : ray(spectrum.base_ior);
+}
+
+template <typename Sampler>
+static inline auto spectral_refraction(const Sampler sample, const float2 position, const Optical_refraction optics) -> float4 {
+    const auto ray = [&](const float ior) { return float4(sample(optical_refraction_position(position, optics, ior))); };
+    return spectral_refraction(ray, {optics.material, optics.base_ior, optics.dispersion});
+}
+
+template <typename Sampler>
+static inline auto planar_lens_refraction(const Sampler sample, const float2 position, const half4 base, const Optical_surface surface, const Optical_spectrum spectrum) -> half4 {
+    const auto ray = [&](const float ior) -> float4 {
+        constexpr float3 view_normal(0.0F, 0.0F, 1.0F);
+        const float index = metal::max(ior, 1.0F);
+        const float3 inside = metal::refract(-view_normal, surface.normal, 1.0F / index);
+        const float3 exit = metal::refract(inside, view_normal, index);
+        const float transmission = 1.0F - dielectric_fresnel(-exit.z, index);
+        const auto escaped = [&] {
+            const float2 slope = metal::clamp(inside.xy / -inside.z, -1.0F, 1.0F);
+            return metal::mix(float4(base), float4(sample(position + surface.height * slope)), transmission);
+        };
+        return transmission > 0.0F && index > 1.0F ? escaped() : float4(base);
+    };
+    return surface.height > 0.0F && metal::any(surface.normal.xy != 0.0F) ? half4(spectral_refraction(ray, spectrum)) : base;
+}
+
+static inline auto optical_highlight(const half4 base, const half3 light, const float strength) -> half4 {
+    const half3 intensity = half3(metal::saturate(float3(light) * strength));
+    return half4(metal::fma(metal::max(base.a - base.rgb, 0.0H), intensity, base.rgb), base.a);
+}
+
+static inline auto optical_dither(const half4 base, const float2 position) -> half4 {
+    const bool3 in_reference_range = (base.rgb >= 0.0H) && (base.rgb <= base.a);
+    return half4(metal::select(base.rgb, dithered(base, position).rgb, in_reference_range), base.a);
 }
 
 template <typename Sampler>

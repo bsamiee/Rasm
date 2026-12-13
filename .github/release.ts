@@ -225,5 +225,5 @@ const dispatch = Effect.gen(function* () {
 
 const operation = argv.at(2);
 assert.ok(operation === undefined || operation === 'stage-payload', `Unknown release operation ${operation}`);
-const versionRelease = DRY_RUN === 'true' ? Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true })) : dispatch;
+const versionRelease = DRY_RUN === 'false' ? dispatch : Effect.promise(() => release({ ...selection, dryRun: true, skipPublish: true }));
 runMain((operation === 'stage-payload' ? stageReleasePayload : versionRelease).pipe(Effect.provide(layer)));

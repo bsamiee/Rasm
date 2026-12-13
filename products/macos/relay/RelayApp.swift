@@ -3,7 +3,6 @@ internal import Concurrency
 internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
-internal import Encoding
 internal import Foundation
 internal import Logging
 internal import Observation
@@ -17,15 +16,14 @@ internal import Interface
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public enum RelayApp {
-    public static func main() -> Never {
-        AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400))) { [MenuBar()] }
-    }
+    public static func main() -> Never { AppLifecycle.main(scopes: [Self.self], registering: { _ in [.mainApp] }, observability: .process(logRetention: .seconds(45 * 86_400))) { [MenuBar()] } }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor @Observable private final class MenuBar: Service {
-    private var store: Result<AccountStore, DomainError<ProcessReason>>?
+    private var store: Result<AccountStore, ProcessError>?
+    private var signInObservedAt = Date.now
 
     private var requiresAttention: Bool {
         switch store {
@@ -33,32 +31,67 @@ public enum RelayApp {
         case .success(let accounts):
             switch accounts.storageState {
             case .unavailable: true
-            case .available, .loading: accounts.antigravityNotice != nil || accounts.authentication?.phase.is(\.refused) == true || accounts.accounts.contains { !$0.isConnected }
+            case .available, .loading:
+                accounts.antigravityNotice != nil || accounts.authentication?.phase.is(\.refused) == true || accounts.accounts.contains { $0.signInPresentation(at: signInObservedAt).cause != nil }
             }
         case nil: false
         }
     }
 
     func run() async {
+        let content = MenuBarExtraContent(store: { [self] in store }, signInObservedAt: { [self] in signInObservedAt })
         let session = StatusItemSession(
-            autosaveName: AppIdentity.current.identifier,
-            glyph: { [self] in StatusItemGlyphSpec(resource: .mark, hasStatusDot: requiresAttention) },
-            menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) }
-        ) { MenuBarExtraContent(store: { [self] in store }) }
+            autosaveName: AppIdentity.current.identifier, togglesOnClick: true,
+            presentation: { [self] in
+                let attention = requiresAttention
+                return StatusItemPresentation(artwork: .glyph(.init(resource: .mark, hasStatusDot: attention)), accessibilityValue: attention ? "Attention required" : nil)
+            }, menu: { RelayMenuItems(store: { [self] in store?[case: \.success] }) }
+        ) { content }
         NSApplication.shared.unhideWithoutActivation()
-        session.install(accessibilityTitle: "Relay")
+        session.install(accessibilityLabel: "Relay")
         defer { session.tearDownSession() }
-        let result = await Result { () async throws(DomainError<ProcessReason>) in
-            try await Subprocess.Environment.loginShell(within: .seconds(5), as: AccountStore.init(environment:))
-        }
+        let result = await Result { () async throws(ProcessError) in try await Subprocess.Environment.loginShell(within: .seconds(5), as: AccountStore.init(environment:)) }
         store = result
         switch result {
         case .failure(let error): Logger(label: String(reflecting: Self.self)).error("Login shell environment read failed", error: error)
         case .success(let accounts): accounts.start()
         }
-        await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { visible in
-            result[case: \.success]?.setMenuBarExtraVisible(visible)
+        await withDiscardingTaskGroup { group in
+            result[case: \.success].map { accounts in group.addTask(name: "Relay sign-in expiry") { await self.observeSignInExpiry(in: accounts) } }
+            await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { visible in
+                result[case: \.success]?.setMenuBarExtraVisible(visible)
+                switch visible {
+                case true: content.scroll.scrollTo(.top)
+                case false: break
+                }
+            }
         }
         await withTaskCancellationShield { await result[case: \.success]?.stop() }
+    }
+
+    private func observeSignInExpiry(in accounts: AccountStore) async {
+        let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let center = NotificationCenter.default
+        let workspace = NSWorkspace.shared
+        let clockChange = center.addObserver(of: Date.self, for: .systemClockDidChange) { _ in changes.continuation.yield() }
+        let wake = workspace.notificationCenter.addObserver(of: workspace, for: .didWake) { _ in changes.continuation.yield() }
+        var timer: Timer?
+        defer {
+            timer?.invalidate()
+            center.removeObserver(clockChange)
+            workspace.notificationCenter.removeObserver(wake)
+        }
+        let expiries = Observations { Set(accounts.accounts.lazy.compactMap(\.knownSignInExpiry)) }.removeDuplicates()
+        await merge(expiries.map { _ in () }, changes.stream).cancelOnGracefulShutdown().forEach { _ in
+            timer?.invalidate()
+            let now = Date.now
+            signInObservedAt = now
+            timer = accounts.accounts.lazy.compactMap { $0.signInPresentation(at: now).expiresAt }.min().map { expiry in
+                let next = Timer(fire: expiry, interval: 0, repeats: false) { _ in changes.continuation.yield() }
+                RunLoop.main.add(next, forMode: .common)
+                RunLoop.main.add(next, forMode: .eventTracking)
+                return next
+            }
+        }
     }
 }

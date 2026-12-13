@@ -62,6 +62,8 @@ private struct MeterOptions {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EnvironmentValues { @Entry public var meterTrackStyle: AnyShapeStyle = .init(.fill.tertiary) }
+
 extension BinaryFloatingPoint {
     fileprivate var nonnegative: Self { isFinite ? max(0, self) : 0 }
 
@@ -159,7 +161,7 @@ public struct SegmentedProgressViewStyle<ID: Hashable & Sendable>: ProgressViewS
                 HStack(spacing: 0) {
                     ForEach(Array(zip(segments, zip([0] + ends, ends))), id: \.0.id) { segment, span in
                         Rectangle().fill(segment.tint).frame(width: (span.1 - span.0) * pixelLength).overlay(alignment: .leading) {
-                            Rectangle().fill(theme.colors[.disabledSurface]).frame(width: differentiateWithoutColor && span.0 > 0 && span.1 - span.0 >= 2 ? pixelLength : 0)
+                            Rectangle().fill(.background).frame(width: differentiateWithoutColor && span.0 > 0 && span.1 - span.0 >= 2 ? pixelLength : 0)
                         }
                     }
                 }
@@ -229,6 +231,7 @@ private struct Meter<Label: View, Value: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.controlSize) private var controlSize
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -237,7 +240,8 @@ private struct Meter<Label: View, Value: View>: View {
             switch fraction {
             case let fraction?:
                 let reached = options.thresholds.filter { _, threshold in (0...fraction).contains(threshold) }.max { lhs, rhs in lhs.value < rhs.value }
-                Capsule().fill(theme.colors[reached?.key ?? options.tone]).frame(width: size.width * fraction)
+                let edge = VerticalTextMetrics.snappedToPixel(size.width * fraction, pixelLength: pixelLength)
+                Capsule().fill(theme.colors[reached?.key ?? options.tone]).frame(width: fraction == 1 ? size.width : min(edge, size.width))
             case nil:
                 AmbientCycle(period: 1.5, rest: 0.5) { phase in
                     let markWidth = min(size.width, max(size.width / 3, size.height))
@@ -246,19 +250,22 @@ private struct Meter<Label: View, Value: View>: View {
             }
         }.motionAnimation(.snappy, value: fraction, fallback: .cut).accessibilityHidden(true)
         let labels = ReadingLabels(label: label, value: value, axis: .horizontal, role: role)
-        let labelLayout: MeterLabelLayout = dynamicTypeSize.isAccessibilitySize ? .stacked : options.labels
-        let layout = labelLayout == .inline ? AnyLayout(HStackLayout(spacing: theme.spacing.sm)) : AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xs))
-        layout {
-            switch labelLayout {
-            case .inline:
-                labels.renderedLabel
-                track
-                labels.renderedValue
-            case .stacked:
-                labels
-                track
+        let stacked = VStack(alignment: .leading, spacing: theme.spacing.xs) {
+            labels
+            track
+        }
+        switch options.labels {
+        case .inline where !dynamicTypeSize.isAccessibilitySize:
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: theme.spacing.sm) {
+                    labels.renderedLabel
+                    track
+                    labels.renderedValue
+                }
+                stacked
             }
-        }.firstTextMidlineGuide(role: role)
+        default: stacked
+        }
     }
 }
 
@@ -274,17 +281,31 @@ private struct ReadingLabels<Label: View, Value: View>: View {
 
     private var stacked: Bool { axis == .vertical || dynamicTypeSize.isAccessibilitySize }
 
-    var renderedLabel: some View { label?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.primary) }
+    var renderedLabel: some View { label?.font(theme.typography.font(for: role)).foregroundStyle(theme.colors.primary).firstTextMidlineGuide(role: role) }
 
-    var renderedValue: some View { value?.font(theme.typography.font(for: stacked ? .caption : role)).monospacedDigit().foregroundStyle(theme.colors[valueTone]).contentTransition(.opacity) }
+    var renderedValue: some View { readingValue(role: stacked ? .caption : role) }
 
-    var body: some View {
-        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: theme.spacing.xxs)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: theme.spacing.sm))
-        layout {
+    @ViewBuilder var body: some View {
+        let vertical = VStack(alignment: .leading, spacing: theme.spacing.xxs) {
             renderedLabel
-            !stacked && value != nil ? Spacer(minLength: 0) : nil
-            renderedValue
+            readingValue(role: .caption)
         }
+        if stacked {
+            vertical
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+                    renderedLabel
+                    value.map { _ in Spacer(minLength: 0) }
+                    renderedValue
+                }
+                vertical
+            }
+        }
+    }
+
+    private func readingValue(role: Typography.Role) -> some View {
+        value?.font(theme.typography.font(for: role)).monospacedDigit().foregroundStyle(theme.colors[valueTone]).contentTransition(.opacity)
     }
 }
 
@@ -293,6 +314,7 @@ private struct MeterTrack<Fill: View>: View {
     @ContentBuilder let fill: (CGSize) -> Fill
 
     @Environment(\.theme) private var theme
+    @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.pixelLength) private var pixelLength
@@ -301,9 +323,8 @@ private struct MeterTrack<Fill: View>: View {
         let role = MeterStyle.labelRole(for: controlSize)
         let natural = theme.typography.opticalCapHeight(for: role, in: fontContext) / 2
         let height = max(pixelLength, VerticalTextMetrics.snappedToPixel(thickness ?? natural, pixelLength: pixelLength))
-        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(theme.colors[.disabledSurface]).clipShape(Capsule()).frame(
-            idealWidth: theme.spacing.xxl * 4
-        ).frame(height: height)
+        GeometryReader { geometry in fill(geometry.size).frame(maxWidth: .infinity, alignment: .leading) }.background(trackStyle).clipShape(Capsule()).frame(idealWidth: theme.spacing.xxl * 4).frame(
+            height: height)
     }
 }
 
@@ -314,13 +335,14 @@ private struct ProgressRing: View {
     let tone: Palette.Role
 
     @Environment(\.theme) private var theme
+    @Environment(\.meterTrackStyle) private var trackStyle
     @Environment(\.pixelLength) private var pixelLength
 
     private var strokeWidth: CGFloat { min(diameter / 2, max(pixelLength, lineWidth)) }
 
     var body: some View {
         ZStack {
-            Circle().strokeBorder(theme.colors[.disabledSurface], lineWidth: strokeWidth)
+            Circle().strokeBorder(trackStyle, lineWidth: strokeWidth)
             switch fraction {
             case let fraction?: arc(length: fraction, turn: 0).motionAnimation(.snappy, value: fraction, fallback: .cut)
             case nil: AmbientCycle(period: 1.2, rest: 0) { phase in arc(length: 0.28, turn: phase) }

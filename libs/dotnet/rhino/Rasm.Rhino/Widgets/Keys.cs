@@ -6,43 +6,61 @@ namespace Rasm.Rhino.Widgets;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly record struct WidgetKey {
+    private const ModifierKey SupportedModifiers = ModifierKey.MacCommand | ModifierKey.MacControl | ModifierKey.Shift | ModifierKey.Alt;
+
     public char Character { get; }
 
-    public bool Shift { get; }
+    public ModifierKey Modifiers { get; }
 
-    public WidgetKey(char character, bool shift = false) =>
-        (Character, Shift) = (character switch {
-            '\n' or '\u0003' => '\r',
-            '\b' => '\u007f',
-            '\u0019' => '\t',
-            _ when char.IsAsciiLetter(character) => char.ToLowerInvariant(character),
-            _ => character,
-        }, shift);
-
-    public WidgetKey(NSFunctionKey key, bool shift = false) : this(checked((char)key), shift) { }
-
-    public static Option<WidgetKey> From(KeyboardKey key, bool shift = false) =>
-        key switch {
-            (>= KeyboardKey.A and <= KeyboardKey.Z) or (>= KeyboardKey.Num0 and <= KeyboardKey.Num9) => new WidgetKey((char)key, shift),
-            >= KeyboardKey.F1 and <= KeyboardKey.F12 => new WidgetKey(NSFunctionKey.F1 + (key - KeyboardKey.F1), shift),
-            KeyboardKey.Tab => new WidgetKey('\t', shift),
-            KeyboardKey.PageUp => new WidgetKey(NSFunctionKey.PageUp, shift),
-            KeyboardKey.PageDown => new WidgetKey(NSFunctionKey.PageDown, shift),
-            KeyboardKey.Home => new WidgetKey(NSFunctionKey.Home, shift),
-            KeyboardKey.End => new WidgetKey(NSFunctionKey.End, shift),
-            KeyboardKey.Semicolon => new WidgetKey(';', shift),
-            KeyboardKey.Equal => new WidgetKey('=', shift),
-            KeyboardKey.Comma => new WidgetKey(',', shift),
-            KeyboardKey.Minus => new WidgetKey('-', shift),
-            KeyboardKey.Period => new WidgetKey('.', shift),
-            KeyboardKey.Slash => new WidgetKey('/', shift),
-            KeyboardKey.Grave => new WidgetKey('`', shift),
-            KeyboardKey.LeftBracket => new WidgetKey('[', shift),
-            KeyboardKey.BackSlash => new WidgetKey('\\', shift),
-            KeyboardKey.RightBracket => new WidgetKey(']', shift),
-            KeyboardKey.Quote => new WidgetKey('\'', shift),
-            _ => None,
+    public WidgetKey(char character, ModifierKey modifiers = ModifierKey.None) =>
+        (Character, Modifiers) = character switch {
+            '\n' or '\u0003' => ('\r', modifiers),
+            '\b' => ('\u007f', modifiers),
+            '\u0019' => ('\t', modifiers | ModifierKey.Shift),
+            _ when char.IsAsciiLetter(character) => (char.ToLowerInvariant(character), modifiers),
+            _ => (character, modifiers),
         };
 
-    internal bool IsSupported => Character is '\t' or '\r' or '\e' or '\u007f' || (!char.IsControl(Character) && !char.IsSurrogate(Character));
+    public WidgetKey(NSFunctionKey key, ModifierKey modifiers = ModifierKey.None) : this(checked((char)key), modifiers) { }
+
+    public static Option<WidgetKey> From(KeyboardKey key, ModifierKey modifiers = ModifierKey.None) {
+        Option<char> character = key switch {
+            (>= KeyboardKey.A and <= KeyboardKey.Z) or (>= KeyboardKey.Num0 and <= KeyboardKey.Num9) => (char)key,
+            >= KeyboardKey.F1 and <= KeyboardKey.F12 => (char)(NSFunctionKey.F1 + (key - KeyboardKey.F1)),
+            KeyboardKey.Tab => '\t',
+            KeyboardKey.PageUp => (char)NSFunctionKey.PageUp,
+            KeyboardKey.PageDown => (char)NSFunctionKey.PageDown,
+            KeyboardKey.Home => (char)NSFunctionKey.Home,
+            KeyboardKey.End => (char)NSFunctionKey.End,
+            KeyboardKey.Semicolon => ';',
+            KeyboardKey.Equal => '=',
+            KeyboardKey.Comma => ',',
+            KeyboardKey.Minus => '-',
+            KeyboardKey.Period => '.',
+            KeyboardKey.Slash => '/',
+            KeyboardKey.Grave => '`',
+            KeyboardKey.LeftBracket => '[',
+            KeyboardKey.BackSlash => '\\',
+            KeyboardKey.RightBracket => ']',
+            KeyboardKey.Quote => '\'',
+            _ => None,
+        };
+        return character.Map(value => new WidgetKey(value, modifiers));
+    }
+
+    internal bool IsSupported =>
+        (Modifiers & ~SupportedModifiers) is ModifierKey.None
+        && (Character is '\t' or '\r' or '\e' or '\u007f' || (!char.IsControl(Character) && !char.IsSurrogate(Character)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class ModifierMasks {
+    extension(ModifierKey modifiers) {
+        internal NSEventModifierMask AppKitMask =>
+            (modifiers.HasFlag(ModifierKey.MacCommand) ? NSEventModifierMask.CommandKeyMask : default)
+            | (modifiers.HasFlag(ModifierKey.MacControl) ? NSEventModifierMask.ControlKeyMask : default)
+            | (modifiers.HasFlag(ModifierKey.Shift) ? NSEventModifierMask.ShiftKeyMask : default)
+            | (modifiers.HasFlag(ModifierKey.Alt) ? NSEventModifierMask.AlternateKeyMask : default);
+    }
 }

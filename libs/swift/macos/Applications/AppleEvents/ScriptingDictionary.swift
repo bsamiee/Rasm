@@ -4,6 +4,7 @@ internal import CasePaths
 internal import CasePathsCore
 public import CoreServices.AE
 public import Encoding
+internal import Files
 public import Foundation
 internal import OrderedCollections
 internal import Search
@@ -162,16 +163,26 @@ public struct ScriptingDictionary: Encodable, Sendable {
     private let scopes: [FourCharCode: (members: Scope, elements: Scope)]
     private let enumerations: [String: Scope]
 
-    public init(definition data: Data) throws(DomainError<AppleEventReason>) {
-        try self.init(try DomainError<AppleEventReason>.catching(subject: "scripting definition XML") { try XMLDocument(data: data, options: .documentXInclude) }, subject: "scripting definition XML")
+    public init(definition data: Data) throws(AppleEventError) {
+        try self.init(try AppleEventError.catching(subject: "scripting definition XML") { try XMLDocument(data: data, options: .documentXInclude) }, subject: "scripting definition XML")
     }
 
-    public init(contentsOf file: URL) throws(DomainError<AppleEventReason>) {
+    public init(contentsOf file: URL) throws(AppleEventError) {
         let subject = file.path(percentEncoded: false)
-        try self.init(try DomainError<AppleEventReason>.catching(subject: subject) { try XMLDocument(contentsOf: file, options: .documentXInclude) }, subject: subject)
+        try self.init(try AppleEventError.catching(subject: subject) { try Self.document(at: file) }, subject: subject)
     }
 
-    private init(_ document: XMLDocument, subject: String) throws(DomainError<AppleEventReason>) {
+    init?(ifPresent file: URL) throws(AppleEventError) {
+        let subject = file.path(percentEncoded: false)
+        switch try AppleEventError.catching(subject: subject, { try file.ifPresent { try Self.document(at: file) } }) {
+        case let document?: try self.init(document, subject: subject)
+        case nil: return nil
+        }
+    }
+
+    private static func document(at file: URL) throws -> XMLDocument { try XMLDocument(contentsOf: file, options: .documentXInclude) }
+
+    private init(_ document: XMLDocument, subject: String) throws(AppleEventError) {
         let root: XMLElement =
             switch document.rootElement() {
             case let root? where root.dictionaryKind == .dictionary: root
@@ -252,9 +263,8 @@ public struct ScriptingDictionary: Encodable, Sendable {
 extension ScriptingDictionary {
     // --- [DEFINITIONS]
 
-    static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(DomainError<AppleEventReason>) -> Data {
-        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: AEEventID(0x6773_6466), target: target), within: deadline) {
-            reply throws(DomainError<AppleEventReason>) in
+    static func definition(of target: sending NSAppleEventDescriptor, within deadline: Duration? = nil) async throws(AppleEventError) -> Data {
+        try await NSAppleEventDescriptor.send(.event(class: AEEventClass(kASAppleScriptSuite), id: AEEventID(0x6773_6466), target: target), within: deadline) { reply throws(AppleEventError) in
             switch reply.coerce(toDescriptorType: DescType(typeUTF8Text)) {
             case let text? where !text.data.isEmpty: text.data
             case .some, nil: throw .init(subject: "application scripting definition", reason: .invalidDefinition)
@@ -262,11 +272,14 @@ extension ScriptingDictionary {
         }
     }
 
-    @concurrent static func definition(terminology bundle: URL) async throws(DomainError<AppleEventReason>) -> Data? {
-        try await withTaskExecutorPreference(appleEventQueue) { () throws(DomainError<AppleEventReason>) -> Data? in
+    @concurrent static func definition(terminology bundle: URL) async throws(AppleEventError) -> Data? {
+        try await withTaskExecutorPreference(appleEventQueue) { () throws(AppleEventError) -> Data? in
             var copied: Unmanaged<CFData>?
-            return switch unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied) {
-            case noErr, OSStatus(resNotFound): unsafe copied?.takeRetainedValue() as Data?
+            let status = unsafe OSACopyScriptingDefinitionFromURL(bundle as CFURL, Int32(kOSAModeNull), &copied)
+            let definition = unsafe copied?.takeRetainedValue() as Data?
+            return switch status {
+            case noErr: definition
+            case OSStatus(resNotFound): nil
             case let status: throw .init(file: bundle, reason: .osa(AppleEventStatus(status)))
             }
         }
@@ -274,7 +287,7 @@ extension ScriptingDictionary {
 
     // --- [TERMS]
 
-    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<DomainError<AppleEventReason>>> {
+    static func resolve(_ name: String, in scopes: [Scope]) -> Result<Term, AggregateError<AppleEventError>> {
         let named = scopes.firstNonNil { scope in scope.byName[name] } ?? []
         let code = FourCharCode(codeString: name)
         let terms = named.isEmpty ? code.flatMap { code in scopes.firstNonNil { scope in scope.byCode[code] } } ?? [] : named
@@ -283,7 +296,7 @@ extension ScriptingDictionary {
                 named.isEmpty ? [code].compactMap(\.self) : OrderedSet(named.map(\.code)).elements, subject: "term", query: name, candidates: OrderedSet(scopes.flatMap(\.visibleNames)).elements,
                 named: \.codeString
             ).map { code in Term(name: name, code: code, types: Set(terms.flatMap(\.types)), list: terms.contains(where: \.list)) }
-        ) { miss in DomainError<AppleEventReason>(subject: name, reason: .unmatched(miss)) }
+        ) { miss in AppleEventError(subject: name, reason: .unmatched(miss)) }
     }
 
     static func name(of code: FourCharCode, in scopes: [Scope]) -> String {
@@ -312,7 +325,7 @@ extension ScriptingDictionary {
 
     // --- [COMMANDS]
 
-    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<DomainError<AppleEventReason>>> {
+    public func command(_ query: Command.Query, taking arguments: Set<String> = []) -> Result<Command, AggregateError<AppleEventError>> {
         let (named, kind, text): ([[Command]], String, String?) =
             switch query {
             case .name(let name): ([Command.language, commands].map { $0.filter { command in command.name == name || command.synonyms.contains(name) } }, "command", query.description)
@@ -332,23 +345,23 @@ extension ScriptingDictionary {
                 candidates: named.joined().isEmpty
                     ? OrderedSet((Command.language + commands).filter { command in takes(command) && !command.hidden }.map(\.name)).elements : Scope(named.joined().flatMap(\.parameters)).visibleNames,
                 named: \.code.codeString)
-        ) { miss in DomainError<AppleEventReason>(subject: text ?? miss.subject, reason: .unmatched(miss)) }
+        ) { miss in AppleEventError(subject: text ?? miss.subject, reason: .unmatched(miss)) }
     }
 
     // --- [EVENTS]
 
     public func send(
         _ query: Command.Query, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<DomainError<AppleEventReason>>) -> AppleEventValue {
+    ) async throws(AggregateError<AppleEventError>) -> AppleEventValue {
         try await send(command(query, taking: Set(arguments.keys)).get(), arguments: arguments, target: target, within: deadline, activation: activation)
     }
 
     public func send(
         _ resolved: Command, arguments: [String: AppleEventValue], target: sending NSAppleEventDescriptor, within deadline: Duration? = nil, activation: Activation = .preserveForeground
-    ) async throws(AggregateError<DomainError<AppleEventReason>>) -> AppleEventValue {
+    ) async throws(AggregateError<AppleEventError>) -> AppleEventValue {
         let scopes = [Scope(resolved.parameters)]
         let parameters: [(AEKeyword, NSAppleEventDescriptor)] = try AggregateError.traverse(arguments.sorted { left, right in left.key < right.key }) { key, value in
-            Result { () throws(AggregateError<DomainError<AppleEventReason>>) in
+            Result { () throws(AggregateError<AppleEventError>) in
                 let term = try Self.resolve(key, in: scopes).get()
                 return (term.code, try value.descriptor(as: term.types, in: self))
             }
@@ -361,10 +374,10 @@ extension ScriptingDictionary {
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pIsFrontProcess)),
                 (.preserveForeground, AEEventClass(kAECoreSuite), AEEventID(kAESetData), FourCharCode(formPropertyID), FourCharCode(pProperties))
             where event.paramDescriptor(forKeyword: AEKeyword(keyAEData))?.forKeyword(FourCharCode(pIsFrontProcess)) != nil:
-                throw AggregateError(first: DomainError<AppleEventReason>(subject: "\(resolved.name) (\(resolved.code.codeString))", reason: .activating))
+                throw AggregateError(first: AppleEventError(subject: "\(resolved.name) (\(resolved.code.codeString))", reason: .activating))
             default: event
             }
-        do throws(DomainError<AppleEventReason>) {
+        do throws(AppleEventError) {
             return try await NSAppleEventDescriptor.send(
                 permitted, within: deadline,
                 formatOffending: { object in

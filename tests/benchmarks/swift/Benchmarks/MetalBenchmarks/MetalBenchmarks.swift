@@ -1,6 +1,5 @@
 internal import Benchmark
 internal import BenchmarkSupport
-internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
@@ -64,64 +63,71 @@ private func verifyShaderLayoutConformance(pipelineLibrary: PipelineLibrary) asy
     try await verify(BlurUniforms.self, for: "blur_kawase_downsample", expectedOffsets: ["direction": 0, "radius": 8, "flags": 20])
 }
 
-private func openMetalOracle() throws(DomainError<MetalOracleReason>) -> MetalOracleHarness? {
-    do throws(DomainError<MetalOracleReason>) { return try MetalOracleHarness() } catch {
-        guard case .deviceUnavailable = error.reason else { throw error }
-        return nil
+private func openMetalOracle() throws(MetalOracleError) -> MetalOracleHarness? {
+    do throws(MetalOracleError) { return try MetalOracleHarness() } catch {
+        switch error.reason {
+        case .deviceUnavailable: return nil
+        default: throw error
+        }
     }
 }
 
 private func makeMetalGPUScene(for regime: Regime) async throws -> GPUEnvironment {
-    guard let oracle = try openMetalOracle() else { return .unavailable }
-    let (width, height, pathCount): (Int, Int, Int) =
-        switch regime {
-        case .easy: (1_920, 1_080, 32)
-        case .hard: (3_840, 2_160, 256)
-        }
-    let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
-    let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
-    try await verifyShaderLayoutConformance(pipelineLibrary: pipelineLibrary)
-    let primer = try await pipelineLibrary.makeTimestampPrimer()
-    let clearGlassPipeline = try await pipelineLibrary.computePipeline(functionName: "clear_glass_effect")
-    let liquidLensPipeline = try await pipelineLibrary.computePipeline(functionName: "liquid_lens_effect")
-    let kawaseDownPipeline = try await pipelineLibrary.computePipeline(functionName: "blur_kawase_downsample")
-    let kawaseUpPipeline = try await pipelineLibrary.computePipeline(functionName: "blur_kawase_upsample")
-    let vectorPipeline = try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute")
-    let frameRing = try FrameRing(device: oracle.device, depth: .triple, label: "MetalBenchmarks.\(regime)")
-    let counterHeapPool = CounterHeapPool(device: oracle.device)
+    switch try openMetalOracle() {
+    case let oracle?:
+        let (width, height, pathCount): (Int, Int, Int) =
+            switch regime {
+            case .easy: (1_920, 1_080, 32)
+            case .hard: (3_840, 2_160, 256)
+            }
+        let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
+        let pipelineLibrary = try PipelineLibrary(device: oracle.device, library: library)
+        try await verifyShaderLayoutConformance(pipelineLibrary: pipelineLibrary)
+        let primer = try await pipelineLibrary.makeTimestampPrimer()
+        let clearGlassPipeline = try await pipelineLibrary.computePipeline(functionName: "clear_glass_effect")
+        let liquidLensPipeline = try await pipelineLibrary.computePipeline(functionName: "liquid_lens_effect")
+        let kawaseDownPipeline = try await pipelineLibrary.computePipeline(functionName: "blur_kawase_downsample")
+        let kawaseUpPipeline = try await pipelineLibrary.computePipeline(functionName: "blur_kawase_upsample")
+        let vectorPipeline = try await pipelineLibrary.computePipeline(functionName: "vector_resolve_compute")
+        let frameRing = try FrameRing(device: oracle.device, depth: .triple, label: "MetalBenchmarks.\(regime)")
+        let counterHeapPool = CounterHeapPool(device: oracle.device)
 
-    let sourceDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: true)
-    sourceDescriptor.storageMode = .shared
-    sourceDescriptor.usage = .shaderRead
-    guard let sourceHDR = oracle.device.makeTexture(descriptor: sourceDescriptor) else {
-        throw DomainError<MetalOracleReason>(subject: "Mipmapped HDR source texture", reason: .resourceCreationFailed(nil))
+        let sourceDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: true)
+        sourceDescriptor.storageMode = .shared
+        sourceDescriptor.usage = .shaderRead
+        let sourceHDR =
+            switch oracle.device.makeTexture(descriptor: sourceDescriptor) {
+            case let texture?: texture
+            case nil: throw MetalOracleError(subject: "Mipmapped HDR source texture", reason: .resourceCreationFailed(nil))
+            }
+        let destinationHDR = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
+        let halfHDR = try oracle.makeTexture(width: max(1, width / 2), height: max(1, height / 2), pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
+        let destinationRGBA8 = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
+        fillGradientHDRTexture(sourceHDR)
+
+        let paths = makeProceduralVectorPaths(count: pathCount, width: Float(width), height: Float(height))
+        let scene = VectorGeometry.buildScene(paths: paths, viewportWidth: UInt32(width), viewportHeight: UInt32(height))
+        let vectorBuffers = try await scene.makeBuffers(frameRing: frameRing, pipelineLibrary: pipelineLibrary)
+        let frequency = oracle.device.queryTimestampFrequency()
+
+        return .metal4(
+            MetalGPUScene(
+                regime: regime, width: width, height: height, frameRing: frameRing, primer: primer, counterHeapPool: counterHeapPool, clearGlassPipeline: clearGlassPipeline,
+                liquidLensPipeline: liquidLensPipeline, kawaseDownPipeline: kawaseDownPipeline, kawaseUpPipeline: kawaseUpPipeline, vectorPipeline: vectorPipeline, sourceHDR: sourceHDR,
+                destinationHDR: destinationHDR, halfHDR: halfHDR, destinationRGBA8: destinationRGBA8, vectorBuffers: vectorBuffers, timestampFrequencyHz: frequency))
+    case nil: return .unavailable
     }
-    let destinationHDR = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
-    let halfHDR = try oracle.makeTexture(width: max(1, width / 2), height: max(1, height / 2), pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
-    let destinationRGBA8 = try oracle.makeTexture(width: width, height: height, pixelFormat: .rgba8Unorm, usage: [.shaderRead, .shaderWrite])
-    fillGradientHDRTexture(sourceHDR)
-
-    let paths = makeProceduralVectorPaths(count: pathCount, width: Float(width), height: Float(height))
-    let scene = VectorGeometry.buildScene(paths: paths, viewportWidth: UInt32(width), viewportHeight: UInt32(height))
-    let vectorBuffers = try await scene.makeBuffers(frameRing: frameRing, pipelineLibrary: pipelineLibrary)
-    let frequency = oracle.device.queryTimestampFrequency()
-
-    return .metal4(
-        MetalGPUScene(
-            regime: regime, width: width, height: height, frameRing: frameRing, primer: primer, counterHeapPool: counterHeapPool, clearGlassPipeline: clearGlassPipeline,
-            liquidLensPipeline: liquidLensPipeline, kawaseDownPipeline: kawaseDownPipeline, kawaseUpPipeline: kawaseUpPipeline, vectorPipeline: vectorPipeline, sourceHDR: sourceHDR,
-            destinationHDR: destinationHDR, halfHDR: halfHDR, destinationRGBA8: destinationRGBA8, vectorBuffers: vectorBuffers, timestampFrequencyHz: frequency))
 }
 
 private func fillGradientHDRTexture(_ texture: any MTLTexture) {
-    for level in 0..<texture.mipmapLevelCount {
+    (0..<texture.mipmapLevelCount).forEach { level in
         let width = max(1, texture.width >> level)
         let height = max(1, texture.height >> level)
         let row: [SIMD4<Float16>] = (0..<width).map { x in
             let u = (Float(x) + 0.5) / Float(width)
             return SIMD4(Float16(0.2 + 0.6 * u), Float16(0.35 + 0.4 * (1.0 - u)), Float16(0.55), Float16(1))
         }
-        for y in 0..<height { MetalOracleHarness.upload(row, to: texture, region: MTLRegionMake2D(0, y, width, 1), mipmapLevel: level) }
+        (0..<height).forEach { y in MetalOracleHarness.upload(row, to: texture, region: MTLRegionMake2D(0, y, width, 1), mipmapLevel: level) }
     }
 }
 
@@ -178,12 +184,12 @@ private func makeFrameSlotCPUFixture(for regime: Regime) -> FrameSlotCPUFixture 
 // --- [GPU_EXECUTION]
 
 private func runTimedComputePass(
-    scene: MetalGPUScene, label: String, record: (BenchmarkMetric, Int) -> Void, bindWorkload: (inout PassGraph) throws(DomainError<MetalPipelineReason>) -> (inout ComputePassScope) -> Void
+    scene: MetalGPUScene, label: String, record: (BenchmarkMetric, Int) -> Void, bindWorkload: (inout PassGraph) throws(MetalPipelineError) -> (inout ComputePassScope) -> Void
 ) async throws {
     let counterHeap = try scene.counterHeapPool.acquire()
     defer { scene.counterHeapPool.release(counterHeap) }
 
-    let submission = try await scene.frameRing.submit(label: label) { graph throws(DomainError<MetalPipelineReason>) in
+    let submission = try await scene.frameRing.submit(label: label) { graph throws(MetalPipelineError) in
         let encodeWorkload = try bindWorkload(&graph)
         graph.residency.retain(computePipeline: scene.primer.pipeline)
         try graph.computePass(label: label) { pass in
@@ -202,76 +208,87 @@ private func runTimedComputePass(
     record(GPUMetric.frameTimeMicroseconds, max(0, frameMicroseconds))
 
     let ticks: [UInt64] = (try counterHeap.resolveCounterRange(0..<2)).map(TimestampPrimer.deduplicatedTicks(from:)) ?? []
-    let elapsedTicks: UInt64 = if let first = ticks.first, let last = ticks.last, last >= first { last - first } else { 0 }
-    if elapsedTicks > 0, scene.timestampFrequencyHz > 0 {
+    let elapsedTicks = TimestampSample(startTicks: ticks.first ?? 0, endTicks: ticks.last ?? 0).elapsedTicks
+    switch (elapsedTicks, scene.timestampFrequencyHz) {
+    case (1..., 1...):
         let counterMicroseconds = Int((Double(elapsedTicks) / Double(scene.timestampFrequencyHz)) * 1_000_000.0)
         record(GPUMetric.counterTimeMicroseconds, max(0, counterMicroseconds))
+    default: break
     }
 }
 
 // --- [WORKLOADS]
 
 private func measureClearGlassGPU(_ environment: GPUEnvironment, record: (BenchmarkMetric, Int) -> Void) async throws -> Int {
-    guard case .metal4(let scene) = environment else { return 0 }
-    let viewport = SIMD2<Float>(Float(scene.width), Float(scene.height))
-    let extent = viewport * 0.42
-    let origin = (viewport - extent) * 0.5
-    let uniforms = ClearGlassUniforms(
-        bounds: SIMD4<Float>(origin.x, origin.y, extent.x, extent.y), cornerRadii: SIMD4<Float>(28, 28, 28, 28), tintColor: SIMD4<Float>(0.92, 0.95, 1.0, 0.18),
-        rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.35), feather: 1.5, bend: 0.08, dispersion: 2.5, frost: 1.5, rimWidth: 1.5, refractiveIndex: 1.48, flags: .continuous, specularStrength: 0.25)
-    try await runTimedComputePass(scene: scene, label: "Bench.ClearGlass.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
-        let address = try graph.scratch.allocate(uniforms).gpuAddress
-        let table = try graph.argumentTable(buffers: [.address(address)], textures: [scene.destinationHDR, scene.sourceHDR])
-        return { pass in
-            pass.setComputePipelineState(scene.clearGlassPipeline)
-            pass.setArgumentTable(table)
-            pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    switch environment {
+    case .metal4(let scene):
+        let viewport = SIMD2<Float>(Float(scene.width), Float(scene.height))
+        let extent = viewport * 0.42
+        let origin = (viewport - extent) * 0.5
+        let uniforms = ClearGlassUniforms(
+            bounds: SIMD4<Float>(origin.x, origin.y, extent.x, extent.y), cornerRadii: SIMD4<Float>(28, 28, 28, 28), tintColor: SIMD4<Float>(0.92, 0.95, 1.0, 0.18),
+            rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.35), feather: 1.5, bend: 0.08, dispersion: 2.5, frost: 1.5, rimWidth: 1.5, refractiveIndex: 1.48, flags: .continuous, specularStrength: 0.25)
+        try await runTimedComputePass(scene: scene, label: "Bench.ClearGlass.\(scene.regime)", record: record) { graph throws(MetalPipelineError) in
+            let address = try graph.scratch.allocate(uniforms).gpuAddress
+            let table = try graph.argumentTable(buffers: [.address(address)], textures: [scene.destinationHDR, scene.sourceHDR])
+            return { pass in
+                pass.setComputePipelineState(scene.clearGlassPipeline)
+                pass.setArgumentTable(table)
+                pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            }
         }
+        return readCenterPatchDigest(from: scene.destinationHDR, as: UInt16.self)
+    case .unavailable: return 0
     }
-    return readCenterPatchDigest(from: scene.destinationHDR, as: UInt16.self)
 }
 
 private func measureLiquidLensAndKawaseGPU(_ environment: GPUEnvironment, record: (BenchmarkMetric, Int) -> Void) async throws -> Int {
-    guard case .metal4(let scene) = environment else { return 0 }
-    let lensUniforms = LiquidLensUniforms(
-        bounds: SIMD4<Float>(0, 0, Float(scene.width), Float(scene.height)), tintColor: SIMD4<Float>(0.85, 0.93, 1.0, 0.14), rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.42),
-        center: SIMD2<Float>(Float(scene.width) * 0.5, Float(scene.height) * 0.5), extent: SIMD2<Float>(Float(scene.width) * 0.36, Float(scene.height) * 0.36), cornerRadius: 48, thickness: 0.85,
-        refractiveIndex: 1.52, dispersion: 0.04, fresnelStrength: 0.65, bandAngle: 0.65, bandWidth: 0.25, flags: [])
-    let blurUniforms = BlurUniforms(direction: SIMD2<Float>(1, 0), radius: 2.0, sigma: 4.0, tapCount: 8, flags: [])
-    try await runTimedComputePass(scene: scene, label: "Bench.LensKawase.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
-        let lensAddress = try graph.scratch.allocate(lensUniforms).gpuAddress
-        let blurAddress = try graph.scratch.allocate(blurUniforms).gpuAddress
-        let lensTable = try graph.argumentTable(buffers: [.address(lensAddress)], textures: [scene.destinationHDR, scene.sourceHDR])
-        let downTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.halfHDR, scene.destinationHDR])
-        let upTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.destinationHDR, scene.halfHDR])
-        return { pass in
-            pass.setComputePipelineState(scene.liquidLensPipeline)
-            pass.setArgumentTable(lensTable)
-            pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-            pass.setComputePipelineState(scene.kawaseDownPipeline)
-            pass.setArgumentTable(downTable)
-            pass.dispatchThreads(MTLSize(width: scene.halfHDR.width, height: scene.halfHDR.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
-            pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-            pass.setComputePipelineState(scene.kawaseUpPipeline)
-            pass.setArgumentTable(upTable)
-            pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    switch environment {
+    case .metal4(let scene):
+        let lensUniforms = LiquidLensUniforms(
+            bounds: SIMD4<Float>(0, 0, Float(scene.width), Float(scene.height)), tintColor: SIMD4<Float>(0.85, 0.93, 1.0, 0.14), rimColor: SIMD4<Float>(1.0, 1.0, 1.0, 0.42),
+            center: SIMD2<Float>(Float(scene.width) * 0.5, Float(scene.height) * 0.5), extent: SIMD2<Float>(Float(scene.width) * 0.36, Float(scene.height) * 0.36), cornerRadius: 48, thickness: 0.85,
+            refractiveIndex: 1.52, dispersion: 0.04, fresnelStrength: 0.65, bandAngle: 0.65, bandWidth: 0.25, flags: [])
+        let blurUniforms = BlurUniforms(direction: SIMD2<Float>(1, 0), radius: 2.0, sigma: 4.0, tapCount: 8, flags: [])
+        try await runTimedComputePass(scene: scene, label: "Bench.LensKawase.\(scene.regime)", record: record) { graph throws(MetalPipelineError) in
+            let lensAddress = try graph.scratch.allocate(lensUniforms).gpuAddress
+            let blurAddress = try graph.scratch.allocate(blurUniforms).gpuAddress
+            let lensTable = try graph.argumentTable(buffers: [.address(lensAddress)], textures: [scene.destinationHDR, scene.sourceHDR])
+            let downTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.halfHDR, scene.destinationHDR])
+            let upTable = try graph.argumentTable(buffers: [.address(blurAddress)], textures: [scene.destinationHDR, scene.halfHDR])
+            return { pass in
+                pass.setComputePipelineState(scene.liquidLensPipeline)
+                pass.setArgumentTable(lensTable)
+                pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+                pass.setComputePipelineState(scene.kawaseDownPipeline)
+                pass.setArgumentTable(downTable)
+                pass.dispatchThreads(MTLSize(width: scene.halfHDR.width, height: scene.halfHDR.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+                pass.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
+                pass.setComputePipelineState(scene.kawaseUpPipeline)
+                pass.setArgumentTable(upTable)
+                pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            }
         }
+        return readCenterPatchDigest(from: scene.destinationHDR, as: UInt16.self)
+    case .unavailable: return 0
     }
-    return readCenterPatchDigest(from: scene.destinationHDR, as: UInt16.self)
 }
 
 private func measureVectorRasterGPU(_ environment: GPUEnvironment, record: (BenchmarkMetric, Int) -> Void) async throws -> Int {
-    guard case .metal4(let scene) = environment else { return 0 }
-    try await runTimedComputePass(scene: scene, label: "Bench.VectorRaster.\(scene.regime)", record: record) { graph throws(DomainError<MetalPipelineReason>) in
-        let table = try scene.vectorBuffers.bindResolve(output: scene.destinationRGBA8, into: &graph)
-        return { pass in
-            pass.setComputePipelineState(scene.vectorPipeline)
-            pass.setArgumentTable(table)
-            pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    switch environment {
+    case .metal4(let scene):
+        try await runTimedComputePass(scene: scene, label: "Bench.VectorRaster.\(scene.regime)", record: record) { graph throws(MetalPipelineError) in
+            let table = try scene.vectorBuffers.bindResolve(output: scene.destinationRGBA8, into: &graph)
+            return { pass in
+                pass.setComputePipelineState(scene.vectorPipeline)
+                pass.setArgumentTable(table)
+                pass.dispatchThreads(MTLSize(width: scene.width, height: scene.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+            }
         }
+        return readCenterPatchDigest(from: scene.destinationRGBA8, as: UInt8.self)
+    case .unavailable: return 0
     }
-    return readCenterPatchDigest(from: scene.destinationRGBA8, as: UInt8.self)
 }
 
 private func measureVectorGeometryCPU(_ fixture: VectorCPUSceneFixture) -> Int {
@@ -280,29 +297,32 @@ private func measureVectorGeometryCPU(_ fixture: VectorCPUSceneFixture) -> Int {
     digest.combine(scene.primitives.count)
     digest.combine(scene.molecules.count)
     digest.combine(scene.deduplicatedGeometryCount)
-    for primitive in scene.primitives.prefix(16) { digest.combine(primitive.geometryDigest) }
+    scene.primitives.prefix(16).forEach { primitive in digest.combine(primitive.geometryDigest) }
     return digest.finalize()
 }
 
 private func measureFrameSlotCPUEncoding(_ fixture: FrameSlotCPUFixture) throws -> Int {
-    guard let device = fixture.device else { return fixture.drawCount }
-    var arena = ScratchArena(device: device, initialCapacity: 65_536)
-    var pool = ArgumentTablePool(device: device)
-    var residency = RecordingResidency()
-    let addressXor: UInt64 = try fixture.uniforms.reduce(0) { acc, uniform in
-        let slice = try arena.allocate(uniform)
-        _ = try pool.acquire(residency: &residency, buffers: [.address(slice.gpuAddress), .address(0)], textures: [nil])
-        return acc ^ UInt64(slice.byteCount)
+    switch fixture.device {
+    case let device?:
+        var arena = ScratchArena(device: device, initialCapacity: 65_536)
+        var pool = ArgumentTablePool(device: device)
+        var residency = RecordingResidency()
+        let addressXor: UInt64 = try fixture.uniforms.reduce(0) { acc, uniform in
+            let slice = try arena.allocate(uniform)
+            _ = try pool.acquire(residency: &residency, buffers: [.address(slice.gpuAddress), .address(0)], textures: [nil])
+            return acc ^ UInt64(slice.byteCount)
+        }
+        let activeCount = residency.retentions.argumentTables.count
+        let slabCount = arena.buffers.count
+        arena.reset()
+        pool.reset()
+        var digest = Hasher()
+        digest.combine(activeCount)
+        digest.combine(slabCount)
+        digest.combine(addressXor)
+        return digest.finalize()
+    case nil: return fixture.drawCount
     }
-    let activeCount = residency.retentions.argumentTables.count
-    let slabCount = arena.buffers.count
-    arena.reset()
-    pool.reset()
-    var digest = Hasher()
-    digest.combine(activeCount)
-    digest.combine(slabCount)
-    digest.combine(addressXor)
-    return digest.finalize()
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

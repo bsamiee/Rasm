@@ -183,6 +183,15 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func path(to pane: PaneID) -> [Branch]? { root.path(to: pane) }
 
+    func enclosingSplitID(of pane: PaneID) -> UUID? {
+        root.nodes().lazy.compactMap { node -> UUID? in
+            switch node {
+            case .split(let split) where split.first == .leaf(pane) || split.second == .leaf(pane): split.id
+            default: nil
+            }
+        }.first { _ in true }
+    }
+
     public func hasSameTopology(as other: Self) -> Bool { zoomedPane == other.zoomedPane && root.hasSameTopology(as: other.root) }
 
     // --- [EDITS]

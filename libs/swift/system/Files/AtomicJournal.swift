@@ -1,5 +1,5 @@
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 public import System
 
@@ -31,8 +31,8 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
 
     // --- [OPERATIONS]
 
-    public func load() throws(DomainError<FileReason>) -> [Entry] {
-        try DomainError<FileReason>.catching(subject: url.path(percentEncoded: false)) {
+    public func load() throws(FileError) -> [Entry] {
+        try FileError.catching(subject: url.path(percentEncoded: false)) {
             switch FilePath(url) {
             case nil: throw Errno.invalidArgument
             case .some: return try url.ifPresent { try Data(contentsOf: url) }.map { data in try decoder.decode([Entry].self, from: data) } ?? []
@@ -40,13 +40,13 @@ public struct AtomicJournal<Entry: Codable & Sendable>: Sendable {
         }
     }
 
-    public func save(_ entries: [Entry]) throws(DomainError<FileReason>) {
-        let encoded = try DomainError<FileReason>.catching(subject: url.path(percentEncoded: false)) { try encoder.encode(entries) }
+    public func save(_ entries: [Entry]) throws(FileError) {
+        let encoded = try FileError.catching(subject: url.path(percentEncoded: false)) { try encoder.encode(entries) }
         try url.writeAtomically(encoded, permissions: permissions, durability: durability)
     }
 
-    public func remove() throws(DomainError<FileReason>) {
-        _ = try DomainError<FileReason>.ifPresent(url) {
+    public func remove() throws(FileError) {
+        _ = try FileError.ifPresent(url) {
             switch FilePath(url) {
             case nil: throw Errno.invalidArgument
             case let file?: _ = try fileCall { unsafe file.withPlatformString { path in unsafe unlink(path) } }

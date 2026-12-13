@@ -2,7 +2,7 @@ internal import Algorithms
 internal import Carbon.HIToolbox
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
-public import Encoding
+internal import Encoding
 public import Foundation
 internal import Host
 internal import Caching
@@ -24,9 +24,13 @@ public struct KeyboardLayout: Sendable {
     }
 
     private struct Candidate {
+        enum Match {
+            case character(Character)
+            case continuation(UInt32)
+        }
+
         let strokes: [Stroke]
-        let text: String
-        let next: UInt32
+        let match: Match
     }
 
     private struct ReverseIndex {
@@ -166,31 +170,48 @@ public struct KeyboardLayout: Sendable {
                     default: nil
                     }
                 })
+            let columns = [Modifier.shift, .option].combinations(ofCount: 0...).map { modifiers in
+                (state: modifiers.reduce(0) { state, modifier in state | modifier.layoutState }, flags: CGEventFlags(modifiers.map(\.key.flag)))
+            }
             let index = [0, command].map { layer in
-                let inputs = product([Modifier.shift, .option].combinations(ofCount: 0...), keys).map { modifiers, code in
-                    let column = layer | modifiers.map(\.layoutState).reduce(0, |)
-                    let (key, effective) = Self.translationInput(for: code, modifiers: column, using: positions, tables: tables, fallback: defaultTable)
-                    return (code: code, flags: CGEventFlags(modifiers.map(\.key.flag)), key: key, effective: effective)
+                let inputs = product(columns, keys).map { column, code in
+                    let (key, effective) = Self.translationInput(for: code, modifiers: layer | column.state, using: positions, tables: tables, fallback: defaultTable)
+                    return (code: code, flags: column.flags, key: key, effective: effective)
                 }
-                let translate: (UInt32) -> [Candidate] = { state in
+                let candidates: (UInt32?, [Stroke]) -> [Candidate] = { state, prefix in
                     inputs.compactMap { input in
-                        (try? unsafe Self.read(layout, key: input.key, modifiers: input.effective, keyboardType: keyboardType, capacity: capacity, after: state).get()).map { result in
-                            let text: Stroke.Text? = result.text.isEmpty ? (result.state == 0 ? nil : .deadKey) : .unicode(result.text)
-                            return Candidate(strokes: [Stroke(code: input.code, flags: input.flags, text: text)], text: result.text, next: result.state)
+                        (try? unsafe Self.read(layout, key: input.key, modifiers: input.effective, keyboardType: keyboardType, capacity: capacity, after: state).get()).flatMap { result in
+                            let hit: (Candidate.Match, Stroke.Text)? =
+                                switch (result.text.first, result.state) {
+                                case (nil, let continuation?): (.continuation(continuation), .deadKey)
+                                case (let character?, nil) where result.text.dropFirst().isEmpty: (.character(character), .unicode(result.text))
+                                default: nil
+                                }
+                            return hit.map { match, text in Candidate(strokes: prefix + [Stroke(code: input.code, flags: input.flags, text: text)], match: match) }
                         }
                     }
                 }
-                let initial = translate(0)
-                let states = sequence(first: (candidates: initial, seen: Set<UInt32>([0]))) { level in
-                    let pending = level.candidates.filter { candidate in candidate.text.isEmpty && !level.seen.contains(candidate.next) }.uniqued(on: \.next)
-                    let next = pending.flatMap { dead in translate(dead.next).map { hit in Candidate(strokes: dead.strokes + hit.strokes, text: hit.text, next: hit.next) } }
-                    return next.isEmpty ? nil : (next, level.seen.union(pending.map(\.next)))
+                let initial = candidates(nil, [])
+                let states = sequence(first: (candidates: initial, seen: Set<UInt32>([]))) { level in
+                    let pending = level.candidates.compactMap { hit -> (state: UInt32, strokes: [Stroke])? in
+                        switch hit.match {
+                        case let .continuation(state) where !level.seen.contains(state): (state, hit.strokes)
+                        default: nil
+                        }
+                    }.uniqued(on: \.state)
+                    let next = pending.flatMap { candidates($0.state, $0.strokes) }
+                    return next.isEmpty ? nil : (next, level.seen.union(pending.map(\.state)))
                 }
-                func entries(_ candidates: some Sequence<Candidate>) -> [(Character, [Stroke])] {
-                    candidates.compactMap { hit in hit.next == 0 && hit.text.count == 1 ? hit.text.first.map { ($0, hit.strokes) } : nil }
+                func entries(_ hits: some Sequence<Candidate>) -> [(Character, [Stroke])] {
+                    hits.compactMap { hit in
+                        switch hit.match {
+                        case let .character(character): (character, hit.strokes)
+                        case .continuation: nil
+                        }
+                    }
                 }
                 let direct = Dictionary(entries(initial).compactMap { char, strokes in strokes.first.map { (char, $0) } }, uniquingKeysWith: { first, _ in first })
-                let composed = Dictionary(entries(states.dropFirst().lazy.flatMap(\.candidates)), uniquingKeysWith: { first, _ in first })
+                let composed = Dictionary(entries(states.dropFirst().lazy.flatMap(\.candidates)).filter { direct[$0.0] == nil }, uniquingKeysWith: { first, _ in first })
                 return ReverseIndex(direct: direct, composed: composed)
             }
             return (positions, index[0], index[1])
@@ -227,21 +248,22 @@ public struct KeyboardLayout: Sendable {
             } : nil
     }
 
-    public func translate(_ keyCode: CGKeyCode, modifiers: ModifierMask = [], after deadKey: DeadKey? = nil) throws(DomainError<KeyboardReason>) -> Translation? {
+    public func translate(_ keyCode: CGKeyCode, modifiers: ModifierMask = [], after deadKey: DeadKey? = nil) throws(KeyboardError) -> Translation? {
         let (key, state) = Self.translationInput(for: keyCode, modifiers: modifiers.layoutState, using: commandPositions, tables: modifierTables, fallback: defaultModifierTable)
         return switch (key < keyCount, deadKey == nil || deadKey?.map == map) {
         case (_, false): throw .init(subject: "keyboard layout dead-key state", reason: .mismatchedLayout)
         case (false, true): nil
         case (true, true):
-            try unsafe Self.withLayout(map.data) { layout in unsafe Self.read(layout, key: key, modifiers: state, keyboardType: keyboardType, capacity: outputCapacity, after: deadKey?.state ?? 0) }
-                .map { result in Translation(text: result.text, deadKey: result.state == 0 ? nil : DeadKey(map: map, state: result.state)) }.get()
+            try unsafe Self.withLayout(map.data) { layout in unsafe Self.read(layout, key: key, modifiers: state, keyboardType: keyboardType, capacity: outputCapacity, after: deadKey?.state) }.map {
+                result in Translation(text: result.text, deadKey: result.state.map { state in DeadKey(map: map, state: state) })
+            }.get()
         }
     }
 
-    private func resolved(_ strokes: [Stroke], holding modifiers: Set<Modifier>) throws(DomainError<KeyboardReason>) -> [Stroke] {
+    private func resolved(_ strokes: [Stroke], holding modifiers: Set<Modifier>) throws(KeyboardError) -> [Stroke] {
         let held = CGEventFlags(modifiers.map(\.key.flag))
         var deadKey: DeadKey?
-        return try strokes.map { stroke throws(DomainError<KeyboardReason>) in
+        return try strokes.map { stroke throws(KeyboardError) in
             let flags = stroke.flags.union(held)
             let translation = try translate(stroke.code, modifiers: ModifierMask(flags: flags), after: deadKey)
             deadKey = translation?.deadKey
@@ -272,15 +294,16 @@ public struct KeyboardLayout: Sendable {
     private static let maximumOutput = 255
 
     private static func read(
-        _ layout: UnsafePointer<UCKeyboardLayout>?, key: CGKeyCode, modifiers: UInt32, keyboardType: CGEventSourceKeyboardType, capacity: Int, after previous: UInt32 = 0, action: Action = .down
-    ) -> Result<(text: String, state: UInt32), DomainError<KeyboardReason>> {
+        _ layout: UnsafePointer<UCKeyboardLayout>?, key: CGKeyCode, modifiers: UInt32, keyboardType: CGEventSourceKeyboardType, capacity: Int, after previous: UInt32? = nil, action: Action = .down
+    ) -> Result<(text: String, state: UInt32?), KeyboardError> {
         withUnsafeTemporaryAllocation(of: UniChar.self, capacity: capacity) { units in
-            var next = previous
+            var next = previous ?? 0
             var length = 0
             let (nativeAction, options) = action == .legend ? (kUCKeyActionDisplay, kUCKeyTranslateNoDeadKeysMask) : (kUCKeyActionDown, 0)
             let status = unsafe UCKeyTranslate(layout, key, UInt16(nativeAction), modifiers, keyboardType, OptionBits(options), &next, units.count, &length, units.baseAddress)
+            let stateID = UInt16(truncatingIfNeeded: next)
             return switch status {
-            case noErr where (0...units.count).contains(length): .success((unsafe String(decoding: units.prefix(length), as: UTF16.self), next))
+            case noErr where (0...units.count).contains(length): .success((unsafe String(decoding: units.prefix(length), as: UTF16.self), stateID == 0 ? nil : next))
             case noErr: .failure(.init(subject: "key code \(key)", reason: .carbon(OSStatus(paramErr))))
             default: .failure(.init(subject: "key code \(key)", reason: .carbon(status)))
             }
@@ -302,12 +325,12 @@ public struct KeyboardLayout: Sendable {
 
     @MainActor private static var cache = BoundedCache<CacheKey, Self>(capacity: 16)
 
-    @MainActor public static func current(for event: CGEvent, from source: Source = .selected) throws(DomainError<KeyboardReason>) -> Self {
+    @MainActor public static func current(for event: CGEvent, from source: Source = .selected) throws(KeyboardError) -> Self {
         let keyboardType = CGEventSourceKeyboardType(exactly: event.getIntegerValueField(.keyboardEventKeyboardType))
         return try current(keyboardType: keyboardType, from: source)
     }
 
-    @MainActor public static func current(keyboardType: CGEventSourceKeyboardType? = nil, from source: Source = .selected) throws(DomainError<KeyboardReason>) -> Self {
+    @MainActor public static func current(keyboardType: CGEventSourceKeyboardType? = nil, from source: Source = .selected) throws(KeyboardError) -> Self {
         let keyboardType = keyboardType ?? CGEventSourceKeyboardType(LMGetKbdType())
         let selectedLayout: () -> TISInputSource? = { unsafe TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() }
         let ascii: () -> TISInputSource? = { unsafe TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() }
@@ -323,7 +346,7 @@ public struct KeyboardLayout: Sendable {
         let (input, data) =
             switch candidate {
             case let candidate?: candidate
-            case nil: throw DomainError<KeyboardReason>(subject: "keyboard layout input source", reason: .absent)
+            case nil: throw KeyboardError(subject: "keyboard layout input source", reason: .absent)
             }
         let selected = unsafe TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
         let identity = input.identity
@@ -333,7 +356,7 @@ public struct KeyboardLayout: Sendable {
             switch cache[key] {
             case let cached?: cached
             case nil:
-                try DomainError<KeyboardReason>.catching(subject: identifier, as: { (error: DecodingError) in .corrupt(error as NSError) }) { () throws(DecodingError) in
+                try KeyboardError.catching(subject: identifier, as: { (error: DecodingError) in .corrupt(error as NSError) }) { () throws(DecodingError) in
                     try Self(data: data, keyboardType: keyboardType)
                 }
             }
@@ -343,10 +366,10 @@ public struct KeyboardLayout: Sendable {
         return layout
     }
 
-    @MainActor public static func inputSourceChanges(keyboardType: CGEventSourceKeyboardType? = nil, from source: Source = .selected) -> AsyncStream<Result<Self, DomainError<KeyboardReason>>> {
+    @MainActor public static func inputSourceChanges(keyboardType: CGEventSourceKeyboardType? = nil, from source: Source = .selected) -> AsyncStream<Result<Self, KeyboardError>> {
         let notifications = DistributedNotification.stream(names: [kTISNotifySelectedKeyboardInputSourceChanged as String, kTISNotifyEnabledKeyboardInputSourcesChanged as String])
-        let (updates, continuation) = AsyncStream.makeStream(of: Result<Self, DomainError<KeyboardReason>>.self, bufferingPolicy: .bufferingNewest(1))
-        let read: @MainActor @Sendable () -> Result<Self, DomainError<KeyboardReason>> = { Result { () throws(DomainError<KeyboardReason>) in try current(keyboardType: keyboardType, from: source) } }
+        let (updates, continuation) = AsyncStream.makeStream(of: Result<Self, KeyboardError>.self, bufferingPolicy: .bufferingNewest(1))
+        let read: @MainActor @Sendable () -> Result<Self, KeyboardError> = { Result { () throws(KeyboardError) in try current(keyboardType: keyboardType, from: source) } }
         let initial = read()
         continuation.yield(initial)
         let reader = Task { @MainActor in
@@ -370,12 +393,12 @@ public struct KeyboardLayout: Sendable {
     // --- [HOT_KEYS]
 
     @MainActor public static var reservedShortcuts: Set<SystemShortcut> {
-        get throws(DomainError<KeyboardReason>) {
-            let listed = try unsafe DomainError.checking(subject: "symbolic hot keys") { (listed: inout Unmanaged<CFArray>?) -> OSStatus in unsafe CopySymbolicHotKeys(&listed) }
+        get throws(KeyboardError) {
+            let listed = try unsafe KeyboardError.checking(subject: "symbolic hot keys") { (listed: inout Unmanaged<CFArray>?) -> OSStatus in unsafe CopySymbolicHotKeys(&listed) }
             let entries = unsafe listed.takeRetainedValue() as [AnyObject]
             return try Set(
                 entries.filter { (entry: AnyObject) -> Bool in (entry as? [String: Any])?[kHISymbolicHotKeyEnabled] as? Bool != false }.map {
-                    (entry: AnyObject) throws(DomainError<KeyboardReason>) -> SystemShortcut in
+                    (entry: AnyObject) throws(KeyboardError) -> SystemShortcut in
                     let fields = entry as? [String: Any]
                     return switch (fields?[kHISymbolicHotKeyEnabled] as? Bool, fields?[kHISymbolicHotKeyCode] as? CGKeyCode, fields?[kHISymbolicHotKeyModifiers] as? Int) {
                     case (_?, let code?, let modifiers?): SystemShortcut(keyCode: code, modifierMask: ModifierMask(carbonModifiers: modifiers))

@@ -82,7 +82,7 @@ internal import Testing
         let valid = ProcessInstance(rawValue: "42@123456")
         expectNoDifference(valid, ProcessInstance(pid: 42, started: 123_456))
         expectNoDifference(valid?.rawValue, "42@123456")
-        for malformed in ["0@123", "42", "abc@123"] { expectNoDifference(ProcessInstance(rawValue: malformed), nil) }
+        ["0@123", "42", "abc@123"].forEach { malformed in expectNoDifference(ProcessInstance(rawValue: malformed), nil) }
     }
 
     @Test func queriesTypedKernelInformationForTheCurrentProcess() throws {

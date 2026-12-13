@@ -1,8 +1,10 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using ObjCRuntime;
+using Rasm.Rhino.Render.Sessions;
 using Rhino.Display;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -41,6 +43,42 @@ public static class Channels {
 
     // --- [PIXELS]
 
+    internal delegate rasm_rhino_status PixelRead(rasm_rhino_pixel_buffer* buffer, byte* pixels);
+
+    [SupportedOSPlatform("macos")]
+    internal static unsafe Fin<Memory2D<byte>> Read(PostEffectChannel channel, RenderChannel.Custom declared, Rectangle region) =>
+        ReadBytes(declared, region, declared.PixelSize, (buffer, pixels) => {
+            rasm_rhino_status status = NativeMethods.rasm_rhino_post_effect_channel_read((void*)ChannelPointer(channel), buffer, pixels);
+            GC.KeepAlive(channel);
+            return status;
+        });
+
+    [SupportedOSPlatform("macos")]
+    internal static unsafe Fin<Memory2D<byte>> ReadBytes(object subject, Rectangle region, int pixelBytes, PixelRead read) =>
+        from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (region, pixelBytes))
+        let stride = (long)region.Width * pixelBytes
+        from bounded in Fault.Unless(stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (region, pixelBytes))
+        let bytes = GC.AllocateUninitializedArray<byte>((int)stride * region.Height)
+        from copied in Native.Invoke<Unit>(subject, (_, _) => {
+            rasm_rhino_pixel_buffer buffer = Buffer(region, pixelBytes, (int)stride, bytes.Length);
+            fixed (byte* first = bytes)
+                return read(&buffer, first);
+        })
+        select new Memory2D<byte>(bytes, region.Height, (int)stride);
+
+    internal static rasm_rhino_pixel_buffer Buffer(Rectangle region, int pixelBytes, int stride, long count) => new() {
+        region = new rasm_rhino_pixel_region { x = region.X, y = region.Y, width = region.Width, height = region.Height },
+        pixel_size = (uint)pixelBytes,
+        stride = (nuint)stride,
+        count = (nuint)count,
+    };
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
+    private static extern nint ChannelPointer(PostEffectChannel channel);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern nint ConstPointer(RenderWindow.Channel channel);
+
     public static Fin<Memory2D<float>> Read(RenderWindow.Channel cpu, Rectangle rect) {
         int size = cpu.PixelSize();
         int components = size / sizeof(float);
@@ -55,7 +93,8 @@ public static class Channels {
                        && (long)rect.X + rect.Width <= cpu.Width && (long)rect.Y + rect.Height <= cpu.Height
                        && (long)rect.Width * rect.Height <= System.Array.MaxLength / components && rect.Width <= int.MaxValue / (components * sizeof(float)),
                    RhinoReason.OutOfRange, (rect, cpu.Width, cpu.Height))
-               select Copied(cpu, rect, components, order);
+               from copied in Copied(cpu, rect, size, components, order)
+               select copied;
     }
 
     internal static Fin<Memory2D<float>> Widened(Seq<(Memory2D<float> Native, int Width)> parts) =>
@@ -93,9 +132,21 @@ public static class Channels {
         return new Memory2D<float>(rgba, rows.Height, rows.Width);
     }
 
-    private static Memory2D<float> Copied(RenderWindow.Channel cpu, Rectangle rect, int components, ComponentOrders order) {
-        float[] block = GC.AllocateUninitializedArray<float>(components * rect.Width * rect.Height);
-        cpu.GetValues(rect, rect.Width * components * sizeof(float), order, ref block);
-        return new Memory2D<float>(block, rect.Height, components * rect.Width);
+    private static unsafe Fin<Memory2D<float>> Copied(RenderWindow.Channel cpu, Rectangle rect, int pixelBytes, int components, ComponentOrders order) {
+        int width = components * rect.Width;
+        int stride = rect.Width * pixelBytes;
+        int count = width * rect.Height;
+        if (OperatingSystem.IsMacOSVersionAtLeast(27) && Session.Native.IsSucc) {
+            float[] block = GC.AllocateUninitializedArray<float>(count);
+            rasm_rhino_pixel_buffer buffer = Buffer(rect, pixelBytes, stride, (long)count * sizeof(float));
+            fixed (float* first = block) {
+                rasm_rhino_status status = NativeMethods.rasm_rhino_render_channel_read((void*)ConstPointer(cpu), &buffer, (byte*)first);
+                GC.KeepAlive(cpu);
+                return status.ToFin(rect, new Memory2D<float>(block, rect.Height, width));
+            }
+        }
+        float[] portable = new float[count];
+        cpu.GetValues(rect, stride, order, ref portable);
+        return new Memory2D<float>(portable, rect.Height, width);
     }
 }

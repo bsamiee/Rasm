@@ -1,5 +1,4 @@
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Processes
 internal import System
@@ -41,7 +40,7 @@ internal import TestSupport
 
     @Test func sampleOnMissingProcessThrowsNoSuchProcessDiagnosticError() async throws {
         let missing = try #require(ProcessInstance(rawValue: "\(pid_t.max)@1"))
-        let error = await #expect(throws: DomainError<DiagnosticReason>.self) { try await ProcessSampler.sample(missing, for: .seconds(1), in: folder) }
-        expectNoDifference(error?.reason, DiagnosticReason.system(.noSuchProcess))
+        let error = await #expect(throws: DiagnosticError.self) { try await ProcessSampler.sample(missing, for: .seconds(1), in: folder) }
+        expectNoDifference(error?.reason, DiagnosticError.Reason.system(.noSuchProcess))
     }
 }

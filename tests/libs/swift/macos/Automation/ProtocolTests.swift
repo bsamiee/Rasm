@@ -120,23 +120,22 @@ private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, 
     return lifecycle + controls + feedback
 }
 
-private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationReason] {
-    let core: [AutomationReason] = [
+private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError.Reason] {
+    let core: [AutomationError.Reason] = [
         .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen(nearest: ["Notes"]), .disabled, .secureField, .readBack(.text("actual")), .noChangeSeen, .refused,
-        .undelivered(routes: [.system: .refused]), .systemShortcut
+        .undelivered(routes: [.init(route: .system, failure: .init(subject: "click", reason: .refused))]), .systemShortcut
     ]
-    let interaction: [AutomationReason] = [
+    let interaction: [AutomationError.Reason] = [
         .frontElsewhere("Finder"), .keyFocusElsewhere("Finder"), .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3),
         .outsideWindow, .absent, .noBackingStore
     ]
-    let display: [AutomationReason] = [
+    let display: [AutomationError.Reason] = [
         .spansDisplays, .outsideDisplays, .noEncoder(extensions: ["mov"]), .notOnConsole, .screenLocked, .displayAsleep, .accessibility(AccessibilityStatus(.failure)),
         .windowServer(GraphicsStatus(CGError(rawValue: 1000) ?? .failure))
     ]
-    let nested: [AutomationReason] = [
-        .event(DomainError<AppleEventReason>(subject: "ae", reason: .undeclared)), .process(DomainError<ProcessReason>(subject: "proc", reason: .cancelled)),
-        .attempts([DomainError<AutomationReason>(subject: "first", reason: .absent)]), .system(.permissionDenied), .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)), .cancelled,
-        .unmatched(searchMissing)
+    let nested: [AutomationError.Reason] = [
+        .event(AppleEventError(subject: "ae", reason: .undeclared)), .process(ProcessError(subject: "proc", reason: .cancelled)), .attempts([AutomationError(subject: "first", reason: .absent)]),
+        .system(.permissionDenied), .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)), .cancelled, .unmatched(searchMissing)
     ]
     return core + interaction + display + nested
 }
@@ -183,10 +182,7 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
     @Test func writesWindowChangeByCaseName() throws {
         let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
         let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
-        guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
-            Issue.record("Expected JSON object for window change")
-            return
-        }
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: data)
         expectNoDifference(fields["change"], .string("moved"))
     }
 
@@ -233,30 +229,38 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
 
     @Test func decodesActionStepPressWithObjectTextRangeAndCaptureModeDefaults() throws {
         let step = try read(ActionStep.self, #"{"_tag":"press","at":4,"range":{"location":2,"length":5},"to":"hi"}"#)
-        guard case .replace(ref: 4, range: .characters(2..<7), text: "hi") = step.action else {
-            Issue.record("Unexpected action \(step.action)")
-            return
-        }
+        let replacedExactRange =
+            switch step.action {
+            case .replace(ref: 4, range: .characters(2..<7), text: "hi"): true
+            default: false
+            }
+        try #require(replacedExactRange, "Unexpected action \(step.action)")
         let still = try read(Capture.Mode.self, #"{"_tag":"still","annotations":[]}"#)
-        guard case .still(let annotations, text: nil) = still else {
+        switch still {
+        case .still(let annotations, text: nil): #expect(annotations.isEmpty)
+        case .still, .recording:
             Issue.record("Unexpected capture mode \(still)")
             return
         }
-        #expect(annotations.isEmpty)
         let recording = try read(Capture.Mode.self, #"{"_tag":"recording","keyFrameLimit":4,"duration":1500}"#)
-        guard case .recording(let limit, let duration, nil) = recording else {
+        switch recording {
+        case .recording(let limit, let duration, nil):
+            expectNoDifference(limit.rawValue, 4)
+            expectNoDifference(duration.duration, .milliseconds(1500))
+        case .recording, .still:
             Issue.record("Unexpected capture mode \(recording)")
             return
         }
-        expectNoDifference(limit.rawValue, 4)
-        expectNoDifference(duration.duration, .milliseconds(1500))
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"press","at":4,"action":"AXRaise"}"#) }
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
     }
 
-    @Test func formatsUndeliveredRouteFailuresWithoutInvalidUnderlyingErrors() throws {
-        let error = DomainError<AutomationReason>(subject: "click", reason: .undelivered(routes: [.window: .covered(by: "Dock"), .system: .frontElsewhere("Finder")]))
-        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AnyHashable], nil)
+    @Test func preservesUndeliveredRouteFailuresInAttemptOrder() throws {
+        let attempts: [ActionStep.StepOutcome.Attempt] = [
+            .init(route: .window, failure: .init(subject: "target", reason: .covered(by: "Dock"))), .init(route: .system, failure: .init(subject: "click", reason: .frontElsewhere("Finder")))
+        ]
+        let error = AutomationError(subject: "click", reason: .undelivered(routes: attempts))
+        expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
         let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: error)))
         expectNoDifference(
             encoded,
@@ -272,12 +276,14 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let decoder = JSONDecoder()
         let decodedMethods: [String] = try WireFixture.requests.compactMap { raw in
             let incoming = try JSONLines.decode(Incoming<AutomationRequest>.self, from: Data((raw + "\n").utf8), using: decoder)
-            guard case .call(_, let method, _, .success(let request)) = incoming else {
+            switch incoming {
+            case .call(_, let method, _, .success(let request)):
+                assertDecodedRequest(method, request)
+                return method
+            default:
                 Issue.record("Expected valid Incoming.call for \(raw)")
                 return nil
             }
-            assertDecodedRequest(method, request)
-            return method
         }
         let uniqueMethodCount: Int = Set(decodedMethods).count
         let subscribeCount: Int = decodedMethods.count(where: { method in method == "subscribe" })
@@ -287,7 +293,9 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
 
     @Test func emitsMultiElementChunkArrayThroughRPCServer() async throws {
         let transport = LineTransport(of: JSONValue.self)
-        let serving: Task<Void, any Error> = Task {
+        let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "method": .string("subscribe")])
+        let request = try JSONLines.encode(call, using: JSONEncoder())
+        async let serving: Void = { () async throws in
             defer { transport.finishWriting() }
             try await RPCServer.serve(
                 reading: transport.lines, writing: { line in try transport.write(line) }, onDrop: { failure in Issue.record(failure) },
@@ -296,25 +304,22 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
                     let chunkItems: [any Encodable & Sendable] = [synthetic, synthetic]
                     return .chunks([chunkItems].async)
                 })
-        }
-        let call = JSONValue.object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "method": .string("subscribe")])
-        transport.input.yield(try JSONLines.encode(call, using: JSONEncoder()))
+        }()
+        transport.input.yield(request)
         var output = transport.messages.makeAsyncIterator()
-        let chunkFrame = try #require(await output.next(isolation: nil))
+        let chunkFrame = await output.next(isolation: nil)
         transport.input.finish()
-        guard case .object(let fields) = chunkFrame else {
-            Issue.record("Expected JSON object frame")
-            return
+        try await serving
+        switch try #require(chunkFrame) {
+        case .object(let fields):
+            expectNoDifference(fields["chunk"], .bool(true))
+            expectNoDifference(fields["id"], .string("sub-1"))
+            switch fields["result"] {
+            case .array(let elements): expectNoDifference(elements.count, 2)
+            default: Issue.record("Expected array result on chunk frame")
+            }
+        default: Issue.record("Expected JSON object frame")
         }
-        expectNoDifference(fields["chunk"], .bool(true))
-        expectNoDifference(fields["id"], .string("sub-1"))
-        guard case .array(let elements)? = fields["result"] else {
-            Issue.record("Expected array result on chunk frame")
-            return
-        }
-        let elementCount: Int = elements.count
-        expectNoDifference(elementCount, 2)
-        try await serving.value
     }
 
     @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
@@ -332,12 +337,14 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         expectNoDifference(pushedCount, 16)
         let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
         let decoder = JSONDecoder()
-        let encoded: [JSONValue] = try changes.map { change in try decoder.decode(JSONValue.self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
+        let encoded = try changes.map { change in try decoder.decode([String: JSONValue].self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
         let encodedCount: Int = encoded.count
         expectNoDifference(encodedCount, 21)
-        let announcedPriorities: [JSONValue] = encoded.compactMap { entry in
-            guard case .object(let fields) = entry, case .object(let change)? = fields["change"], case .string("announced")? = change["_tag"] else { return nil }
-            return change["priority"]
+        let announcedPriorities: [JSONValue] = encoded.compactMap { fields in
+            switch fields["change"] {
+            case .object(let change) where change["_tag"] == .string("announced"): change["priority"]
+            default: nil
+            }
         }
         expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
     }
@@ -347,57 +354,42 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let decoder = JSONDecoder()
         let searchMissing = SearchError(subject: "window", reason: .missing, query: "Prefs", candidates: ["Document", "Inspector"])
         let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
-        let reasons: [AutomationReason] = buildAutomationReasons(searchMissing: searchMissing)
+        let reasons: [AutomationError.Reason] = buildAutomationReasons(searchMissing: searchMissing)
         let reasonCount: Int = reasons.count
         expectNoDifference(reasonCount, 37)
 
-        let encodedErrors: [JSONValue] = try reasons.map { reason in
-            try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: DomainError<AutomationReason>(subject: "s", reason: reason))))
+        try reasons.forEach { reason in
+            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: AutomationError(subject: "s", reason: reason))))
+            expectNoDifference(fields["_tag"], .string(reason.is(\.unmatched) ? "SearchError" : "AutomationError"))
         }
-        for (reason, encoded) in zip(reasons, encodedErrors) {
-            guard case .object(let fields) = encoded else {
-                Issue.record("Expected encoded object")
-                return
-            }
-            if case .unmatched = reason { expectNoDifference(fields["_tag"], .string("SearchError")) } else { expectNoDifference(fields["_tag"], .string("AutomationError")) }
-        }
-        for reason in reasons {
-            let error = DomainError<AutomationReason>(subject: "s", reason: reason)
-            let nested = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: error, causes: .nest)))
-            guard case .object(let fields) = nested else {
-                Issue.record("Expected stated error object")
-                return
-            }
+        try reasons.forEach { reason in
+            let error = AutomationError(subject: "s", reason: reason)
+            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: error, causes: .nest)))
             expectNoDifference(fields["_tag"], .string("AutomationError"))
-            if case .unmatched = reason {
-                guard case .object(let cause)? = fields["cause"] else {
-                    Issue.record("Expected nested search error")
-                    return
-                }
+            switch (reason, fields["cause"]) {
+            case (.unmatched, .object(let cause)):
                 expectNoDifference(cause["_tag"], .string("SearchError"))
                 expectNoDifference(cause["cause"], nil)
+            case (.unmatched, _): Issue.record("Expected nested search error")
+            default: break
             }
         }
-        let actionableSuggestions: [AutomationReason] = [.noBackingStore, .frontElsewhere("Finder"), .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays]
-        #expect(actionableSuggestions.allSatisfy { reason in DomainError<AutomationReason>(subject: "s", reason: reason).recoverySuggestion != nil })
+        let actionableSuggestions: [AutomationError.Reason] = [
+            .noBackingStore, .frontElsewhere("Finder"), .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays
+        ]
+        #expect(actionableSuggestions.allSatisfy { reason in AutomationError(subject: "s", reason: reason).recoverySuggestion != nil })
 
         let bareSearch = try decoder.decode(JSONValue.self, from: encoder.encode(searchAmbiguous))
         let expectedSearch = try decoder.decode(JSONValue.self, from: Data(WireFixture.ambiguousSearchJSON.utf8))
         expectNoDifference(bareSearch, expectedSearch)
 
-        let appFailures: [DomainError<ApplicationReason>] = [
-            DomainError<ApplicationReason>(subject: "a", reason: .absent), DomainError<ApplicationReason>(subject: "b", reason: .alreadyRunning),
-            DomainError<ApplicationReason>(subject: "c", reason: .notRunning), DomainError<ApplicationReason>(subject: "d", reason: .outsideScope),
-            DomainError<ApplicationReason>(subject: "e", reason: .refused), DomainError<ApplicationReason>(subject: "f", reason: .unmatched(searchMissing)),
-            DomainError<ApplicationReason>(subject: "g", reason: .system(.noSuchFileOrDirectory)),
-            DomainError<ApplicationReason>(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)))
+        let appFailures: [ApplicationError] = [
+            ApplicationError(subject: "a", reason: .absent), ApplicationError(subject: "b", reason: .alreadyRunning), ApplicationError(subject: "c", reason: .notRunning),
+            ApplicationError(subject: "d", reason: .outsideScope), ApplicationError(subject: "e", reason: .refused), ApplicationError(subject: "f", reason: .unmatched(searchMissing)),
+            ApplicationError(subject: "g", reason: .system(.noSuchFileOrDirectory)), ApplicationError(subject: "h", reason: .foundation(NSError(domain: NSCocoaErrorDomain, code: 1)))
         ]
-        for failure in appFailures {
-            let encoded = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: failure, causes: .nest)))
-            guard case .object(let fields) = encoded else {
-                Issue.record("Expected object for ApplicationError")
-                return
-            }
+        try appFailures.forEach { failure in
+            let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: failure, causes: .nest)))
             expectNoDifference(fields["_tag"], .string("ApplicationError"))
         }
     }
@@ -407,41 +399,36 @@ private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationRe
         let decoder = JSONDecoder()
 
         let deep = ChainedError(label: "d0", underlying: ChainedError(label: "d1", underlying: ChainedError(label: "d2", underlying: ChainedError(label: "d3", underlying: nil))))
-        let decodedChain = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: deep)))
-        guard case .object(let d0) = decodedChain, case .object(let d1)? = d0["cause"], case .object(let d2)? = d1["cause"] else {
-            Issue.record("Expected depth-2 cause chain")
-            return
+        let chain = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: deep)))
+        let depths = sequence(first: chain) { fields in
+            switch fields["cause"] {
+            case .object(let next): next
+            default: nil
+            }
         }
-        let hasDepthThreeCause: Bool = d2["cause"] != nil
-        expectNoDifference(hasDepthThreeCause, false)
+        let d2 = try #require(depths.dropFirst(2).first { _ in true }, "Expected depth-2 cause chain")
+        expectNoDifference(d2["cause"], nil)
 
-        let multiple = MultiCauseError(causes: [DomainError<AutomationReason>(subject: "first", reason: .absent), DomainError<AutomationReason>(subject: "second", reason: .refused)])
-        let encodedMultiple = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedError(error: multiple)))
-        guard case .object(let multFields) = encodedMultiple, case .object(let firstChild)? = multFields["cause"] else {
-            Issue.record("Expected first underlying child")
-            return
+        let multiple = MultiCauseError(causes: [AutomationError(subject: "first", reason: .absent), AutomationError(subject: "second", reason: .refused)])
+        let multFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: multiple)))
+        switch multFields["cause"] {
+        case .object(let firstChild): expectNoDifference(firstChild["subject"], .string("first"))
+        default: Issue.record("Expected first underlying child")
         }
-        expectNoDifference(firstChild["subject"], .string("first"))
 
         let aggregate = AggregateError(
-            first: RPC.Reason.fail(error: EncodedError(error: DomainError<AutomationReason>(subject: "first", reason: .absent))),
-            remaining: [RPC.Reason.fail(error: EncodedError(error: DomainError<AutomationReason>(subject: "second", reason: .refused)))])
-        let causeJSON = try decoder.decode(JSONValue.self, from: encoder.encode(Cause(error: aggregate)))
-        guard case .object(let causeFields) = causeJSON, case .array(let reasons)? = causeFields["data"] else {
-            Issue.record("Expected Cause envelope")
-            return
-        }
+            first: RPC.Reason.fail(error: EncodedError(error: AutomationError(subject: "first", reason: .absent))),
+            remaining: [RPC.Reason.fail(error: EncodedError(error: AutomationError(subject: "second", reason: .refused)))])
+        let causeFields = try decoder.decode([String: JSONValue].self, from: encoder.encode(Cause(error: aggregate)))
         expectNoDifference(causeFields["_tag"], .string("Cause"))
-        expectNoDifference(reasons.count, 2)
-
-        let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, DomainError<AutomationReason>>.success(7))))
-        expectNoDifference(resultOk, .integer(7))
-        let resultErr = try decoder.decode(
-            JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, DomainError<AutomationReason>>.failure(DomainError<AutomationReason>(subject: "s", reason: .absent)))))
-        guard case .object(let errBox) = resultErr else {
-            Issue.record("Expected $error envelope")
-            return
+        switch causeFields["data"] {
+        case .array(let reasons): expectNoDifference(reasons.count, 2)
+        default: Issue.record("Expected Cause envelope")
         }
+
+        let resultOk = try decoder.decode(JSONValue.self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.success(7))))
+        expectNoDifference(resultOk, .integer(7))
+        let errBox = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedResult(Result<Int, AutomationError>.failure(AutomationError(subject: "s", reason: .absent)))))
         let isSingleErrorBox: Bool = errBox.keys.count == 1 && errBox["$error"] != nil
         expectNoDifference(isSingleErrorBox, true)
 

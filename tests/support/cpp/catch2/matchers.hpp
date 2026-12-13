@@ -40,13 +40,11 @@ public:
     }
 
 private:
-    auto describe() const -> std::string override {
-        if constexpr (std::same_as<Target, std::in_place_t>) {
-            return "expected success";
-        } else {
-            return std::format("expected {}", Catch::Detail::stringify(target_));
-        }
-    }
+    static auto describe_target(std::in_place_t) -> std::string { return "expected success"; }
+
+    static auto describe_target(const auto& value) -> std::string { return std::format("expected {}", Catch::Detail::stringify(value)); }
+
+    auto describe() const -> std::string override { return describe_target(target_); }
 
     Target target_;
 };
@@ -79,10 +77,9 @@ inline constexpr auto expected_refusal = [](auto error) static { return Expected
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
 auto approx_vec(Range&& expected, double absolute, double relative) {
-    using Scalar = std::ranges::range_value_t<Range>;
     return Approx_vector_matcher{
-        std::ranges::to<std::vector<Scalar>>(std::forward<Range>(expected)),
-        [absolute, relative]<typename Actual>(Actual actual, Scalar wanted)
+        std::ranges::to<std::vector>(std::forward<Range>(expected)),
+        [absolute, relative]<typename Actual>(Actual actual, std::ranges::range_value_t<Range> wanted)
             requires(std::same_as<Actual, float> || std::same_as<Actual, double>)
         {
             return std::isfinite(actual) && std::isfinite(wanted)
@@ -95,10 +92,9 @@ auto approx_vec(Range&& expected, double absolute, double relative) {
 template <std::ranges::input_range Range>
     requires(std::same_as<std::ranges::range_value_t<Range>, float> || std::same_as<std::ranges::range_value_t<Range>, double>)
 auto approx_vec(Range&& expected, std::uint64_t ulps) {
-    using Scalar = std::ranges::range_value_t<Range>;
     return Approx_vector_matcher{
-        std::ranges::to<std::vector<Scalar>>(std::forward<Range>(expected)),
-        [ulps](std::same_as<Scalar> auto actual, Scalar wanted) {
+        std::ranges::to<std::vector>(std::forward<Range>(expected)),
+        [ulps](std::same_as<std::ranges::range_value_t<Range>> auto actual, std::ranges::range_value_t<Range> wanted) {
             return std::isfinite(actual) && std::isfinite(wanted) && Catch::Matchers::WithinULP(wanted, ulps).match(static_cast<double>(actual));
         },
         std::format("ULP distance <= {}", ulps),

@@ -64,8 +64,7 @@ struct Resolution {
 
 auto currents_of(const scene::List& list, const Hold& held, std::span<double> currents) -> void {
     std::ranges::copy(held.drag->initials, currents.begin());
-    std::ranges::for_each(
-        std::array{std::span{held.increments.keys()}, std::span{held.drag->carried}} | std::views::join, [&](std::uint32_t component) { currents[component] = list.values[component].current; });
+    std::ranges::for_each(held.lowering.components(), [&](std::uint32_t component) { currents[component] = list.values[component].current; });
 }
 
 // --- [VIEWS]
@@ -196,7 +195,7 @@ auto join(const scene::List& list, scene::Evaluation& evaluation, const Hold& he
         const scene::Rows& rows = *list.rows;
         const scene::Reader reader{list, evaluation, drag.part};
         auto members = scene::drag_slice(rows, drag.part, rows.joins, &rasm_rhino_drag::joins) | std::views::filter([&](const rasm_rhino_join& join) {
-            return !scene::is_locked(rows, join.component) && !std::ranges::contains(drag.order, join.component) && !std::ranges::contains(drag.carried, join.component)
+            return !scene::is_locked(rows, join.component) && !std::ranges::contains(drag.order, join.component) && held.lowering.components().count(join.component) == 1
                    && scene::equal(evaluate(reader, join.when), 1.0);
         }) | std::views::transform(&rasm_rhino_join::component);
         const ON_Interval own = limit_of(list, evaluation, held, resolution.primary);
@@ -334,17 +333,13 @@ auto follow_motion(
     apply_resolution(list, held, resolution, pointer.at);
 }
 
-auto pointer_evaluation(scene::List& list, const Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::reference_wrapper<scene::Evaluation>, Refusal> {
-    return require(scene::drag_of(*list.rows, held.part()).has_value(), Refusal::declined).and_then([&] { return evaluation_at(list, viewport, pointer.at); });
-}
-
 auto require_hold(const scene::Rows& rows, const Hold& held, std::uint32_t component) -> std::expected<void, Refusal> {
     return require(held.increments.contains(component) && !scene::is_locked(rows, component), Refusal::declined);
 }
 
 auto assign(scene::List& list, scene::Evaluation& evaluation, Hold& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
     const ON_Interval limit = limit_of(list, evaluation, held, component);
-    const std::size_t count = list.values.size();
+    const std::size_t count = held.drag ? held.drag->initials.size() : list.values.size();
     std::vector<double> local(held.drag ? 0U : 3U * count);
     const std::span workspace = held.drag ? std::span{held.drag->workspace} : std::span{local};
     const auto currents = workspace.first(count);
@@ -407,8 +402,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
                 requested | std::views::transform([](const rasm_rhino_motion& motion) { return scene::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
             const rasm_rhino_range step = reader.row().step;
             const std::uint32_t primary = step.count != 0U ? step.first : (order.empty() ? writes.front() : order.front());
-            Lowering lowering{list};
-            scene::hold(target);
+            Lowering lowering{list, increments.keys(), part};
             scene::enter(target,
                 scene::Interaction{
                     .hovered = target.interaction.hovered,
@@ -467,24 +461,22 @@ auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32
             std::flat_map<std::uint32_t, double> increments = components
                                                               | std::views::transform([&rows](std::uint32_t component) { return std::pair{component, rows.components[component].increment}; })
                                                               | std::ranges::to<std::flat_map<std::uint32_t, double>>();
-            Lowering lowering{list};
-            scene::hold(*list);
             return Hold{
-                .lowering = std::move(lowering),
+                .lowering = {list, increments.keys(), std::nullopt},
                 .increments = std::move(increments),
                 .document = document,
             };
         });
 }
 
-auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
-    const auto measured = pointer_evaluation(list, held, viewport, pointer);
-    std::ranges::for_each(borrowed(measured ? &measured->get() : nullptr), [&](scene::Evaluation& evaluation) { follow_motion(list, evaluation, held, pointer, viewport); });
+auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, Refusal> {
+    return require(scene::drag_of(*list.rows, held.part()).has_value(), Refusal::declined)
+        .and_then([&] { return evaluation_at(list, viewport, pointer.at); })
+        .transform([&](scene::Evaluation& evaluation) { follow_motion(list, evaluation, held, pointer, viewport); });
 }
 
 auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal> {
-    return pointer_evaluation(list, held, viewport, pointer).transform([&](scene::Evaluation& evaluation) {
-        follow_motion(list, evaluation, held, pointer, viewport);
+    return move(list, held, viewport, pointer).transform([&] {
         const scene::Reader base{held.drag->base.snapshot, held.drag->base.evaluation, held.drag->part};
         const auto currents = std::span{held.drag->workspace}.first(held.drag->initials.size());
         currents_of(list, held, currents);

@@ -58,9 +58,18 @@ typedef enum rasm_rhino_write_destination : uint32_t {
     rasm_rhino_write_destination_clipboard,
 } rasm_rhino_write_destination;
 
+typedef enum rasm_rhino_write_state : uint32_t {
+    rasm_rhino_write_state_idle,
+    rasm_rhino_write_state_writing,
+    rasm_rhino_write_state_succeeded,
+    rasm_rhino_write_state_failed,
+} rasm_rhino_write_state;
+
 typedef struct rasm_rhino_document_write {
     rasm_rhino_write_destination destination;
+    rasm_rhino_write_state state;
     rasm_rhino_uuid file_type;
+    uint32_t file_type_index;
     uint32_t failure;
     uint8_t autosave;
     uint8_t selected;
@@ -193,6 +202,12 @@ typedef struct rasm_rhino_glyph_mesh_metrics {
     uint32_t warnings;
 } rasm_rhino_glyph_mesh_metrics;
 
+typedef struct rasm_rhino_undo_cull {
+    size_t remaining_bytes;
+    int32_t records_removed;
+    uint32_t reserved;
+} rasm_rhino_undo_cull;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_input_pick_filter_register(
@@ -209,12 +224,12 @@ typedef struct rasm_rhino_glyph_mesh_metrics {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_block_keep(uint32_t document, rasm_rhino_uuid definition, const void* _Nullable name);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_undo_cull(uint32_t document, uint32_t minimum, size_t budget, size_t* remaining);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rasm_rhino_undo_cull* result);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_overrides_read(
     uint32_t document, const rasm_rhino_uuid* _Nullable ids, size_t count, void* context, void (*receive)(void* context, const rasm_rhino_override* _Nullable rows, size_t count));
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_override_clear(void* staged, rasm_rhino_uuid viewport);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_override_write(void* staged, rasm_rhino_uuid viewport, rasm_rhino_uuid mode);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_attributes_edit(void* staged, const rasm_rhino_decal_edit* edit, uint32_t* crc);
 
@@ -255,7 +270,7 @@ typedef struct rasm_rhino_glyph_mesh_metrics {
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_history_inputs_write(void* record, const rasm_rhino_history_input* input);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_history_control_update(void* results, int32_t index, const void* geometry);
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_history_result_update(void* results, int32_t index, const void* geometry);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_history_pause_add(rasm_rhino_session* session, uint32_t document, rasm_rhino_handle* handle);
 

@@ -16,8 +16,8 @@ struct Draft_varying {
     float4 position [[position]];
     float4 endpoints [[flat]];
     float4 arc [[flat]];
-    float2 reciprocal_depth [[flat]];
     float4 segment [[flat]];
+    float2 reciprocal_depth [[flat]];
     uint edge [[flat]];
     uint pass [[flat]];
 };
@@ -99,8 +99,8 @@ static inline auto scene_depth(const float4 scene, const float4x4 projection) ->
     return {clipped.x > clipped.y ? float4(2.0F, 2.0F, 2.0F, 1.0F) : position,
         float4(start_pixel, end_pixel),
         float4(projected_arc ? start.w : arc_range.x, arc_length, depths),
-        1.0F / max(float2(first.w, second.w), 1e-6F),
         float4(clipped, attributes.z, attributes.y),
+        1.0F / max(float2(first.w, second.w), 1e-6F),
         as_type<uint>(attributes.x),
         pass};
 }

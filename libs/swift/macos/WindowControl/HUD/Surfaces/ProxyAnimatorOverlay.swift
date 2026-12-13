@@ -4,7 +4,6 @@ internal import AsyncAlgorithms
 internal import AppKit
 internal import CoreGraphics
 internal import Effects
-internal import Encoding
 @unsafe @preconcurrency internal import Metal
 internal import Interface
 internal import ShaderLayout
@@ -113,7 +112,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
                     let bounds = item.proxy.bounds.applying(.quartzToAppKit)
                     let maximumSide = max(1, Int(exactly: (max(bounds.width, bounds.height) * density).rounded(.down)) ?? 1)
                     group.addTask {
-                        let texture = await Result { () async throws(DomainError<WindowServerReason>) -> (any MTLTexture)? in
+                        let texture = await Result { () async throws(WindowServerError) -> (any MTLTexture)? in
                             let image = try await capture.captureWindow(item.id, region: bounds, longestSide: maximumSide, catalog: catalog, ownerPID: item.ownerPID)
                             return image.bounds == bounds ? try await capture.makeTexture(from: image) : nil
                         }
@@ -126,7 +125,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         }
     }
 
-    func update(_ items: [ProxyAnimationItem], on canvas: CGRect, texture: (any MTLTexture)? = nil) throws(DomainError<WindowServerReason>) {
+    func update(_ items: [ProxyAnimationItem], on canvas: CGRect, texture: (any MTLTexture)? = nil) throws(WindowServerError) {
         sharedTexture = texture ?? sharedTexture
         let renderable = items.compactMap { item -> (ProxyAnimationItem, (any MTLTexture)?)? in
             let sample = captures[item.id] ?? sharedTexture
@@ -141,7 +140,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
             (server, operations) = (connection, items.flatMap { item in replaced.contains(item.id) ? [.transform(item.id, .identity), .alpha(item.id, 0)] : item.operations })
         case .metalProxyShader: (server, operations) = (nil, [])
         }
-        _ = try (operations.isEmpty ? nil : server).map { connection throws(DomainError<WindowServerReason>) in try connection.performTransaction(operations) }
+        _ = try (operations.isEmpty ? nil : server).map { connection throws(WindowServerError) in try connection.performTransaction(operations) }
         switch (overlay, renderable.isEmpty, strategy) {
         case (let panel?, false, _), (let panel?, true, .metalProxyShader):
             let present: @MainActor @Sendable () -> Void = { [weak self] in self?.proxyPresented = true }
@@ -151,7 +150,7 @@ struct ProxyAnimationItem: Identifiable, Equatable {
         }
     }
 
-    func restore(_ items: [ProxyAnimationItem]) throws(DomainError<WindowServerReason>) {
+    func restore(_ items: [ProxyAnimationItem]) throws(WindowServerError) {
         switch (strategy, items.isEmpty) {
         case (.windowServerTransform(let server), false), (.sampledProxy(let server), false), (.hybrid(let server), false):
             try server.performTransaction(items.flatMap { item in [.transform(item.id, .identity), .alpha(item.id, item.proxy.opacity)] })

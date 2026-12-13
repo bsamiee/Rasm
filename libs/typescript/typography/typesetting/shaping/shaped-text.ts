@@ -1,7 +1,7 @@
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Effect, Equal, Function, Number, Option, Order, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
+import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
 import { Buffer, BufferFlag, ClusterLevel, Direction as HarfBuzzDirection, Feature, type Font, GlyphClass, GlyphFlag, shape } from 'harfbuzzjs';
 import { CodePointSetData, GeneralCategory } from 'icu';
 import type { Face } from '#/font/face';
@@ -17,7 +17,7 @@ import { TextTransform } from '#/text/transform';
 
 const UNSTYLED = CharacterStyle.make({});
 const BUFFER = new Buffer();
-const INVISIBLE = /^\p{Cf}+$/u;
+const FORMAT = CodePointSetData.createGeneralCategoryGroup(GeneralCategory.Format.toGroup());
 const IGNORABLE = CodePointSetData.createDefaultIgnorableCodePoint();
 const BLANK = CodePointSetData.createWhiteSpace();
 const LETTERS = {
@@ -37,8 +37,11 @@ const CAPITALS = Record.map(
     ({ letters, fallback }, caps) => ({ letters, candidates: [{ caps, folded: Option.none() }, ...fallback], tags: Record.keys(CharacterStyle.make({ caps }).resolveFeatures(false)) }),
 );
 const UNKERNED = Record.collect(CharacterStyle.make({ kerning: 'none' }).resolveFeatures(false), (tag, value) => new Feature(tag, value));
+const PROGRESSION = { [-1]: Option.some('LTR' as const), 0: Option.none(), 1: Option.some('RTL' as const) };
+const FLOW = { LTR: { order: 'LTR', advance: Point.of(1, 0) }, RTL: { order: 'RTL', advance: Point.of(1, 0) }, TTB: { order: 'LTR', advance: Point.of(0, -1) } } as const;
+const SAME_GLYPHS = Array.makeEquivalence(Struct.makeEquivalence({ glyph: Number.Equivalence }));
 const GLYPH_FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
-const GLYPH_CLASSES = Array.sortWith(Struct.keys(GlyphClass), (name) => GlyphClass[name], Order.Number);
+const GLYPH_CLASSES = Array.sortWith(Struct.keys(GlyphClass), (name) => GlyphClass[name], Number.Order);
 const GLYPH_FLAGS_BY_MASK = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => GLYPH_FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
 const PRECISE = Function.memoize((font: Font) => {
     const units = font.face.upem * Number.nextPow2(1 / Path.Tolerance.binary32(font.face.upem));
@@ -89,7 +92,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 }) {
     static readonly Run = Run;
     static readonly of = (face: Pick<Face, 'font' | 'layout' | 'metrics'>, run: Run, style = UNSTYLED) => {
-        const { text, span, kerns, vertical, directed, scripts, characters, glyphs } = position(face, run, style);
+        const { text, span, kerns, directed, scripts, characters, glyphs } = position(face, run, style);
         const marks = CLASSIFIED(face.font.face) ? Option.none() : Option.some(new Set(characters.filter(({ codepoint }) => GeneralCategory.forChar(codepoint) === GeneralCategory.NonspacingMark && !IGNORABLE.contains(codepoint)).map(Struct.get('cluster'))));
         const shaped = glyphs.map(({ placed, extents, mask, ...glyph }) => ({
             ...glyph,
@@ -103,7 +106,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
         }));
         const clusters = Map.groupBy(shaped, Struct.get('cluster'));
         const middle = ({ yOffset, extents }: (typeof shaped)[number]) => Option.map(extents, (box) => yOffset + box.yBearing + box.height / 2);
-        const [, centers] = Array.mapAccum(style.marks.y === 0 ? [] : Array.sortWith(clusters, Tuple.get(0), Order.Number), Option.none<number>(), (current, [cluster, held]) => {
+        const [, centers] = Array.mapAccum(style.marks.y === 0 ? [] : Array.sortWith(clusters, Tuple.get(0), Number.Order), Option.none<number>(), (current, [cluster, held]) => {
             const center = Option.match(
                 Array.findFirst(held, (glyph) => glyph.class !== 'MARK'),
                 { onNone: () => current, onSome: middle },
@@ -111,21 +114,20 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             return [center, [cluster, center] as const] as const;
         });
         const bases = new Map(centers);
-        const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.makeBy(length, (step) => [index + step, baselineShift * style.size] as const)));
+        const direction = directed.pipe(
+            Option.orElse(() => PROGRESSION[Number.Order(glyphs.at(0)?.cluster ?? 0, glyphs.at(-1)?.cluster ?? 0)]),
+            Option.getOrElse(() => BidiInfo.base(span.slice(text))),
+        );
+        const across = Point.scale(Point.perpendicular(FLOW[direction].advance), style.size);
+        const shifts = new Map(kerns.flatMap(({ index, length, baselineShift }) => Array.makeBy(length, (step) => [index + step, Point.scale(across, baselineShift)] as const)));
         const moved = shaped.map((glyph) => {
             const { x, y } = glyph.class === 'MARK' ? style.marks : Point.zero;
             const below = Option.exists(bases.get(glyph.cluster) ?? Option.none(), (base) => Option.exists(middle(glyph), Number.isLessThan(base)));
-            const shift = shifts.get(glyph.cluster) ?? 0;
-            return { ...glyph, xOffset: glyph.xOffset + x * style.size + (vertical ? shift : 0), yOffset: glyph.yOffset + (below ? -y : y) * style.size + (vertical ? 0 : shift) };
+            const shift = shifts.get(glyph.cluster) ?? Point.zero;
+            return { ...glyph, xOffset: glyph.xOffset + x * style.size + shift.x, yOffset: glyph.yOffset + (below ? -y : y) * style.size + shift.y };
         });
-        const first = glyphs.at(0)?.cluster ?? 0;
-        const last = glyphs.at(-1)?.cluster ?? 0;
-        const direction = directed.pipe(
-            Option.orElse(() => (first === last ? Option.none() : Option.some(first > last ? ('RTL' as const) : ('LTR' as const)))),
-            Option.getOrElse(() => BidiInfo.base(span.slice(text))),
-        );
         const separator = (unit: Span) => CharacterStyle.separators.has(text.codePointAt(unit.start) ?? 0);
-        const tracking = scripts.flatMap(({ span: within, spacing }) => Span.graphemes(text, within).filter((unit) => !INVISIBLE.test(unit.slice(text)) && (spacing !== 'cursive' || separator(unit))));
+        const tracking = scripts.flatMap(({ span: within, spacing }) => Span.graphemes(text, within).filter((unit) => Iterator.from(unit.slice(text)).some((character) => !FORMAT.contains(character.codePointAt(0) ?? 0)) && (spacing !== 'cursive' || separator(unit))));
         const words = style.wordSpacing === 0 ? [] : Span.graphemes(text, span).filter(separator);
         const [, missing] = Array.mapAccum(characters, Array.empty<(typeof shaped)[number]>(), (owner, { cluster, codepoint }) => {
             const own = clusters.get(cluster) ?? owner;
@@ -174,7 +176,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
             ),
         );
     }
-    space(rows: Iterable<readonly [offset: number, amount: number]>) {
+    space(rows: Parameters<typeof spaced>[1]) {
         return ShapedText.make({ ...this, glyphs: spaced(this, rows) });
     }
     unsafe(cluster: number) {
@@ -186,12 +188,13 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spaced = ({ glyphs, span, direction }: Pick<ShapedText, 'glyphs' | 'span' | 'direction'>, rows: Iterable<readonly [offset: number, amount: number]>) => {
+    const { order, advance } = FLOW[direction];
     const indexed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
-    const trailing = new Map(Array.window([...Array.sortWith(direction === 'TTB' ? indexed : Direction.reorder(direction, indexed), Struct.get('cluster'), Order.Number), { cluster: span.end, at: -1 }], 2).flatMap(([own, next]) => (next.cluster > own.cluster ? [[next.cluster, own.at] as const] : [])));
+    const trailing = new Map(Array.window([...Array.sortWith(Direction.reorder(order, indexed), Struct.get('cluster'), Number.Order), { cluster: span.end, at: -1 }], 2).flatMap(([own, next]) => (next.cluster > own.cluster ? [[next.cluster, own.at] as const] : [])));
     const added = Map.groupBy(rows, ([offset]) => trailing.get(offset));
     return glyphs.map((glyph, at) => {
-        const advance = Math.sumPrecise((added.get(at) ?? []).map(Tuple.get(1)));
-        return direction === 'TTB' ? { ...glyph, yAdvance: glyph.yAdvance - advance } : { ...glyph, xAdvance: glyph.xAdvance + advance, xOffset: glyph.xOffset + Direction.toVisual(direction, 0, advance)[0] };
+        const { x, y } = Point.scale(advance, Math.sumPrecise((added.get(at) ?? []).map(Tuple.get(1))));
+        return { ...glyph, xAdvance: glyph.xAdvance + x, yAdvance: glyph.yAdvance + y, xOffset: glyph.xOffset + Direction.toVisual(order, 0, x)[0] };
     });
 };
 const positionShift = (glyphs: ReturnType<typeof position>['glyphs'], from: number, to: number) => Number.sumAll(glyphs.slice(from, to).map(({ placed }) => placed.xAdvance)) + Array.getUnsafe(glyphs, to).placed.xOffset - Array.getUnsafe(glyphs, from).placed.xOffset;
@@ -255,7 +258,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
     });
     const directed = Option.firstSomeOf([vertical ? Option.some('TTB' as const) : Option.none(), formatted.direction, style.direction, Option.map(Array.get(segments, 1), () => BidiInfo.base(span.slice(text)))]);
     const precise = PRECISE(font);
-    const laid = (styled: CharacterStyle, { size, offset }: { readonly size: Point; readonly offset: Point }) => {
+    const laid = (styled: CharacterStyle, { size, offset }: Option.Option.Value<Face['metrics']['subscript']>) => {
         const parts = segments.map((segment) => {
             const own = segment.caps === styled.caps ? styled : CharacterStyle.make({ ...styled, caps: segment.caps });
             const scale = Point.scale(size, segment.scale);
@@ -294,7 +297,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
                 })),
             };
         });
-        return { characters: parts.flatMap(Struct.get('characters')), glyphs: (Option.contains(directed, 'RTL') ? parts.toReversed() : parts).flatMap(Struct.get('glyphs')) };
+        return { characters: parts.flatMap(Struct.get('characters')), glyphs: Option.match(directed, { onNone: () => parts, onSome: (own) => Direction.reorder(FLOW[own].order, parts) }).flatMap(Struct.get('glyphs')) };
     };
     const featured = laid(style, { size: Point.of(1, 1), offset: Point.zero });
     const shaped = { normal: Option.none(), sub: metrics.subscript, super: metrics.superscript }[style.position].pipe(
@@ -305,10 +308,9 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
                 const plain = laid(CharacterStyle.make({ ...style, position: 'normal' }), placement);
                 const blank = new Set(featured.characters.filter(({ codepoint }) => BLANK.contains(codepoint) || IGNORABLE.contains(codepoint)).map(Struct.get('cluster')));
                 const variants = Map.groupBy(featured.glyphs, Struct.get('cluster'));
-                const same = Array.makeEquivalence(Struct.makeEquivalence({ glyph: Number.Equivalence }));
                 return Map.groupBy(plain.glyphs, Struct.get('cluster'))
                     .entries()
-                    .every(([cluster, glyphs]) => blank.has(cluster) || !same(variants.get(cluster) ?? [], glyphs))
+                    .every(([cluster, glyphs]) => blank.has(cluster) || !SAME_GLYPHS(variants.get(cluster) ?? [], glyphs))
                     ? featured
                     : plain;
             },

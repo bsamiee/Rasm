@@ -9,7 +9,7 @@ public struct MaterialLighting: Equatable, Sendable {
         public var intensity: Float
         public var angularRadius: Float
 
-        public init(direction: SIMD3<Float>, color: Color = .white, intensity: Float, angularRadius: Float = 0.15) {
+        public init(direction: SIMD3<Float>, intensity: Float, color: Color = .white, angularRadius: Float = 0.15) {
             self.direction = direction
             self.color = color
             self.intensity = intensity

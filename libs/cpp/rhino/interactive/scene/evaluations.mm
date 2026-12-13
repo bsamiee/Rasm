@@ -585,7 +585,7 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, const Selection& selection, Clock::time_point now) -> std::optional<Evaluation&> {
     return borrowed(pipeline.GetRhinoVP()).and_then([&](const CRhinoViewport& viewport) -> std::optional<Evaluation&> {
         Evaluation& evaluation = evaluation_for(list, viewport.RuntimeSerialNumber(), pipeline.RequiresCompleteDraw());
-        const unsigned int serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
+        const unsigned int serial = frame_serial(pipeline);
         const bool same_frame = evaluation.frame && evaluation.frame->serial == serial;
         const auto project = [&] { return same_frame ? std::optional{evaluation.frame->view} : view_of(pipeline); };
         const auto prepared = [&](const View& view) -> std::optional<Evaluation&> {

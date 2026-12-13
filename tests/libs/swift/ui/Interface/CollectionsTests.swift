@@ -111,13 +111,13 @@ private struct ListItem: Identifiable, Equatable, Sendable {
         let model = SelectionModel<String>(selectedIDs: ["alpha"], allowsMultipleSelection: false, allowsEmptySelection: false)
 
         let populatedView = SelectableList(
-            items, selection: .managed(model), query: "bet", candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }, maxFittedHeight: 200
+            items, selection: .managed(model), selectionKey: \.id, query: "bet", candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }, maxFittedHeight: 200
         ) { item, isSelected, isHighlighted in
             CollectionRow(Text(verbatim: item.title), subtitle: item.subtitle.map { text in Text(verbatim: text) }, isSelected: isSelected, isHighlighted: isHighlighted)
         }
 
         let emptyView = SelectableList(
-            items, selection: .managed(SelectionModel<String>()), query: "zzzz-no-match", candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
+            items, selection: .managed(SelectionModel<String>()), selectionKey: \.id, query: "zzzz-no-match", candidate: { item in .init(title: item.title, keywords: item.keywords, subtitle: item.subtitle) }
         ) { item, isSelected, isHighlighted in CollectionRow(Text(verbatim: item.title), isSelected: isSelected, isHighlighted: isHighlighted) }
 
         let environment = ViewSnapshotEnvironment.deterministic

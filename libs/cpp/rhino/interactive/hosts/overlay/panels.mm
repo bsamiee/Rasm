@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <bit>
+#include <concepts>
 #include <cstdint>
 #include <flat_map>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -37,6 +39,7 @@ namespace {
 
 struct Slot {
     rasm_rhino_handle list;
+    std::uint64_t defined;
     std::uint32_t index;
     rasm_rhino_panel panel;
 
@@ -103,10 +106,10 @@ public:
         });
     }
 
-    auto covers(const CRhinoMouseEventArgs& mouse) const -> bool {
+    auto footprint(const CRhinoMouseEventArgs& mouse) const -> std::optional<const ON_4iRect&> {
         const CRhinoViewport* const viewport = mouse.Viewport();
         const auto found = viewport == nullptr ? footprints_.end() : footprints_.find(viewport->RuntimeSerialNumber());
-        return Visible() && found != footprints_.end() && mouse.IsMouseOver(found->second, false);
+        return borrowed(Visible() && found != footprints_.end() ? &found->second : nullptr);
     }
 
 private:
@@ -196,7 +199,9 @@ private:
         const ON_4fRect rectangle = ComputedRect(&pipeline, false);
         scene::shade(*state.viewport, pipeline, rectangle, look);
         CRhinoUserInterfaceGrid::Draw(pipeline);
-        std::ranges::for_each(borrowed(IsBoundToActiveViewport() ? &footprints_ : nullptr), &decltype(footprints_)::clear);
+        if (IsBoundToActiveViewport()) {
+            footprints_.clear();
+        }
         footprints_.insert_or_assign(viewport.RuntimeSerialNumber(), scene::pixels_of(rectangle));
     }
 
@@ -216,32 +221,30 @@ struct Panels final : public CRhinoMouseCallback {
     ~Panels() noexcept override;
 
     auto OnMouseMove(unsigned int view, UINT, const ON_2iPoint& point, bool) -> void override {
-        contain([&] {
-            const std::shared_ptr<Overlay> shown = overlay.lock();
-            CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-            std::ranges::for_each(borrowed(shown == nullptr ? nullptr : found), [&](CRhinoView& source) {
-                auto& viewport = source.ActiveViewport();
-                const CRhinoMouseEventArgs mouse{point.x, point.y, no_mouse_button, &viewport};
-                shown->pointer = Pointer_position{.viewport = viewport.RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
-                const bool follows = std::ranges::any_of(grids, [](const std::shared_ptr<Panel>& grid) {
-                    return grid->Visible() && !grid->slots().empty() && magic_enum::enum_flags_test(grid->slots().front().panel.flags, rasm_rhino_panel_flags_at_pointer);
-                });
-                std::ranges::for_each(borrowed(follows ? &source : nullptr), [](CRhinoView& moving) { moving.Redraw(); });
+        route(view, no_mouse_button, point, [&](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
+            shown.pointer = Pointer_position{.viewport = mouse.Viewport()->RuntimeSerialNumber(), .at = mouse.MousePositionLP(), .device = mouse.MousePositionDP()};
+            return std::ranges::any_of(grids, [&](const auto& grid) {
+                return grid->footprint(mouse) && !grid->slots().empty() && magic_enum::enum_flags_test(grid->slots().front().panel.flags, rasm_rhino_panel_flags_at_pointer);
             });
         });
     }
 
     auto OnBeginMouseDown(unsigned int view, mouse_button button, UINT, const ON_2iPoint& point, bool&) -> void override {
-        const scene::Clock::time_point now = scene::Clock::now();
+        route(view, button, point, [](Overlay& shown, const CRhinoMouseEventArgs& mouse) {
+            shown.last_at = scene::Clock::now();
+            return !claims(shown, mouse) && dismiss(shown, mouse, shown.last_at);
+        });
+    }
+
+    auto route(unsigned int view, mouse_button button, const ON_2iPoint& point, std::predicate<Overlay&, const CRhinoMouseEventArgs&> auto respond) const -> void {
         contain([&] {
             const Protected_region region;
-            const std::shared_ptr<Overlay> shown = overlay.lock();
+            const auto shown = overlay.lock();
             CRhinoView* const found = CRhinoView::FromRuntimeSerialNumber(view);
-            std::ranges::for_each(borrowed(shown == nullptr ? nullptr : found), [&](CRhinoView& source) {
-                shown->last_at = now;
-                const CRhinoMouseEventArgs mouse{point.x, point.y, button, &source.ActiveViewport()};
-                std::ranges::for_each(borrowed(!claims(*shown, mouse) && dismiss(*shown, mouse, now) ? &source : nullptr), [](CRhinoView& dismissed) { dismissed.Redraw(); });
-            });
+            auto* const viewport = found == nullptr ? nullptr : &found->ActiveViewport();
+            if (shown && viewport != nullptr && shown->shows(*viewport) && respond(*shown, CRhinoMouseEventArgs{point.x, point.y, button, viewport})) {
+                found->Redraw();
+            }
         });
     }
 
@@ -264,7 +267,7 @@ auto group_slots(const Overlay& overlay) -> std::vector<std::vector<Slot>> {
         const auto panels = list == nullptr ? std::span<const rasm_rhino_panel>{} : std::span<const rasm_rhino_panel>{list->rows->panels};
         std::ranges::for_each(std::views::zip(std::views::iota(0U), panels), [&](const auto entry) {
             const auto& [index, panel] = entry;
-            const Slot slot{.list = handle, .index = index, .panel = panel};
+            const Slot slot{.list = handle, .defined = list->defined, .index = index, .panel = panel};
             const auto joined = std::ranges::find_if(groups, [&slot](const std::vector<Slot>& group) { return group.front().shares(slot); });
             (joined != groups.end() ? *joined : groups.emplace_back()).push_back(slot);
         });
@@ -286,10 +289,12 @@ auto rebuild_grids(Overlay& overlay, Panels& panels, std::vector<std::vector<Slo
     std::vector<std::shared_ptr<Panel>> next_grids = groups | std::views::transform([&](std::vector<Slot>& group) -> std::shared_ptr<Panel> {
         const auto kept = std::ranges::find_if(panels.grids, [&group](const std::shared_ptr<Panel>& grid) { return grid->slots().front().shares(group.front()); });
         const bool created = kept == panels.grids.end();
-        auto grid = created ? std::make_shared<Panel>(overlay) : *kept;
+        const auto grid = created ? std::make_shared<Panel>(overlay) : *kept;
         grid->assign(std::move(group));
         const bool adopted = created && adopt(overlay.binding, grid);
-        std::ranges::for_each(borrowed(adopted ? grid.get() : nullptr), [&](const Panel&) { fresh_adopted.push_back(grid); });
+        if (adopted) {
+            fresh_adopted.push_back(grid);
+        }
         return !created || adopted ? grid : nullptr;
     }) | std::ranges::to<std::vector>();
     std::erase(next_grids, nullptr);
@@ -321,19 +326,22 @@ auto layout(Overlay& overlay) -> void {
 }
 
 auto claims(const Overlay& overlay, const CRhinoMouseEventArgs& mouse) -> bool {
-    return overlay.panels != nullptr && std::ranges::any_of(overlay.panels->grids, [&mouse](const std::shared_ptr<Panel>& grid) { return grid->covers(mouse); });
+    return overlay.panels != nullptr && std::ranges::any_of(overlay.panels->grids, [&mouse](const std::shared_ptr<Panel>& grid) {
+        return grid->footprint(mouse).transform([&](const ON_4iRect& bounds) { return mouse.IsMouseOver(bounds, false); }).value_or(false);
+    });
 }
 
 auto dismiss(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> bool {
     return borrowed(overlay.panels.get())
         .transform([&](const Panels& panels) {
-            std::vector<Waiting> dismissals = panels.grids
-                                              | std::views::filter([](const std::shared_ptr<Panel>& grid) { return grid->Visible(); })
-                                              | std::views::transform(&Panel::slots)
-                                              | std::views::join
-                                              | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
-                                              | std::views::transform([](const Slot& slot) { return Waiting{.list = slot.list, .action = Raising{.text = {}, .edit = slot.panel.dismissed.first}}; })
-                                              | std::ranges::to<std::vector>();
+            std::vector<Waiting> dismissals =
+                panels.grids
+                | std::views::filter([&mouse](const std::shared_ptr<Panel>& grid) { return grid->footprint(mouse).has_value(); })
+                | std::views::transform(&Panel::slots)
+                | std::views::join
+                | std::views::filter([](const Slot& slot) { return slot.panel.dismissed.count != 0U; })
+                | std::views::transform([](const Slot& slot) { return Waiting{.list = slot.list, .defined = slot.defined, .action = Raising{.text = {}, .edit = slot.panel.dismissed.first}}; })
+                | std::ranges::to<std::vector>();
             std::ranges::for_each(dismissals, [&](Waiting& waiting) { run(overlay, mouse, std::move(waiting), now); });
             return !dismissals.empty();
         })

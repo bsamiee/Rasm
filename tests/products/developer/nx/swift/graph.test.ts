@@ -270,6 +270,7 @@ describe('an analyzer built inside the workspace', () => {
 
 describe('hosts lacking a tool the plugin reads', () => {
     test('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
+        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });
         Workspace.replacePath(join(workspace.root, 'empty'), {});
 
@@ -287,6 +288,7 @@ describe('hosts lacking a tool the plugin reads', () => {
             reason: `nx-swift-analyzer report unreadable, ${REBUILD} builds and stamps it: Missing key`,
         },
     ])('keeps the Swift targets of each project, compiles nothing, and warns once naming the command where the analyzer $case', async ({ files, ran, reason }, { workspace, swift, warned, core }) => {
+        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         workspace.write(APPS);
         core(`${workspace.root}-core`, files);
 
@@ -309,5 +311,9 @@ describe('hosts lacking a tool the plugin reads', () => {
             ran,
             warnings: [[expect.stringMatching(new RegExp(`^no Xcode target from ${CONTAINERS}: ${RegExp.escape(reason)}`, 'u'))]],
         });
+
+        vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', 'true');
+
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(new RegExp(RegExp.escape(reason), 'u')));
     });
 });

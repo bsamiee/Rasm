@@ -1,4 +1,5 @@
 using Rasm.Rhino.Blocks;
+using Rasm.Rhino.Document.Tables;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -29,7 +30,7 @@ public sealed record DocumentStatistics(
     // --- [READS]
 
     public static IO<DocumentStatistics> Read(RhinoDoc doc) =>
-        (IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, IdefObjects = true, ReferenceObjects = true, IncludeLights = true }))
+        (IO.lift(() => ObjectTarget.All(doc.Objects, ObjectType.AnyObject)
              .Map(found => (
                  Kind: found.ObjectType, found.Attributes.Space, found.Attributes.Mode,
                  Layer: doc.Layers[found.Attributes.LayerIndex].Id,

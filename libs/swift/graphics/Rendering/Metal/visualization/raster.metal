@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "../effects/particle_flow.h"
 #include "comparison.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
@@ -23,8 +24,7 @@ static inline auto heat_value(const texture2d<float, access::read> field, const 
 }
 
 static inline auto lic_heading(const texture2d<float> field, const float2 at, const float2 previous, const float sense, const bool axis) -> float2 {
-    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
-    const float2 v = field.sample(linear, at).xy;
+    const float2 v = particle_flow_sample(field, at).xy;
     const float magnitude = length_squared(v);
     const float orientation = axis && any(previous != 0.0F) ? (dot(v, previous) < 0.0F ? -1.0F : 1.0F) : sense;
     return select(float2(0.0F), v * (fast::rsqrt(magnitude + FLT_MIN) * orientation), bool2(isfinite(magnitude) && magnitude > 1e-12F));
@@ -143,7 +143,6 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const constant float4* const ramp [[buffer(1)]],
     const constant uint4& counts [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) -> void {
-    constexpr sampler vector_lookup(coord::normalized, address::clamp_to_edge, filter::linear);
     const float4 config = options[0];
     const float4 range = options[1];
     const float2 extent = viz_size(output);
@@ -170,7 +169,7 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     };
     const float2 integrated = integrate(-1.0F) + integrate(1.0F) + float2(viz_noise(at * noise_extent, counts.w), 1.0F);
     const float streak = saturate(0.5F + (integrated.x / integrated.y - 0.5F) * config.w * fast::sqrt(integrated.y));
-    const float magnitude = length(vectors.sample(vector_lookup, at).xy);
+    const float magnitude = length(particle_flow_sample(vectors, at).xy);
     const float4 color = visualization_ramp(ramp, counts.x, saturate((magnitude - range.x) / range.y));
     output.write(isfinite(magnitude) ? premultiply(float4(color.rgb * mix(1.0F - range.z, 1.0F + range.z, streak), color.a)) : float4(0.0F), gid);
 }

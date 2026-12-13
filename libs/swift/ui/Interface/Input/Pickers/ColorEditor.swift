@@ -77,7 +77,7 @@ public struct ColorEditor: View {
     // --- [BODY]
 
     public var body: some View {
-        let shape = theme.radii.concentricShape(tier: .card)
+        let shape = theme.surfaceShape(.card)
         let request = sampling
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             headerRow
@@ -128,15 +128,14 @@ public struct ColorEditor: View {
             contrastBackdrop.flatMap { color.contrast(against: $0) }.map { ratio in
                 Text("\(ratio, format: .number.precision(.fractionLength(2))):1", bundle: .module).font(theme.typography.caption).monospacedDigit().foregroundStyle(
                     ContrastRequirement.text.wcag21.map { ratio >= $0 } == true ? theme.colors.success : theme.colors.warning
-                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, 2).surface(.selection(strength: .hover), in: theme.radii.concentricShape(tier: .pill))
+                ).padding(.horizontal, theme.spacing.xs).padding(.vertical, 2).surface(.selection(strength: .hover), in: theme.surfaceShape(.pill))
             }
 
             Button {
                 sampling = (UUID(), color)
             } label: {
                 Image(systemName: "eyedropper").font(theme.typography.callout).frame(width: 26, height: 26)
-            }.buttonStyle(.plain).surface(.control(), in: theme.radii.concentricShape(tier: .control)).disabled(!isEnabled || sampling != nil).accessibilityLabel(
-                Text("Sample Screen Color", bundle: .module))
+            }.buttonStyle(.plain).surface(.control(), in: theme.surfaceShape(.control)).disabled(!isEnabled || sampling != nil).accessibilityLabel(Text("Sample Screen Color", bundle: .module))
         }
     }
 
@@ -187,7 +186,7 @@ public struct ColorEditor: View {
     }
 
     private var lightnessChromaPlane: some View {
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let hue = effectiveHue
         let gamut = selectedGamut
         let columns = 28
@@ -224,7 +223,7 @@ public struct ColorEditor: View {
                 case (.ended, nil): planeOrigin = nil
                 case (.idle, _), (.pending, _), (.active, nil): break
                 }
-            }.cursorStyle(.rectSelection).focusVisibleRing(isFocused: planeFocused).focusable(isEnabled).focused($planeFocused).focusEffectDisabled().onKeyPress(
+            }.cursorStyle(.rectSelection).focusVisibleRing(isFocused: planeFocused, in: shape).focusable(isEnabled).focused($planeFocused).focusEffectDisabled().onKeyPress(
                 keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]
             ) { press in
                 let move = isEnabled ? ValueScrubbingMath.keyboardDelta(key: press.key, modifiers: press.modifiers, axes: [.horizontal, .vertical], layoutDirection: layoutDirection) : nil
@@ -422,7 +421,7 @@ public struct ColorSwatchBar: View {
 
     private func swatchTile(_ swatch: ColorSwatch, index: Int) -> some View {
         let isSelected = selectedSwatch == swatch
-        let shape = RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        let shape = theme.surfaceShape(.control)
         let fillColor = swatch.color.swiftUIColor
         let glyphColor = swatch.prefersLightForeground ? PerceptualColor.white.swiftUIColor : PerceptualColor.black.swiftUIColor
 
@@ -441,7 +440,7 @@ public struct ColorSwatchBar: View {
                 Button {
                     onSelect(swatch)
                 } label: {
-                    tile.focusVisibleRing(isFocused: focusedSwatch == index)
+                    tile.focusVisibleRing(isFocused: focusedSwatch == index, in: shape)
                 }.buttonStyle(.plain).focused($focusedSwatch, equals: index).focusEffectDisabled()
             case nil: tile
             }

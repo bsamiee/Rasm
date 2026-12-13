@@ -74,7 +74,7 @@ public:
             [&] -> std::optional<Event> {
                 return sdk_headless<Notification> || this->allows_headless_application() || !RhinoApp().IsHeadless() ? std::optional<Event>{encode(parameters, *Identity...)} : std::nullopt;
             },
-            Kind == rasm_rhino_event_kind_before_post_read_view_update ? Delivery::opening : Delivery::posted);
+            Kind == rasm_rhino_event_kind_before_post_read_view_update ? Delivery::inline_observers : Delivery::posted);
     }
 
     auto enable() -> std::expected<void, Refusal> override {

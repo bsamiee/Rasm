@@ -2,7 +2,7 @@ internal import Algorithms
 public import AppKit
 internal import Carbon.HIToolbox
 public import CoreGraphics
-public import Encoding
+internal import Encoding
 internal import IOKit.hidsystem
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -364,7 +364,7 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
 
     // --- [RESOLUTION]
 
-    package func strokes(on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(DomainError<KeyboardReason>) -> [Stroke] {
+    package func strokes(on layout: (Character, Set<Modifier>) -> [Stroke]?) throws(KeyboardError) -> [Stroke] {
         let typed: [Stroke] =
             switch key {
             case .code(let code): [Stroke(code: code, flags: [], text: nil)]
@@ -374,20 +374,20 @@ public struct KeyChord: Codable, Hashable, Sendable, CustomStringConvertible {
                     ?? (modifiers.isEmpty ? Stroke.typing(String(character)) : nil)
                 {
                 case let mapped?: mapped
-                case nil: throw DomainError<KeyboardReason>(subject: description, reason: .absent)
+                case nil: throw KeyboardError(subject: description, reason: .absent)
                 }
             }
         let held = CGEventFlags(modifiers.map(\.key.flag))
         return typed.map { stroke in Stroke(code: stroke.code, flags: stroke.flags.union(held), text: stroke.text) }
     }
 
-    public func strokes(on layout: KeyboardLayout?) throws(DomainError<KeyboardReason>) -> [Stroke] { try strokes { character, held in layout?.strokes(typing: character, holding: held) } }
+    public func strokes(on layout: KeyboardLayout?) throws(KeyboardError) -> [Stroke] { try strokes { character, held in layout?.strokes(typing: character, holding: held) } }
 
-    public func shortcut(on layout: KeyboardLayout? = nil) throws(DomainError<KeyboardReason>) -> SystemShortcut {
+    public func shortcut(on layout: KeyboardLayout? = nil) throws(KeyboardError) -> SystemShortcut {
         let strokes = try strokes { character, held in layout?.stroke(forShortcut: character, holding: held).map { [$0] } }
         return switch (strokes.first, strokes.dropFirst().first) {
         case (let stroke?, nil) where stroke.code != Key.unmappedCode && stroke.text != .deadKey: SystemShortcut(keyCode: stroke.code, modifierMask: ModifierMask(flags: stroke.flags))
-        case (_?, nil), (_?, _?), (nil, _): throw DomainError<KeyboardReason>(subject: description, reason: .absent)
+        case (_?, nil), (_?, _?), (nil, _): throw KeyboardError(subject: description, reason: .absent)
         }
     }
 }

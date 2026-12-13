@@ -178,23 +178,53 @@ public struct CanvasViewport: Equatable, Sendable {
     }
 
     func constrained(to contentBounds: CGRect?, rubberBand: RubberBand? = nil) -> Self {
-        switch contentBounds {
-        case let content? where !content.isEmpty && !content.isInfinite && viewportSize.width > 0 && viewportSize.height > 0: constrainedContent(to: content, rubberBand: rubberBand)
-        default: self
+        let clamped = offsetLimits(for: contentBounds)?.clamped(offset)
+        return clamped.map { boundary in
+            let position = CGPoint(
+                x: boundary.x + (rubberBand?.offset(for: offset.x - boundary.x, dimension: viewportSize.width) ?? 0),
+                y: boundary.y + (rubberBand?.offset(for: offset.y - boundary.y, dimension: viewportSize.height) ?? 0))
+            return replacing(offset: position) ?? self
+        } ?? self
+    }
+
+    func removingRubberBand(_ rubberBand: RubberBand?, within contentBounds: CGRect?) -> Self {
+        switch (rubberBand, offsetLimits(for: contentBounds)?.clamped(offset)) {
+        case let (rubberBand?, boundary?) where boundary != offset:
+            let delta = CGSize(
+                width: rubberBand.inverseOffset(for: offset.x - boundary.x, dimension: viewportSize.width) - (offset.x - boundary.x),
+                height: rubberBand.inverseOffset(for: offset.y - boundary.y, dimension: viewportSize.height) - (offset.y - boundary.y))
+            return translated(by: delta)
+        default: return self
         }
     }
 
-    private func constrainedContent(to content: CGRect, rubberBand: RubberBand?) -> Self {
-        let projected = content.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
-        let x = Self.constrainedAxis(offset.x, contentStart: projected.minX, contentLength: projected.width, viewportLength: viewportSize.width, rubberBand: rubberBand)
-        let y = Self.constrainedAxis(offset.y, contentStart: projected.minY, contentLength: projected.height, viewportLength: viewportSize.height, rubberBand: rubberBand)
-        return replacing(offset: CGPoint(x: x, y: y)) ?? self
+    struct OffsetLimits {
+        let x: ClosedRange<CGFloat>
+        let y: ClosedRange<CGFloat>
+
+        func clamped(_ offset: CGPoint) -> CGPoint { CGPoint(x: min(x.upperBound, max(x.lowerBound, offset.x)), y: min(y.upperBound, max(y.lowerBound, offset.y))) }
     }
 
-    private static func constrainedAxis(_ offset: CGFloat, contentStart: CGFloat, contentLength: CGFloat, viewportLength: CGFloat, rubberBand: RubberBand?) -> CGFloat {
+    func offsetLimits(for contentBounds: CGRect?) -> OffsetLimits? {
+        switch contentBounds {
+        case let content? where !content.isEmpty && !content.isInfinite && viewportSize.width > 0 && viewportSize.height > 0:
+            let projected = content.applying(CGAffineTransform(rotationAngle: rotation.radians).scaledBy(x: scale, y: scale))
+            switch (
+                Self.offsetRange(contentStart: projected.minX, contentLength: projected.width, viewportLength: viewportSize.width),
+                Self.offsetRange(contentStart: projected.minY, contentLength: projected.height, viewportLength: viewportSize.height)
+            ) {
+            case let (x?, y?): return OffsetLimits(x: x, y: y)
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+
+    private static func offsetRange(contentStart: CGFloat, contentLength: CGFloat, viewportLength: CGFloat) -> ClosedRange<CGFloat>? {
         let gap = viewportLength - contentLength
-        let boundary = gap > 0 ? gap / 2 - contentStart : min(-contentStart, max(gap - contentStart, offset))
-        return boundary + (rubberBand?.offset(for: offset - boundary, dimension: viewportLength) ?? 0)
+        let upper = gap > 0 ? gap / 2 - contentStart : -contentStart
+        let lower = gap > 0 ? upper : gap - contentStart
+        return lower.isFinite && upper.isFinite ? lower...upper : nil
     }
 
     func transformed(to requestedScale: CGFloat, rotation requestedRotation: Angle, anchoredAt anchor: CGPoint) -> Self {
@@ -257,6 +287,18 @@ struct CanvasCoast: Equatable, Sendable {
     func displacement(at elapsed: TimeInterval) -> CGSize {
         let time = elapsed.isNaN ? 0 : min(duration, max(0, elapsed))
         return CGSize(width: curve.displacement(initialVelocity.dx, at: time), height: curve.displacement(initialVelocity.dy, at: time))
+    }
+
+    func arrival(at displacement: CGFloat, along axis: Axis) -> (time: TimeInterval, velocity: CGFloat)? {
+        let velocity = axis == .horizontal ? initialVelocity.dx : initialVelocity.dy
+        let total = curve.totalDisplacement(velocity)
+        let fraction = displacement / total
+        switch fraction {
+        case 0..<1:
+            let time = -log1p(-fraction) * (total / velocity)
+            return time < duration ? (time, curve.velocity(velocity, at: time)) : nil
+        default: return nil
+        }
     }
 }
 

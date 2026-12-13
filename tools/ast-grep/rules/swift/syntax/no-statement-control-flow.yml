@@ -1,10 +1,41 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/ast-grep/ast-grep/main/schemas/rule.json
 language: swiftlang
 severity: error
+utils:
+    view-composition:
+        all:
+            - has: { kind: statements, has: { kind: 'call_expression, if_statement, switch_statement' } }
+            - not: { has: { kind: statements, has: { kind: 'assignment, control_transfer_statement' } } }
+            - inside:
+                  stopBy: { kind: 'function_declaration, init_declaration, class_declaration, computed_setter' }
+                  any:
+                      - kind: property_declaration
+                        has: { kind: type_annotation, has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?View$' } } }
+                      - kind: function_declaration
+                        any:
+                            - has: { kind: opaque_type, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?View$' } }
+                            - has: { kind: modifiers, has: { kind: attribute, has: { kind: user_type, regex: '^(SwiftUI(\.|::))?ViewBuilder$' } } }
 rule:
     any:
-        - kind: if_statement, guard_statement, for_statement, while_statement, repeat_while_statement
-          not: { regex: '^if\s+#(?:available|unavailable|_hasSymbol)\([^()]*\)(?:\s*,\s*#(?:available|unavailable|_hasSymbol)\([^()]*\))*\s*\{' }
+        - kind: if_statement
+          not:
+              any:
+                  - has: { field: condition, kind: availability_condition }
+                  - regex: '^if\s+#_hasSymbol\('
+                  - matches: view-composition
+        - kind: guard_statement, repeat_while_statement
+        - kind: for_statement
+          not:
+              any:
+                  - has: { field: collection, kind: value_pack_expansion }
+                  - all:
+                        - regex: '^for\s+(try\s+)?await\b'
+                        - has: { field: collection, kind: self_expression }
+                  - all:
+                        - inside: { kind: do_statement, has: { kind: throws_clause }, stopBy: { kind: 'do_statement, function_declaration, lambda_literal' } }
+                        - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
+        - kind: while_statement
+          not: { has: { kind: await_expression } }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
         - kind: ternary_expression

@@ -24,13 +24,14 @@ private struct Status: Decodable {
         let disabled: Bool?
 
         func resolvingReset(at date: Date, previous: Self?) -> Self {
-            let time: String? = if let reset { reset } else if let countdown, countdown >= 0 { Self.reset(from: date.addingTimeInterval(countdown), previous: previous?.reset) } else { nil }
+            let time = reset ?? countdown.flatMap { seconds in seconds >= 0 ? Self.reset(from: date.addingTimeInterval(seconds), previous: previous?.reset) : nil }
             return Self(fraction: fraction, amount: amount, reset: time, countdown: nil, disabled: disabled)
         }
 
         private static func reset(from date: Date, previous: String?) -> String {
             let rounded = Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded())
-            return if let previous, let prior = try? Date.ISO8601FormatStyle().parse(previous), abs(prior.timeIntervalSince(rounded)) <= 1 { previous } else { rounded.ISO8601Format() }
+            let stable = previous.flatMap { text in (try? Date.ISO8601FormatStyle().parse(text)).flatMap { prior in abs(prior.timeIntervalSince(rounded)) <= 1 ? text : nil } }
+            return stable ?? rounded.ISO8601Format()
         }
     }
 
@@ -47,14 +48,16 @@ private struct Status: Decodable {
 
     func update(from source: Source, at observedAt: Date, email: String, after snapshot: Snapshot?) -> Snapshot.Update? {
         let prior = snapshot?.samples?[source.pid].flatMap { sample in sample.started == source.started ? sample : nil }
-        guard prior?.observedAt ?? .distantPast <= observedAt else { return nil }
-        let priorQuota = prior?.quota ?? snapshot?.quota
-        let buckets = Dictionary(uniqueKeysWithValues: quota.lazy.map { id, bucket in (id, bucket.resolvingReset(at: observedAt, previous: priorQuota?[id])) })
-        let sample = Snapshot.Sample(started: source.started, observedAt: observedAt, plan: plan, quota: buckets)
-        let repeated = prior?.plan == plan && prior?.quota == buckets
-        let publishes = snapshot?.publishes(sample, email: email, repeated: repeated) ?? true
-        guard !repeated || publishes else { return nil }
-        return Snapshot.Update(sample: sample, publishes: publishes)
+        switch observedAt {
+        case ..<(prior?.observedAt ?? .distantPast): return nil
+        default:
+            let priorQuota = prior?.quota ?? snapshot?.quota
+            let buckets = Dictionary(uniqueKeysWithValues: quota.lazy.map { id, bucket in (id, bucket.resolvingReset(at: observedAt, previous: priorQuota?[id])) })
+            let sample = Snapshot.Sample(started: source.started, observedAt: observedAt, plan: plan, quota: buckets)
+            let repeated = prior?.plan == plan && prior?.quota == buckets
+            let publishes = snapshot?.publishes(sample, email: email, repeated: repeated) ?? true
+            return repeated && !publishes ? nil : Snapshot.Update(sample: sample, publishes: publishes)
+        }
     }
 }
 
@@ -65,9 +68,13 @@ private struct Source {
     init?(pid: pid_t) {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard pid > 1, unsafe proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size, info.pbi_status != SZOMB else { return nil }
-        self.pid = pid
-        started = info.pbi_start_tvsec * USEC_PER_SEC + info.pbi_start_tvusec
+        let read = pid > 1 ? unsafe proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) : 0
+        switch (read, info.pbi_status) {
+        case (size, let status) where status != SZOMB:
+            self.pid = pid
+            started = info.pbi_start_tvsec * USEC_PER_SEC + info.pbi_start_tvusec
+        default: return nil
+        }
     }
 }
 
@@ -103,64 +110,75 @@ private struct Snapshot: Codable {
     private static let observationSpacing: TimeInterval = 60
 
     func publishes(_ sample: Sample, email: String, repeated: Bool) -> Bool {
-        switch (sample.observedAt >= capturedAt, self.email == email && plan == sample.plan && quota == sample.quota) {
-        case (false, _): false
-        case (true, true): sample.observedAt.timeIntervalSince(capturedAt) >= Self.observationSpacing
-        case (true, false): !repeated
+        switch sample.observedAt {
+        case ..<capturedAt: false
+        case _ where self.email == email && plan == sample.plan && quota == sample.quota: sample.observedAt.timeIntervalSince(capturedAt) >= Self.observationSpacing
+        default: !repeated
         }
     }
 
     static func recording(_ update: Update, from source: Source, email: String, after previous: Self?) -> Self {
         let sample = update.sample
         let samples = (previous?.samples?.filter { pid, entry in pid != source.pid && Source(pid: pid)?.started == entry.started } ?? [:]).merging([source.pid: sample]) { _, current in current }
-        return if let previous, !update.publishes { Self(email: previous.email, plan: previous.plan, quota: previous.quota, capturedAt: previous.capturedAt, samples: samples) } else {
-            Self(email: email, plan: sample.plan, quota: sample.quota, capturedAt: sample.observedAt, samples: samples)
+        return switch previous {
+        case let previous? where !update.publishes: Self(email: previous.email, plan: previous.plan, quota: previous.quota, capturedAt: previous.capturedAt, samples: samples)
+        default: Self(email: email, plan: sample.plan, quota: sample.quota, capturedAt: sample.observedAt, samples: samples)
+        }
+    }
+
+    // --- [TRANSFER]
+
+    static func read(in folder: FileDescriptor, named name: String, decoder: JSONDecoder) throws -> Self? {
+        switch unsafe openat(folder.rawValue, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) {
+        case let handle where handle >= 0:
+            let file = FileDescriptor(rawValue: handle)
+            let data = try file.closeAfter { try FileHandle(fileDescriptor: handle, closeOnDealloc: false).readToEnd() }
+            return data.flatMap { try? decoder.decode(Self.self, from: $0) }
+        default: return nil
+        }
+    }
+
+    func write(in folder: FileDescriptor, named name: String) throws {
+        let encoded = try JSONEncoder().encode(self)
+        let temporary = ".\(UUID().uuidString)"
+        switch unsafe openat(folder.rawValue, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR) {
+        case let handle where handle >= 0:
+            defer { _ = unsafe unlinkat(folder.rawValue, temporary, 0) }
+            let output = FileDescriptor(rawValue: handle)
+            try output.closeAfter { _ = try output.writeAll(encoded) }
+            switch unsafe renameat(folder.rawValue, temporary, folder.rawValue, name) {
+            case 0: break
+            default: throw Errno(rawValue: errno)
+            }
+        default: throw Errno(rawValue: errno)
         }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-private func readAll(from descriptor: FileDescriptor) throws -> Data {
-    var data = Data()
-    var chunk = [UInt8](repeating: 0, count: 64 << 10)
-    while true {
-        let count = try chunk.withUnsafeMutableBytes { buffer in try unsafe descriptor.read(into: buffer) }
-        guard count > 0 else { return data }
-        data.append(contentsOf: chunk.prefix(count))
-    }
-}
-
-private func readSnapshot(in folder: FileDescriptor, named name: String, decoder: JSONDecoder) throws -> Snapshot? {
-    let handle = unsafe openat(folder.rawValue, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
-    guard handle >= 0 else { return nil }
-    let file = FileDescriptor(rawValue: handle)
-    let data = try file.closeAfter { try readAll(from: file) }
-    return try? decoder.decode(Snapshot.self, from: data)
-}
-
 private func capture(_ data: Data, from source: Source, at observedAt: Date, under directory: URL) throws {
     let decoder = JSONDecoder()
-    guard let status = try? decoder.decode(Status.self, from: data), !status.quota.isEmpty, let email = status.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty
-    else { return }
-    let account = SHA256.hash(data: Data(email.utf8)).map { byte in String(byte >> 4, radix: 16) + String(byte & 0x0F, radix: 16) }.joined()
-    let folder = FilePath(directory.appending(path: account, directoryHint: .isDirectory).path(percentEncoded: false))
-    guard let descriptor = try? FileDescriptor.open(folder, .readOnly, options: [.directory, .closeOnExec, .noFollow]) else { return }
-    try descriptor.closeAfter {
-        let name = "status.json"
-        let previous = try readSnapshot(in: descriptor, named: name, decoder: decoder)
-        guard status.update(from: source, at: observedAt, email: email, after: previous) != nil, flock(descriptor.rawValue, LOCK_EX) == 0 else { return }
-        let current = try readSnapshot(in: descriptor, named: name, decoder: decoder)
-        guard let update = status.update(from: source, at: observedAt, email: email, after: current) else { return }
-        let snapshot = Snapshot.recording(update, from: source, email: email, after: current)
-        let encoded = try JSONEncoder().encode(snapshot)
-        let temporary = ".\(UUID().uuidString)"
-        let outputHandle = unsafe openat(descriptor.rawValue, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, S_IRUSR | S_IWUSR)
-        guard outputHandle >= 0 else { return }
-        defer { _ = unsafe unlinkat(descriptor.rawValue, temporary, 0) }
-        let output = FileDescriptor(rawValue: outputHandle)
-        try output.closeAfter { _ = try output.writeAll(encoded) }
-        _ = unsafe renameat(descriptor.rawValue, temporary, descriptor.rawValue, name)
+    let status = try decoder.decode(Status.self, from: data)
+    switch status.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case let email? where !email.isEmpty && !status.quota.isEmpty:
+        let account = SHA256.hash(data: Data(email.utf8)).map { byte in String(byte >> 4, radix: 16) + String(byte & 0x0F, radix: 16) }.joined()
+        let folder = FilePath(directory.appending(path: account, directoryHint: .isDirectory).path(percentEncoded: false))
+        let descriptor = try FileDescriptor.open(folder, .readOnly, options: [.directory, .closeOnExec, .noFollow])
+        try descriptor.closeAfter {
+            let name = "status.json"
+            let previous = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
+            switch status.update(from: source, at: observedAt, email: email, after: previous) {
+            case .some where flock(descriptor.rawValue, LOCK_EX) == 0:
+                let current = try Snapshot.read(in: descriptor, named: name, decoder: decoder)
+                switch status.update(from: source, at: observedAt, email: email, after: current) {
+                case let update?: try Snapshot.recording(update, from: source, email: email, after: current).write(in: descriptor, named: name)
+                case nil: break
+                }
+            default: break
+            }
+        }
+    default: break
     }
 }
 
@@ -169,14 +187,26 @@ private func capture(_ data: Data, from source: Source, at observedAt: Date, und
 @main private enum AntigravityCapture {
     static func main() {
         let arguments = CommandLine.arguments.dropFirst()
-        guard let directory = arguments.last, arguments.count == 1 || arguments.count == 2 && arguments.first == "--pass-through" else { return }
+        let directory: String
+        let output: FileDescriptor?
+        switch (arguments.count, arguments.first, arguments.last) {
+        case (1, _, let target?): (directory, output) = (target, nil)
+        case (2, "--pass-through", let target?): (directory, output) = (target, .standardOutput)
+        default: return
+        }
         let observedAt = Date.now
         let source = ProcessInfo.processInfo.environment["RELAY_ANTIGRAVITY_PID"].flatMap(pid_t.init).flatMap(Source.init(pid:))
-        guard let data = try? readAll(from: .standardInput) else { return }
-        if arguments.count == 2 {
+        let data: Data
+        do { data = try FileHandle.standardInput.readToEnd() ?? Data() } catch { return }
+        switch output {
+        case let output?:
             _ = signal(SIGPIPE, SIG_IGN)
-            _ = try? FileDescriptor.standardOutput.writeAll(data)
+            _ = try? output.writeAll(data)
+        case nil: break
         }
-        if let source { try? capture(data, from: source, at: observedAt, under: URL(filePath: directory, directoryHint: .isDirectory)) }
+        switch source {
+        case let source?: try? capture(data, from: source, at: observedAt, under: URL(filePath: directory, directoryHint: .isDirectory))
+        case nil: break
+        }
     }
 }

@@ -124,7 +124,7 @@ public sealed class HostingTests {
             select unit)));
 
     private static IO<T> WithCatalog<T>(IO<T> body) =>
-        (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper"))
+        (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
          from loaded in PlugInRegistry.LoadPlugIns([id])
          from plugin in Products.Of(() => PlugIn.Find(id))
          from session in use(Session.Bind(plugin, typeof(HostingTests)), static _ => Session.Close)

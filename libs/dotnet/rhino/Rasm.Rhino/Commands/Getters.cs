@@ -131,6 +131,7 @@ public sealed record PointRequest<T>(string Prompt) : GetterRequest<GetPoint, T>
     public Option<PointGuide> Guide { get; init; }
     public Option<Point3d> Base { get; init; }
     public Option<double> Distance { get; init; }
+    public Seq<PointOption> NumberOptions { get; init => field = value.Strict(); }
     public Seq<Point3d> SnapPoints { get; init; }
     public Seq<Point3d> ConstructionPoints { get; init; }
     public Seq<PointHandler> Handlers { get; init; }
@@ -144,6 +145,7 @@ public sealed record EntryRequest<TGetter, TValue, T>(string Prompt) : GetterReq
 public sealed record ObjectRequest<T>(string Prompt) : GetterRequest<GetObject, T>(Prompt) {
     public Option<int> Minimum { get; init; } = 1;
     public SelectionEnd End { get; init; } = new SelectionEnd.AtCount(1);
+    public Option<GeometryAttributeFilter> Attributes { get; init; }
 }
 
 public sealed record StageTransitions<TStage, TValue>(
@@ -336,6 +338,7 @@ public static partial class Getters {
                         request.Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true));
                         request.Distance.Iter(distance => getter.ConstrainDistanceFromBasePoint(distance));
                     }))
+                from options in request.NumberOptions.TraverseM(option => option.Attach(getter)).As()
                 from handlers in request.Handlers.TraverseM(handler => handler.Attach(getter, wake)).As()
                 from result in IO.lift(() => {
                     getter.FullFrameRedrawDuringGet |= request.Flags.HasFlag(PointHandlerFlags.FullFrame);
@@ -372,6 +375,7 @@ public static partial class Getters {
 
     private static IO<GetResult> Selected<T>(GetObject getter, ObjectRequest<T> request) =>
         IO.lift(() => {
+            request.Attributes.Iter(attributes => getter.GeometryAttributeFilter = attributes);
             getter.AcceptEnterWhenDone(request.End.Map(onEnter: true, atMinimum: false, atCount: false));
             return getter.GetMultiple(
                 request.Minimum.IfNone(0),

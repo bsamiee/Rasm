@@ -1,6 +1,5 @@
 import CoreGraphics
 @testable import Effects
-import Encoding
 import Foundation
 @unsafe @preconcurrency import Metal
 import Rendering
@@ -63,9 +62,7 @@ import Testing
         let frostZeroed = reducedUniforms.frost == 0
         #expect(frostZeroed)
 
-        let id = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
-            try effect.encode(source: source, destination: destination, context: glassContext, budget: .full, into: &graph)
-        }
+        let id = try await ring.submit { graph throws(MetalPipelineError) in try effect.encode(source: source, destination: destination, context: glassContext, budget: .full, into: &graph) }
         let metrics = try await ring.awaitCompletion(id)
         let noError = metrics.error == nil
         #expect(noError)
@@ -110,7 +107,7 @@ import Testing
         let hasLensDelta = parity.mismatchedCount > 0
         #expect(hasLensDelta)
 
-        let id = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try lens.encode(source: source, destination: destination, context: .idle, budget: .full, into: &graph) }
+        let id = try await ring.submit { graph throws(MetalPipelineError) in try lens.encode(source: source, destination: destination, context: .idle, budget: .full, into: &graph) }
         let metrics = try await ring.awaitCompletion(id)
         let noError = metrics.error == nil
         #expect(noError)

@@ -100,12 +100,12 @@ Examples are commands, sequences, or cases of a file's subject with a source on 
 
 ## [03]-[SENTENCES]
 
-Sentences state one instruction or fact in active voice and simple present or past, with the condition and reason a reader acts on:
+Sentences state one plain point a newcomer understands on first read, in active voice and simple present or past, with the condition and reason a reader acts on and no hedge or partial fact:
 - Fragments and chained clauses on one concept become one statement with its condition and reason
 - Entries state one fact or purpose; list items, steps, and table rows use one line under 150 columns
 - Entries open with a capital letter, an identifier, or a tool name and end without a period
 - Second sentences in an entry hold only a fact a reader acts on
-- Rebuild long passages and oversized entries whole to remove overlap and framing and preserve instructions
+- Long passages and oversized entries are rebuilt whole into fewer words; one point split across sentences or items keeps the defect
 - `plus` names a math operation alone, elsewhere the word goes with no replacement
 - Clauses that complete one fact continue after a comma or "and"
 - Lines a reader must act on are instructions, lines that record what a system does are statements
@@ -211,9 +211,8 @@ Code files hold section dividers and tool directives alone, laid out by the file
 Rewrite of an existing file:
 1. Read the whole file, linked files, and every `references/` file before editing
 2. List facts and owners and mark restatements
-3. When no finding remains, report compliance and stop
-4. Rewrite sentences in owning sections using word-map meanings and reader action verbs; add unlisted words to their category
-5. Report bytes before and after, renames, coined terms removed, couplings left in place, facts added, corrected, or kept in longer form
+3. Rewrite sentences in owning sections using word-map meanings and reader action verbs; add unlisted words to their category
+4. Run `scripts/prose.py --fix` over each file the edit touched, and rebuild each line it reports
 
 Guidance and message edits rewrite or delete owning lines and widen categories for new cases. Appended restatements are regressions. New text uses direct positive statements without framing or validation language.
 

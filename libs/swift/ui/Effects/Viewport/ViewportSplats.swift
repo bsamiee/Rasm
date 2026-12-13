@@ -1,4 +1,3 @@
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -29,9 +28,9 @@ public struct ViewportSplats: Sendable {
     private let drawing: any MTLRenderPipelineState
     private let format: MTLPixelFormat
 
-    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(DomainError<MetalPipelineReason>) -> Self {
+    public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(MetalPipelineError) -> Self {
         try await Self(
-            keyGeneration: ViewportDispatch("viewport_splat_keys", using: library), keySorting: ViewportDispatch("viewport_splat_sort", using: library),
+            keyGeneration: ViewportDispatch("viewport_splat_keys", using: library), keySorting: ViewportDispatch("descending_key_sort", using: library),
             drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             format: format)
     }
@@ -39,15 +38,12 @@ public struct ViewportSplats: Sendable {
     public func draw(
         _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, opaquePositions: any MTLTexture,
         supportSigma: Float, minimumPixelVariance: Float, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         try validateViewportRender(
             target, inputs: [opaquePositions], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format,
             label: "Viewport.GaussianSplats")
-        let _: Void =
-            switch harmonics.count / degree.coefficients >= splats.count {
-            case true: ()
-            case false: throw .init(subject: "Viewport.GaussianSplats", reason: .invalidPassUsage("Each Gaussian requires the complete spherical-harmonic coefficient set"))
-            }
+        try PassGraph.require(
+            harmonics.count / degree.coefficients >= splats.count, subject: "Viewport.GaussianSplats", message: "Each Gaussian requires the complete spherical-harmonic coefficient set")
         let count = splats.count
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
         let maxBounds = crop?.maximum ?? SIMD3(repeating: .infinity)
@@ -55,12 +51,10 @@ public struct ViewportSplats: Sendable {
         let settings = camera.uniforms + [SIMD4(Float(bitPattern: UInt32(count)), Float(bitPattern: degree.rawValue), 0, 0), SIMD4(minBounds, 0), SIMD4(maxBounds, 0), extent]
         let constants = try graph.scratch.allocate(settings.span)
         let uniformBinding = BufferBinding.buffer(constants.buffer, offset: constants.offset)
-        let sort = try sorted(splats, uniform: uniformBinding, into: &graph)
+        let sort = try sorted(splats, uniforms: constants, into: &graph)
         let arguments = try graph.argumentTable(buffers: [uniformBinding, .buffer(splats.buffer), .buffer(sort), .buffer(harmonics.buffer)], textures: [opaquePositions])
         let usages =
-            renderReads([opaquePositions], geometry: splats.buffer) + [
-                PassResourceUsage(resource: sort, access: .read(stages: .vertex)), PassResourceUsage(resource: harmonics.buffer, access: .read(stages: .vertex))
-            ]
+            renderReads([opaquePositions], vertexBuffers: [splats.buffer, sort, harmonics.buffer]) + [PassResourceUsage(resource: constants.buffer, access: .read(stages: [.vertex, .fragment]))]
         try graph.renderPass(descriptor: viewportRenderDescriptor(target, load: load), label: "Viewport.GaussianSplats", usages: usages) { scope in
             scope.setRenderPipelineState(drawing)
             scope.setArgumentTable(arguments, atStages: [.vertex, .fragment])
@@ -68,7 +62,7 @@ public struct ViewportSplats: Sendable {
         }
     }
 
-    private func sorted(_ splats: ViewportGeometryBuffer<ViewportGaussian>, uniform: BufferBinding, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) -> any MTLBuffer {
+    private func sorted(_ splats: ViewportGeometryBuffer<ViewportGaussian>, uniforms: ScratchSlice, into graph: inout PassGraph) throws(MetalPipelineError) -> any MTLBuffer {
         let stages = Int.bitWidth - max(0, splats.count - 1).leadingZeroBitCount
         let padded = 1 << stages
         let byteCount = MemoryLayout<SIMD2<UInt32>>.stride * padded
@@ -76,22 +70,30 @@ public struct ViewportSplats: Sendable {
         let keys = try viewportResource(byteCount <= device.maxBufferLength ? device.makeBuffer(length: byteCount, options: .storageModePrivate) : nil, label: "Viewport.Splats.DepthOrder")
         let initialGrid = MTLSize(width: padded, height: 1, depth: 1)
         let sortGrid = MTLSize(width: max(1, padded / 2), height: 1, depth: 1)
-        let initialTable = try graph.argumentTable(buffers: [.buffer(keys), .buffer(splats.buffer), uniform])
+        let initialTable = try graph.argumentTable(buffers: [.buffer(keys), .buffer(splats.buffer), .buffer(uniforms.buffer, offset: uniforms.offset)])
+        let generation = [
+            PassResourceUsage(resource: keys, access: .write(stages: .dispatch)), PassResourceUsage(resource: splats.buffer, access: .read(stages: .dispatch)),
+            PassResourceUsage(resource: uniforms.buffer, access: .read(stages: .dispatch))
+        ]
         let offsets = (0..<stages).flatMap { stage in (0...stage).reversed().map { step in SIMD2(UInt32(1) << step, UInt32(2) << stage) } }
-        let sortTables = try offsets.map { step throws(DomainError<MetalPipelineReason>) in
+        let sorting = try offsets.map { step throws(MetalPipelineError) in
             let constants = try graph.scratch.allocate(step)
-            return try graph.argumentTable(buffers: [.buffer(keys), .buffer(constants.buffer, offset: constants.offset)])
+            let table = try graph.argumentTable(buffers: [.buffer(keys), .buffer(constants.buffer, offset: constants.offset)])
+            let usages = [PassResourceUsage(resource: keys, access: .readWrite(stages: .dispatch)), PassResourceUsage(resource: constants.buffer, access: .read(stages: .dispatch))]
+            return (table: table, usages: usages)
         }
-        let usages = [PassResourceUsage(resource: keys, access: .write(stages: .dispatch)), PassResourceUsage(resource: splats.buffer, access: .read(stages: .dispatch))]
-        try graph.computePass(label: "Viewport.Splats.Sort", usages: usages) { scope in
+        try graph.computePass(label: "Viewport.Splats.Sort", usages: generation + sorting.flatMap(\.usages)) { scope in
             scope.setComputePipelineState(keyGeneration.pipeline)
-            scope.setArgumentTable(initialTable)
-            scope.dispatchThreads(initialGrid, threadsPerThreadgroup: keyGeneration.threadgroup(for: initialGrid))
+            scope.encode(accessing: generation) { command in
+                command.setArgumentTable(initialTable)
+                command.dispatchThreads(initialGrid, threadsPerThreadgroup: keyGeneration.threadgroup(for: initialGrid))
+            }
             scope.setComputePipelineState(keySorting.pipeline)
-            sortTables.forEach { table in
-                scope.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch)
-                scope.setArgumentTable(table)
-                scope.dispatchThreads(sortGrid, threadsPerThreadgroup: keySorting.threadgroup(for: sortGrid))
+            sorting.forEach { sort in
+                scope.encode(accessing: sort.usages) { command in
+                    command.setArgumentTable(sort.table)
+                    command.dispatchThreads(sortGrid, threadsPerThreadgroup: keySorting.threadgroup(for: sortGrid))
+                }
             }
         }
         return keys

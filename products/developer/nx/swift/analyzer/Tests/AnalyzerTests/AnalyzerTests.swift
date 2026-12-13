@@ -21,7 +21,7 @@ private final class Workspace {
     let root: FilePath = .init(URL.temporaryDirectory.appending(path: "nx-swift-analyzer-\(UUID().uuidString)").path(percentEncoded: false))
 
     init(_ files: [String: String]) throws {
-        for (path, content) in files {
+        try files.forEach { path, content in
             let file = root.appending(path)
             try FileManager.default.createDirectory(atPath: file.removingLastComponent().string, withIntermediateDirectories: true)
             try Data(content.utf8).write(to: URL(filePath: file.string))
@@ -77,6 +77,15 @@ private final class Workspace {
 
     static func plist(_ entries: String = "") -> String { #"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"# + entries + "</dict></plist>" }
 
+    func viewerScheme(plans: [TestPlan] = [], tested: [Buildable] = []) -> Scheme {
+        let container = self["Viewer.xcodeproj"]
+        let buildable = Buildable(container: container, target: "A10000000000000000000002")
+        return Scheme(
+            name: "Viewer", file: self["Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme"], containers: [container],
+            actions: Actions(build: [buildable], analyze: [buildable], test: [buildable] + tested, archive: [buildable]), plans: plans, tests: !plans.isEmpty, launch: "Debug",
+            archive: Archive(configuration: "Release", feed: nil))
+    }
+
     func viewer(schemes: [Scheme] = [], inputs: [String] = [], projects: [String] = [], products: [String: [String]] = [:]) -> Container {
         Container(path: self["Viewer.xcodeproj"], schemes: schemes, configurations: ["Debug", "Release"], inputs: inputs, projects: projects, products: products, buildFiles: [self["Sources"]])
     }
@@ -87,7 +96,7 @@ private final class Workspace {
 @Suite struct AnalyzerSmokeTests {
     @Test func defaultProject_declaresSchemesConfigurationsAndBuiltFolders() throws {
         let workspace = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme()])
-        let scheme = Scheme(name: "Viewer", containers: [workspace["Viewer.xcodeproj"]], plans: [], tests: false, launch: "Debug", archive: Archive(configuration: "Release", feed: nil))
+        let scheme = workspace.viewerScheme()
 
         #expect(report([workspace.root.appending("Viewer.xcodeproj")]) == Report(containers: [workspace.viewer(schemes: [scheme])], failures: [:]))
     }
@@ -112,13 +121,13 @@ private final class Workspace {
     }
 
     @Test func testPlans_makeTheSchemeTestAndMarkItsDefault() throws {
+        let plan = #"{"testTargets":[{"target":{"containerPath":"container:Viewer.xcodeproj","identifier":"ViewerTests"}}]}"#
         let workspace = try Workspace([
-            "Viewer.xcodeproj/project.xcproj": Workspace.project(), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme([plans]), "Viewer.xctestplan": "{}",
+            "Viewer.xcodeproj/project.xcproj": Workspace.project(), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme([plans]), "Viewer.xctestplan": plan,
             "Performance.xctestplan": "{}"
         ])
-        let scheme = Scheme(
-            name: "Viewer", containers: [workspace["Viewer.xcodeproj"]], plans: [TestPlan(name: "Viewer", default: true), TestPlan(name: "Performance", default: false)], tests: true, launch: "Debug",
-            archive: Archive(configuration: "Release", feed: nil))
+        let scheme = workspace.viewerScheme(
+            plans: [TestPlan(name: "Viewer", default: true), TestPlan(name: "Performance", default: false)], tested: [Buildable(container: workspace["Viewer.xcodeproj"], target: "ViewerTests")])
 
         let inputs = ["Performance.xctestplan", "Viewer.xctestplan"].map { file in workspace[file] }
 

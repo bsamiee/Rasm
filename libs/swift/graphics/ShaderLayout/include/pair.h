@@ -2,14 +2,13 @@
 
 #ifdef __METAL_VERSION__
 
-#include "transitions.h"
-
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
+#include "transitions.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -30,21 +29,67 @@ struct Pair_sources {
 template <typename From, typename To, typename Field>
 Pair_sources(From, To, Field) -> Pair_sources<From, To, Field>;
 
+struct Pair_pixel_format {
+    uint encoding;
+    uint alpha;
+
+    explicit Pair_pixel_format(const uint stored)
+        : encoding(stored & 3U), alpha(stored & ~3U) {}
+
+    auto needs_linear_filtering() const -> bool { return encoding >= 2U || alpha == shader_paired_transition_alpha_straight; }
+
+    auto decode(const float4 pixel) const -> float4 {
+        const bool associated = alpha == shader_paired_transition_alpha_premultiplied;
+        const float3 rgb = associated && encoding >= 2U ? unpremultiply(pixel).rgb : pixel.rgb;
+        const float coverage = alpha == shader_paired_transition_alpha_opaque ? 1.0F : pixel.a;
+        const float weight = associated && encoding < 2U ? 1.0F : coverage;
+        return float4(display_decoded(rgb, encoding) * weight, coverage);
+    }
+
+    auto encode(const float4 pixel) const -> float4 {
+        const bool associated = alpha == shader_paired_transition_alpha_premultiplied;
+        const bool opaque = alpha == shader_paired_transition_alpha_opaque;
+        const bool straighten = alpha == shader_paired_transition_alpha_straight || (associated && encoding >= 2U);
+        const float3 rgb = display_encoded(straighten ? unpremultiply(pixel).rgb : pixel.rgb, encoding);
+        return float4(rgb * (associated && straighten ? pixel.a : 1.0F), opaque ? 1.0F : pixel.a);
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto pair_linearize(const float4 pixel, const bool encoded) -> float4 {
-    const float3 rgb = unpremultiply(pixel).rgb;
-    const float3 magnitude = metal::abs(rgb);
-    const float3 linear = metal::select(metal::fast::powr((magnitude + 0.055F) / 1.055F, 2.4F), magnitude / 12.92F, magnitude <= 0.04045F);
-    return encoded ? float4(metal::copysign(linear, rgb) * pixel.a, pixel.a) : pixel;
+static inline auto pair_texture_extent(const metal::texture2d<float> texture) -> float2 { return metal::is_null_texture(texture) ? float2(0.0F) : float2(texture.get_width(), texture.get_height()); }
+
+static inline auto pair_texture_sample(const metal::texture2d<float> texture, const float2 uv, const Pair_pixel_format format = Pair_pixel_format(0U), const bool manual_filter = false) -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const auto filtered = [&] {
+        const float2 extent = pair_texture_extent(texture);
+        const float2 position = metal::clamp(uv * extent - 0.5F, 0.0F, extent - 1.0F);
+        const uint2 origin = uint2(position);
+        const uint2 next = metal::min(origin + 1U, uint2(extent) - 1U);
+        const float2 fraction = metal::fract(position);
+        const auto texel = [&](const uint2 at) { return format.decode(texture.read(at)); };
+        const float4 upper = metal::mix(texel(origin), texel(uint2(next.x, origin.y)), fraction.x);
+        const float4 lower = metal::mix(texel(uint2(origin.x, next.y)), texel(next), fraction.x);
+        return metal::mix(upper, lower, fraction.y);
+    };
+    return metal::is_null_texture(texture) ? float4(0.0F) : manual_filter || format.needs_linear_filtering() ? filtered() : format.decode(texture.sample(linear, uv));
 }
 
-static inline auto pair_encode_srgb(const float4 pixel, const bool nonlinear) -> float4 {
-    const float3 rgb = unpremultiply(pixel).rgb;
-    const float3 magnitude = metal::abs(rgb);
-    const float3 encoded = metal::select(1.055F * metal::fast::powr(magnitude, 1.0F / 2.4F) - 0.055F, 12.92F * magnitude, magnitude <= 0.0031308F);
-    return nonlinear ? float4(metal::copysign(encoded, rgb) * pixel.a, pixel.a) : pixel;
+static inline auto pair_texture_endpoint(const metal::texture2d<float> image, const float2 extent, const uint2 at, const uint input_layout, const uint output_layout, const bool manual_filter = false)
+    -> float4 {
+    const Pair_pixel_format input(input_layout);
+    const Pair_pixel_format output(output_layout);
+    const auto aligned = [&] {
+        const float4 texel = image.read(at);
+        const bool preserve = input_layout == output_layout && output.alpha != shader_paired_transition_alpha_opaque;
+        return preserve ? texel : output.encode(input.decode(texel));
+    };
+    return metal::all(pair_texture_extent(image) == extent) ? aligned() : output.encode(pair_texture_sample(image, (float2(at) + 0.5F) / extent, input, manual_filter));
 }
+
+static inline auto pair_linearize(const float4 pixel, const bool encoded) -> float4 { return Pair_pixel_format(encoded ? 3U : 0U).decode(pixel); }
+
+static inline auto pair_encode_srgb(const float4 pixel, const bool encoded) -> float4 { return Pair_pixel_format(encoded ? 3U : 0U).encode(pixel); }
 
 static inline auto pair_encoded_working_space(const half4 midgray) -> bool { return midgray.r > 0.625H; }
 
@@ -270,9 +315,9 @@ inline auto pair_panel_fold(const Pair_location location, const shader_paired_tr
     return metal::abs(unfolded) < 0.5F && projection > 0.0F ? pair_over(panel, target * p) : target;
 }
 
-template <typename Sources, typename Apply>
-static inline auto pair_transition(const Pair_location location, const shader_paired_transition_uniforms uniforms, const Sources sources, const Apply apply) -> float4 {
-    return uniforms.progress <= 0.0F ? sources.from(location.uv) : uniforms.progress >= 1.0F ? sources.to(location.uv) : apply(location, uniforms, sources);
+template <typename Endpoint, typename Apply>
+static inline auto pair_transition(const float progress, const Endpoint endpoint, const Apply apply) -> float4 {
+    return progress <= 0.0F ? endpoint(false) : progress >= 1.0F ? endpoint(true) : apply();
 }
 
 #endif

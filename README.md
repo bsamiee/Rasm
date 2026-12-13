@@ -101,6 +101,7 @@ nix develop
 - Use `flakenv exec -- <command>` from a harness. The shared terminal plugin calls `flakenv hook claude` for Claude Code sessions
 - Use `nix run .#blender-setup -- blender` and `nix develop .#blender` for Blender's isolated Python environment from the checkout root
 - `lib.devEnvRoutes` selects `blender` for members of the Blender lock and `default` elsewhere. Both shells derive tools from the same flake
+- `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
 - Run `nix run .#editor-setup` to refresh the editor tool link at `.cache/editor-tools`. Use `docs/Python.md` for Python editor environments
 - Use `docs/Workflows.md` for `ci-*` shells, matching setup apps, and the native Windows SDK actions
 
@@ -214,6 +215,8 @@ Runs compare with the committed baseline of their platform and architecture, fai
 ## [07]-[DELIVERY]
 
 Products deliver locally through `install` and publicly through `nx release`, `attach`, and `nx-release-publish`:
+- `install` replaces the product in the format its local host loads, through the host package manager where one owns installation
+- `install` stages owned files before swapping them and preserves user data and settings
 - Targets derive every deliverable from built outputs (store screenshots and promo tiles included)
 - `doppler run --config release --command 'nx pack <app>'` signs and notarizes Mac `.dmg` archives when `ASC_API_*` secrets are set
 - Apps declaring `SUFeedURL` publish Sparkle feeds via `nx-release-publish` (`rclone` to Cloudflare R2)

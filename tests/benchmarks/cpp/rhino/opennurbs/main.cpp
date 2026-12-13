@@ -17,8 +17,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <mdspan>
 #include <memory>
 #include <optional>
@@ -58,6 +60,8 @@ constexpr std::size_t curve_cv_count = 200U;
 constexpr std::size_t curve_eval_count = 100'000U;
 constexpr std::size_t shuffled_curve_pool = 1'000U;
 constexpr std::size_t rtree_query_count = 5'000U;
+constexpr std::size_t cage_eval_side = 16U;
+constexpr std::size_t cage_eval_count = cage_eval_side * cage_eval_side * cage_eval_side;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -185,11 +189,11 @@ auto rtree_query(benchmark::State& state) -> void {
 
 auto make_nurbs_curve(std::size_t cv_count, Deterministic_lcg& lcg) -> ON_NurbsCurve {
     ON_3dPointArray points{static_cast<int>(cv_count)};
-    for (const std::size_t index : std::views::indices(cv_count)) {
+    std::ranges::for_each(std::views::indices(cv_count), [&](std::size_t index) {
         const double angle = static_cast<double>(index) * 0.17;
         const double radius = 10.0 + (2.5 * std::sin(angle * 0.5)) + (lcg.next_signed_unit() * 0.75);
         points.Append(ON_3dPoint{radius * std::cos(angle), radius * std::sin(angle), (static_cast<double>(index) * 0.25) + lcg.next_signed_unit()});
-    }
+    });
     ON_NurbsCurve curve;
     bool built = curve.CreateClampedUniformNurbs(3, 4, points.Count(), points.Array());
     benchmark::DoNotOptimize(built);
@@ -239,34 +243,41 @@ auto nurbs_curve_eval_shuffled_1k(benchmark::State& state) -> void {
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(curve_eval_count));
 }
 
-auto build_and_eval_cage(std::mdspan<const ON_3dPoint, std::dextents<std::size_t, 3>> readonly_grid, std::size_t side, int order) -> std::uint64_t {
-    ON_NurbsCage cage;
-    const bool created =
-        cage.Create(ON_BoundingBox{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{10.0, 10.0, 10.0}}, order, order, order, static_cast<int>(side), static_cast<int>(side), static_cast<int>(side));
-    if (!created) {
-        return 0U;
-    }
-    for (const std::size_t ix : std::views::indices(side)) {
-        for (const std::size_t iy : std::views::indices(side)) {
-            for (const std::size_t iz : std::views::indices(side)) {
-                bool set_ok = cage.SetCV(static_cast<int>(ix), static_cast<int>(iy), static_cast<int>(iz), readonly_grid[ix, iy, iz]);
-                benchmark::DoNotOptimize(set_ok);
-            }
-        }
-    }
-    const ON_Interval du = cage.Domain(0);
-    const ON_Interval dv = cage.Domain(1);
-    const ON_Interval dw = cage.Domain(2);
-    constexpr std::size_t eval_side = 16U;
-    constexpr std::size_t eval_total = eval_side * eval_side * eval_side;
-    constexpr double inv_eval = 1.0 / static_cast<double>(eval_side - 1U);
-    return std::ranges::fold_left(std::views::indices(eval_total), digest_seed, [&](std::uint64_t acc, std::size_t sample) noexcept {
-        const std::size_t iu = sample % eval_side;
-        const std::size_t iv = (sample / eval_side) % eval_side;
-        const std::size_t iw = sample / (eval_side * eval_side);
-        const ON_3dPoint pt = cage.PointAt(du.ParameterAt(static_cast<double>(iu) * inv_eval), dv.ParameterAt(static_cast<double>(iv) * inv_eval), dw.ParameterAt(static_cast<double>(iw) * inv_eval));
-        return mix_f64(mix_f64(mix_f64(acc, pt.x), pt.y), pt.z);
+auto for_each_grid_index(const std::dextents<std::size_t, 3>& grid, std::invocable<std::size_t, std::size_t, std::size_t> auto visit) -> void {
+    std::ranges::for_each(std::views::indices(grid.extent(0)), [&](std::size_t ix) {
+        std::ranges::for_each(
+            std::views::indices(grid.extent(1)), [&](std::size_t iy) { std::ranges::for_each(std::views::indices(grid.extent(2)), [&](std::size_t iz) { std::invoke(visit, ix, iy, iz); }); });
     });
+}
+
+auto build_and_eval_cage(std::mdspan<const ON_3dPoint, std::dextents<std::size_t, 3>> readonly_grid, int order) -> std::uint64_t {
+    ON_NurbsCage cage;
+    const bool created = cage.Create(ON_BoundingBox{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{10.0, 10.0, 10.0}},
+        order,
+        order,
+        order,
+        static_cast<int>(readonly_grid.extent(0)),
+        static_cast<int>(readonly_grid.extent(1)),
+        static_cast<int>(readonly_grid.extent(2)));
+    const auto evaluate = [&] {
+        for_each_grid_index(readonly_grid.extents(), [&](std::size_t ix, std::size_t iy, std::size_t iz) {
+            bool set_ok = cage.SetCV(static_cast<int>(ix), static_cast<int>(iy), static_cast<int>(iz), readonly_grid[ix, iy, iz]);
+            benchmark::DoNotOptimize(set_ok);
+        });
+        const ON_Interval du = cage.Domain(0);
+        const ON_Interval dv = cage.Domain(1);
+        const ON_Interval dw = cage.Domain(2);
+        constexpr double inv_eval = 1.0 / static_cast<double>(cage_eval_side - 1U);
+        return std::ranges::fold_left(std::views::indices(cage_eval_count), digest_seed, [&](std::uint64_t acc, std::size_t sample) noexcept {
+            const std::size_t iu = sample % cage_eval_side;
+            const std::size_t iv = (sample / cage_eval_side) % cage_eval_side;
+            const std::size_t iw = sample / (cage_eval_side * cage_eval_side);
+            const ON_3dPoint pt =
+                cage.PointAt(du.ParameterAt(static_cast<double>(iu) * inv_eval), dv.ParameterAt(static_cast<double>(iv) * inv_eval), dw.ParameterAt(static_cast<double>(iw) * inv_eval));
+            return mix_f64(mix_f64(mix_f64(acc, pt.x), pt.y), pt.z);
+        });
+    };
+    return created ? evaluate() : 0U;
 }
 
 auto nurbs_cage_mdspan(benchmark::State& state) -> void {
@@ -276,25 +287,19 @@ auto nurbs_cage_mdspan(benchmark::State& state) -> void {
     std::vector<ON_3dPoint> control_storage(side * side * side);
     const std::mdspan<ON_3dPoint, std::dextents<std::size_t, 3>> grid{control_storage.data(), side, side, side};
     const double inv = side > 1U ? 1.0 / static_cast<double>(side - 1U) : 1.0;
-    for (const std::size_t ix : std::views::indices(side)) {
-        for (const std::size_t iy : std::views::indices(side)) {
-            for (const std::size_t iz : std::views::indices(side)) {
-                const auto jitter = lcg.next_perturbation(0.08);
-                grid[ix, iy, iz] = ON_3dPoint{
-                    (static_cast<double>(ix) * inv * 10.0) + jitter.dx,
-                    (static_cast<double>(iy) * inv * 10.0) + jitter.dy,
-                    (static_cast<double>(iz) * inv * 10.0) + jitter.dz,
-                };
-            }
-        }
-    }
-    const std::mdspan<const ON_3dPoint, std::dextents<std::size_t, 3>> readonly_grid{control_storage.data(), side, side, side};
-    constexpr std::size_t eval_side = 16U;
-    constexpr std::size_t eval_total = eval_side * eval_side * eval_side;
-    const std::uint64_t expected_digest = build_and_eval_cage(readonly_grid, side, order);
-    const auto last_digest = measure(state, [&] { return build_and_eval_cage(readonly_grid, side, order); });
+    for_each_grid_index(grid.extents(), [&](std::size_t ix, std::size_t iy, std::size_t iz) {
+        const auto jitter = lcg.next_perturbation(0.08);
+        grid[ix, iy, iz] = ON_3dPoint{
+            (static_cast<double>(ix) * inv * 10.0) + jitter.dx,
+            (static_cast<double>(iy) * inv * 10.0) + jitter.dy,
+            (static_cast<double>(iz) * inv * 10.0) + jitter.dz,
+        };
+    });
+    const std::mdspan<const ON_3dPoint, std::dextents<std::size_t, 3>> readonly_grid{grid};
+    const std::uint64_t expected_digest = build_and_eval_cage(readonly_grid, order);
+    const auto last_digest = measure(state, [&] { return build_and_eval_cage(readonly_grid, order); });
     verify_oracle(state, expected_digest != 0U && last_digest == expected_digest, "ON_NurbsCage mdspan oracle mismatch");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(eval_total));
+    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(cage_eval_count));
     const auto complexity_side = static_cast<benchmark::ComplexityN>(side);
     state.SetComplexityN(complexity_side * complexity_side * complexity_side);
 }
@@ -304,8 +309,8 @@ auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
     const std::size_t vert_count = side * side;
     const std::size_t quad_count = (side - 1U) * (side - 1U);
     ON_Mesh mesh{static_cast<int>(quad_count), static_cast<int>(vert_count), false, false};
-    for (const std::size_t row : std::views::indices(side)) {
-        for (const std::size_t col : std::views::indices(side)) {
+    std::ranges::for_each(std::views::indices(side), [&](std::size_t row) {
+        std::ranges::for_each(std::views::indices(side), [&](std::size_t col) {
             const auto vert_index = static_cast<int>((row * side) + col);
             const auto dx = static_cast<double>(col);
             const auto dy = static_cast<double>(row);
@@ -313,10 +318,10 @@ auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
             const auto jitter = Layout == Grid::jittered ? lcg.next_perturbation(0.25) : rasm::bench::Perturbation_3d{};
             bool ok = mesh.SetVertex(vert_index, ON_3dPoint{dx + jitter.dx, dy + jitter.dy, dz + jitter.dz});
             benchmark::DoNotOptimize(ok);
-        }
-    }
-    for (const std::size_t row : std::views::indices(side - 1U)) {
-        for (const std::size_t col : std::views::indices(side - 1U)) {
+        });
+    });
+    std::ranges::for_each(std::views::indices(side - 1U), [&](std::size_t row) {
+        std::ranges::for_each(std::views::indices(side - 1U), [&](std::size_t col) {
             const auto quad_index = static_cast<int>((row * (side - 1U)) + col);
             const auto v0 = static_cast<int>((row * side) + col);
             const auto v1 = v0 + 1;
@@ -324,8 +329,8 @@ auto make_grid_mesh(std::size_t side, Deterministic_lcg& lcg) -> ON_Mesh {
             const auto v3 = static_cast<int>(((row + 1U) * side) + col);
             bool ok = mesh.SetQuad(quad_index, v0, v1, v2, v3);
             benchmark::DoNotOptimize(ok);
-        }
-    }
+        });
+    });
     bool normals = mesh.ComputeVertexNormals();
     benchmark::DoNotOptimize(normals);
     return mesh;
@@ -362,11 +367,11 @@ auto archive_3dm_write(benchmark::State& state) -> void {
     constexpr std::size_t mesh_side = 100U;
     Deterministic_lcg lcg{opennurbs_seed ^ 0x3D3A'1111U ^ static_cast<std::uint32_t>(mesh_count)};
     ONX_Model model;
-    for (std::size_t idx = 0U; idx < mesh_count; ++idx) {
+    std::ranges::for_each(std::views::indices(mesh_count), [&](std::size_t) {
         auto mesh = std::make_unique<ON_Mesh>(make_grid_mesh<Layout>(mesh_side, lcg));
         const ON_ModelComponentReference ref = model.AddManagedModelGeometryComponent(mesh.release(), nullptr);
         verify_oracle(state, !ref.IsEmpty(), "Failed to add mesh to ONX_Model");
-    }
+    });
     const auto serialize_once = [&model] -> std::size_t {
         ON_Write3dmBufferArchive archive{0U, 0U, 80, ON::Version()};
         const bool ok = model.Write(archive, 80, nullptr);

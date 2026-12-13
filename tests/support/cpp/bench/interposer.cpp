@@ -42,9 +42,8 @@ auto batch_view(void** const blocks, std::size_t count) noexcept -> std::span<vo
 template <auto Record>
 auto record_batch(std::span<void* const> batch) noexcept -> void {
     const auto epoch = batch.empty() ? 0U : rasm_bench_tracking_epoch();
-    if (epoch != 0U) {
-        std::ranges::for_each(batch, std::bind_back(record_block<Record>, epoch));
-    }
+    const auto tracked = epoch != 0U ? batch : std::span<void* const>{};
+    std::ranges::for_each(tracked, std::bind_back(record_block<Record>, epoch));
 }
 
 template <auto Function>

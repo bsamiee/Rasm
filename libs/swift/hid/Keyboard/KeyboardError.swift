@@ -3,15 +3,17 @@ public import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-@ErrorReason public enum KeyboardReason {
-    case absent
-    case mismatchedLayout
-    case corrupt(NSError)
-    case carbon(OSStatus)
-    case ioKit(OSStatus)
+@ErrorStorage public struct KeyboardError: DomainError {
+    @ErrorReason public enum Reason {
+        case absent
+        case mismatchedLayout
+        case corrupt(NSError)
+        case carbon(OSStatus)
+        case ioKit(OSStatus)
+    }
 }
 
-extension DomainError where Reason == KeyboardReason {
+extension KeyboardError {
     static func checking<Value>(subject: @autoclosure () -> String, _ call: (inout Value?) -> OSStatus) throws(Self) -> Value {
         var output: Value?
         let status = call(&output)

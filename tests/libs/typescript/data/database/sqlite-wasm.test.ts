@@ -12,7 +12,7 @@ import { Relational } from '#/rows';
 
 const records = Table.make('records', { id: Schema.String, label: Schema.String });
 const children = Table.make('children', { id: Schema.String, recordId: Schema.String }, { references: [{ columns: ['recordId'], table: records }] });
-const searchable = Table.make('searchable', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: 'trigram' } });
+const searchable = Table.make('searchable', { id: Schema.Int, title: Schema.String }, { search: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

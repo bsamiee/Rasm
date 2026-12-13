@@ -1,4 +1,4 @@
-public import Encoding
+internal import Encoding
 @unsafe @preconcurrency public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -7,6 +7,13 @@ public enum BufferBinding: Sendable {
     case address(MTLGPUAddress)
     case buffer(any MTLBuffer, offset: Int = 0)
     case resource(MTLResourceID)
+
+    package var allocation: (any MTLBuffer)? {
+        switch self {
+        case .buffer(let buffer, _): buffer
+        case .address, .resource: nil
+        }
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -17,7 +24,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         var next = 0
         var generation: UInt64 = 0
 
-        mutating func acquire(in frame: UInt64, _ makeTable: () throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
+        mutating func acquire(in frame: UInt64, _ makeTable: () throws(MetalPipelineError) -> any MTL4ArgumentTable) throws(MetalPipelineError) -> any MTL4ArgumentTable {
             let index = generation == frame ? next : 0
             let table: any MTL4ArgumentTable
             switch index {
@@ -40,7 +47,7 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
 
     public mutating func acquire(
         residency: inout RecordingResidency, buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []
-    ) throws(DomainError<MetalPipelineReason>) -> any MTL4ArgumentTable {
+    ) throws(MetalPipelineError) -> any MTL4ArgumentTable {
         let invalidBinding =
             buffers.firstIndex { binding in
                 switch binding {
@@ -55,8 +62,8 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
         }
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
         let device = self.device
-        let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(DomainError<MetalPipelineReason>) in
-            try DomainError<MetalPipelineReason>.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable: \(error.localizedDescription)") }) {
+        let table = try buckets[slots, default: Bucket()].acquire(in: generation) { () throws(MetalPipelineError) in
+            try MetalPipelineError.catching(subject: "ArgumentTablePool", as: { (error: any Error) in .resourceCreationFailed("MTL4ArgumentTable", cause: error as NSError) }) {
                 let descriptor = MTL4ArgumentTableDescriptor()
                 descriptor.maxBufferBindCount = slots.x
                 descriptor.maxTextureBindCount = slots.y

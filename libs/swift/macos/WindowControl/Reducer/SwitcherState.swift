@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import Desktop
 internal import Foundation
+internal import OrderedCollections
 internal import Search
 internal import Tagged
 
@@ -8,13 +9,14 @@ internal import Tagged
 
 private enum GroupKey: Hashable, Sendable {
     case individual(SwitcherCandidate.Target)
-    case tab(pid: pid_t, id: String)
+    case tab(pid: pid_t, bundleID: String, id: String)
     case app(bundleID: String)
     case process(pid_t)
 }
 
 enum SwitcherInteraction: Hashable, Sendable {
     case query(String)
+    case columns(Int)
     case profile(Int)
     case search
     case navigate(SwitcherNavigation)
@@ -173,6 +175,7 @@ struct SwitcherState: Equatable, Sendable {
     let query: String
     private let groups: [Group]
     private let matches: [SwitcherCandidate]
+    var columns: Int
     private(set) var selectedIndex: Int
     private var choice: Choice
 
@@ -189,7 +192,7 @@ struct SwitcherState: Equatable, Sendable {
     }
 
     consuming func navigating(_ step: SwitcherNavigation) -> Self {
-        selectedIndex = step.destination(from: selectedIndex, count: groups.count)
+        selectedIndex = step.destination(from: selectedIndex, count: groups.count, columns: columns)
         choice = .deliberate
         return self
     }
@@ -199,14 +202,17 @@ struct SwitcherState: Equatable, Sendable {
     // --- [PROJECTION]
 
     init(_ profile: SwitcherProfile, query: String, input: Input, displayID: DisplayFrame.ID?, in desktop: DesktopState, previous: Self? = nil, starting direction: SwitcherNavigation? = nil) {
-        let (filter, app, space, display) = (profile.filter, desktop.frontmostPID ?? desktop.focusedWindowID.flatMap { id in desktop.windows[id]?.pid }, desktop.activeSpaceID, desktop.activeDisplayID)
-        let owners = Set(desktop.windows.values.map(\.pid))
+        let (filter, space, display) = (profile.filter, desktop.activeSpaceID, desktop.activeDisplayID)
+        let focused = desktop.focusedWindowID.flatMap { id in desktop.windows[id] }
+        let app = desktop.frontmostPID ?? focused?.pid
+        let bundle = (focused?.pid == app ? focused?.bundleID : nil) ?? desktop.applications.first { $0.pid == app }?.bundleID
+        let owners = filter.includeWindowlessApps ? Set(desktop.windows.values.map(\.pid)) : []
         let windowless = filter.includeWindowlessApps ? desktop.applications.filter { app in !owners.contains(app.pid) }.map(SwitcherCandidate.application) : []
         let admitted = (desktop.windows.values.map(SwitcherCandidate.window) + windowless).filter { (item: SwitcherCandidate) -> Bool in
             !filter.excludedBundleIDs.contains(item.bundleID)
                 && filter.conditions.allSatisfy { (condition: SwitcherFilter.Condition) -> Bool in
                     switch condition {
-                    case .activeApp: app.map { active in active == item.pid } ?? true
+                    case .activeApp: bundle.flatMap { $0.isEmpty ? nil : $0 == item.bundleID } ?? (app == nil || app == item.pid)
                     case .activeSpace: space.map { active in active == item.window?.spaceID } ?? true
                     case .activeDisplay: display.map { active in active == item.window?.displayID } ?? true
                     case .notMinimized: !item.isMinimized
@@ -227,18 +233,15 @@ struct SwitcherState: Equatable, Sendable {
         let key = { (item: SwitcherCandidate) -> GroupKey in
             switch (filter.grouping, item.window?.tabGroupID) {
             case (.app, _): item.bundleID.isEmpty ? .process(item.pid) : .app(bundleID: item.bundleID)
-            case (.tab, let tab?): .tab(pid: item.pid, id: tab)
+            case (.tab, let tab?): .tab(pid: item.pid, bundleID: item.bundleID, id: tab)
             case (.tab, nil), (.window, _): .individual(item.target)
             }
         }
-        let sizes = Dictionary(admitted.map { window in (key(window), 1) }, uniquingKeysWith: +)
+        let sizes = Dictionary<GroupKey, Int>(admitted.lazy.map { (key($0), 1) }, uniquingKeysWith: +)
         let pinned = previous.flatMap { old in old.choice == .deliberate || old.query == query ? old.selectedCandidate?.target : nil }
-        let grouped = ranked.grouped(by: key)
-        let groups = ranked.uniqued(on: key).map { representative in
-            let group = key(representative)
-            let members = grouped[group] ?? []
-            let primary = members.first { item in item.target == pinned } ?? representative
-            return Group(key: group, representative: primary, members: Set(members.map(\.target)), count: sizes[group, default: 1])
+        let groups = OrderedDictionary(grouping: ranked, by: key).compactMap { group, members in
+            let selected = pinned.flatMap { target in members.first { $0.target == target } } ?? members.first
+            return selected.map { item in Group(key: group, representative: item, members: Set(members.map(\.target)), count: sizes[group, default: members.count]) }
         }
         let anchor = desktop.focusedWindowID.map(SwitcherCandidate.ID.window) ?? app.map(SwitcherCandidate.ID.application)
         let anchorTarget = ranked.first { item in item.id == anchor }?.target
@@ -251,7 +254,9 @@ struct SwitcherState: Equatable, Sendable {
         }
         let first = direction == .previous ? max(0, groups.count - 1) : 0
         (self.input, self.displayID, self.profile, self.query, self.groups, matches) = (input, displayID, profile, query, groups, ranked)
-        selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count) ?? index } ?? surviving ?? first
+        let columns = previous?.columns ?? desktop.policy.switcherColumns
+        self.columns = columns
+        selectedIndex = initial.map { index in direction?.destination(from: index, count: groups.count, columns: columns) ?? index } ?? surviving ?? first
         choice = previous?.choice ?? .initial
     }
 }

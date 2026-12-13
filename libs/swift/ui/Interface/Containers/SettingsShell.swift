@@ -44,9 +44,30 @@ private struct SettingsResult: Identifiable, Sendable {
     var keywords: [String] { row?.keywords ?? pane.keywords }
 }
 
-private struct SettingsReveal: Equatable, Sendable {
-    let location: SettingsLocation
+private struct SettingsScrollID: Hashable, Sendable {
+    let address: [UUID]
+    let pane: SettingsPane.ID
+    let row: String
+
+    var location: SettingsLocation { SettingsLocation(pane: pane, row: row) }
+}
+
+private struct SettingsSelection: Equatable {
+    let catalog: [SettingsPane.ID]
+    let requested: SettingsPane.ID?
+    let active: SettingsPane.ID?
+    let address: [UUID]?
+    let activeTargets: [String]
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+@MainActor private final class SettingsReveal {
     let revision = UUID()
+    nonisolated let target: SettingsScrollID
+    var isPending = true
+
+    init(target: SettingsScrollID) { self.target = target }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -56,8 +77,9 @@ extension ContainerValues { @Entry fileprivate var settingsPane: SettingsPane? }
 extension EnvironmentValues {
     @Entry public var settingsQuery = ""
     @Entry fileprivate var settingsReveal: SettingsReveal?
+    @Entry fileprivate var settingsScope: (pane: SettingsPane.ID, navigation: NavigationContext)?
 
-    public var settingsTarget: String? { settingsReveal?.location.row }
+    public var settingsTarget: String? { settingsReveal?.target.row }
 }
 
 extension View {
@@ -121,6 +143,9 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
             let activeID = path.last(where: catalog.contains) ?? root
             let panes = entries.values.map(\.pane)
             let groups = Dictionary(uniqueKeysWithValues: entries.map { id, entry in (id, entry.section) })
+            let selectionState = SettingsSelection(
+                catalog: Array(catalog), requested: requestedID, active: activeID, address: routes.context(for: routes.entries.last)?.address,
+                activeTargets: activeID.flatMap { entries[$0]?.pane.searchEntries.map(\.id) } ?? [])
 
             NavigationSplitView {
                 sidebar(panes, sections: groups, activeID: activeID).navigationSplitViewColumnWidth(sidebarWidth)
@@ -135,17 +160,27 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                         historyButton(.forward, symbol: "chevron.forward", title: LocalizedStringResource("Forward", bundle: .module))
                     }
                 }
-            }.onChange(of: catalog, initial: true) {
-                base = root
-                routes.retainRoutes(above: root, admitting: catalog.contains)
-            }.onChange(of: requested) { _, id in
-                switch id {
-                case let id? where id != activeID: visit(SettingsLocation(pane: id), from: activeID)
+            }.onChange(of: selectionState, initial: true) { previous, current in
+                switch (base, previous.catalog) {
+                case (root, current.catalog): break
+                default:
+                    base = root
+                    routes.retainRoutes(above: root, admitting: catalog.contains)
+                }
+                switch current.requested {
+                case let id? where id != previous.requested && id != previous.active && id != activeID && catalog.contains(id): visit(SettingsLocation(pane: id), from: activeID)
                 default: break
                 }
-            }.onChange(of: activeID) { previous, id in
-                switch requested {
-                case let current? where current == previous: recordSelection(id)
+                let activePane = routes.plan.path.last(where: catalog.contains) ?? root
+                switch reveal?.target {
+                case let target?
+                where activePane != target.pane || routes.context(for: routes.entries.last)?.address != target.address
+                    || entries[target.pane]?.pane.searchEntries.contains(where: { $0.id == target.row }) != true:
+                    reveal.take()?.isPending = false
+                default: break
+                }
+                switch (selection, activePane?.base as? Selection) {
+                case (let binding?, let value?) where binding.wrappedValue != value: binding.wrappedValue = value
                 default: break
                 }
             }
@@ -154,9 +189,10 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func historyButton(_ direction: NavigationDirection, symbol: String, title: LocalizedStringResource) -> some View {
         Button {
-            let moved = routes.step(direction)
-            reveal = moved ? nil : reveal
-            recordSelection(moved ? routes.plan.path.last ?? base : nil)
+            switch routes.step(direction) {
+            case true: reveal.take()?.isPending = false
+            case false: break
+            }
         } label: {
             Label {
                 Text(title)
@@ -168,15 +204,12 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
 
     private func visit(_ location: SettingsLocation, from active: SettingsPane.ID?) {
         let current = routes.plan.path.last ?? base ?? active
-        let arrived = current == location.pane || routes.push(location.pane)
-        reveal = arrived ? location.row.map { _ in SettingsReveal(location: location) } : reveal
-        recordSelection(arrived ? location.pane : nil)
-    }
-
-    private func recordSelection(_ id: SettingsPane.ID?) {
-        switch (selection, id?.base as? Selection) {
-        case (let binding?, let value?) where binding.wrappedValue != value: binding.wrappedValue = value
-        default: break
+        switch current == location.pane || routes.push(location.pane) {
+        case true:
+            reveal?.isPending = false
+            let address = routes.context(for: routes.entries.last)?.address
+            reveal = location.row.flatMap { row in address.map { SettingsReveal(target: SettingsScrollID(address: $0, pane: location.pane, row: row)) } }
+        case false: break
         }
     }
 
@@ -192,7 +225,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
         let visible = OrderedDictionary(grouping: matches) { result in resultSections[result.id]?.id }.values.flatMap(\.self)
         let ids = visible.map(\.id)
         let currentPane = activeID.map { SettingsLocation(pane: $0) }
-        let current = matcher.isEmpty || reveal?.location.pane != activeID ? currentPane : reveal?.location ?? currentPane
+        let location = reveal?.target.location
+        let current = matcher.isEmpty || location?.pane != activeID ? currentPane : location ?? currentPane
         let highlightedID = highlighted.flatMap { ids.contains($0) ? $0 : nil }
         let fallback = (matcher.isEmpty ? current.flatMap { ids.contains($0) ? $0 : nil } : nil) ?? ids.first
 
@@ -214,7 +248,7 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                 }.padding([.horizontal, .top], theme.spacing.sm) : nil
 
             SelectableList(
-                results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), visibleItems: visible, highlightedID: $highlighted, sectionsByItem: resultSections,
+                results, selection: .activation(selected: Set(current.map { [$0] } ?? [])), selectionKey: \.id, visibleItems: visible, highlightedID: $highlighted, sectionsByItem: resultSections,
                 onActivate: { result in visit(result.id, from: activeID) }
             ) { result, isSelected, isHighlighted in
                 CollectionRow(Text(result.title), subtitle: result.subtitle.map { Text($0) }, isSelected: isSelected, isHighlighted: isHighlighted) {
@@ -250,8 +284,11 @@ private struct SettingsPage: View {
 
     var body: some View {
         let metadata = item?.0
-        let target = navigation?.isCurrent() == true && metadata?.id == reveal?.location.pane ? reveal : nil
-        let page = item?.1.environment(\.settingsQuery, query).environment(\.settingsReveal, target)
+        let scope = metadata.flatMap { metadata in navigation.map { (pane: metadata.id, navigation: $0) } }
+        let target = reveal.flatMap { reveal in
+            navigation?.isCurrent() == true && navigation?.address == reveal.target.address && metadata?.id == reveal.target.pane ? reveal : nil
+        }
+        let page = item?.1.environment(\.settingsQuery, query).environment(\.settingsReveal, target).environment(\.settingsScope, scope)
 
         return ScrollViewReader { viewport in
             Group {
@@ -259,7 +296,9 @@ private struct SettingsPage: View {
                 case .scrolling: ScrollView { page.padding(theme.spacing.xl).frame(maxWidth: .infinity, alignment: .topLeading) }.scrollBounceBehavior(.basedOnSize)
                 case .native, nil: page
                 }
-            }.onChange(of: target, initial: true) { target?.location.row.map { viewport.scrollTo($0, anchor: .center) } }
+            }.onChange(of: target?.revision, initial: true) {
+                (target?.isPending == true && navigation?.isCurrent() == true ? target : nil).map { viewport.scrollTo(AnyHashable($0.target), anchor: .center) }
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(theme.colors.canvas).navigationTitle(metadata.map { pane in Text(pane.title) } ?? Text(""))
             .navigationSubtitle(metadata?.subtitle.map { Text($0) } ?? Text(""))
     }
@@ -269,16 +308,22 @@ private struct SettingsTargetModifier: ViewModifier {
     let id: String
 
     @Environment(\.settingsReveal) private var reveal
+    @Environment(\.settingsScope) private var scope
+    @Environment(\.navigationContext) private var navigation
     @FocusState private var isFocused: Bool
     @AccessibilityFocusState private var hasAccessibilityFocus: Bool
 
     func body(content: Content) -> some View {
-        content.id(id).focused($isFocused).accessibilityFocused($hasAccessibilityFocus).onChange(of: reveal, initial: true) { _, destination in
-            switch destination?.location.row {
-            case let row? where row == id:
-                isFocused = true
-                hasAccessibilityFocus = true
-            default: break
+        let key = scope.map { SettingsScrollID(address: $0.navigation.address, pane: $0.pane, row: id) }
+        let destination = reveal.flatMap { $0.target == key ? $0 : nil }
+
+        return content.id(key.map { AnyHashable($0) } ?? AnyHashable(id)).focused($isFocused).accessibilityFocused($hasAccessibilityFocus).background {
+            (destination?.isPending == true ? destination : nil).map { request in
+                ScrollRevealAnchor(isPending: { request.isPending && scope?.navigation.isCurrent() == true && navigation?.isCurrent() != false }) {
+                    request.isPending = false
+                    isFocused = true
+                    hasAccessibilityFocus = true
+                }.allowsHitTesting(false).accessibilityHidden(true)
             }
         }
     }

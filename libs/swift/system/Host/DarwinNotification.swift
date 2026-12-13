@@ -1,18 +1,13 @@
 internal import Darwin
 public import Dispatch
 public import Encoding
+internal import Foundation
 internal import OrderedCollections
 internal import notify
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-public struct NotifyStatus: StatusCode {
-    public let code: UInt32
-
-    public init(_ code: UInt32) { self.code = code }
-
-    public static var errorDomain: String { "com.apple.notify" }
-
+@ErrorStorage(UInt32.self, domain: "com.apple.notify") public struct NotifyStatus: StatusCode {
     public var name: String {
         switch Int32(bitPattern: code) {
         case NOTIFY_STATUS_OK: "ok"
@@ -58,9 +53,9 @@ public struct DarwinNotification: ~Copyable, Sendable {
         }
     }
 
-    public mutating func set(state: UInt64) throws(DomainError<HostReason>) {
+    public mutating func set(state: UInt64) throws(HostError) {
         let name = name
-        let current: UInt64 = try DomainError<HostReason>.catching(subject: name, as: HostReason.notify) { () throws(NotifyStatus) in
+        let current: UInt64 = try HostError.catching(subject: name, as: HostError.Reason.notify) { () throws(NotifyStatus) in
             let holding: Int32 =
                 switch token {
                 case let registered?: registered
@@ -84,9 +79,9 @@ public struct DarwinNotification: ~Copyable, Sendable {
     }
 
     private static func validate(_ name: String) throws(NotifyStatus) {
-        switch name.utf8.contains(0) {
-        case true: throw NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME))
-        case false: break
+        switch name.utf8.firstIndex(of: 0) {
+        case .some: throw NotifyStatus(UInt32(NOTIFY_STATUS_INVALID_NAME))
+        case nil: break
         }
     }
 
@@ -105,15 +100,15 @@ public struct DarwinNotification: ~Copyable, Sendable {
 
     // --- [DELIVERY]
 
-    public func post() throws(DomainError<HostReason>) {
+    public func post() throws(HostError) {
         try Self.validatePostPermission(name: name, euid: geteuid())
-        try DomainError<HostReason>.catching(subject: name, as: HostReason.notify) { () throws(NotifyStatus) in
+        try HostError.catching(subject: name, as: HostError.Reason.notify) { () throws(NotifyStatus) in
             try Self.validate(name)
             try Self.check(unsafe notify_post(name))
         }
     }
 
-    static func validatePostPermission(name: String, euid: uid_t) throws(DomainError<HostReason>) {
+    static func validatePostPermission(name: String, euid: uid_t) throws(HostError) {
         let own = "user.uid.\(euid)"
         let reserved: Bool = name.hasPrefix("com.apple.system.") || (name.hasPrefix("user.uid.") && name != own && !name.hasPrefix(own + "."))
         switch euid {

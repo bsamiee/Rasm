@@ -1,6 +1,6 @@
 public import Color
 public import CoreTransferable
-public import Encoding
+internal import Encoding
 public import Foundation
 public import SwiftUI
 internal import UniformTypeIdentifiers
@@ -53,7 +53,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
 
     private enum Ancestor {
         case document(ThemeDocument)
-        case resolved(Result<Resolved, DomainError<ThemeReason>>)
+        case resolved(Result<Resolved, ThemeError>)
     }
 
     public static let currentVersion = 1
@@ -91,7 +91,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             throw DecodingError.dataCorrupted(
                 .init(
                     codingPath: fields.codingPath + [CodingKeys.schemaVersion], debugDescription: "Unsupported theme schema version \(version)",
-                    underlyingError: DomainError<ThemeReason>(subject: String(version), reason: .unsupportedVersion(version))))
+                    underlyingError: ThemeError(subject: String(version), reason: .unsupportedVersion(version))))
         }
         try decoder.rejectUnknownKeys(CodingKeys.self)
         let id = try fields.decode(UUID.self, forKey: .id)
@@ -143,7 +143,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             var palette = solvedPalette ?? inherited.colors
             palette.washOverrides = inherited.colors.washOverrides
             palette.chartOverride = inherited.colors.chartOverride
-            palette.systemAccent = inherited.colors.systemAccent
+            palette.systemColors = inherited.colors.systemColors
             palette.scopedAccent = inherited.colors.scopedAccent
             palette.overrides = inherited.colors.overrides.merging(palette.overrides) { _, solved in solved }
             let roleOverrides = Dictionary(
@@ -152,24 +152,20 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                     return (role, AdaptiveColor(overrides: layers, fallback: palette.unresolved(role)))
                 })
             palette.overrides.merge(roleOverrides) { _, child in child }
-            let baseSpacing = document.metrics?.density?.spacingScale ?? inherited.spacing
-            let spacing = baseSpacing.with(item: document.metrics?.itemSpacing, contentPadding: document.metrics?.contentPadding)
-            let baseRadii = document.metrics?.density?.cornerRadii ?? inherited.radii
-            let radii = baseRadii.with(fixedRadius: document.metrics?.cornerRadius)
-            let typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
-            var surface = inherited.surface
-            surface.defaultDensity = document.metrics?.density ?? surface.defaultDensity
-            surface.usesConcentricCorners = surface.usesConcentricCorners && document.metrics?.cornerRadius == nil
-            return Theme(colors: palette, typography: typography, spacing: spacing, radii: radii, elevation: inherited.elevation, motion: inherited.motion, surface: surface)
+            var theme = inherited
+            theme.colors = palette
+            theme.typography = document.typography?.merging(over: inherited.typography) ?? inherited.typography
+            document.metrics.map { theme.apply($0) }
+            return theme
         }
     }
 
-    public func resolve(lookingUp lookup: (UUID) -> Self?) throws(DomainError<ThemeReason>) -> Resolved {
-        var memo: [UUID: Result<Resolved, DomainError<ThemeReason>>] = [:]
+    public func resolve(lookingUp lookup: (UUID) -> Self?) throws(ThemeError) -> Resolved {
+        var memo: [UUID: Result<Resolved, ThemeError>] = [:]
         return try resolve(lookingUp: lookup, memo: &memo).get()
     }
 
-    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, DomainError<ThemeReason>>]) -> Result<Resolved, DomainError<ThemeReason>> {
+    package func resolve(lookingUp lookup: (UUID) -> Self?, memo: inout [UUID: Result<Resolved, ThemeError>]) -> Result<Resolved, ThemeError> {
         memo[id]
             ?? {
                 let ancestors = withoutActuallyEscaping(lookup) { lookup in
@@ -191,7 +187,7 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
                             return current
                         })
                 }
-                let inherited: Result<Resolved?, DomainError<ThemeReason>> = ancestors.dropFirst().reversed().reduce(.success(nil)) { resolved, ancestor in
+                let inherited: Result<Resolved?, ThemeError> = ancestors.dropFirst().reversed().reduce(.success(nil)) { resolved, ancestor in
                     switch ancestor {
                     case .resolved(let result): result.map(Optional.some)
                     case .document(let document):
@@ -208,13 +204,13 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
             }()
     }
 
-    private func resolving(over inherited: Resolved?) -> Result<Resolved, DomainError<ThemeReason>> {
+    private func resolving(over inherited: Resolved?) -> Result<Resolved, ThemeError> {
         let channels = colors.mapValues { layer in layer.mapValues(Self.channels) }
         return Self.invalidField(name: name, colors: channels).map { invalid in Result.failure(.init(document: id, reason: invalid.key == .name ? .invalidName(id) : .invalidColor(id))) }
             ?? merging(over: inherited)
     }
 
-    private func merging(over inherited: Resolved?) -> Result<Resolved, DomainError<ThemeReason>> {
+    private func merging(over inherited: Resolved?) -> Result<Resolved, ThemeError> {
         let flattened = Dictionary(
             uniqueKeysWithValues: Appearance.resolvedCases.map { appearance in
                 let base = inherited?.document.colors[appearance] ?? [:]
@@ -225,22 +221,20 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
         let mergedVariant = variant ?? inherited?.document.variant
         let mergedMetrics = metrics?.merging(over: inherited?.document.metrics) ?? inherited?.document.metrics
         let mergedTypography = typography?.merging(over: inherited?.document.typography) ?? inherited?.document.typography
-        let solvedPalette: Result<Palette?, DomainError<ColorReason>> =
+        let solvedPalette: Result<Palette?, ColorError> =
             switch (seeds, variant) {
             case (nil, nil): .success(inherited?.solvedPalette)
-            default: Result { () throws(DomainError<ColorReason>) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.seeds, variant: mergedVariant ?? .fidelity) }
+            default: Result { () throws(ColorError) in try Palette(seeds: mergedSeeds ?? SolvedColorScheme.default.seeds, variant: mergedVariant ?? .fidelity) }
             }
         let resolvedDocument = Self(name: name, id: id, colors: flattened, seeds: mergedSeeds, variant: mergedVariant, metrics: mergedMetrics, typography: mergedTypography)
 
-        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { DomainError<ThemeReason>(document: id, reason: .colorScheme($0)) }
+        return solvedPalette.map { Resolved(document: resolvedDocument, solvedPalette: $0) }.mapError { ThemeError(document: id, reason: .colorScheme($0)) }
     }
 
     // --- [TRANSFER]
 
-    public func encoded() throws(DomainError<ThemeReason>) -> Data {
-        let data = try DomainError<ThemeReason>.catching(subject: id.uuidString, as: { (error: any Error) in .encoding(error as NSError) }) {
-            try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self))
-        }
+    public func encoded() throws(ThemeError) -> Data {
+        let data = try ThemeError.catching(subject: id.uuidString) { try JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes, .prettyPrinted]).encode(FiniteFloatEncoder(self)) }
         return switch data.count {
         case ...Self.maximumDocumentBytes: data
         default: throw .init(document: id, reason: .oversizedDocument(id, bytes: data.count))
@@ -271,13 +265,13 @@ extension ThemeDocument.Resolved: Transferable {
 
 struct ThemeDocumentModifier: ViewModifier {
     @Environment(\.configuredTheme) private var inherited
-    @Environment(\.systemAccent) private var systemAccent
+    @Environment(\.systemColors) private var systemColors
 
     let document: ThemeDocument.Resolved?
 
     func body(content: Content) -> some View {
         var base = inherited
-        base.colors.systemAccent = systemAccent
+        base.colors.systemColors = systemColors
         return content.environment(\.theme, document?.applying(to: base) ?? base)
     }
 }

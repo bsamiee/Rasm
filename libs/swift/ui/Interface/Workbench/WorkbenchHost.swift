@@ -237,7 +237,7 @@ extension CommandID {
     private var windowObservations: [NotificationCenter.ObservationToken] = []
     private var focusTask: Task<Void, Never>?
     private var pendingFocus: Pane?
-    private var requestedFocus: Pane?
+    fileprivate private(set) var requestedFocus: Pane?
     private var reportedFocus: Pane?
 
     private final class Responder {
@@ -364,13 +364,9 @@ extension CommandID {
     // --- [FOCUS]
 
     fileprivate func requestFocus(_ pane: Pane?) {
-        switch pane {
-        case requestedFocus: break
-        default:
-            requestedFocus = pane
-            pendingFocus = pane
-            scheduleFocus()
-        }
+        requestedFocus = pane
+        pendingFocus = pane
+        scheduleFocus()
     }
 
     private func attach(to window: NSWindow?) {
@@ -385,12 +381,6 @@ extension CommandID {
                 ]
             } ?? []
         scheduleFocus()
-    }
-
-    private func preserveFocus(in updated: SplitTree<Pane>) {
-        let responder = currentResponder()
-        let visible = updated.visiblePanes
-        pendingFocus = (pendingFocus ?? responder).flatMap { pane in visible.contains(pane) ? pane : nil }
     }
 
     private func currentResponder() -> Pane? {
@@ -421,12 +411,14 @@ extension CommandID {
             switch root {
             case let root? where (unsafe root.window === window) && !root.isHiddenOrHasHiddenAncestor && !root.bounds.isEmpty:
                 let remembered = paneResponders[pane]?.view
+                @MainActor func containsFocus() -> Bool { FocusTrap.containsResponder(window.firstResponder, inside: root) }
                 let restored =
                     responder == pane
-                    || remembered.map { view in (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view) } == true
-                    || tabSlots(in: root).contains { slot in slot.focusContent(in: window) } || FocusTrap.focusInitialTarget(inside: root, in: window)
-                    || (root.acceptsFirstResponder && window.makeFirstResponder(root))
-                pendingFocus = restored ? nil : pane
+                    || remembered.map { view in (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view) && containsFocus() }
+                        == true
+                    || tabSlots(in: root).contains { slot in slot.focusContent(in: window) } || (FocusTrap.focusInitialTarget(inside: root, in: window) && containsFocus())
+                    || (root.acceptsFirstResponder && window.makeFirstResponder(root) && containsFocus())
+                pendingFocus = restored || currentResponder() != nil ? nil : pane
             default: break
             }
         default: break
@@ -523,12 +515,14 @@ extension CommandID {
         case (true, _, _): break
         case (false, _, _):
             stopAnimation()
-            preserveFocus(in: updated)
+            let keepsHierarchy = previous.hasSameTopology(as: updated)
+            let visible = updated.visiblePanes
+            pendingFocus = (pendingFocus ?? (keepsHierarchy ? nil : currentResponder())).flatMap { pane in visible.contains(pane) ? pane : nil }
             tree = updated
             let retained = Set(updated.leaves)
             liveHosts = liveHosts.filter { pane, _ in retained.contains(pane) }
             paneResponders = paneResponders.filter { pane, _ in retained.contains(pane) }
-            switch (isViewLoaded, previous.hasSameTopology(as: updated)) {
+            switch (isViewLoaded, keepsHierarchy) {
             case (true, true): resolvePositions(from: previous, animated: animated)
             case (true, false): rebuildHierarchy()
             default: break
@@ -722,11 +716,13 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private let visibilityID: ((Pane) -> CommandID?)?
     private let content: @MainActor (Pane) -> Content
     private var canSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
+    private var restoreLayout: (@MainActor (NavigationDirection, WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane>)?
     private var top: [NSViewController] = []
     private var bottom: [NSViewController] = []
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.commandScopeDepth) private var commandScopeDepth
     @SceneStorage private var storedLayout: Data?
 
     @State private var history: SplitTreeHistory<Pane>
@@ -789,6 +785,12 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         return workbench
     }
 
+    func restoresLayout(_ restore: @escaping @MainActor (NavigationDirection, WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane>) -> Self {
+        var workbench = self
+        workbench.restoreLayout = restore
+        return workbench
+    }
+
     public func accessories(top: [NSViewController] = [], bottom: [NSViewController] = []) -> Self {
         var workbench = self
         workbench.top = top
@@ -800,7 +802,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 
     public var body: some View {
         let available = Set(panes)
-        let declared = ForEach(panes, id: \.self) { pane in content(pane).containerValue(\.workbenchPaneID, ConcurrencyExtras.AnyHashableSendable(pane)) }
+        let active = windowState?.wrappedValue.activePane ?? activePane ?? history.current.visiblePanes.first
+        let declared = ForEach(panes, id: \.self) { pane in
+            content(pane).environment(\.commandScopeDepth, pane == active ? commandScopeDepth.map { $0 + 1 } : nil).containerValue(\.workbenchPaneID, ConcurrencyExtras.AnyHashableSendable(pane))
+        }
         return Group(subviews: declared) { children in mounted(children, available: available) }.onAppear {
             switch (hydrated, storedLayout.flatMap { persistence?.decode($0) }) {
             case (false, let saved?):
@@ -862,40 +867,37 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                 case let entry?: await close(entry.id, descriptor: entry.descriptor)
                 case nil: break
                 }
-            },
+            }.targeting(activePane),
             Command(.zoomPane, zoomTitle, systemImage: zoomed ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", isEnabled: activePane != nil && tree.count > 1) {
                 commit(history.current.settingZoom(zoomed ? nil : activePane))
-            },
+            }.targeting(activePane),
             Command(.equalizePanes, LocalizedStringResource("Equalize Panels", bundle: .module), systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
                 commit(history.current.equalized(), animated: true)
             },
             Command(.undoLayout, LocalizedStringResource("Undo Layout Change", bundle: .module), systemImage: "arrow.uturn.backward", isEnabled: history.canUndo) {
-                history.undoing().map { publish($0) }
+                history.undoing().map { publish($0, traversing: .back) }
             },
             Command(.redoLayout, LocalizedStringResource("Redo Layout Change", bundle: .module), systemImage: "arrow.uturn.forward", isEnabled: history.canRedo) {
-                history.redoing().map { publish($0) }
+                history.redoing().map { publish($0, traversing: .forward) }
             },
             Command(.previousPane, LocalizedStringResource("Previous Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
                 publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .back))
-            },
+            }.targeting(activePane),
             Command(.nextPane, LocalizedStringResource("Next Panel", bundle: .module), isEnabled: tree.visiblePanes.count > 1) {
                 publish(history, activating: history.current.orderedNeighbor(of: activePane, direction: .forward))
-            }
+            }.targeting(activePane)
         ]
             + (standard.map { standard in
-                [Command(.resetLayout, LocalizedStringResource("Reset Panel Layout", bundle: .module), systemImage: "arrow.counterclockwise", isEnabled: tree != standard) { commit(standard) }]
+                let canInsert = tree.isEmpty || insertion(in: tree, beside: activePane) != nil
+                return [Command(.resetLayout, LocalizedStringResource("Reset Panel Layout", bundle: .module), systemImage: "arrow.counterclockwise", isEnabled: tree != standard) { commit(standard) }]
                     + entries.values.compactMap { entry in
                         let title = String(localized: entry.descriptor?.title ?? "\(String(describing: entry.id))")
                         let hides = tree.contains(entry.id) && frames[entry.id]?.isEmpty != true
                         let label: LocalizedStringResource = hides ? LocalizedStringResource("Hide \(title)", bundle: .module) : LocalizedStringResource("Show \(title)", bundle: .module)
-                        return visibilityID?(entry.id).map { id in
-                            Command(id, label, systemImage: entry.descriptor?.systemImage, isEnabled: !hides || entry.descriptor?.isPinned != true) {
-                                switch history.current.settingZoom(nil).visiblePanes.first(where: { $0 == entry.id }) {
-                                case let pane?: await close(pane, descriptor: entry.descriptor)
-                                case nil: show(entry.id, beside: activePane)
-                                }
-                            }
-                        }
+                        let enabled = hides ? entry.descriptor?.isPinned != true && !closing.contains(entry.id) : tree.contains(entry.id) || canInsert
+                        let hide: @MainActor @Sendable () async -> Void = { await close(entry.id, descriptor: entry.descriptor) }
+                        let reveal: @MainActor @Sendable () async -> Void = { show(entry.id, beside: activePane) }
+                        return visibilityID?(entry.id).map { id in Command(id, label, systemImage: entry.descriptor?.systemImage, isEnabled: enabled, action: hides ? hide : reveal).targeting(hides) }
                     }
             } ?? [])
     }
@@ -903,7 +905,11 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     private func paneView(_ pane: Pane, entry: Entry?, entries: OrderedDictionary<Pane, Entry>, tree: SplitTree<Pane>, isActive: Bool) -> some View {
         let descriptor = entry?.descriptor
         return WorkbenchPaneView(
-            descriptor: descriptor, content: entry?.content, isActive: isActive, onActivate: { publish(history, activating: pane) }, onClose: { closeRequest = pane },
+            descriptor: descriptor, content: entry?.content, isActive: isActive,
+            onActivate: {
+                window.requestFocus?(pane)
+                publish(history, activating: pane)
+            }, onClose: { closeRequest = pane },
             onMoveFocus: { direction in
                 switch window.neighbor?(pane, direction) {
                 case let target?: publish(history, activating: target)
@@ -935,9 +941,10 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         publish(update, activating: pane)
     }
 
-    private func publish(_ next: SplitTreeHistory<Pane>, activating pane: Pane? = nil) {
-        let state = WorkbenchWindowState(history.current, activePane: activePane).replacingTree(next.current, activating: pane)
+    private func publish(_ next: SplitTreeHistory<Pane>, activating pane: Pane? = nil, traversing direction: NavigationDirection? = nil) {
+        let proposed = WorkbenchWindowState(history.current, activePane: activePane).replacingTree(next.current, activating: pane)
         history = next
+        let state = direction.flatMap { restoreLayout?($0, proposed) } ?? proposed
         activePane = state.activePane
         layout.flatMap { binding in binding.wrappedValue == next.current ? nil : binding }.map { binding in binding.wrappedValue = next.current }
         windowState.flatMap { binding in binding.wrappedValue == state ? nil : binding }.map { binding in binding.wrappedValue = state }
@@ -947,14 +954,19 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 
     private func show(_ pane: Pane, beside target: Pane?) {
         let current = history.current
-        let anchor = target ?? current.leaves.first
         let next: SplitTree<Pane> =
-            switch (current.contains(pane), anchor) {
+            switch (current.contains(pane), current.isEmpty) {
             case (true, _): current.revealing(pane)
-            case (false, let anchor?): current.inserting(pane, relativeTo: anchor, placement: .trailing, allows: canSplit)
-            case (false, nil): SplitTree(pane: pane)
+            case (false, true): SplitTree(pane: pane)
+            case (false, false): insertion(in: current, beside: target).map { anchor, placement in current.inserting(pane, relativeTo: anchor, placement: placement) } ?? current
             }
         commit(next, activating: pane)
+    }
+
+    private func insertion(in tree: SplitTree<Pane>, beside target: Pane?) -> (Pane, SplitPlacement)? {
+        let anchors = ((target.map { [$0] } ?? []) + tree.leaves).uniqued().filter(tree.contains)
+        let placements = [SplitPlacement.trailing] + SplitPlacement.allCases.filter { $0 != .trailing }
+        return product(anchors, placements).first { anchor, placement in canSplit(anchor, placement) }
     }
 
     private func canMove(_ pane: Pane, onto target: Pane, zone: SplitDropZone, in tree: SplitTree<Pane>) -> Bool {
@@ -990,6 +1002,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 @MainActor final class WorkbenchWindow<Pane> {
     weak var window: NSWindow?
     var neighbor: ((Pane, MoveCommandDirection) -> Pane?)?
+    var requestFocus: ((Pane) -> Void)?
 
     func confirmClose(_ prompt: LocalizedStringResource, overlays: OverlayController?) async -> Bool {
         switch (overlays, window) {
@@ -1005,13 +1018,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
     }
 }
 
-struct WorkbenchHostedContent<Content: View>: View {
-    let content: Content
-    let environment: EnvironmentValues
-
-    var body: some View { content.environment(\.self, environment) }
-}
-
 private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewControllerRepresentable {
     let tree: SplitTree<Pane>
     let activePane: Pane?
@@ -1025,10 +1031,11 @@ private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>:
     let onFocusChanged: @MainActor (Pane) -> Void
     let content: @MainActor (Pane) -> Content
 
-    func makeNSViewController(context: Context) -> WorkbenchSplitViewController<Pane, WorkbenchHostedContent<Content>> {
+    func makeNSViewController(context: Context) -> WorkbenchSplitViewController<Pane, ScopedHostedContent<Content>> {
         let environment = context.environment
-        let controller = WorkbenchSplitViewController(tree: tree) { pane in WorkbenchHostedContent(content: content(pane), environment: environment) }
+        let controller = WorkbenchSplitViewController(tree: tree) { pane in ScopedHostedContent(content: content(pane), environment: environment) }
         window.neighbor = { [weak controller] pane, direction in controller?.neighbor(of: pane, toward: direction) }
+        window.requestFocus = { [weak controller] pane in controller?.requestFocus(pane) }
         controller.onTreeChanged = onTreeChanged
         controller.onFocusChanged = onFocusChanged
         controller.configure(sizes: sizes, top: top, bottom: bottom)
@@ -1036,15 +1043,18 @@ private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>:
         return controller
     }
 
-    func updateNSViewController(_ controller: WorkbenchSplitViewController<Pane, WorkbenchHostedContent<Content>>, context: Context) {
+    func updateNSViewController(_ controller: WorkbenchSplitViewController<Pane, ScopedHostedContent<Content>>, context: Context) {
         let environment = context.environment
         controller.onTreeChanged = onTreeChanged
         controller.onFocusChanged = onFocusChanged
-        controller.contentBuilder = { pane in WorkbenchHostedContent(content: content(pane), environment: environment) }
+        controller.contentBuilder = { pane in ScopedHostedContent(content: content(pane), environment: environment) }
         controller.applyTree(tree, motionPolicy: motionPolicy, animated: animated)
         controller.configure(sizes: sizes, top: top, bottom: bottom)
         controller.liveHosts.forEach { pane, host in host.rootView = controller.contentBuilder(pane) }
-        controller.requestFocus(activePane)
+        switch activePane {
+        case controller.requestedFocus: break
+        default: controller.requestFocus(activePane)
+        }
     }
 }
 

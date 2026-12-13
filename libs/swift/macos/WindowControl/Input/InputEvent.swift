@@ -4,6 +4,7 @@ internal import Foundation
 internal import Desktop
 internal import Keyboard
 internal import Tagged
+internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -69,6 +70,12 @@ struct TrackpadGestureEvent: Hashable, Sendable {
         case rotation(radians: Double, fingerCount: Int)
     }
 
+    struct Session: Hashable, Sendable {
+        let id: UUID
+        let senderID: UInt64?
+        let startedAt: Duration
+    }
+
     let deviceID: UInt64
     let kind: Kind
     let phase: InputTriggerPhase
@@ -76,6 +83,7 @@ struct TrackpadGestureEvent: Hashable, Sendable {
     var centroid = CGPoint.zero
     var timestamp = Duration.zero
     var pinchSteps = 0
+    var session: Session?
 }
 
 struct ZonePreview: Hashable, Sendable {
@@ -93,13 +101,17 @@ struct DragHoverEvent: Hashable, Sendable {
     var dragKind = DragKind.move
     var deltaFromOrigin = CGVector.zero
     var isModifierDrag = false
+    var nativeResize: WindowRecord?
     var multiZoneSpanningRequested = false
     var snapPreview: EdgeSnapState?
     var zonePreview: ZonePreview?
-    var dropZone: DropZone?
+    var dropTarget: DragDropTarget?
+
+    var dropZone: DropZone? { dropTarget?.zone }
 }
 
 @CasePathable enum InputEvent: Hashable, Sendable {
+    case hotKeyAvailabilityChanged
     case hotKey(bindingID: UUID, shortcut: SystemShortcut, kind: GlobalHotKeyEventKind)
     case switcherKey(SwitcherKeyEvent)
     case modifierTrigger(ModifierTriggerEvent)

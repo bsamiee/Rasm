@@ -28,6 +28,7 @@ validated            = { workspace = true }
 derive-where         = { workspace = true }
 derive_more          = { workspace = true }
 strum                = { workspace = true }
+enum-map             = { workspace = true }
 indexmap             = { workspace = true }
 itertools            = { workspace = true }
 rasn                 = { workspace = true }

@@ -46,6 +46,9 @@
                 "hosts": {
                     "config": "hosting.config.ts"
                 },
+                "codegenTargets": [
+                    "install"
+                ],
                 "packages": {
                     "minio": {
                         "source": "terraform-provider",

@@ -18,6 +18,22 @@ public enum RovingDelta: Equatable, Hashable, Sendable {
     case end
     case pageUp(Int = 5)
     case pageDown(Int = 5)
+
+    static let keys: Set<KeyEquivalent> = [.upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .pageUp, .pageDown]
+
+    static func movement(for key: KeyEquivalent, axes: Axis.Set, layoutDirection: LayoutDirection, pageSize: Int? = nil) -> Self? {
+        switch (key, layoutDirection) {
+        case (.upArrow, _) where axes.contains(.vertical): .up
+        case (.downArrow, _) where axes.contains(.vertical): .down
+        case (.leftArrow, .leftToRight) where axes.contains(.horizontal), (.rightArrow, .rightToLeft) where axes.contains(.horizontal): .left
+        case (.rightArrow, .leftToRight) where axes.contains(.horizontal), (.leftArrow, .rightToLeft) where axes.contains(.horizontal): .right
+        case (.home, _): .home
+        case (.end, _): .end
+        case (.pageUp, _) where axes.contains(.vertical): pageSize.map { .pageUp($0) } ?? .pageUp()
+        case (.pageDown, _) where axes.contains(.vertical): pageSize.map { .pageDown($0) } ?? .pageDown()
+        default: nil
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -115,25 +131,9 @@ private struct RovingMoveModifier: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
 
     func body(content: Content) -> some View {
-        content.onMoveCommand { direction in
-            let delta: RovingDelta? =
-                switch (isEnabled, direction, layoutDirection) {
-                case (true, .up, _) where axes.contains(.vertical): .up
-                case (true, .down, _) where axes.contains(.vertical): .down
-                case (true, .left, .leftToRight) where axes.contains(.horizontal), (true, .right, .rightToLeft) where axes.contains(.horizontal): .left
-                case (true, .right, .leftToRight) where axes.contains(.horizontal), (true, .left, .rightToLeft) where axes.contains(.horizontal): .right
-                default: nil
-                }
-            _ = delta.map(perform)
-        }.onKeyPress(keys: [.home, .end, .pageUp, .pageDown], phases: [.down, .repeat]) { press in
-            let delta: RovingDelta? =
-                switch (isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option]), press.key) {
-                case (true, .home): .home
-                case (true, .end): .end
-                case (true, .pageUp) where axes.contains(.vertical): .pageUp()
-                case (true, .pageDown) where axes.contains(.vertical): .pageDown()
-                default: nil
-                }
+        content.onKeyPress(keys: RovingDelta.keys, phases: [.down, .repeat]) { press in
+            let allowed = isEnabled && press.modifiers.isDisjoint(with: [.command, .control, .option])
+            let delta = allowed ? RovingDelta.movement(for: press.key, axes: axes, layoutDirection: layoutDirection) : nil
             return delta.map(perform) == true ? .handled : .ignored
         }
     }

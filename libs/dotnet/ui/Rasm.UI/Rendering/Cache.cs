@@ -232,8 +232,8 @@ internal sealed class PaintCache : IDisposable {
             let under = layout.Inner.Background
             let theme = layout.Cascade.Theme
             let key = source.Animated
-                ? new ArtKey(source, source.Shaded(under), None, [], [])
-                : new ArtKey(source, source.Shaded(under),
+                ? (ArtKey)new ArtKey.Lottie(source, source.Shaded(under))
+                : new ArtKey.Vector(source, source.Shaded(under),
                     source.Tinted ? None : theme.Color(layout.Style.Text, layout.Style).Map(resting => (SKColor)theme.Legible(layout.Style, under, resting, Tone.Border)),
                     toHashMap(toSeq(source.Classes.AsIterable()).Choose(pair => theme.Color(pair.Value, layout.Style).Map(resolved => (pair.Key, (SKColor)resolved)))), theme.Chrome)
             select (Shown: (layout, source), Media: Arts.GetOrAdd(key, () => _media.Load(key)))).Strict();
@@ -264,7 +264,8 @@ internal sealed class PaintCache : IDisposable {
             encoded: static (held, encoded) =>
                 from kept in held.Cache._retained
                 from frames in held.Cache.Decoded.Find(Decoding.Requested(held.Layout, held.Image, encoded, kept.Scale))
-                select frames.At(held.Now));
+                from frame in frames.At(held.Now)
+                select frame);
 
     public void Dispose() => (_sceneSlots + _frameSlots).Iter(static slot => slot.Dispose());
 }

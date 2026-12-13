@@ -64,12 +64,12 @@ inline constexpr auto tile_count_of = [](rasm_vector_tile_uniforms uniforms) sta
 };
 
 inline constexpr auto compact = [](const Compute_harness& harness,
-                                   const rasm_vector_tile_uniforms uniforms,
-                                   std::span<const rasm_vector_primitive> primitives,
-                                   std::span<const std::uint32_t> molecules,
-                                   std::span<const std::uint32_t> initial,
-                                   std::span<const rasm_vector_clip_span> clip_spans = {},
-                                   std::span<const rasm_vector_clip> clips = {}) {
+                                    const rasm_vector_tile_uniforms uniforms,
+                                    std::span<const rasm_vector_primitive> primitives,
+                                    std::span<const std::uint32_t> molecules,
+                                    std::span<const std::uint32_t> initial,
+                                    std::span<const rasm_vector_clip_span> clip_spans = {},
+                                    std::span<const rasm_vector_clip> clips = {}) {
     const std::size_t tiles = tile_count_of(uniforms);
     const std::vector<rasm_vector_tile_bin> bins(tiles);
     const std::vector<rasm_vector_clip_span> unclipped(primitives.size());
@@ -108,21 +108,19 @@ TEST_CASE("Tile count, prefix and scatter preserve painter order and exact compa
         constexpr auto sentinel = UINT32_MAX;
         const std::array<simd_float4, 6> bounds{{{2, 2, 1, 1}, {11, 2, 1, 1}, {3, 3, 1, 1}, {4, 4, 1, 1}, {10, 10, 1, 1}, {12, 12, 1, 1}}};
         const std::array widths{0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 2.0F};
-        const auto visible = std::views::zip(bounds, widths)
-                             | std::views::transform([](const auto& row) {
-                                   const auto& [box, width] = row;
-                                   return rasm_vector_primitive{
-                                       .bounds = box,
-                                       .fill_color = {},
-                                       .stroke_color = {},
-                                       .molecule_offset = 0,
-                                       .quad_count = 0,
-                                       .stroke_width = width,
-                                       .fill_rule = rasm_vector_fill_rule_non_zero,
-                                       .blend_mode = blending_mode_code_normal,
-                                   };
-                               })
-                             | std::ranges::to<std::vector>();
+        const auto visible = std::views::zip(bounds, widths) | std::views::transform([](const auto& row) {
+            const auto& [box, width] = row;
+            return rasm_vector_primitive{
+                .bounds = box,
+                .fill_color = {},
+                .stroke_color = {},
+                .molecule_offset = 0,
+                .quad_count = 0,
+                .stroke_width = width,
+                .fill_rule = rasm_vector_fill_rule_non_zero,
+                .blend_mode = blending_mode_code_normal,
+            };
+        }) | std::ranges::to<std::vector>();
         const rasm_vector_primitive offscreen{
             .bounds = {-100, -100, 1, 1},
             .fill_color = {},
@@ -133,11 +131,9 @@ TEST_CASE("Tile count, prefix and scatter preserve painter order and exact compa
             .fill_rule = rasm_vector_fill_rule_non_zero,
             .blend_mode = blending_mode_code_normal,
         };
-        const auto primitives = std::views::indices(visible.size() + 33UZ)
-                                | std::views::transform([&](std::size_t index) { return index < visible.size()           ? visible[index]
-                                                                                        : index == visible.size() + 32UZ ? visible.front()
-                                                                                                                         : offscreen; })
-                                | std::ranges::to<std::vector>();
+        const auto primitives = std::views::indices(visible.size() + 33UZ) | std::views::transform([&](std::size_t index) {
+            return index < visible.size() ? visible[index] : index == visible.size() + 32UZ ? visible.front() : offscreen;
+        }) | std::ranges::to<std::vector>();
         const auto uniforms = rasm_vector_tile_uniforms{
             .background_color = {},
             .viewport_width = viewport,
@@ -249,15 +245,13 @@ TEST_CASE("Compute resolve applies parity to repeated and disconnected contours 
         const auto bindings =
             compact(harness, uniforms, primitives, molecules, std::array<std::uint32_t, std::size_t(((width - 1U) / tile_size) + 1U) * std::size_t(((height - 1U) / tile_size) + 1U)>{});
         const auto pixels = rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
-        const auto expected = std::views::iota(0U, width * height)
-                              | std::views::transform([=](std::uint32_t index) {
-                                    const auto col = index % width;
-                                    const auto row = index / width;
-                                    const bool repeated = rule == rasm_vector_fill_rule_non_zero && col >= 1U && col < 5U && row >= 1U && row < 4U;
-                                    const bool disconnected = col >= 7U && col < 11U && row < 3U;
-                                    return repeated || disconnected ? red_over_blue : backdrop;
-                                })
-                              | std::ranges::to<std::vector>();
+        const auto expected = std::views::iota(0U, width * height) | std::views::transform([=](std::uint32_t index) {
+            const auto col = index % width;
+            const auto row = index / width;
+            const bool repeated = rule == rasm_vector_fill_rule_non_zero && col >= 1U && col < 5U && row >= 1U && row < 4U;
+            const bool disconnected = col >= 7U && col < 11U && row < 3U;
+            return repeated || disconnected ? red_over_blue : backdrop;
+        }) | std::ranges::to<std::vector>();
         assert_pixels(pixels, expected, half_tolerance);
     }
 }
@@ -333,7 +327,8 @@ TEST_CASE("Compute resolve rasterizes a curved quadratic Bezier lens against its
         const auto pixels = rasterize_chain(harness, uniforms.front(), primitives.front(), points);
         const auto landmarks =
             std::array{std::tuple{8U, 8U, true}, std::tuple{8U, 4U, true}, std::tuple{8U, 11U, true}, std::tuple{8U, 1U, false}, std::tuple{8U, 14U, false}, std::tuple{3U, 4U, false}};
-        for (const auto [col, row, inside] : landmarks) {
+        std::ranges::for_each(landmarks, [&](const auto& landmark) {
+            const auto [col, row, inside] = landmark;
             const double px = double(col) + 0.5;
             const double py = double(row) + 0.5;
             const double norm_x = (px - 8.0) / 6.0;
@@ -341,7 +336,7 @@ TEST_CASE("Compute resolve rasterizes a curved quadratic Bezier lens against its
             REQUIRE((std::abs(py - 8.0) < half_height) == inside);
             CAPTURE(col, row, inside);
             CHECK_THAT(pixels[(row * width) + col], approx_vec(inside ? red_over_blue : backdrop, half_tolerance, 0.0));
-        }
+        });
     }
 }
 
@@ -395,18 +390,16 @@ TEST_CASE("Nested vector clips multiply antialiased masks without changing paint
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const auto bindings = compact(harness, uniforms, primitives, molecules, std::array<std::uint32_t, std::size_t{width / tile_size} * std::size_t{height / tile_size}>{}, clip_spans, clips);
         const auto pixels = rgba32f_pass(harness, "vector_resolve_compute", MTLSizeMake(width, height, 1), bindings);
-        const auto expected = std::views::indices(std::size_t(width) * height)
-                              | std::views::transform([](std::size_t index) {
-                                    const std::size_t col = index % width;
-                                    const std::size_t row = index / width;
-                                    const float px = float(col) + 0.5F;
-                                    const float py = float(row) + 0.5F;
-                                    const float coverage_x = std::clamp(0.5F + std::min(px - 2.25F, 8.25F - px), 0.0F, 1.0F);
-                                    const float coverage_y = std::clamp(0.5F + std::min(py - 1.25F, 5.25F - py), 0.0F, 1.0F);
-                                    const float alpha = 0.5F * coverage_x * coverage_y;
-                                    return std::array{alpha, 0.0F, 0.25F * (1.0F - alpha), alpha + (0.25F * (1.0F - alpha))};
-                                })
-                              | std::ranges::to<std::vector>();
+        const auto expected = std::views::indices(std::size_t(width) * height) | std::views::transform([](std::size_t index) {
+            const std::size_t col = index % width;
+            const std::size_t row = index / width;
+            const float px = float(col) + 0.5F;
+            const float py = float(row) + 0.5F;
+            const float coverage_x = std::clamp(0.5F + std::min(px - 2.25F, 8.25F - px), 0.0F, 1.0F);
+            const float coverage_y = std::clamp(0.5F + std::min(py - 1.25F, 5.25F - py), 0.0F, 1.0F);
+            const float alpha = 0.5F * coverage_x * coverage_y;
+            return std::array{alpha, 0.0F, 0.25F * (1.0F - alpha), alpha + (0.25F * (1.0F - alpha))};
+        }) | std::ranges::to<std::vector>();
         assert_pixels(pixels, expected, half_tolerance);
     }
 }

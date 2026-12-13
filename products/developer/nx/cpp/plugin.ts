@@ -1,4 +1,5 @@
 import { basename, dirname, join, posix } from 'node:path';
+import process, { platform } from 'node:process';
 import { DependencyType, escapeGlob, type RawProjectGraphDependency } from '@nx/devkit';
 import { findProjectForPath, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
@@ -26,7 +27,7 @@ const configured = <R extends { readonly configuration: { readonly name: string 
     configurations: Record.fromIterableWith(held, (row) => [row.configuration.name, optionsOf(row)] as const),
     defaultConfiguration: held[0].configuration.name,
 });
-const allocateWorkflowName = (name: string, allocated: ReadonlySet<string>): string => (allocated.has(name) ? allocateWorkflowName(`workflow-${name}`, allocated) : name);
+const allocateName = (name: string, allocated: ReadonlySet<string>, prefix: 'workflow' | 'family'): string => (allocated.has(name) ? allocateName(`${prefix}-${name}`, allocated, prefix) : name);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,6 +38,11 @@ const plugin = Plugin({
     technology: 'cpp',
     versionActions: true,
     dependencies: true,
+    hooks: {
+        preTasksExecution: (_, { id }) => {
+            process.env['NX_CPP_RUN_ID'] = id;
+        },
+    },
     nodes: (_missed, context) =>
         Effect.fnUntraced(function* (file) {
             const { workspaceRoot, options } = context;
@@ -78,22 +84,31 @@ const plugin = Plugin({
                         workflows.filter(({ name, configure }) => name !== configure),
                         names.union(new Set(workflows.map(Struct.get('name')))),
                         (allocated, workflow) => {
-                            const name = names.has(workflow.name) ? allocateWorkflowName(workflow.name, allocated) : workflow.name;
+                            const name = names.has(workflow.name) ? allocateName(workflow.name, allocated, 'workflow') : workflow.name;
                             return [allocated.union(new Set([name])), { ...workflow, name }] as const;
                         },
                     );
                     const planned = [...configures.map((configure) => workflows.find((workflow) => workflow.name === configure && workflow.configure === configure) ?? plainPlan(configure)), ...aliases];
+                    const testable = new Set(planned.filter(({ test }) => test !== undefined).map(Struct.get('configure')));
                     const readings = Array.getSomes(
                         yield* Effect.forEach(
                             configures,
                             Effect.fnUntraced(function* (preset) {
                                 const record = presets.record(preset);
                                 const reply = yield* source.reply(record);
-                                const [tested, vcpkg] = yield* Effect.all([reply.tested, reply.vcpkg], { concurrency: 'unbounded' });
-                                const { ports, triplets } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: [] }));
+                                const [tested, vcpkg] = yield* Effect.all([reply.failed === undefined && testable.has(preset) ? reply.tested : Effect.succeed(new Map<string, boolean>()), reply.vcpkg], { concurrency: 'unbounded' });
+                                const { ports, triplets, tripletRoots } = Option.getOrElse(vcpkg, () => ({ ports: [], triplets: [], tripletRoots: [] }));
+                                const selectedTriplets = new Set(triplets);
+                                const overlayRoots = new Set(tripletRoots);
                                 const rooted = [
-                                    ...reply.projects.map(({ directories, ...project }) => ({ ...project, manifest: posix.join(project.root, CMakeLists.filename), artifacts: Array.empty<string>(), tested: directories.some((each) => tested.has(each.root) || tested.has(each.directory)) })),
-                                    ...ports.map((port) => ({ ...port, manifest: posix.join(port.root, 'vcpkg.json'), install: false, tested: false })),
+                                    ...reply.projects.map(({ directories, ...project }) => ({
+                                        ...project,
+                                        manifest: posix.join(project.root, CMakeLists.filename),
+                                        artifacts: Array.empty<string>(),
+                                        tested: directories.some(({ directory }) => tested.has(directory)),
+                                        appRuntimeTests: directories.some(({ directory }) => tested.get(directory) === true),
+                                    })),
+                                    ...ports.map((port) => ({ ...port, manifest: posix.join(port.root, 'vcpkg.json'), install: false, tested: false, appRuntimeTests: false })),
                                 ];
                                 const folder = reply.built('.');
                                 const targets = [...reply.targets, ...reply.imported];
@@ -101,7 +116,7 @@ const plugin = Plugin({
                                     const ancestors = NxWorkspace.ancestorsOrSelf(at);
                                     return NxWorkspace.isWorkspacePath(at) && (folder === '.' || !ancestors.includes(folder)) && !Option.exists(reply.manifest, ({ installed }) => ancestors.includes(installed));
                                 };
-                                const observed = Array.dedupe([...rooted.map(Struct.get('manifest')), ...reply.recorded, ...triplets, ...targets.flatMap(({ files, backtraceGraph }) => [...files, ...backtraceGraph.files.map(reply.source)])])
+                                const observed = Array.dedupe([...rooted.map(Struct.get('manifest')), ...reply.recorded, ...triplets, ...targets.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)])])
                                     .filter(sourcePath)
                                     .map(escapeGlob);
                                 const held = new Set((yield* context.glob(observed)).flat());
@@ -132,6 +147,7 @@ const plugin = Plugin({
                                     folder,
                                     buildType: reply.buildType,
                                     inputs,
+                                    memberInputs: inputs.filter((at) => selectedTriplets.has(at) || posix.extname(at) !== '.cmake' || !overlayRoots.has(posix.dirname(at))),
                                     failed: reply.failed,
                                     recorded: reply.recorded,
                                     listed: [...observed, ...reply.globbed.map(Struct.get('glob')).filter(NxWorkspace.isContained)],
@@ -163,6 +179,7 @@ const plugin = Plugin({
                                                 .map((at) => NxWorkspace.fileset(at, '**/*'));
                                             return {
                                                 ...member,
+                                                appRuntimeTests: member.appRuntimeTests || buildable.some(({ type, appRuntime }) => type === 'EXECUTABLE' && appRuntime),
                                                 packed,
                                                 versioned: packed && (yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, member.manifest)), (text) => Effect.isSuccess(new CMakeLists({ text, file: member.manifest }).version))),
                                                 targets: Array.dedupe(buildable.map(Struct.get('name'))),
@@ -170,8 +187,8 @@ const plugin = Plugin({
                                                 hostedBenchmarks: benchmarks.some(({ hosted }) => hosted),
                                                 languages: Array.dedupe(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language')))),
                                                 hasAbstractTargets: own.length > buildable.length,
-                                                artifacts: [...member.artifacts, ...Array.dedupe(buildable.flatMap(({ artifacts = [] }) => artifacts).map(({ path }) => reply.built(path)))],
-                                                inputs: Array.dedupe([...own.flatMap(({ files, backtraceGraph }) => [...files, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
+                                                artifacts: Array.dedupe([...member.artifacts, ...buildable.flatMap(({ artifacts = [], generatedArtifacts }) => [...artifacts.map(({ path }) => reply.built(path)), ...generatedArtifacts])]),
+                                                inputs: Array.dedupe([...own.flatMap(({ files, linkFiles, backtraceGraph }) => [...files, ...linkFiles, ...backtraceGraph.files.map(reply.source)]), ...usage.flatMap(Struct.get('interfaceFiles'))]).filter((at) => held.has(at)),
                                                 includeInputs,
                                             };
                                         }),
@@ -191,18 +208,21 @@ const plugin = Plugin({
                             .map((reading) => ({
                                 ...reading,
                                 ...plan,
-                                outside: reading.inputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree),
+                                outside: reading.memberInputs.filter((input) => (findProjectForPath(input, roots) ?? tree) === tree),
+                                testEnvironment: plan.test === undefined ? [] : presets.testEnvironment(plan.test, plan.configure),
                                 step: { configure: plan.configure, build: plan.build === undefined ? Array.make(locate(tree, reading.folder)) : Array.make('--preset', plan.build) },
                             })),
                     );
                     const memberships = configurations.flatMap((configuration) => configuration.members.map((member) => ({ configuration, member })));
-                    const families = Record.map(
-                        Record.filter(
-                            Record.fromIterableWith(presets.declared, (declared) => [declared.name, configures.filter((preset) => presets.lineage(preset).includes(declared.name))] as const),
-                            Array.isReadonlyArrayNonEmpty,
-                        ),
-                        (family) => ({ presets: family.map((configure) => ({ configure })) }),
+                    const configurePresets = Record.fromIterableWith(planned, ({ name, configure }) => [name, { presets: [{ configure }] }] as const);
+                    const familyMembers = Array.groupBy(
+                        configures.flatMap((configure) => presets.lineage(configure).map((base) => ({ family: `family-${base}`, configure }))),
+                        Struct.get('family'),
                     );
+                    const [, families] = Array.mapAccum(Record.toEntries(Record.filter(familyMembers, (members) => members.length > 1)), new Set(Record.keys(configurePresets)), (allocated, [family, members]) => {
+                        const name = allocateName(family, allocated, 'family');
+                        return [allocated.union(new Set([name])), [name, { presets: members.map(({ configure }) => ({ configure })) }] as const] as const;
+                    });
                     const cmake = context.executor('cmake');
                     const buildTarget = context.targetName('build');
                     const equivalentStep = Schema.toEquivalence(CMakeTree.PresetStep);
@@ -215,7 +235,7 @@ const plugin = Plugin({
                                 member,
                                 test: member.tested ? configuration.test : undefined,
                                 builtStep: { configure: configuration.configure, ...(member.targets.length > 0 && { build: configuration.step.build }) },
-                                inputs: [...configuration.outside, ...configuration.inputs.filter((at) => findProjectForPath(at, roots) === member.root), ...member.inputs],
+                                inputs: [...configuration.outside, ...configuration.memberInputs.filter((at) => findProjectForPath(at, roots) === member.root), ...member.inputs],
                                 tidyFiles: configuration.tidy.flatMap(({ config }) => Option.match(config, { onNone: () => clangTidy, onSome: (at) => [at].filter(NxWorkspace.isContained).map((held) => NxWorkspace.fileset(held)) })),
                             }));
                         const name = rows[0]?.member.name ?? named;
@@ -227,6 +247,7 @@ const plugin = Plugin({
                         const benchmarking = building.filter(({ member, configuration }) => member.executables.length > 0 && configuration.buildType === 'Release');
                         const installing = building.filter(({ member }) => member.install);
                         const covered = Array.dedupe(tested.flatMap(({ configuration, member }) => configuration.members.filter((other) => other.tested && other.targets.length > 0 && other.directory !== member.directory && NxWorkspace.ancestors(other.directory).includes(member.directory)).map(Struct.get('name'))));
+                        const testEnvironment = Array.dedupe(tested.flatMap(({ configuration }) => configuration.testEnvironment)).map((env) => ({ env }));
                         const packing = building.flatMap((row) => Array.fromNullishOr(row.member.packed ? row.configuration.package : undefined).map((preset) => ({ ...row, preset })));
                         const manifests = Array.dedupeWith(
                             configurations.flatMap(({ vcpkg }) => Option.toArray(vcpkg)).filter(({ manifest }) => findProjectForPath(manifest, roots) === root),
@@ -237,6 +258,7 @@ const plugin = Plugin({
                             ...SOURCES,
                             ...Array.dedupe([...[...presetFiles, ...selected.flatMap(Struct.get('inputs'))].map((at) => NxWorkspace.fileset(at)), ...selected.flatMap(({ member }) => member.includeInputs), ...filesets]),
                             ...host,
+                            ...(platform === 'darwin' && selected.some(({ inputs }) => inputs.some((input) => input.endsWith('.metal'))) ? [{ runtime: 'xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1' }] : []),
                         ];
                         const tidySteps = (selected: readonly (typeof rows)[number][]) =>
                             Array.dedupeWith(
@@ -280,7 +302,7 @@ const plugin = Plugin({
                                         parallelism: false,
                                         inputs: configuredInputs,
                                         options: { tree, presets: held.map((configure) => ({ configure })) },
-                                        configurations: { ...Record.fromIterableWith(planned, (plan) => [plan.name, { presets: [{ configure: plan.configure }] }] as const), ...families },
+                                        configurations: { ...configurePresets, ...Record.fromEntries(families) },
                                         metadata: describe(`Configures CMake preset trees of ${name} and records File API replies`, 'cmake --help', '--fresh'),
                                     },
                                 },
@@ -319,10 +341,10 @@ const plugin = Plugin({
                                     target: {
                                         executor: cmake,
                                         parallelism: false,
-                                        cache: true,
+                                        cache: !held.some(({ member, configuration }) => member.appRuntimeTests || configuration.members.some((other) => covered.includes(other.name) && other.appRuntimeTests)),
                                         ...configured(held, ({ preset, member, configuration }) => ({ tree, presets: [{ configure: configuration.configure }], commands: [['ctest', '--preset', preset, '--test-dir', locate(tree, member.directory)]] })),
                                         dependsOn: [`^${buildTarget}`, ...(building.length > 0 ? [buildTarget] : []), ...emit(covered, () => [{ projects: covered, target: buildTarget }])],
-                                        inputs: [...taskInputs(held), ...emit(covered, () => [{ input: 'default', projects: covered }])],
+                                        inputs: [...taskInputs(held), ...testEnvironment, ...emit(covered, () => [{ input: 'default', projects: covered }])],
                                         metadata: describe(`Runs CTest suites of ${name}`, 'ctest --help', '--output-on-failure'),
                                     },
                                 },

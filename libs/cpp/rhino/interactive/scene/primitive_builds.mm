@@ -2,6 +2,7 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
 #include <algorithm>
@@ -220,12 +221,13 @@ auto curve_through(const std::ranges::sized_range auto& source, int degree, rasm
 }
 
 auto stroke_of(std::unique_ptr<ON_Curve> curve, decltype(Stroke::heads) heads) -> std::vector<Stroke> {
-    std::vector<Stroke> strokes;
-    if (curve) {
-        const bool open = !curve->IsClosed();
-        strokes.push_back(Stroke{.curve = std::move(curve), .heads = open ? heads : decltype(heads){}});
-    }
-    return strokes;
+    const auto make_stroke = [&] {
+        const auto visible_heads = curve->IsClosed() ? decltype(heads){} : heads;
+        std::vector<Stroke> strokes;
+        strokes.push_back(Stroke{.curve = std::move(curve), .heads = visible_heads});
+        return strokes;
+    };
+    return curve ? make_stroke() : std::vector<Stroke>{};
 }
 
 auto heads_of(rasm_rhino_arrow_type start, rasm_rhino_arrow_type end) -> decltype(Stroke::heads) {
@@ -437,6 +439,29 @@ auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_
 }
 
 auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
+
+auto render_form(Primitive_cache& built) -> std::optional<const ON_Brep&> {
+    const auto missing = [](const ON_BrepFace& face) { return face.Mesh(ON::render_mesh) == nullptr; };
+    const auto prepare = [&](const ON_Brep& source) {
+        auto form = std::make_shared<ON_Brep>(source);
+        ON_SimpleArray<ON_Mesh*> generated;
+        const boost::scope::scope_exit release{[&generated] noexcept { std::ranges::for_each(generated, [](ON_Mesh* raw) { const std::unique_ptr<ON_Mesh> owned{raw}; }); }};
+        const ON_MeshParameters& parameters = ON_MeshParameters::FastRenderMesh;
+        const bool complete = form->CreateMesh(parameters, generated) == form->m_F.Count() && generated.Count() == form->m_F.Count();
+        auto missing_faces = std::views::indices(form->m_F.Count()) | std::views::filter([&](int index) { return missing(form->m_F[index]); });
+        std::ranges::for_each(missing_faces, [&](int index) {
+            ON_BrepFace& face = form->m_F[index];
+            const std::shared_ptr<const ON_Mesh> mesh{complete && generated[index] != nullptr ? std::exchange(generated[index], nullptr) : face.CreateMesh(parameters)};
+            const auto _ = mesh && face.SetMesh(ON::render_mesh, mesh);
+        });
+        built.filled.Reset();
+        built.wires.Reset();
+        built.form = std::move(form);
+    };
+    std::ranges::for_each(!built.meshed && built.form && std::ranges::any_of(built.form->m_F, missing) ? borrowed(built.form.get()) : std::nullopt, prepare);
+    built.meshed = true;
+    return borrowed(built.form.get());
+}
 
 auto build(const Reader& reader, std::uint32_t primitive) -> void {
     Primitive_cache& held = reader.cache(primitive);

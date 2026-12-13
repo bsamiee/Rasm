@@ -38,11 +38,13 @@ internal import Testing
         let waiting = (0..<5).map { value in
             Task.immediate { try await queue.perform(for: 1, cancelled: Refusal(field: "cancelled")) { () async throws(Refusal) in log.withLock { entries in entries.append(value) } } }
         }
-        for index in [0, 2, 4] { waiting[index].cancel() }
-        for index in [0, 2, 4] { await #expect(throws: Refusal(field: "cancelled")) { try await waiting[index].value } }
+        let cancelled = [0, 2, 4].map { index in waiting[index] }
+        cancelled.forEach { task in task.cancel() }
+        await withDiscardingTaskGroup { group in cancelled.forEach { task in group.addTask { await #expect(throws: Refusal(field: "cancelled")) { try await task.value } } } }
         releaseHolder.resolve(())
         try await holder.value
-        for index in [1, 3] { try await waiting[index].value }
+        try await waiting[1].value
+        try await waiting[3].value
         try await queue.wait(for: 1)
         expectNoDifference(log.withLock { $0 }, [1, 3])
     }

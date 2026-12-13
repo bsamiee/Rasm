@@ -8,6 +8,12 @@ namespace Rasm.Rhino.Modeling;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
+    public Seq<Seq<int>> ConnectedComponents() {
+        Dictionary<int, int> component = [with(Graph.VertexCount)];
+        Graph.ConnectedComponents(component);
+        return toSeq(Graph.Vertices.GroupBy(vertex => component[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
+    }
+
     internal static TopologyGraph Of(IEnumerable<int> vertices, Func<int, IEnumerable<TaggedUndirectedEdge<int, int>>> adjacent, Func<TaggedUndirectedEdge<int, int>, double> weight) =>
         new(vertices.ToDelegateUndirectedGraph(adjacent), weight);
 

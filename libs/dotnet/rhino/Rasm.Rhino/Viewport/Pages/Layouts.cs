@@ -11,6 +11,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.Rhino.Viewport.Pages;
 
@@ -107,7 +108,7 @@ public static class Layouts {
         from row in found.Match(Some: IO.pure, None: () => Add(doc, grouping.Name))
         from described in IO.lift(() => grouping.Description.Iter(text => Update(row.Description, text, value => row.Description = value)))
         from left in IO.lift(() => toSeq(row.GetMembers().Except(members)).Iter(member => member.RemoveFromPageViewGroup(row.Index)))
-        from placed in IO.lift(() => members.Iter((position, page) => Update(page.PageViewGroupSortIndex(row.Index), position, index => page.SetPageViewGroupSortIndex(row.Index, index))))
+        from placed in IO.lift(() => members.ForEach((page, position) => Update(page.PageViewGroupSortIndex(row.Index), position, index => page.SetPageViewGroupSortIndex(row.Index, index))))
         select row;
 
     private static IO<PageViewGroup> Add(RhinoDoc doc, LayoutName name) =>
@@ -123,7 +124,7 @@ public static class Layouts {
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages) =>
         from start in IO.lift(() => pages.Fold(int.MaxValue, static (least, page) => int.Min(least, page.PageNumber)))
-        from placed in IO.lift(() => pages.Iter((offset, page) => Update(page.PageNumber, start + offset, position => page.PageNumber = position)))
+        from placed in IO.lift(() => pages.ForEach((page, offset) => Update(page.PageNumber, start + offset, position => page.PageNumber = position)))
         select placed;
 
     public static IO<Unit> Renumber(RhinoDoc doc, NamingStandard grammar, HashMap<TitleField, TitleSource> sources, Seq<RhinoPageView> ordered) =>

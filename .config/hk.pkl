@@ -7,19 +7,37 @@ import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
+local class DependencyCheck extends Step {
+  dependency_sources: List<String>
+}
+
+local class RecheckStep extends Step {
+  recheck_on: List<String>
+}
+
 fail_fast = false
 recheck_after_fix = true
 
 // --- [STEPS] ---------------------------------------------------------------------------
 
 steps {
-  local nativeExtensions = (new json.Parser {}.parse(read("c-family.json").text) as Listing<String>).join(",")
+  local nativeExtensionsConfig = ".config/c-family.json"
+  local nativeExtensions =
+    (new json.Parser {}.parse(read("../\(nativeExtensionsConfig)").text) as Listing<String>)
+      .join(",")
 
   // --- [CROSS_PLATFORM]
 
-  ["ast-grep"] {
+  ["ast-grep"] = new RecheckStep {
     glob =
       "**/*.{cs,swift,swiftinterface,\(nativeExtensions),ts,tsx,mts,cts,js,jsx,mjs,cjs,py,py3,pyi,yml,yaml,json,bash,bats,cgi,command,env,fcgi,ksh,sh,tmux,tool,zsh,java}"
+    recheck_on =
+      List(
+        "sgconfig.yml",
+        "tools/ast-grep/{rules,utils}/**/*.{yml,yaml}",
+        "tools/ast-grep/grammars/**/*.js",
+        nativeExtensionsConfig,
+      )
     check = new CommandSpec {
       command = new Command {
         argv = List("ast-grep", "scan", "--report-style", "short", "{{files}}")
@@ -47,11 +65,13 @@ steps {
       effect = "read"
     }
   }
-  ["clang-format"] = (Builtins.clang_format) {
+  local clangFormatConfig = "**/{.clang-format,_clang-format}"
+  ["clang-format"] = new RecheckStep {
     glob = "**/*.{\(nativeExtensions)}"
+    recheck_on = List(clangFormatConfig, nativeExtensionsConfig)
     batch = true
-    check {
-      command {
+    check = new CommandSpec {
+      command = new Command {
         argv =
           List(
             "clang-format",
@@ -61,6 +81,7 @@ steps {
             "{{files}}",
           )
       }
+      effect = "read"
     }
     check_diff = new CommandSpec {
       command = new Command {
@@ -79,11 +100,15 @@ steps {
       effect = "read"
     }
     check_failed_files = true
-    fix {
-      command { argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}") }
+    fix = new CommandSpec {
+      command = new Command {
+        argv = List("clang-format", "-i", "--fail-on-incomplete-format", "{{files}}")
+      }
+      effect = "write"
     }
+    diagnostic_format = Builtins.clang_format.diagnostic_format
+    tests = Builtins.clang_format.tests
   }
-  ["clang-format-config"] = (everyFile("clang-format")) { glob = "**/.clang-format" }
   ["clang-tidy-config"] {
     glob = "**/.clang-tidy"
     workspace_indicator = ".clang-tidy"
@@ -181,10 +206,14 @@ steps {
   ) {
     glob = List("**/{src,internal}/**/*.{ts,tsx,js}", "**/{index,error,failure,failures}.ts")
   }
-  ["gersemi"] {
-    glob = "**/{CMakeLists.txt,*.cmake}{,.in}"
+  ["gersemi"] = new RecheckStep {
+    local cmakeFiles = "{CMakeLists.txt,*.cmake}{,.in}"
+    local definitions = List(".config/cmake", "tests/support/cpp")
+    glob = "**/\(cmakeFiles)"
+    recheck_on = List("**/.gersemirc") + definitions.map((dir) -> "\(dir)/**/\(cmakeFiles)")
     local gersemi =
-      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "${CACHE_DIR:-.cache}/vcpkg/functions/installed" .config/cmake tests/support/cpp"#
+      #"gersemi --line-length 200 --safe --warnings-as-errors --no-cache --definitions "$VCPKG_ROOT"/scripts/cmake/vcpkg_*.cmake "$VCPKG_ROOT"/ports/vcpkg-cmake*/vcpkg_*.cmake "$CATCH2_CMAKE""#
+        + " " + definitions.join(" ")
     check = new CommandSpec {
       command = "\(gersemi) --check --diff {{files}}"
       effect = "read"
@@ -248,7 +277,7 @@ steps {
     }
     diagnostic_format = "gcc"
   }
-  local clangConfigs = List("**/.clang-format", "**/.clang-tidy", "**/.clangd")
+  local clangConfigs = List(clangFormatConfig, "**/.clang-tidy", "**/.clangd")
   ["oxfmt"] = (Builtins.oxfmt) {
     glob = (super.glob as List<String>) + clangConfigs
     depends = List("ryl")
@@ -269,6 +298,19 @@ steps {
     glob = List(typescript.oxlintConfig, "products/developer/oxlint/**/*.ts")
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "editorconfig-checker" }
+  ["prose"] {
+    local prose = List("uv", "run", "--locked", "--script", "plugins/shared/writing/skills/prose/scripts/prose.py")
+    exclude = "docs/research/**"
+    depends = "oxfmt"
+    check = new CommandSpec {
+      command = new Command { argv = prose + List("{{files}}") }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command { argv = prose + List("--fix", "{{files}}") }
+      effect = "write"
+    }
+  }
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
   ["rustfmt"] = (Builtins.rustfmt) {
@@ -388,40 +430,33 @@ steps {
   // --- [MACOS]
 
   when (platform.current.operatingSystem.name == "macOS") {
-    local deploymentTarget =
-      Regex(#"(?m)^MACOSX_DEPLOYMENT_TARGET\s*=\s*(\S+)"#)
-        .findMatchesIn(read("../.config/xcode/xcode.xcconfig").text)[0].groups[1].value
-    local function metal(mode: String): Step = new Step {
-      glob = swift.metalSources.toList()
-      batch = true
+    ["metal"] = new DependencyCheck {
+      local tool = "products/developer/nx/swift/metal.ts"
+      local settings = ".config/xcode/xcode.xcconfig"
+      local triggers = List(".config/hk.pkl", "nx.json", "Package.swift")
+      dependency_sources = swift.metalChecks.toList()
+      local headers = swift.metalHeaders.toList() + swift.metalCheckHeaders.toList()
+      glob =
+        dependency_sources + headers
+          + swift.metalIncludes.toList().map((dir) -> "\(dir)/metal.rsp")
+          + List(tool, swift.metalConfig, settings) + triggers
+      stdin = "{{ files_list | join(sep='\u{0}') }}\u{0}\u{0}{{ related_files_list | join(sep='\u{0}') }}"
       check = new CommandSpec {
         command = new Command {
           argv =
             List(
-              "xcrun",
-              "-sdk",
-              "macosx",
-              "metal",
-              "--config",
-              swift.metalConfig,
-              "-mmacosx-version-min=\(deploymentTarget)",
+              "node",
+              tool,
+              "--config=\(swift.metalConfig)",
+              "--settings=\(settings)",
             )
-              + swift.metalIncludes.toList().map((dir) -> "-I\(dir)")
-              + List("-x", "metal", mode, "{{files}}")
+              + triggers.map((path) -> "--trigger=\(path)")
+              + swift.metalIncludes.toList().map((dir) -> "--include=\(dir)")
+              + headers.map((pattern) -> "--header=\(pattern)")
         }
         effect = "read"
       }
       diagnostic_format = "gcc"
-    }
-    local metalShared =
-      List(swift.metalConfig, ".config/xcode/xcode.xcconfig") + swift.metalHeaders.toList()
-    ["metal-compile"] = metal("-fsyntax-only") // `--analyze` adds `-w`, which hides every compiler warning
-    ["metal-compile-shared"] = (everyFileCheck("metal-compile")) {
-      glob = metalShared
-    }
-    ["metal-analyze"] = metal("--analyze")
-    ["metal-analyze-shared"] = (everyFileCheck("metal-analyze")) {
-      glob = metalShared
     }
     ["plutil"] {
       glob = "**/*.{plist,entitlements}"
@@ -430,16 +465,25 @@ steps {
         effect = "read"
       }
     }
-    ["swiftlint"] = (Builtins.swiftlint) {
+    ["swiftlint"] = new RecheckStep {
+      glob = Builtins.swiftlint.glob
+      recheck_on = List(swift.swiftlintConfig, ".config/xcode/xcode.xcconfig")
       local swiftlint = List("swiftlint", "lint", "--quiet", "--config", swift.swiftlintConfig)
-      check { command { argv = swiftlint + List("{{files}}") } }
-      fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
+      check = new CommandSpec {
+        command = new Command { argv = swiftlint + List("{{files}}") }
+        effect = "read"
+      }
+      fix = new CommandSpec {
+        command = new Command { argv = swiftlint + List("--fix", "{{files}}") }
+        effect = "write"
+      }
       diagnostic_format = "gcc-paren"
     }
-    ["swift-format"] {
+    ["swift-format"] = new RecheckStep {
+      local config = ".config/swift-format.json"
       glob = "**/*.swift"
-      local configured =
-        List("--configuration", ".config/swift-format.json", "--parallel", "{{files}}")
+      recheck_on = List(config)
+      local configured = List("--configuration", config, "--parallel", "{{files}}")
       depends = "swiftlint"
       check = new CommandSpec {
         command = new Command { argv = List("swift", "format", "lint", "--strict") + configured }

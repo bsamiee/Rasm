@@ -97,6 +97,10 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
     }
 
     @discardableResult public func popAndRestore(id: UUID? = nil, requireKeyWindow: Bool = true) -> Bool {
+        pop(id: id, restoresFocus: true, requireKeyWindow: requireKeyWindow)
+    }
+
+    fileprivate func pop(id: UUID?, restoresFocus: Bool, requireKeyWindow: Bool) -> Bool {
         let index =
             switch id {
             case let id?: entries.lastIndex { entry in entry.id == id }
@@ -107,11 +111,13 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
             switch (entries.indices.contains(index), removed.root) {
             case (true, let root?) where FocusTrap.containsResponder(entries[index].view, inside: root):
                 let successor = entries[index]
-                entries[index] = WeakEntry(id: successor.id, view: removed.view, window: removed.window, root: successor.root)
+                let target = restoresFocus ? removed.view : nil
+                entries[index] = WeakEntry(id: successor.id, view: target, window: successor.window, root: successor.root)
                 return false
             case (true, _): return false
             case (false, _):
-                return switch (removed.window, removed.view) {
+                let target = restoresFocus ? removed.view : nil
+                return switch (removed.window, target) {
                 case let (window?, view?) where Self.canRestore(view, in: window, requireKeyWindow: requireKeyWindow): window.makeFirstResponder(view)
                 default: false
                 }
@@ -175,7 +181,11 @@ public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Send
 
 extension View {
     public func focusTrap(isActive: Bool = true, restoresFocus: Bool = true, restoreStack: FocusRestoreStack? = nil) -> some View {
-        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: restoresFocus, externalStack: restoreStack))
+        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: restoresFocus, externalStack: restoreStack, allowsRestoration: { true }))
+    }
+
+    func focusTrap(isActive: Bool, restoreStack: FocusRestoreStack, allowsRestoration: @escaping @MainActor () -> Bool) -> some View {
+        modifier(FocusTrapModifier(isActive: isActive, restoresFocus: true, externalStack: restoreStack, allowsRestoration: allowsRestoration))
     }
 }
 
@@ -185,11 +195,14 @@ private struct FocusTrapModifier: ViewModifier {
     let isActive: Bool
     let restoresFocus: Bool
     let externalStack: FocusRestoreStack?
+    let allowsRestoration: @MainActor () -> Bool
 
     @State private var localStack = FocusRestoreStack()
     @Namespace private var trapScope
 
-    func body(content: Content) -> some View { FocusTrapRepresentable(content: content.focusScope(trapScope), isActive: isActive, restoreStack: restoresFocus ? externalStack ?? localStack : nil) }
+    func body(content: Content) -> some View {
+        FocusTrapRepresentable(content: content.focusScope(trapScope), isActive: isActive, restoreStack: restoresFocus ? externalStack ?? localStack : nil, allowsRestoration: allowsRestoration)
+    }
 }
 
 private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
@@ -203,12 +216,13 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
     let content: Root
     let isActive: Bool
     let restoreStack: FocusRestoreStack?
+    let allowsRestoration: @MainActor () -> Bool
 
     func makeNSView(context: Context) -> Host { Host(rootView: HostedContent(root: content, environment: context.environment)) }
 
     func updateNSView(_ view: Host, context: Context) {
         view.rootView = HostedContent(root: content, environment: context.environment)
-        view.configure(isActive: isActive, restoreStack: restoreStack)
+        view.configure(isActive: isActive, restoreStack: restoreStack, allowsRestoration: allowsRestoration)
     }
 
     static func dismantleNSView(_ view: Host, coordinator _: Void) { view.deactivate() }
@@ -227,6 +241,7 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
 
         private var requestedActive = false
         private weak var stack: FocusRestoreStack?
+        private var allowsRestoration: @MainActor () -> Bool = { true }
         private var activation: Activation?
 
         isolated deinit { deactivate() }
@@ -264,7 +279,8 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
             }
         }
 
-        func configure(isActive: Bool, restoreStack: FocusRestoreStack?) {
+        func configure(isActive: Bool, restoreStack: FocusRestoreStack?, allowsRestoration: @escaping @MainActor () -> Bool) {
+            self.allowsRestoration = allowsRestoration
             switch activation {
             case .some where stack !== restoreStack: deactivate()
             default: break
@@ -300,10 +316,8 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         func deactivate() {
             let ending = activation.take()
             ending?.input.removeTrap(self)
-            switch ending?.restoreID {
-            case let id?: stack?.popAndRestore(id: id, requireKeyWindow: false)
-            case nil: break
-            }
+            guard let id = ending?.restoreID else { return }
+            _ = stack?.pop(id: id, restoresFocus: allowsRestoration(), requireKeyWindow: false)
         }
     }
 }

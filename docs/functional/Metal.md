@@ -1,6 +1,6 @@
 # [METAL]
 
-Metal Shading Language 4.1 under relaxed math, precise functions, and every warning as an error, written as typed expressions over values.
+Metal Shading Language 4.1 written as typed expressions over values, with safe math and precise functions for numeric contracts, relaxed math and fast functions where output tolerates both, and every warning as an error.
 
 ## [01]-[SHAPES]
 

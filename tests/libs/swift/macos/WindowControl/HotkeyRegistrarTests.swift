@@ -27,15 +27,15 @@ internal import TestSupport
 
     func makeClient() -> HotKeyClient {
         HotKeyClient(
-            reservedShortcuts: { [self] () throws(DomainError<KeyboardReason>) -> Set<SystemShortcut> in
+            reservedShortcuts: { [self] () throws(KeyboardError) -> Set<SystemShortcut> in
                 reservedQueryCount += 1
                 return reserved
             }, runLoopMode: { [self] in runLoopMode }, isSymbolicHotKeyEnabled: { [self] hotKeyID in enabledSymbolic.contains(hotKeyID) },
-            setSymbolicHotKey: { [self] hotKeyID, enabled throws(DomainError<DesktopInputReason>) in
+            setSymbolicHotKey: { [self] hotKeyID, enabled throws(DesktopInputError) in
                 symbolicUpdates.append((hotKeyID, enabled))
-                switch failingSymbolic.contains(hotKeyID) {
-                case true: throw .init(subject: "symbolic hotkey \(hotKeyID)", reason: .cancelled)
-                case false: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
+                switch failingSymbolic.firstIndex(of: hotKeyID) {
+                case .some: throw .init(subject: "symbolic hotkey \(hotKeyID)", reason: .cancelled)
+                case nil: enabledSymbolic = enabled ? enabledSymbolic.union([hotKeyID]) : enabledSymbolic.subtracting([hotKeyID])
                 }
             }, keyMappings: { [self] sources in mapped.filter { entry in sources.contains(entry.key) } },
             replaceKeyMappings: { [self] changes in
@@ -68,10 +68,10 @@ internal import TestSupport
 
         let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
 
-        #expect(throws: DomainError<DesktopInputReason>(subject: "binding \(reserved.id)", reason: .reservedShortcut(reservedShortcut))) { try registrar.reconcile([reserved]) }
+        #expect(throws: DesktopInputError(subject: "binding \(reserved.id)", reason: .reservedShortcut(reservedShortcut))) { try registrar.reconcile([reserved]) }
 
         try registrar.reconcile([left])
-        #expect(throws: DomainError<DesktopInputReason>(subject: "binding \(left.id)", reason: .duplicateBinding(tileLeft))) { try registrar.reconcile([left, duplicate]) }
+        #expect(throws: DesktopInputError(subject: "binding \(left.id)", reason: .duplicateBinding(tileLeft))) { try registrar.reconcile([left, duplicate]) }
 
         try registrar.reconcile([right])
         expectNoDifference(registrar.bindings, [right])
@@ -89,8 +89,7 @@ internal import TestSupport
         double.trigger(binding.shortcut, kind: .released)
 
         let delivered = await Array(stream.prefix(2))
-        expectNoDifference(
-            delivered, [.hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .released)])
+        expectNoDifference(delivered, [.hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .pressed), .hotKey(bindingID: binding.id, shortcut: binding.shortcut, kind: .released)])
     }
 
     @Test func remapsHyperKeyAndRemovesOnlyItsSourceUsageOnUnregister() throws {

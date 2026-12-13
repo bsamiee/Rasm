@@ -33,12 +33,15 @@ struct Assignment {
     let value: String
 
     init?(key: String, value: String) {
-        guard let match = key.wholeMatch(of: #/(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<conditions>(?:\[[^\]=]+=[^\]]*\])*)/#) else { return nil }
-        name = String(match.output.name)
-        conditions = Dictionary(match.output.conditions.matches(of: #/\[(?<key>[^\]=]+)=(?<value>[^\]]*)\]/#).map { condition in (String(condition.output.key), String(condition.output.value)) }) {
-            _, last in last
+        switch key.wholeMatch(of: #/(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<conditions>(?:\[[^\]=]+=[^\]]*\])*)/#)?.output {
+        case let match?:
+            name = String(match.name)
+            conditions = Dictionary(match.conditions.matches(of: #/\[(?<key>[^\]=]+)=(?<value>[^\]]*)\]/#).map { condition in (String(condition.output.key), String(condition.output.value)) }) {
+                _, last in last
+            }
+            self.value = value
+        case nil: return nil
         }
-        self.value = value
     }
 
     init?(key: String, setting: XCSchema.BuildSetting) {
@@ -93,12 +96,11 @@ struct Settings {
     private func expanded(_ text: String, within depth: Int) -> String? {
         let macro = #/\$[({](?<name>[A-Za-z0-9_]*)[)}]/#
         let names = Set(text.matches(of: macro).map { match in String(match.output.name) })
-        let values = names.compactMap { name in
-            (name.isEmpty ? "" : (builtins[name] ?? value(of: name)).flatMap { inner in depth > 0 ? expanded(inner, within: depth - 1) : nil }).map { held in (name, held) }
-        }
-        guard values.count == names.count else { return nil }
-        let table = Dictionary(uniqueKeysWithValues: values)
-        return text.replacing(macro) { match in table[String(match.output.name), default: ""] }
+        let values = Dictionary(
+            uniqueKeysWithValues: names.compactMap { name in
+                (name.isEmpty ? "" : (builtins[name] ?? value(of: name)).flatMap { inner in depth > 0 ? expanded(inner, within: depth - 1) : nil }).map { held in (name, held) }
+            })
+        return values.count == names.count ? text.replacing(macro) { match in values[String(match.output.name), default: ""] } : nil
     }
 }
 
@@ -114,9 +116,11 @@ func included(_ file: FilePath?, owner: String, setting: String, seen: Set<FileP
     case let held? where seen.contains(held): return []
     case let held? where !exists(held): return [Source(reference: Reference(owner: owner, setting: setting, path: held), assignments: [])]
     case let held?:
-        guard let text = String(bytes: try read(held), encoding: .utf8) else {
-            throw AnalyzerError(subject: held.string, reason: .undecodable(CocoaError(.fileReadInapplicableStringEncoding) as NSError))
-        }
+        let text =
+            switch String(bytes: try read(held), encoding: .utf8) {
+            case let decoded?: decoded
+            case nil: throw AnalyzerError(subject: held.string, reason: .undecodable(CocoaError(.fileReadInapplicableStringEncoding) as NSError))
+            }
         let lines = text.split(whereSeparator: \.isNewline).map { (line: Substring) -> Substring in line.firstRange(of: "//").map { comment in line[..<comment.lowerBound] } ?? line }
         let directives = lines.compactMap { line in line.wholeMatch(of: #/\s*#include(?<optional>\?)?\s*"(?<path>[^"]+)"\s*/#) }
         let includes = try directives.map { match in (optional: match.output.optional != nil, at: joined(held.removingLastComponent(), String(match.output.path))) }.filter { include in

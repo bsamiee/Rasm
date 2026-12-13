@@ -88,17 +88,20 @@ public abstract partial record SubDEdit {
     public sealed record FollowSymmetry(Seq<uint> Moved, bool PermitTopologyChange) : SubDEdit;
 
     [SupportedOSPlatform("macos")]
-    public Step<SubD> Apply => Step.Derived<SubD>(staged => Run(staged).Map(_ => staged));
+    public Step<SubD> Apply => Step.Derived<SubD>(staged => RunStaged(staged).Map(_ => staged));
 
     [SupportedOSPlatform("macos")]
-    public unsafe IO<Seq<ComponentIndex>> Run(SubD staged) =>
+    public IO<(SubD Geometry, Seq<ComponentIndex> Added)> Run(SubD source) => Edits.Apply(source, RunStaged);
+
+    [SupportedOSPlatform("macos")]
+    internal unsafe IO<Seq<ComponentIndex>> RunStaged(SubD staged) =>
         Native.WithGeometry([staged], () => {
             (rasm_rhino_subd_edit_kind kind, rasm_rhino_subd_edit_parameters options, Seq<rasm_rhino_subd_component> components) = Lowered;
             using SimpleArrayInt added = new();
             fixed (rasm_rhino_subd_component* first = components.AsSpan()) {
                 rasm_rhino_subd_edit edit = new() { kind = kind, parameters = options, components = first, count = (nuint)components.Count };
                 rasm_rhino_status status = NativeMethods.rasm_rhino_modeling_subd_edit((void*)Interop.NativeGeometryNonConstPointer(staged), &edit, (void*)added.NonConstPointer());
-                return status.ToFin(this, unit).Map(_ => toSeq(added.ToArray().Chunk(2).Select(static row => new ComponentIndex((ComponentIndexType)row[0], row[1]))));
+                return status.ToFin(this, unit).Map(_ => toSeq(added.ToArray().Chunk(2).Select(static row => new ComponentIndex((ComponentIndexType)row[0], row[1]))).Strict());
             }
         });
 
@@ -165,7 +168,7 @@ public static class SubDs {
                 from closed in Fault.Unless(found.Closed, RhinoReason.Invalid, boundaryEdge)
                 select found)
             from filled in NativeAvailable
-                ? new SubDEdit.Patch(boundary.Edges.Map(static edge => edge.Id), SubDPatchStyle.SingleFace, SubDEdgeTag.Smooth).Run(subd).Map(unit)
+                ? new SubDEdit.Patch(boundary.Edges.Map(static edge => edge.Id), SubDPatchStyle.SingleFace, SubDEdgeTag.Smooth).RunStaged(subd).Map(unit)
                 : Products.Accepted(() => subd.Faces.Add(boundary.Edges) is not null)
             select subd);
 
@@ -179,7 +182,7 @@ public static class SubDs {
                 from even in Fault.Unless(ends.First.Edges.Count == ends.Second.Edges.Count, RhinoReason.Mismatched, (ends.First.Edges.Count, ends.Second.Edges.Count))
                 select (First: Rotated(ends.First, edgeA), Opposite: Rotated(ends.Second with { Edges = ends.Second.Edges.Rev() }, edgeB)))
             from bridged in NativeAvailable
-                ? new SubDEdit.Bridge(Shaped(rails.First), Shaped(rails.Opposite.Map(static edge => (SubDEdge)edge.ReverseComponentDirection())), SubDEdgeTag.Smooth).Run(subd).Map(unit)
+                ? new SubDEdit.Bridge(Shaped(rails.First), Shaped(rails.Opposite.Map(static edge => (SubDEdge)edge.ReverseComponentDirection())), SubDEdgeTag.Smooth).RunStaged(subd).Map(unit)
                 : IO.lift(() => Products.Each(rails.First.Zip(rails.Opposite), (rail, index) =>
                     Quad(subd, rail.First, rail.Second).ToFin(Fault.Of(RhinoReason.Declined, nameof(SubD.Faces), index)))).Map(unit)
             select subd);

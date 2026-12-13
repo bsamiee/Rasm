@@ -119,7 +119,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
             : Linear.Map(static frame => (frame, Some(ChainScene.Working)));
 
     public IO<Seq<(SavedChannel Channel, PixelFrame Frame)>> Channels(bool position) =>
-        from state in RenderWindows.ChannelState(Rendering)
+        from state in RenderWindowScope.Borrow(Rendering).ChannelState()
         let requested = toHashSet(state.Requested)
         from frames in toSeq(SavedChannel.Items)
             .Filter(channel => state.Available.Contains(channel.Key) && (requested.Contains(channel.Key) || (position && channel == SavedChannel.Distance)))
@@ -164,7 +164,7 @@ internal sealed record SaveSource(RenderWindow Rendering, ChainScene Scene, Over
         };
 
     private IO<PixelFrame> Read(RenderWindow.StandardChannels channel) =>
-        from pixels in RenderWindows.Read(Rendering, channel)
+        from pixels in RenderWindowScope.Borrow(Rendering).Read(channel)
         from padded in IO.lift(Padded(pixels.Width / 4, pixels.Height))
         select new PixelFrame(default, padded, padded, block => pixels.Span.CopyTo(block));
 

@@ -12,11 +12,11 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
 
 @MainActor private final class WorkbenchTabMounts {
     @MainActor final class Mount {
-        let view: NSHostingView<WorkbenchHostedContent<Subview>>
+        let view: NSHostingView<ScopedHostedContent<Subview>>
         weak var responder: NSView?
         weak var slot: WorkbenchTabSlotView?
 
-        init(content: WorkbenchHostedContent<Subview>) {
+        init(content: ScopedHostedContent<Subview>) {
             view = NSHostingView(rootView: content)
             view.sizingOptions = []
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -41,7 +41,7 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
         preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
     }
 
-    func host(for id: UUID, content: WorkbenchHostedContent<Subview>) -> Mount {
+    func host(for id: UUID, content: ScopedHostedContent<Subview>) -> Mount {
         switch hosts[id] {
         case let existing?:
             existing.view.rootView = content
@@ -114,9 +114,11 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
 
     func focusContent(in window: NSWindow) -> Bool {
         host.map { host in
-            FocusTrap.containsResponder(window.firstResponder, inside: host.view)
-                || host.responder.map { view in (view === host.view || view.isDescendant(of: host.view)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view) } == true
-                || FocusTrap.focusInitialTarget(inside: host.view, in: window)
+            @MainActor func containsFocus() -> Bool { FocusTrap.containsResponder(window.firstResponder, inside: host.view) }
+            return containsFocus()
+                || host.responder.map { view in
+                    (view === host.view || view.isDescendant(of: host.view)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view) && containsFocus()
+                } == true || (FocusTrap.focusInitialTarget(inside: host.view, in: window) && containsFocus())
         } ?? false
     }
 
@@ -150,7 +152,7 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
     func makeNSView(context _: Context) -> WorkbenchTabSlotView { WorkbenchTabSlotView() }
 
     func updateNSView(_ view: WorkbenchTabSlotView, context: Context) {
-        let host = mounts.host(for: id, content: WorkbenchHostedContent(content: content, environment: context.environment))
+        let host = mounts.host(for: id, content: ScopedHostedContent(content: content, environment: context.environment))
         let wantsFocus = activates && mounts.preferredFocus == id
         let onFocus: @MainActor () -> Void = { [weak mounts] in mounts?.resolveFocus(id) }
         view.mount(host, onFocus: wantsFocus ? onFocus : nil)
@@ -160,6 +162,13 @@ private struct WorkbenchTabSlot: NSViewRepresentable {
 }
 
 public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Sendable, Content: View>: View {
+    private struct TabSplit {
+        let tab: UUID
+        let origin: Pane
+        let anchor: UUID?
+        let divider: UUID
+    }
+
     // --- [CONFIGURATION]
 
     @Binding private var layout: WorkbenchTabLayout<Pane, Document>
@@ -169,12 +178,14 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private var permitsSplit: @MainActor (Pane, SplitPlacement) -> Bool = { _, _ in true }
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
+    @Environment(\.commandScopeDepth) private var commandScopeDepth
     @Environment(\.theme) private var theme
     @State private var window = WorkbenchWindow<Pane>()
     @State private var mounts = WorkbenchTabMounts()
     @State private var drag: (token: UUID, tab: UUID)?
     @State private var closing: Set<UUID> = []
     @State private var pinned: Set<UUID> = []
+    @State private var tabSplits: [Pane: TabSplit] = [:]
 
     public init(
         _ layout: Binding<WorkbenchTabLayout<Pane, Document>>, paneTitle: @escaping (Pane) -> LocalizedStringResource, newPane: (@MainActor () -> Pane)? = nil,
@@ -197,26 +208,32 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     public var body: some View {
         let panes = layout.window.tree.leaves
         let tabs = layout.groups.values.flatMap(\.tabs)
-        return Group(subviews: ForEach(tabs) { tab in content(tab).containerValue(\.workbenchTabID, tab.id) }) { children in
+        let selected = layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id }
+        let declared = ForEach(tabs) { tab in content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id) }
+        return Group(subviews: declared) { children in
             let entries = Dictionary(children.compactMap { child in child.containerValues.workbenchTabID.map { ($0, child) } }, uniquingKeysWith: { first, _ in first })
             let pinned = Set(entries.compactMap { id, child in child.containerValues.workbenchPanel?.isPinned == true ? id : nil })
             let state = Binding(get: { layout.window }, set: { layout = layout.replacingWindow($0) })
-            Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).onChange(of: pinned, initial: true) {
-                _, current in self.pinned = current
-            }
-        }.observeWindow { window.window = $0 }.onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }
+            Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore).onChange(
+                of: pinned, initial: true
+            ) { _, current in self.pinned = current }
+        }.observeWindow { window.window = $0 }.onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: Set(layout.groups.keys)) { _, panes in
+            tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
+        }
     }
 
     private func groupView(_ pane: Pane, entries: [UUID: Subview]) -> some View {
         let group = layout.groups[pane] ?? WorkbenchTabGroup()
         let active = layout.window.activePane == pane
         return VStack(spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 1) {
-                    ForEach(group.tabs) { tab in tabButton(tab, in: pane, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id) }
-                    tabDropTarget(Rectangle().fill(.clear).frame(width: 16), in: pane, before: nil)
-                }.padding(.horizontal, 4)
-            }.scrollIndicators(.hidden).background(.bar)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 1) {
+                        ForEach(group.tabs) { tab in tabButton(tab, in: pane, panel: entries[tab.id]?.containerValues.workbenchPanel, isSelected: group.selected?.id == tab.id).id(tab.id) }
+                        tabDropTarget(Rectangle().fill(.clear).frame(width: 16), in: pane, before: nil)
+                    }.padding(.horizontal, 4)
+                }.scrollIndicators(.hidden).onChange(of: group.selected?.id, initial: true) { _, selected in selected.map { proxy.scrollTo($0) } }
+            }.background(.bar)
             Group {
                 switch group.selected.flatMap({ tab in entries[tab.id].map { (tab.id, $0) } }) {
                 case let (id, view)?: WorkbenchTabSlot(id: id, content: view, mounts: mounts, activates: active)
@@ -238,7 +255,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                         }
                     }))
         }.panel(title(pane)).commands(LocalizedStringResource("Tabs", bundle: .module)) {
-            active ? commands(in: pane, group: group, panel: group.selected.flatMap { tab in entries[tab.id]?.containerValues.workbenchPanel }) : []
+            commands(in: pane, group: group, panel: group.selected.flatMap { tab in entries[tab.id]?.containerValues.workbenchPanel })
         }
     }
 
@@ -322,9 +339,39 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
         switch layout {
         case next: break
         default:
+            switch (target, layout.owner(of: id)) {
+            case (.split(let destination, _, _), let origin?):
+                let anchor = layout.groups[origin]?.tabs.drop(while: { $0.id != id }).dropFirst().first?.id
+                tabSplits[destination] = next.window.tree.enclosingSplitID(of: destination).map { TabSplit(tab: id, origin: origin, anchor: anchor, divider: $0) }
+            default: break
+            }
             mounts.requestFocus(id)
             layout = next
         }
+    }
+
+    private func restore(_ direction: NavigationDirection, _ windowState: WorkbenchWindowState<Pane>) -> WorkbenchWindowState<Pane> {
+        let prior = layout.window.tree
+        let next = windowState.tree
+        let (joined, divided) = direction == .back ? (next, prior) : (prior, next)
+        let retained = Set(joined.leaves)
+        let move = divided.leaves.lazy.filter { !retained.contains($0) }.compactMap { [tabSplits] pane -> (tab: UUID, from: Pane, to: Pane, anchor: UUID?)? in
+            tabSplits[pane].flatMap { split in
+                switch (direction, divided.enclosingSplitID(of: pane)) {
+                case (.back, split.divider): (split.tab, pane, split.origin, split.anchor)
+                case (.forward, split.divider): (split.tab, split.origin, pane, nil)
+                default: nil
+                }
+            }
+        }.first { move in next.contains(move.to) && layout.owner(of: move.tab) == move.from && layout.groups[move.to] != nil }
+        return move.map { move in
+            let anchor = move.anchor.flatMap { layout.groups[move.to]?[$0]?.id }
+            let state = WorkbenchWindowState(next, activePane: next.visiblePanes.contains(move.to) ? move.to : windowState.activePane)
+            let restored = layout.moving(move.tab, to: .group(move.to, before: anchor)).replacingWindow(state)
+            mounts.requestFocus(move.tab)
+            layout = restored
+            return restored.window
+        } ?? windowState
     }
 
     private func close(_ id: UUID, panel: PanelDescriptor?) async {
@@ -365,7 +412,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Command("interface.workbench.tabs.next", LocalizedStringResource("Next Tab", bundle: .module), isEnabled: group.tabs.count > 1) {
                 FocusTrap.nextTarget(in: group.tabs.map(\.id), current: group.selected?.id, backward: false).map { select($0, in: pane) }
             }
-        ]
+        ].map { $0.targeting(group.selected?.id) }
     }
 
     private func step(_ direction: NavigationDirection, in pane: Pane) {

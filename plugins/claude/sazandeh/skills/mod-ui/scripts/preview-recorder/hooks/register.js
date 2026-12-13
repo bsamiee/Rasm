@@ -1,34 +1,30 @@
+const hidden = new Set(['press', 'part', 'uuid']);
 const drawn = new Map();
-const dispatch = { count: 0 };
-const CHUNK = 9000;
+let dispatch = 0;
 
 function same(left, right) {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
 async function observed($, e, next) {
-    dispatch.count += 1;
-    const order = dispatch.count;
+    const order = ++dispatch;
     const answer = await next(next.event === 'ui.toast' ? { ...e, timeoutMs: 60_000 } : e);
     const engine = next.trace.find((link) => link.plugin === 'engine');
-    const links = next.trace.filter((link) => link.plugin !== 'engine').map(({ plugin, outcome, reason }) => ({ plugin, outcome, reason }));
+    const plugins = next.trace.filter(({ plugin }) => plugin !== 'engine');
     const isRender = next.event === 'ui.render';
-    const rewrote =
-        isRender && engine !== undefined
-            ? Object.fromEntries(
-                  Object.keys({ ...e.props, ...engine.received.props })
-                      .filter((key) => !same(e.props[key], engine.received.props[key]))
-                      .map((key) => [key, engine.received.props[key] ?? null]),
-              )
-            : {};
+    const received = engine?.received?.props;
+    const rewrites = isRender && engine !== undefined
+        ? Object.keys({ ...e.props, ...received }).filter((key) => !same(e.props?.[key], received?.[key]))
+        : [];
     const isAnswered = engine === undefined || !same(engine.returned, answer);
-    const isFailed = links.some((link) => link.outcome !== 'returned' && link.outcome !== 'passed');
-    const isChanged = isAnswered || isFailed || Object.keys(rewrote).length > 0;
-    if (next.origin.plugin === 'engine' && !isChanged && (isRender || e.plugin === undefined)) {
+    if (next.origin.plugin === 'engine' && !isAnswered && rewrites.length === 0 && (isRender || e.plugin === undefined) &&
+        plugins.every(({ outcome }) => outcome === 'returned' || outcome === 'passed')) {
         return answer;
     }
+    const rewrote = Object.fromEntries(rewrites.map((key) => [key, received?.[key] ?? null]));
+    const links = plugins.map(({ plugin, outcome, reason }) => ({ plugin, outcome, reason }));
     const site = isRender ? { component: e.component, plugin: e.plugin, requestId: e.requestId, viewport: e.viewport, props: e.props } : e;
-    const body = JSON.stringify({ event: next.event, origin: next.origin.plugin, args: site, answer: isAnswered ? answer : undefined, rewrote, links }, (key, value) => (['press', 'part', 'uuid'].includes(key) ? undefined : value));
+    const body = JSON.stringify({ event: next.event, origin: next.origin.plugin, args: site, answer: isAnswered ? answer : undefined, rewrote, links }, (key, value) => (hidden.has(key) ? undefined : value));
     if (isRender) {
         const key = JSON.stringify([e.component, e.plugin, e.requestId]);
         if (drawn.get(key) === body) {
@@ -37,32 +33,18 @@ async function observed($, e, next) {
         drawn.set(key, body);
     }
     const text = `{"order":${order},${body.slice(1)}`;
-    Array.from({ length: Math.ceil(text.length / CHUNK) }, (_, index) => text.slice(index * CHUNK, (index + 1) * CHUNK)).forEach((chunk, index, chunks) => {
-        $.ui.log(`PREVIEW ${order} ${index < chunks.length - 1 ? 1 : 0} ${chunk}`, { to: 'debug' });
-    });
+    for (const { 0: chunk, index } of text.matchAll(/.{1,9000}(?![\udc00-\udfff])/gs)) {
+        $.ui.log(`PREVIEW ${order} ${index + chunk.length < text.length ? 1 : 0} ${chunk}`, { to: 'debug' });
+    }
     return answer;
-}
-
-function passed(_$, e, next) {
-    return next(e);
 }
 
 /** @type {import('claude-code').Register} */
 export function register(on) {
-    on('ui.render', { plugin: '*' }, observed).catch(passed);
-    on('ui.press', { plugin: '*' }, observed).catch(passed);
-    on('ui.input', { plugin: '*' }, observed).catch(passed);
-    on('ui.select', { plugin: '*' }, observed).catch(passed);
-    on('ui.toast', observed).catch(passed);
-    on('ui.status', observed).catch(passed);
-    on('ui.notice', observed).catch(passed);
-    on('ui.notify', observed).catch(passed);
-    on('ui.open', observed).catch(passed);
-    on('ui.close', observed).catch(passed);
-    on('ui.place', observed).catch(passed);
-    on('theme.set', observed).catch(passed);
-    on('audio.play', observed).catch(passed);
-    on('audio.speak', observed).catch(passed);
-    on('session.append', observed).catch(passed);
-    on('prompt.context', observed).catch(passed);
+    for (const event of ['ui.render', 'ui.press', 'ui.input', 'ui.select']) {
+        on(event, { plugin: '*' }, observed);
+    }
+    for (const event of ['ui.toast', 'ui.status', 'ui.notice', 'ui.notify', 'ui.open', 'ui.close', 'ui.place', 'theme.set', 'audio.play', 'audio.speak', 'session.append', 'prompt.context']) {
+        on(event, observed);
+    }
 }

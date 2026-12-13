@@ -55,7 +55,7 @@ private func makeSchemeFixture(for regime: Regime) -> SchemeSolveFixture {
 
 private func measureOKLCHAndGamutMapping(_ fixture: ColorBatchFixture) -> Int {
     var digest = Hasher()
-    for (color, partner) in zip(fixture.colors, fixture.partners) {
+    zip(fixture.colors, fixture.partners).forEach { color, partner in
         let lch = color.oklch
         let mapped = color.gamutMapped(to: .sRGB)
         let mixed = mapped.mixed(with: partner, ratio: 0.42, in: .oklch)
@@ -70,7 +70,7 @@ private func measureOKLCHAndGamutMapping(_ fixture: ColorBatchFixture) -> Int {
 
 private func measureDeltaEAndContrast(_ fixture: ColorBatchFixture) -> Int {
     var digest = Hasher()
-    for (foreground, background) in zip(fixture.colors, fixture.partners) {
+    zip(fixture.colors, fixture.partners).forEach { foreground, background in
         let deOK = foreground.deltaE(to: background, method: .ok)
         let de76 = foreground.deltaE(to: background, method: .cie76)
         let de2000 = foreground.deltaE(to: background, method: .cie2000)
@@ -88,7 +88,7 @@ private func measureDeltaEAndContrast(_ fixture: ColorBatchFixture) -> Int {
 private func measureCAM16AndHellwig(_ fixture: ColorBatchFixture) -> Int {
     let conditions = ViewingConditions.srgb
     var digest = Hasher()
-    for (color, partner) in zip(fixture.colors, fixture.partners) {
+    zip(fixture.colors, fixture.partners).forEach { color, partner in
         let cam16 = conditions.correlates(of: color, model: .cam16)
         let restored = conditions.color(from: CAMInput(j: cam16.j, m: cam16.m, h: cam16.h), model: .cam16)
         let hellwig = conditions.correlates(of: color, model: .hellwig2022)
@@ -103,7 +103,7 @@ private func measureCAM16AndHellwig(_ fixture: ColorBatchFixture) -> Int {
 private func measureColorDeficiency(_ fixture: ColorBatchFixture) -> Int {
     let modes: [ColorDeficiency] = [.dichromacy(cone: .l), .dichromacy(cone: .m), .anomaly(cone: .m, severity: 0.65), .monochromacy]
     var digest = Hasher()
-    for (index, pair) in zip(fixture.colors, fixture.partners).enumerated() {
+    zip(fixture.colors, fixture.partners).enumerated().forEach { index, pair in
         let mode = modes[index % modes.count]
         let simulated = mode.simulate(pair.0)
         let daltonized = mode.daltonize(pair.0)

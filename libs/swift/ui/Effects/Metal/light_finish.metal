@@ -205,10 +205,11 @@ constexpr constant metal::float2x2 eighth_turn(float2(M_SQRT1_2_F), float2(-M_SQ
     const half4 outer = enabled(shader_layer_effect_flags_outer_glow) && inside < 1.0H ? outer_tone * metal::max(edge(u.outer_glow_radius).x - inside, 0.0H) : half4(0.0H);
     const half4 backdrop = blend_normal_premul(drop, outer);
     const auto details = [&] {
-        const half shifted =
-            enabled(shader_layer_effect_flags(shader_layer_effect_flags_inner_shadow | shader_layer_effect_flags_satin)) ? coverage(-u.inner_shadow_offset, u.inner_shadow_radius) : 0.0H;
-        const half4 inset = enabled(shader_layer_effect_flags_inner_shadow) ? inset_tone * (1.0H - shifted) : half4(0.0H);
-        const half4 satin = enabled(shader_layer_effect_flags_satin) ? inset_tone * metal::abs(shifted - coverage(u.inner_shadow_offset, u.inner_shadow_radius)) : half4(0.0H);
+        const bool has_inner_shadow = enabled(shader_layer_effect_flags_inner_shadow);
+        const bool has_satin = enabled(shader_layer_effect_flags_satin);
+        const half shifted = has_inner_shadow || has_satin ? coverage(-u.inner_shadow_offset, u.inner_shadow_radius) : 0.0H;
+        const half4 inset = has_inner_shadow ? inset_tone * (1.0H - shifted) : half4(0.0H);
+        const half4 satin = has_satin ? inset_tone * metal::abs(shifted - coverage(u.inner_shadow_offset, u.inner_shadow_radius)) : half4(0.0H);
         const half4 glow = enabled(shader_layer_effect_flags_inner_glow) ? inner_tone * metal::max(inside - edge(u.inner_glow_radius).y, 0.0H) : half4(0.0H);
         const auto raised = [&] {
             const half2 gradient = half2(alpha(float2(-u.bevel_depth)), alpha(float2(u.bevel_depth)));

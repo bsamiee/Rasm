@@ -2,8 +2,6 @@
 
 from collections.abc import Callable, Generator, Hashable, Mapping
 from contextlib import contextmanager, nullcontext
-import importlib.resources
-from importlib.resources.abc import Traversable
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Self, TYPE_CHECKING
@@ -54,7 +52,7 @@ class _IconSet:
         """Reads the alpha of every packaged SVG icon at the size the host rasterizes it, dropping each untinted preview."""
         collection = PREVIEWS[identity].collection
 
-        def alpha(entry: Traversable) -> tuple[Path, npt.NDArray[np.float32]]:
+        def alpha(entry: Path) -> tuple[Path, npt.NDArray[np.float32]]:
             icon = Path(entry.name)
             preview = collection.load(icon.as_posix(), str(entry), "IMAGE")
             width, height = preview.image_size[0], preview.image_size[1]
@@ -63,7 +61,7 @@ class _IconSet:
             del collection[icon.as_posix()]
             return icon, pixels.reshape(height, width, 4)[..., 3]
 
-        return cls(collection=collection, coverage=dict(alpha(entry) for entry in Icons.folder(identity).iterdir() if Path(entry.name).suffix == ".svg"))
+        return cls(collection=collection, coverage=dict(alpha(entry) for entry in Icons.folder(identity).iterdir() if entry.suffix == ".svg"))
 
     def turned(self, identity: Identity, variants: Mapping[Path, Path]) -> Outcome[None]:
         """Adds each variant as its master turned a quarter clockwise, the host's bottom-first rows turning a quarter counterclockwise, absent fault for a master the folder lacks."""
@@ -102,9 +100,9 @@ class Icons(msgspec.Struct, frozen=True, kw_only=True):
     # --- [READS]
 
     @staticmethod
-    def folder(identity: Identity) -> Traversable:
+    def folder(identity: Identity) -> Path:
         """Returns packaged icon folder."""
-        return importlib.resources.files(identity.package) / "icons"
+        return identity.installed / "icons"
 
     @staticmethod
     def declarations(icon: Option[Icon]) -> tuple[Declaration, ...]:

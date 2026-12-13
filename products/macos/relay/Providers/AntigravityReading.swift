@@ -62,11 +62,11 @@ nonisolated struct AntigravityReading: Sendable {
     let identity: AccountIdentity
     let usage: AccountUsage
 
-    static func decode(_ data: Data, observedAt: Date) throws(DomainError<AccountReason>) -> Self? {
-        let status = try DomainError<AccountReason>.catching(subject: "Antigravity status line") { try decoder.decode(StatusLine.self, from: data) }
+    static func decode(_ data: Data, observedAt: Date) throws(AccountError) -> Self? {
+        let status = try AccountError.catching(subject: "Antigravity status line") { try decoder.decode(StatusLine.self, from: data) }
         let email = status.email.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        return try email.flatMap { email throws(DomainError<AccountReason>) in
-            let ordered = status.quota?.value?.sorted { (KnownBucket.positions[$0.key] ?? .max, $0.key) < (KnownBucket.positions[$1.key] ?? .max, $1.key) } ?? []
+        return try email.flatMap { email throws(AccountError) in
+            let ordered = status.quota?.value?.sorted { lhs, rhs in (KnownBucket.positions[lhs.key] ?? .max, lhs.key) < (KnownBucket.positions[rhs.key] ?? .max, rhs.key) } ?? []
             let windows = ordered.compactMap { id, report in
                 report.value.flatMap { bucket -> RateLimitWindow? in
                     switch (bucket.disabled, bucket.remainingFraction) {

@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import AppKit
+internal import ConcurrencyExtras
 public import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
@@ -37,6 +38,7 @@ public struct Command: Identifiable, Sendable {
     public let id: CommandID
     let presentation: Presentation
     let action: @MainActor @Sendable () async throws -> Void
+    private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
     public init(
         _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
@@ -51,6 +53,12 @@ public struct Command: Identifiable, Sendable {
     }
 
     // --- [EXECUTION]
+
+    func targeting(_ target: some Hashable & Sendable) -> Self {
+        var command = self
+        command.target = ConcurrencyExtras.AnyHashableSendable(target)
+        return command
+    }
 
     @MainActor @discardableResult public func perform() async throws -> Bool {
         switch (presentation.isEnabled, Task.isCancelled) {

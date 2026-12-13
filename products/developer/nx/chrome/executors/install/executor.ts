@@ -8,7 +8,7 @@ import { Manifest } from '#/manifest';
 
 const install = executor(
     Schema.Struct({}).annotate({
-        description: 'Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it',
+        description: 'Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools',
     }),
     function* (_options, { files, project, root, targetName = 'install' }) {
         const fs = yield* FileSystem.FileSystem;
@@ -23,27 +23,9 @@ const install = executor(
                 Effect.result,
             ),
         ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project.name}:${targetName} finds no ${Manifest.file} it takes in what ${source}`)));
-        yield* Effect.forEach(
-            folders,
-            Effect.fnUntraced(function* (at) {
-                const [folder] = yield* Effect.all([fs.realPath(at), DevTools.connect], { concurrency: 'unbounded' });
-                yield* DevTools.invoke('install_extension', folder);
-                const { extensions = [] } = yield* DevTools.invoke('list_extensions');
-                const extension = yield* Effect.fromOption(
-                    Array.findFirst(extensions, ({ path }) => path === folder),
-                    () => new Cause.NoSuchElementError(`chrome-devtools list_extensions does not report ${folder}`),
-                );
-                const url = `chrome-extension://${extension.id}/${Manifest.file}`;
-                const { extensionPages = [] } = yield* DevTools.invoke('new_page', url, '--background');
-                const page = yield* Effect.fromOption(
-                    Array.findFirst(extensionPages, (opened) => opened.url === url),
-                    () => new Cause.NoSuchElementError(`chrome-devtools new_page ${url} opened no extension page`),
-                );
-                yield* DevTools.invoke('evaluate_script', '() => chrome.runtime.reload()', '--pageId', `${page.id}`, '--waitForStableDom', 'false');
-                yield* Console.log(`installed: ${at} through chrome-devtools install_extension and chrome.runtime.reload()`);
-            }),
-            { discard: true },
-        );
+        const canonical = yield* Effect.forEach(folders, fs.realPath, { concurrency: 'unbounded' });
+        yield* DevTools.connect;
+        yield* Effect.forEach(Array.dedupe(canonical), (folder) => DevTools.invoke('install_extension', folder).pipe(Effect.andThen(Console.log(`installed: ${folder} through chrome-devtools install_extension`))), { discard: true });
     },
 );
 

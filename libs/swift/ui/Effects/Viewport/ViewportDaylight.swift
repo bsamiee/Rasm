@@ -1,4 +1,3 @@
-public import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import Darwin
@@ -66,12 +65,8 @@ public struct ViewportDaylight: Sendable {
     private let sky: [ViewportDispatch]
     private let colorize: ViewportDispatch
 
-    public static func prepare(using library: PipelineLibrary) async throws(DomainError<MetalPipelineReason>) -> Self {
-        let _: Void =
-            switch library.device.supportsRaytracing {
-            case true: ()
-            case false: throw .init(subject: "ViewportDaylight", reason: .invalidPassUsage("The device does not support Metal ray tracing"))
-            }
+    public static func prepare(using library: PipelineLibrary) async throws(MetalPipelineError) -> Self {
+        try PassGraph.require(library.device.supportsRaytracing, subject: "ViewportDaylight", message: "The device does not support Metal ray tracing")
         let solar = try await accumulators("viewport_sunlight_hours", using: library)
         let sky = try await accumulators("viewport_sky_exposure", using: library)
         return try await Self(sun: ViewportDispatch("viewport_sun_shadow", using: library), solar: solar, sky: sky, colorize: ViewportDispatch("viewport_daylight_ramp", using: library))
@@ -80,7 +75,7 @@ public struct ViewportDaylight: Sendable {
     public func sunShadow(
         _ surface: ViewportSurfaces, scene: ViewportAcceleration, direction: SIMD3<Float>, up: SIMD3<Float>, angularRadius: Float, options: RayOptions, sequence: UInt32, to target: any MTLTexture,
         into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         let axis = try viewportDirection(direction, label: sun.label)
         let vertical = try viewportDirection(up, label: sun.label)
         let settings = [SIMD4(axis, cos(min(max(0, angularRadius), .pi / 2))), options.uniforms(sequence: sequence), SIMD4(vertical, 0)]
@@ -90,7 +85,7 @@ public struct ViewportDaylight: Sendable {
     public func sunlight(
         _ surface: ViewportSurfaces, scene: ViewportAcceleration, interval: SunInterval, up: SIMD3<Float>, measure: SolarMeasure, options: RayOptions, sequence: UInt32, to target: any MTLTexture,
         into graph: inout PassGraph, previous: (any MTLTexture)? = nil
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         let energy =
             switch measure {
             case .hours: false
@@ -111,7 +106,7 @@ public struct ViewportDaylight: Sendable {
     public func skyExposure(
         _ surface: ViewportSurfaces, scene: ViewportAcceleration, up: SIMD3<Float>, measure: SkyMeasure, options: RayOptions, firstSample: UInt32, rays: Int, to target: any MTLTexture,
         into graph: inout PassGraph, previous: (any MTLTexture)? = nil
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         let (weighted, contrast): (Bool, Float) =
             switch measure {
             case .visibility: (false, 0)
@@ -126,7 +121,7 @@ public struct ViewportDaylight: Sendable {
 
     public func mapDaylight(
         _ accumulation: any MTLTexture, positions: any MTLTexture, statistic: Statistic, range: ClosedRange<Float>, palette: any MTLTexture, to target: any MTLTexture, into graph: inout PassGraph
-    ) throws(DomainError<MetalPipelineReason>) {
+    ) throws(MetalPipelineError) {
         let fraction: Float =
             switch statistic {
             case .total: 0
@@ -136,7 +131,7 @@ public struct ViewportDaylight: Sendable {
         try colorize.encode(to: target, from: [accumulation, positions], uniforms: [settings], into: &graph, tables: [palette])
     }
 
-    private func checkAccumulation(_ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat, label: String) throws(DomainError<MetalPipelineReason>) {
+    private func checkAccumulation(_ target: any MTLTexture, previous: (any MTLTexture)?, format: MTLPixelFormat, label: String) throws(MetalPipelineError) {
         switch (target.pixelFormat, previous?.pixelFormat) {
         case (format, nil): ()
         case (format, let prior?) where prior == format: ()
@@ -144,7 +139,7 @@ public struct ViewportDaylight: Sendable {
         }
     }
 
-    private static func accumulators(_ entry: String, using library: PipelineLibrary) async throws(DomainError<MetalPipelineReason>) -> [ViewportDispatch] {
+    private static func accumulators(_ entry: String, using library: PipelineLibrary) async throws(MetalPipelineError) -> [ViewportDispatch] {
         let first = try await ViewportDispatch(entry, using: library, constants: [0: .bool(false), 1: .bool(false)])
         let weighted = try await ViewportDispatch(entry, using: library, constants: [0: .bool(false), 1: .bool(true)])
         let accumulated = try await ViewportDispatch(entry, using: library, constants: [0: .bool(true), 1: .bool(false)])

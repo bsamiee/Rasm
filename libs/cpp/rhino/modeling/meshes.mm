@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <expected>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <ranges>
@@ -25,13 +26,21 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto mesh_location(const ON_Mesh& mesh, int face, const std::array<double, 4>& weights) -> rasm_rhino_mesh_location {
-    const auto vertices = std::span{mesh.m_F[face].vi};
-    const auto point = std::ranges::fold_left(std::views::zip(weights, vertices), ON_3dVector::ZeroVector, [&](ON_3dVector sum, const auto& item) {
-        const auto [weight, vertex] = item;
-        return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
-    });
-    return {.point = std::bit_cast<rasm_rhino_point>(ON_3dPoint{point}), .face = face, .reserved = 0U, .weights = {weights[0], weights[1], weights[2], weights[3]}};
+auto mesh_location(const ON_Mesh& mesh, int face, const std::array<double, 4>& weights) -> std::expected<rasm_rhino_mesh_location, Refusal> {
+    const auto* facet = mesh.m_F.At(face);
+    return require(facet != nullptr && facet->IsValid(mesh.VertexCount()) && std::ranges::all_of(weights, [](double weight) { return weight >= -ON_SQRT_EPSILON && weight <= 1.0 + ON_SQRT_EPSILON; })
+                       && std::abs(std::ranges::fold_left(weights, -1.0, std::plus{})) <= ON_SQRT_EPSILON && (!facet->IsTriangle() || std::abs(weights.back()) <= ON_SQRT_EPSILON),
+        Refusal::failed)
+        .and_then([&] {
+            const auto position = std::ranges::fold_left(std::views::zip(weights, facet->vi), ON_3dVector::ZeroVector, [&](ON_3dVector sum, const auto& item) {
+                const auto [weight, vertex] = item;
+                return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
+            });
+            const ON_3dPoint point{position};
+            return require(point.IsValid(), Refusal::failed).transform([&] {
+                return rasm_rhino_mesh_location{.point = std::bit_cast<rasm_rhino_point>(point), .face = face, .reserved = 0U, .weights = {weights[0], weights[1], weights[2], weights[3]}};
+            });
+        });
 }
 
 auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rasm_rhino_mesh_proximity, Refusal> {
@@ -43,15 +52,18 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         auto bounds = first.BoundingBox();
         return bounds.Union(second.BoundingBox()) ? std::nextafter(bounds.Diagonal().Length(), std::numeric_limits<double>::infinity()) : ON_UNSET_VALUE;
     };
-    return require(first.FaceCount() > 0 && second.FaceCount() > 0, Refusal::invalid)
+    return require(!first.IsEmpty() && !second.IsEmpty() && first.IsValid() && second.IsValid(), Refusal::invalid)
         .and_then([&] {
             const auto radius = std::bit_cast<std::uint64_t>(limit) == std::bit_cast<std::uint64_t>(ON_UNSET_VALUE) ? search_radius() : limit;
             return require(ON_IsValid(radius) && radius >= 0.0, Refusal::invalid).and_then([&] {
                 return require(ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &face_a, a_weights.data(), &face_b, b_weights.data()), Refusal::declined);
             });
         })
-        .and_then([&] { return require(face_a >= 0 && face_a < first.FaceCount() && face_b >= 0 && face_b < second.FaceCount(), Refusal::failed); })
-        .transform([&] { return rasm_rhino_mesh_proximity{.a = mesh_location(first, face_a, a_weights), .b = mesh_location(second, face_b, b_weights)}; });
+        .and_then([&] {
+            return build_from([](rasm_rhino_mesh_location on_first, rasm_rhino_mesh_location on_second) { return rasm_rhino_mesh_proximity{.a = on_first, .b = on_second}; },
+                mesh_location(first, face_a, a_weights),
+                mesh_location(second, face_b, b_weights));
+        });
 }
 
 auto collapse_vertex(const ON_Mesh& mesh, int vertex, int into) -> std::expected<std::unique_ptr<ON_Geometry>, Refusal> {
@@ -116,7 +128,7 @@ extern "C" rasm_rhino_status rasm_rhino_modeling_mesh_join(const void* meshes, c
         [=](const ON_SimpleArray<const ON_Mesh*>& sources) {
             return elements_of(missing_colors, count)
                 .and_then([&](std::span<const rasm_rhino_color> colors) {
-                    return require(colors.empty() || colors.size() == sources.UnsignedCount(), Refusal::mismatched).and_then([&] { return simple_array_of(colors, color_of); });
+                    return require(colors.size() <= sources.UnsignedCount(), Refusal::mismatched).and_then([&] { return simple_array_of(colors, color_of); });
                 })
                 .and_then([&](const ON_SimpleArray<ON_Color>& defaults) {
                     return modify(std::make_unique<ON_Mesh>(),

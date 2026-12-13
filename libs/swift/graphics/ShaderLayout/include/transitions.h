@@ -26,6 +26,12 @@ typedef enum shader_paired_transition_field : uint32_t {
     shader_paired_transition_field_vector_noise,
 } shader_paired_transition_field;
 
+typedef enum shader_paired_transition_alpha : uint8_t {
+    shader_paired_transition_alpha_premultiplied = 0U,
+    shader_paired_transition_alpha_straight = 4U,
+    shader_paired_transition_alpha_opaque = 8U,
+} shader_paired_transition_alpha;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct shader_transition_uniforms {
@@ -50,7 +56,7 @@ typedef struct shader_paired_transition_uniforms {
     shader_paired_transition_field field;
     uint32_t seed;
     uint32_t invert;
-    uint32_t field_packing;
+    simd_uchar4 pixel_formats; // Source, destination, output, and auxiliary depth-field packing.
 } shader_paired_transition_uniforms;
 
 typedef struct shader_transition_shard {
@@ -75,5 +81,6 @@ static_assert(sizeof(shader_paired_transition_uniforms) == 128U, "shader_paired_
 static_assert(alignof(shader_paired_transition_uniforms) == 16U, "shader_paired_transition_uniforms alignment");
 static_assert(__builtin_offsetof(shader_paired_transition_uniforms, tint) == 64U, "shader_paired_transition_uniforms.tint offset");
 static_assert(__builtin_offsetof(shader_paired_transition_uniforms, progress) == 104U, "shader_paired_transition_uniforms.progress offset");
+static_assert(__builtin_offsetof(shader_paired_transition_uniforms, pixel_formats) == 124U, "shader_paired_transition_uniforms.pixel_formats offset");
 static_assert(sizeof(shader_transition_shard) == 48U, "shader_transition_shard size");
 static_assert(alignof(shader_transition_shard) == 8U, "shader_transition_shard alignment");

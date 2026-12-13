@@ -78,7 +78,6 @@
         "**/dist": true,
         "**/node_modules": true,
         "**/xcuserdata": true,
-        ".cargo/rustc-source": true,
         "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}": true
     },
     "files.watcherExclude": {
@@ -95,7 +94,6 @@
         "**/dist/**": true,
         "**/node_modules/**": true,
         "**/xcuserdata/**": true,
-        ".cargo/rustc-source/**": true,
         "products/apps/unreal/**/{Binaries,DerivedDataCache,Intermediate,Saved}/**": true
     },
 

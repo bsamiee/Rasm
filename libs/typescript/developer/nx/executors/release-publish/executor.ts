@@ -1,14 +1,47 @@
 import { join } from 'node:path';
 import { FsTree, quoteShellArg, runCommandsExecutor } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, FileSystem, Option, Record, Schema, SemVer, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, FileSystem, Option, Predicate, Record, Schema, SemVer, Struct } from 'effect';
+import { DEFAULT_VERSION_ACTIONS_PATH } from 'nx/src/command-line/release/config/config';
 import { createReleaseGraph } from 'nx/src/command-line/release/utils/release-graph';
+import { packageRegistryView } from 'nx/src/utils/package-manager';
+import { getPackageScope } from 'nx/src/utils/registry-config/index';
 import { NxError } from '#/errors';
 import { executor } from '#/executor';
 import { Release } from '#/release';
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+const NpmManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, publishConfig: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }));
+const NpmVersions = Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)]));
+const npmNotFound = Schema.decodeUnknownOption(Schema.Struct({ stdout: Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.Literal('E404') }) })) }));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const substitute = (values: Record.ReadonlyRecord<string, string>) => (template: string) => template.replaceAll(/\{args\.\w+\}/gu, (token) => Option.match(Record.get(values, token), { onNone: () => token, onSome: quoteShellArg }));
+
+const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: string, configured: Record.ReadonlyRecord<string, unknown>) {
+    const fs = yield* FileSystem.FileSystem;
+    const { name, publishConfig } = yield* fs.readFileString(manifest).pipe(Effect.flatMap(Schema.decodeEffect(NpmManifest)));
+    const registryKey = Option.fromNullishOr(getPackageScope(name)).pipe(
+        Option.map((scope) => `${scope}:registry`),
+        Option.getOrElse(() => 'registry'),
+    );
+    const registry = Array.findFirst([publishConfig?.[registryKey], publishConfig?.['registry'], configured['registry']], Predicate.isString).pipe(
+        Option.map((url) => `--${registryKey}=${url}`),
+        Option.toArray,
+    );
+    return yield* Effect.tryPromise({
+        try: () => packageRegistryView(name, version, ['version', '--json', ...registry], { forceNpm: true }),
+        catch: (cause) => new Cause.UnknownError(cause, `${name}@${version}: npm registry lookup failed`),
+    }).pipe(
+        Effect.flatMap(Schema.decodeEffect(NpmVersions)),
+        Effect.map((versions) => ({ currentVersion: Array.ensure(versions).find((found) => found === version) ?? null, logText: `npm registry for ${name}` })),
+        Effect.catchIf(
+            (error) => Predicate.isTagged(error, 'UnknownError') && Option.isSome(npmNotFound(error.cause)),
+            () => Effect.succeed(null),
+        ),
+    );
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -41,17 +74,19 @@ const releasePublish = executor(
         const graph = yield* Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))
             ? Effect.asSome(Release.config(context).pipe(Effect.flatMap((nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true })))))
             : Effect.succeedNone;
-        const configured = graph.pipe(
-            Option.flatMapNullishOr(({ finalConfigsByProject }) => finalConfigsByProject.get(project.name)?.currentVersionResolverMetadata),
-            Option.getOrElse(Record.empty<string, unknown>),
-        );
         const readings = yield* Effect.forEach(
             graph.pipe(
                 Option.flatMapNullishOr(({ projectsToVersionActions }) => projectsToVersionActions.get(project.name)),
                 Option.toArray,
                 Array.flatMap((actions) => Array.match(packed, { onEmpty: () => [{ actions, file: undefined }], onNonEmpty: Array.map((file) => ({ actions, file })) })),
             ),
-            ({ actions, file }) => Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...configured, ...(file !== undefined && { file }), tag: distTag })).pipe(Effect.map((found) => ({ file, found }))),
+            Effect.fnUntraced(function* ({ actions, file }) {
+                const { currentVersionResolverMetadata = {} } = actions.finalConfigForProject;
+                const found = yield* (project.data.release?.version?.versionActions ?? actions.releaseGroup.version.versionActions) === DEFAULT_VERSION_ACTIONS_PATH
+                    ? readNpmVersion(join(root, project.data.root, 'package.json'), head.extractedVersion, currentVersionResolverMetadata)
+                    : Effect.promise(() => actions.readCurrentVersionFromRegistry(tree, { ...currentVersionResolverMetadata, ...(file !== undefined && { file }), tag: distTag }));
+                return { file, found };
+            }),
             { concurrency: 'unbounded' },
         );
         const published = readings.filter(({ found }) => found?.currentVersion === head.extractedVersion);

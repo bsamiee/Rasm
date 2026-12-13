@@ -48,7 +48,7 @@ class ProjectManifest extends Schema.Opaque<ProjectManifest>()(
         'requires-python': Schema.String,
         classifiers: Schema.Array(Schema.String),
         dynamic: Schema.Array(Schema.String),
-        scripts: Schema.Record(Schema.String, Schema.String),
+        ...Struct.Record(['scripts', 'gui-scripts'], Schema.Record(Schema.String, Schema.String)),
         'entry-points': Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
     }).mapFields(Struct.map(Schema.optionalKey)),
 ) {}
@@ -234,7 +234,7 @@ const plugin = Plugin({
                             Option.flatMapNullishOr((settings) => settings.python_files ?? settings.ini_options?.python_files ?? settings.pytest?.python_files),
                             Option.match({ onNone: () => ['test_*.py', '*_test.py'], onSome: (held) => (Predicate.isString(held) ? held.split(/\s+/u).filter(String.isNonEmpty) : held) }),
                         );
-                        const { classifiers = [], dynamic = [], scripts = {}, version: declared, 'requires-python': range } = manifests[member.id]?.project ?? {};
+                        const { classifiers = [], dynamic = [], scripts = {}, 'gui-scripts': guiScripts = {}, version: declared, 'requires-python': range } = manifests[member.id]?.project ?? {};
                         const packaged = source?.directory !== undefined || source?.editable !== undefined;
                         const versioned = packaged && declared !== undefined && !dynamic.includes('version');
                         const resolvePath = (template: string | undefined) => UndefinedOr.map(template, (at) => context.resolveOutput(at, member.root, member.name));
@@ -484,17 +484,12 @@ const plugin = Plugin({
                                                   } satisfies TargetConfiguration,
                                               }
                                             : undefined,
-                                        packaged && !Record.isEmptyRecord(scripts)
+                                        packaged && (!Record.isEmptyRecord(scripts) || !Record.isEmptyRecord(guiScripts))
                                             ? {
                                                   verb: 'install',
                                                   target: {
-                                                      command: [
-                                                          ['uv', '--color', 'never', 'export', '--project', NxWorkspace.relativize(member.root, root), '--locked', '--package', member.name, '--no-default-groups', '--no-emit-local', '--no-hashes', '--quiet'],
-                                                          ['uv', '--project', '.', 'tool', 'install', '--constraints', '-', ...localNames(reach([member.id])).flatMap((name) => ['--reinstall-package', name]), ...option('--python', range), '.'],
-                                                      ]
-                                                          .map((command) => command.map(quoteShellArg).join(' '))
-                                                          .join(' | '),
-                                                      options: { cwd: member.root },
+                                                      executor: context.executor('install'),
+                                                      options: { cwd: root, distribution: member.name, ...(range !== undefined && { python: range }), local: localNames(reach([member.id])).filter((name) => name !== member.name) },
                                                       inputs: [...projectFiles, ...resolutionInputs],
                                                       metadata: { description: 'Installs the member scripts at the versions uv.lock pins', help: { command: 'uv tool install --help', example: { args: ['--editable'] } } },
                                                   } satisfies TargetConfiguration,

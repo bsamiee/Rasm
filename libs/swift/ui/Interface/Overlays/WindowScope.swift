@@ -26,6 +26,7 @@ package import SwiftUI
             return theme
         }
     }
+    var layoutDirection: LayoutDirection? { values?.layoutDirection }
     package var requestedPanelMotion: MotionPolicy { values?.motion ?? .system }
 }
 
@@ -67,7 +68,7 @@ private struct InheritedWindowScope: ViewModifier {
                 \.scrollViewportStyle, values.scroll
             ).environment(\.cursorStyle, values.cursor).environment(\.fieldChrome, values.fieldChrome).environment(\.syntaxTheme, values.syntax).environment(\.locale, values.locale).environment(
                 \.layoutDirection, values.layoutDirection
-            ).observingSystemAccent()
+            ).observingSystemColors()
         case nil: content
         }
     }

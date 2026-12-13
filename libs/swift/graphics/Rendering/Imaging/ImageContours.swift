@@ -1,5 +1,4 @@
 internal import Darwin
-public import Encoding
 public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 
@@ -8,11 +7,9 @@ public import ImagingLayout
 public enum ImageEdges: Sendable {
     public enum Magnitude: Sendable { case maximum, rootSumOfSquares }
 
-    public static func response(
-        of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture
-    ) throws(DomainError<MetalPipelineReason>) -> [Pass] {
-        try ImageGPU.match([source], target, "Edge response")
-        try ImageGPU.require(!operators.isEmpty && gain.isFinite, "Edge response", "Supply a finite gain and at least one edge operator")
+    public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(MetalPipelineError) -> [Pass] {
+        try ImageGPU.requireMatchingExtent([source], target, "Edge response")
+        try PassGraph.require(!operators.isEmpty && gain.isFinite, subject: "Edge response", message: "Supply a finite gain and at least one edge operator")
         let strongest: UInt32 =
             switch magnitude {
             case .maximum: 1
@@ -27,7 +24,7 @@ public enum ImageEdges: Sendable {
         }
         let response = try ImageGPU.surface(target)
         let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-        let stages = try operators.enumerated().map { index, operation throws(DomainError<MetalPipelineReason>) in
+        let stages = try operators.enumerated().map { index, operation throws(MetalPipelineError) in
             let record = EdgeFoldParameters(strongest: strongest, first: index == 0 ? 1 : 0)
             let prior = index == 0 ? response : totals[(index - 1) % 2]
             return [try operation.pass(from: source, into: response), ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
@@ -37,9 +34,9 @@ public enum ImageEdges: Sendable {
 
     public static func lines(
         from edges: any MTLTexture, threshold: Float, ink: SIMD4<Float>, underlay: SIMD4<Float>, width: Float, into target: any MTLTexture, minimumOpacity: Float = 0
-    ) throws(DomainError<MetalPipelineReason>) -> [Pass] {
-        try ImageGPU.match([edges], target, "Image lines")
-        try ImageGPU.require(width.isFinite && width >= 0 && threshold.isFinite && (0...1).contains(minimumOpacity), "Image lines", "Provide a finite threshold and valid stroke")
+    ) throws(MetalPipelineError) -> [Pass] {
+        try ImageGPU.requireMatchingExtent([edges], target, "Image lines")
+        try PassGraph.require(width.isFinite && width >= 0 && threshold.isFinite && (0...1).contains(minimumOpacity), subject: "Image lines", message: "Provide a finite threshold and valid stroke")
         let seeds = try ImageGPU.surface(target, format: .rg8Unorm)
         let labels = try [ImageGPU.surface(target), ImageGPU.surface(target)]
         let distance = try ImageGPU.surface(target, format: .r32Float)
@@ -82,19 +79,20 @@ public enum ImageContours: Sendable {
         }
     }
 
-    public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(DomainError<MetalPipelineReason>) -> [Pass] {
-        try ImageGPU.match([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target, "Image contours")
-        try ImageGPU.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, "Image contours", "Each stroke requires at least one contour source")
+    public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(MetalPipelineError) -> [Pass] {
+        try ImageGPU.requireMatchingExtent([depth] + strokes.flatMap { stroke in stroke.marks.map(\.guide) }, target, "Image contours")
+        try PassGraph.require(!strokes.isEmpty && strokes.allSatisfy { stroke in !stroke.marks.isEmpty }, subject: "Image contours", message: "Each stroke requires at least one contour source")
         let marks = try [ImageGPU.surface(target), ImageGPU.surface(target)]
         let claims = try [ImageGPU.surface(target), ImageGPU.surface(target)]
         let labels = try [ImageGPU.surface(target), ImageGPU.surface(target)]
         let layers = try [ImageGPU.surface(target, format: .rgba16Float), ImageGPU.surface(target, format: .rgba16Float)]
         let flood = flood(labels)
-        let passes = try strokes.enumerated().map { index, stroke throws(DomainError<MetalPipelineReason>) in
-            try ImageGPU.require(
+        let passes = try strokes.enumerated().map { index, stroke throws(MetalPipelineError) in
+            try PassGraph.require(
                 stroke.width.pixels.isFinite && stroke.width.pixels >= 0 && (-1...1).contains(stroke.width.alignment) && (stroke.width.hasWorldWidth == 0 || stroke.width.meters > 0)
-                    && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true), "Image contour stroke", "Provide valid alignment, widths, and an optional row of taper samples")
-            let markPasses = try stroke.marks.enumerated().map { markIndex, mark throws(DomainError<MetalPipelineReason>) in
+                    && (stroke.taper.map { taper in taper.texture.height == 1 } ?? true), subject: "Image contour stroke",
+                message: "Provide valid alignment, widths, and an optional row of taper samples")
+            let markPasses = try stroke.marks.enumerated().map { markIndex, mark throws(MetalPipelineError) in
                 let prior = markIndex == 0 ? depth : marks[(markIndex - 1) % 2]
                 return try Self.mark(mark, depth: depth, prior: prior, into: marks[markIndex % 2], first: markIndex == 0)
             }
@@ -127,15 +125,15 @@ public enum ImageContours: Sendable {
         return (labels[steps.count % 2], passes)
     }
 
-    private static func mark(_ mark: Mark, depth: any MTLTexture, prior: any MTLTexture, into target: any MTLTexture, first: Bool) throws(DomainError<MetalPipelineReason>) -> Pass {
+    private static func mark(_ mark: Mark, depth: any MTLTexture, prior: any MTLTexture, into target: any MTLTexture, first: Bool) throws(MetalPipelineError) -> Pass {
         let beginning: UInt32 = first ? 1 : 0
         switch mark {
         case .identity(let ids): return ImageGPU.kernel("outlines_identity", into: target, reading: [ids, depth, prior], buffers: [.value(IdentityOutlineParameters(first: beginning))])
         case .crease(let normals, let radians):
-            try ImageGPU.require((0...Float.pi).contains(radians), "Contour crease", "Angle must be in 0...π")
+            try PassGraph.require((0...Float.pi).contains(radians), subject: "Contour crease", message: "Angle must be in 0...π")
             return ImageGPU.kernel("outlines_crease", into: target, reading: [normals, depth, prior], buffers: [.value(CreaseOutlineParameters(first: beginning, cosine: cos(radians)))])
         case .silhouette(let depthGuide, let orthographic, let threshold):
-            try ImageGPU.require(threshold.isFinite && threshold >= 0, "Silhouette", "The relative depth step must be finite and nonnegative")
+            try PassGraph.require(threshold.isFinite && threshold >= 0, subject: "Silhouette", message: "The relative depth step must be finite and nonnegative")
             let marking = SilhouetteOutlineParameters(first: beginning, stepSquared: threshold * threshold)
             let record = FusedSilhouetteOutlineParameters(marking: marking, orthographic: orthographic ? 1 : 0)
             return ImageGPU.kernel("outlines_silhouette_fused", into: target, reading: [depthGuide, depth, prior], buffers: [.value(record), ImageGPU.origin])

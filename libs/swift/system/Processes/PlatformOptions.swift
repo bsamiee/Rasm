@@ -13,16 +13,17 @@ extension PlatformOptions {
     }
 
     public func spawning(startSuspended: Bool = false, inheriting descriptors: [FileDescriptor] = []) -> Self {
-        switch (startSuspended, descriptors.isEmpty) {
-        case (false, true): return self
+        let flags = startSuspended ? Int16(POSIX_SPAWN_START_SUSPENDED) : 0
+        switch (flags, descriptors.first) {
+        case (0, nil): return self
         default:
             var options = self
             let configured = unsafe preSpawnProcessConfigurator
             unsafe options.preSpawnProcessConfigurator = { attributes, actions in
                 try unsafe configured?(&attributes, &actions)
-                switch startSuspended {
-                case true: try unsafe Self.suspendOnSpawn(&attributes)
-                case false: break
+                switch flags {
+                case 0: break
+                default: try unsafe Self.addSpawnFlags(flags, to: &attributes)
                 }
                 try descriptors.forEach { descriptor in try Self.checkSpawn(unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor.rawValue)) }
             }
@@ -30,10 +31,10 @@ extension PlatformOptions {
         }
     }
 
-    private static func suspendOnSpawn(_ attributes: inout posix_spawnattr_t?) throws(Errno) {
+    private static func addSpawnFlags(_ additionalFlags: Int16, to attributes: inout posix_spawnattr_t?) throws(Errno) {
         var flags: Int16 = 0
         try checkSpawn(unsafe posix_spawnattr_getflags(&attributes, &flags))
-        try checkSpawn(unsafe posix_spawnattr_setflags(&attributes, flags | Int16(POSIX_SPAWN_START_SUSPENDED)))
+        try checkSpawn(unsafe posix_spawnattr_setflags(&attributes, flags | additionalFlags))
     }
 
     private static func checkSpawn(_ status: Int32) throws(Errno) {

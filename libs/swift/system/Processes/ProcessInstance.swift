@@ -1,5 +1,5 @@
 public import Darwin
-public import Encoding
+internal import Encoding
 internal import Foundation
 internal import MachO.dyld.utils
 public import Subprocess
@@ -70,10 +70,13 @@ extension ProcessInstance {
         } catch  where error == .noSuchProcess { return .gone }
     }
 
-    public var hasExited: Bool {
-        switch try? presence() {
-        case .some(.zombie), .some(.gone), .some(.replaced): true
-        case .some(.living), .none: false
+    public var hasExited: Bool { exitPresence != nil }
+
+    private var exitPresence: Presence? {
+        let observed = try? presence()
+        return switch observed {
+        case .some(.zombie), .some(.gone), .some(.replaced): observed
+        case .some(.living), nil: nil
         }
     }
 
@@ -85,17 +88,17 @@ extension ProcessInstance {
     }
 
     package func read<Value, Failure: Error>(exited: Failure, _ body: () throws(Failure) -> Value) throws(Failure) -> Value {
-        switch hasExited {
-        case true: throw exited
-        case false:
+        switch exitPresence {
+        case .some: throw exited
+        case nil:
             let outcome = Result(catching: body)
             return try (hasExited ? .failure(exited) : outcome).get()
         }
     }
 
-    public static func current() throws(DomainError<ProcessReason>) -> Self {
+    public static func current() throws(ProcessError) -> Self {
         let pid: pid_t = getpid()
-        return try DomainError<ProcessReason>.catching(subject: String(pid)) { try Self(of: pid) }
+        return try ProcessError.catching(subject: String(pid)) { try Self(of: pid) }
     }
 
     public static func name(of pid: pid_t) -> String? {
@@ -242,7 +245,7 @@ extension ProcessInstance {
         return try withUnsafeBytes(of: directory) { (bytes: UnsafeRawBufferPointer) throws(Errno) -> FilePath in
             let path = unsafe bytes.bindMemory(to: CChar.self)
             return switch (unsafe path.firstIndex(of: 0), path.baseAddress) {
-            case (0?, _): throw .noSuchFileOrDirectory
+            case (.some(0), _): throw .noSuchFileOrDirectory
             case (.some, let base?): unsafe FilePath(platformString: base)
             default: throw .ioError
             }
@@ -327,8 +330,8 @@ extension ProcessInstance {
         try requireLive()
     }
 
-    public func auditToken() throws(DomainError<ProcessReason>) -> audit_token_t {
-        try DomainError<ProcessReason>.catching(subject: rawValue) {
+    public func auditToken() throws(ProcessError) -> audit_token_t {
+        try ProcessError.catching(subject: rawValue) {
             try requireLive()
             var name = mach_port_name_t()
             let found = unsafe task_name_for_pid(mach_task_self_, pid, &name)
@@ -351,7 +354,7 @@ extension ProcessInstance {
         }
     }
 
-    public func signal(_ signal: Int32) throws(DomainError<ProcessReason>) {
+    public func signal(_ signal: Int32) throws(ProcessError) {
         var token = try auditToken()
         switch unsafe proc_signal_with_audittoken(&token, signal) {
         case 0: break
@@ -359,7 +362,7 @@ extension ProcessInstance {
         }
     }
 
-    private func requireMachSuccess(_ status: kern_return_t) throws(DomainError<ProcessReason>) {
+    private func requireMachSuccess(_ status: kern_return_t) throws(ProcessError) {
         switch status {
         case KERN_SUCCESS: break
         default: throw .init(subject: rawValue, reason: .mach(MachStatus(status)))

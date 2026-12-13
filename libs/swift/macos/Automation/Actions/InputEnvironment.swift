@@ -25,9 +25,7 @@ extension ActionStep {
             cursor = CursorController(connection: connection)
         }
 
-        func timeline(
-            for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?
-        ) async throws(DomainError<AutomationReason>) -> sending Input.Timeline {
+        func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
             try LoginSession.require("posting input")
             let source: CGEventSource =
                 switch CGEventSource(stateID: held ?? .privateState) {
@@ -42,18 +40,15 @@ extension ActionStep {
                 }
             }
             let points = inputs.contains { input in !input.path.isEmpty || input.contact.wheel != nil }
-            let host = try await DomainError<AutomationReason>.catching {
+            let host = try await AutomationError.catching {
                 try await MainActor.run {
-                    let keyboard: KeyboardLayout? =
-                        switch translates {
-                        case true:
-                            switch Result(catching: { () throws(DomainError<KeyboardReason>) in try KeyboardLayout.current(keyboardType: keyboardType) }) {
-                            case .success(let layout): layout
-                            case .failure(let failure) where failure.reason == .absent: nil
-                            case .failure(let failure): throw failure
-                            }
-                        case false: nil
+                    let keyboard = try (translates ? keyboardType : nil).flatMap { type throws(KeyboardError) -> KeyboardLayout? in
+                        switch Result(catching: { () throws(KeyboardError) in try KeyboardLayout.current(keyboardType: type) }) {
+                        case .success(let layout): layout
+                        case .failure(let failure) where failure.reason == .absent: nil
+                        case .failure(let failure): throw failure
                         }
+                    }
                     return (
                         frames: points ? Display.refreshIntervals() : [:], doubleClick: Duration.seconds(NSEvent.doubleClickInterval), delay: Duration.seconds(NSEvent.keyRepeatDelay),
                         interval: Duration.seconds(NSEvent.keyRepeatInterval), keyboard: keyboard
@@ -62,12 +57,12 @@ extension ActionStep {
             }
             let keyRepeat = host.delay > .zero && host.interval > .zero ? (host.delay, host.interval) : nil
             var generator = SystemRandomNumberGenerator()
-            let chunks = try inputs.map { input throws(DomainError<AutomationReason>) in
+            let chunks = try inputs.map { input throws(AutomationError) in
                 (
                     input: input,
                     events: try input.timeline(
-                            doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(DomainError<AutomationReason>) in try frame(at: at, intervals: host.frames) },
-                            layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, source: source, using: &generator)
+                        doubleClick: host.doubleClick, keyRepeat: keyRepeat, frame: { at throws(AutomationError) in try frame(at: at, intervals: host.frames) },
+                        layout: { character, modifiers in host.keyboard?.strokes(typing: character, holding: modifiers) }, clickState: clickState, using: &generator, source: source)
                 )
             }
             let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) }
@@ -81,26 +76,28 @@ extension ActionStep {
                 }
                 return (input.edges.count == 1 && !events.isEmpty ? input.edges.first : nil).map { edge in (index, edge, lastClick?.event.getIntegerValueField(.mouseEventClickState) ?? clickState) }
             }
-            let events = zip(chunks, shifts).flatMap { chunk, shift in chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) } }
+            let events = zip(chunks, shifts).flatMap { chunk, shift in
+                chunk.events.map { sample in Input.TimedEvent(offset: shift + sample.offset, event: sample.event, transition: sample.transition) }
+            }
             return Input.Timeline(source: source, events: events, partials: partials)
         }
 
-        private func frame(at sample: SIMD2<Double>?, intervals: [CGDirectDisplayID: Duration]) throws(DomainError<AutomationReason>) -> Duration {
+        private func frame(at sample: SIMD2<Double>?, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
             let at =
                 switch sample ?? cursor.cursorLocation().map({ point in SIMD2<Double>(point.x, point.y) }) {
                 case let at?: at
                 case nil: throw .init(subject: "pointer location", reason: .absent)
                 }
             let subject = "input at \(at.coordinates)"
-            let displays = try DomainError<AutomationReason>.catching(
+            let displays = try AutomationError.catching(
                 subject: subject,
-                as: { (failure: DomainError<DesktopReason>) in
+                as: { (failure: DesktopError) in
                     switch failure.reason {
                     case .graphics(let status): .windowServer(status)
                     case .size: .foundation(failure as NSError)
                     }
                 }
-            ) { () throws(DomainError<DesktopReason>) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
+            ) { () throws(DesktopError) in try Display.ids(.at(CGPoint(x: at.x, y: at.y))) }
             return switch (displays.first, displays.compactMap { id in intervals[id] }.max()) {
             case (nil, _): throw .init(subject: subject, reason: .outsideDisplays)
             case (_?, let refresh?): refresh

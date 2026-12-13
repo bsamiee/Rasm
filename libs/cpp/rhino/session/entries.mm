@@ -2,11 +2,10 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#import <Foundation/NSProcessInfo.h>
-
 #include <bit>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <memory>
 #include <span>
 
@@ -67,7 +66,7 @@ extern "C" rasm_rhino_status rasm_rhino_events_watcher_register(
 
 // --- [RENDERING]
 
-extern "C" rasm_rhino_status rasm_rhino_content_pause_add(rasm_rhino_session* session, uint32_t expected_changes, bool wait_cursor, rasm_rhino_handle* pause) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_content_pause_add(rasm_rhino_session* session, int32_t expected_changes, bool wait_cursor, rasm_rhino_handle* pause) noexcept {
     return entry(session_key_of(session), borrowed(pause), [expected_changes, wait_cursor](rasm_rhino_session& held) { return held.render->pause(expected_changes, wait_cursor); });
 }
 
@@ -137,12 +136,15 @@ extern "C" rasm_rhino_status rasm_rhino_input_list_drag(rasm_rhino_session* sess
 // --- [HOSTS]
 
 extern "C" rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* spec, rasm_rhino_handle* host) noexcept {
-    const auto now = scene::Clock::now();
-    const auto boot = now - std::chrono::duration_cast<scene::Clock::duration>(std::chrono::duration<double>{NSProcessInfo.processInfo.systemUptime});
     return entry(
         session_key_of(session),
         borrowed(host),
-        [list, now, boot](rasm_rhino_session& held, const rasm_rhino_host& description) { return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, boot); },
+        [list](rasm_rhino_session& held, const rasm_rhino_host& description) {
+            const auto now = scene::Clock::now();
+            const auto uptime = std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))};
+            const auto boot = now - std::chrono::duration_cast<scene::Clock::duration>(uptime);
+            return hosts::add(*held.scene, *held.ui, *held.widgets, *held.grips, list, description, now, boot);
+        },
         borrowed(spec));
 }
 

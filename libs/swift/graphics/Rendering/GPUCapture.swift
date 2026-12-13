@@ -1,4 +1,4 @@
-public import Encoding
+internal import Encoding
 public import Foundation
 public import Metal
 
@@ -13,19 +13,24 @@ public enum GPUCapture: Sendable {
         return scope
     }
 
-    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(DomainError<MetalPipelineReason>) {
+    public static func startTrace(scope: any MTLCaptureScope, outputURL: URL) throws(MetalPipelineError) {
         let manager = MTLCaptureManager.shared()
         let subject = outputURL.lastPathComponent
-        guard manager.supportsDestination(.gpuTraceDocument) else { throw .init(subject: subject, reason: .captureFailed("GPU trace destination unsupported", nil)) }
-        let descriptor = MTLCaptureDescriptor()
-        descriptor.captureObject = scope
-        descriptor.destination = .gpuTraceDocument
-        descriptor.outputURL = outputURL
-        try DomainError<MetalPipelineReason>.catching(subject: subject, as: { (error: any Error) in .captureFailed(subject, error as NSError) }) { try manager.startCapture(with: descriptor) }
+        let destination = MTLCaptureDestination.gpuTraceDocument
+        switch manager.supportsDestination(destination) ? destination : nil {
+        case let supported?:
+            let descriptor = MTLCaptureDescriptor()
+            descriptor.captureObject = scope
+            descriptor.destination = supported
+            descriptor.outputURL = outputURL
+            try MetalPipelineError.catching(subject: subject, as: { (error: any Error) in .captureFailed(nil, error as NSError) }) { try manager.startCapture(with: descriptor) }
+        case nil: throw .init(subject: subject, reason: .captureFailed("GPU trace destination unsupported", nil))
+        }
     }
 
     public static func stopTrace() {
         let manager = MTLCaptureManager.shared()
-        if manager.isCapturing { manager.stopCapture() }
+        let stop = manager.isCapturing ? manager.stopCapture : nil
+        stop?()
     }
 }

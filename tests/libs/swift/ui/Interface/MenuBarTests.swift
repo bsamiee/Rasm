@@ -1,6 +1,5 @@
 internal import AppKit
 internal import Caching
-internal import Encoding
 internal import SwiftUI
 internal import Testing
 internal import TestSupport
@@ -61,7 +60,7 @@ internal import TestSupport
         #expect(columnCountCapped)
 
         let renderer = StatusItemGlyphRenderer()
-        for index in 0..<70 {
+        (0..<70).forEach { index in
             let spec = StatusItemGlyphSpec(badge: index.isMultiple(of: 2) ? .dot : .pill("\(index)"), stackedLines: StatusItemStackedLines(top: "\(index)", bottom: "ms"), sparklineValues: [0.2, 0.8])
             let image = renderer.image(for: spec)
             #expect(image.isTemplate)

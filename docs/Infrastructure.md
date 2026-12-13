@@ -4,11 +4,11 @@ Cloud resources, local containers, and fleet operations.
 
 ## [01]-[CLOUD]
 
-[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads the Forge inventory pinned in `flake.lock` for VPS addresses, Traefik route hosts, and tailnet tags.
+[Repository program](../infra/repository.ts) manages GitHub, Doppler, Cloudflare, Tailscale, and Google Cloud resources. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`. The program reads the Forge inventory pinned in `flake.lock` for VPS addresses, Traefik route hosts, Actions runner temp paths, and tailnet tags.
 
 - Run the preview from the checkout root after `nix run .#ci-deploy-setup -- pnpm`. It uses the deploy Doppler config and Google ADC
-- Deploy applies the verified main revision, then checks convergence with `nx dry-run @rasm/infra --configuration=converged`
-- Set `PULUMI_RESULT_FILE` to append Pulumi receipts with stack, revision, operation, timestamps, and resource counts
+- Deploy applies the verified main revision from a clean checkout, then checks convergence with `nx dry-run @rasm/infra --configuration=converged`
+- Set `PULUMI_RESULT_FILE` to append receipts with stack, revision, operation, timestamps, and resource counts for each successful invocation
 - Use `nx deploy @rasm/portfolio --configuration=release` for the separate portfolio Cloudflare stack
 
 ```sh

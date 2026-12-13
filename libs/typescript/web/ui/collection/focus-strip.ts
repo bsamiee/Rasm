@@ -1,4 +1,4 @@
-import { Array, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
@@ -6,29 +6,41 @@ import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Fin = Schema.Finite;
+const Gap = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
-const Ge = (minimum: number) => Schema.isGreaterThanOrEqualTo(minimum);
+const Point = { x: Schema.Finite, y: Schema.Finite };
 
-const Ge0 = Fin.check(Ge(0));
+const Pointer = Schema.TaggedUnion({ Idle: {}, Resting: Point, Armed: {} });
 
-const Int0 = Schema.Int.check(Ge(0));
+const lock = (pointer: typeof Pointer.Type) => (Pointer.guards.Armed(pointer) ? Pointer.cases.Idle.make({}) : pointer);
 
-const Mode = Schema.Literals(['spatial-anchor', 'center-locked']);
+const Sources = { keyboard: Function.flow(lock, Option.some), pointer: Option.liftPredicate(Pointer.guards.Armed) };
 
-const Pointer = Schema.TaggedUnion({ Idle: {}, Resting: { x: Fin, y: Fin }, Armed: {} });
+const Edges = {
+    start: { direction: -1, pick: Array.head<string>, count: 'beforeCount', label: 'previousItems' },
+    end: { direction: 1, pick: Array.last<string>, count: 'afterCount', label: 'nextItems' },
+} as const;
 
-class WindowRange extends Schema.Opaque<WindowRange>()(Schema.Struct({ start: Int0, end: Int0, beforeCount: Int0, afterCount: Int0 })) {}
+class WindowRange extends Schema.Opaque<WindowRange>()(Schema.Struct(Struct.Record(['start', 'end', 'beforeCount', 'afterCount'], Schema.Natural))) {}
+
+const Modes = {
+    'spatial-anchor': {
+        start: (centered: number, { active, slots, previous }: { readonly active: number; readonly slots: number; readonly previous?: WindowRange | undefined }) =>
+            previous !== undefined && previous.end - previous.start === slots ? Number.clamp(previous.start, { minimum: active - slots + 1, maximum: active }) : centered,
+        anchor: (_center: number | undefined, middle: number) => middle,
+    },
+    'center-locked': { start: (centered: number) => centered, anchor: (center: number | undefined, middle: number) => center ?? middle },
+};
 
 class Layout extends Schema.Opaque<Layout>()(
     Schema.Struct({
-        heroWidth: Fin.check(Schema.isGreaterThan(0)),
-        neighborScale: Fin.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
-        heroGap: Ge0,
-        outerGap: Ge0,
-        coupledGap: Schema.optionalKey(Ge0),
-        mode: Mode,
-        slots: Schema.Int.check(Ge(1)),
+        heroWidth: Schema.Finite.check(Schema.isGreaterThan(0)),
+        neighborScale: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMinimum: true })),
+        heroGap: Gap,
+        outerGap: Gap,
+        coupledGap: Schema.optionalKey(Gap),
+        mode: Schema.Literals(Struct.keys(Modes)),
+        slots: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
     }),
 ) {}
 
@@ -37,10 +49,10 @@ class State extends Schema.Opaque<State>()(Schema.Struct({ activeId: Schema.Opti
 const Action = UiSchema.TaggedEnum({
     Stepped: { delta: Schema.Int },
     Paged: { direction: Schema.Literals([-1, 1]) },
-    Jumped: { ordinal: Schema.Int },
-    JumpedEdge: { edge: Schema.Literals(['start', 'end']) },
-    Selected: { id: Schema.String, source: Schema.Literals(['keyboard', 'pointer']) },
-    PointerMoved: { x: Fin, y: Fin },
+    Jumped: { ordinal: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) },
+    JumpedEdge: { edge: Schema.Literals(Struct.keys(Edges)) },
+    Selected: { id: Schema.String, source: Schema.Literals(Struct.keys(Sources)) },
+    PointerMoved: Point,
     Activated: { id: Schema.String },
     ActivatedCurrent: {},
     Synced: { activeId: Schema.optional(Schema.String) },
@@ -50,53 +62,59 @@ const ItemRef = Html.ref('FocusStripItem', 'div');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const KEY_HANDLERS = Record.map({ horizontal: ['ArrowLeft', 'ArrowRight'] as const, vertical: ['ArrowUp', 'ArrowDown'] as const }, ([prev, next]) =>
-    HtmlKeyboard.shortcuts([
-        { key: prev, repeat: true, message: Action.Stepped({ delta: -1 }) },
-        { key: next, repeat: true, message: Action.Stepped({ delta: 1 }) },
-        ...Record.collect(
-            {
-                PageUp: Action.Paged({ direction: -1 }),
-                PageDown: Action.Paged({ direction: 1 }),
-                Home: Action.JumpedEdge({ edge: 'start' }),
-                End: Action.JumpedEdge({ edge: 'end' }),
-                Enter: Action.ActivatedCurrent(),
-                ' ': Action.ActivatedCurrent(),
-            },
-            (key, message) => ({ key, message }),
-        ),
-        ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, message: Action.Jumped({ ordinal }) })),
-    ]),
+const Axes = Record.map(
+    {
+        horizontal: { mirror: { ltr: false, rtl: true }, scroll: Option.none<Html.ScrollOptions>(), geometry: Function.identity<Html.Style> },
+        vertical: { mirror: { ltr: false, rtl: false }, scroll: Option.some<Html.ScrollOptions>({ block: 'nearest', inline: 'nearest' }), geometry: Function.constant<Html.Style>({}) },
+    },
+    (axis, orientation) => {
+        const { previous, next } = ListNavigation.arrowKeys(orientation);
+        return {
+            ...axis,
+            keys: HtmlKeyboard.shortcuts([
+                { key: previous, repeat: true, message: Action.Stepped({ delta: -1 }) },
+                { key: next, repeat: true, message: Action.Stepped({ delta: 1 }) },
+                ...Record.collect(
+                    {
+                        PageUp: Action.Paged({ direction: Edges.start.direction }),
+                        PageDown: Action.Paged({ direction: Edges.end.direction }),
+                        Home: Action.JumpedEdge({ edge: 'start' }),
+                        End: Action.JumpedEdge({ edge: 'end' }),
+                        Enter: Action.ActivatedCurrent(),
+                        ' ': Action.ActivatedCurrent(),
+                    },
+                    (key, message) => ({ key, message }),
+                ),
+                ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, message: Action.Jumped({ ordinal }) })),
+            ]),
+        };
+    },
 );
 
-const isJumpOrdinal = Number.between({ minimum: 1, maximum: 9 });
+const sameIds = Array.makeEquivalence(Equivalence.mapInput(Equivalence.String, (item: { readonly id: string }) => item.id));
 
 const indexOf = (ids: readonly string[], id: Option.Option<string>): number => Option.match(id, { onNone: () => -1, onSome: (cur) => ids.indexOf(cur) });
 
-const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { readonly count: number; readonly active: number; readonly slots: number; readonly mode?: typeof Mode.Type | undefined; readonly previous?: WindowRange | undefined }): WindowRange => {
-    const safeCount = Number.max(0, count);
-    const safeSlots = Number.max(1, slots);
-    const clamped = safeCount === 0 ? 0 : Number.clamp(active, { minimum: 0, maximum: safeCount - 1 });
-    const raw = mode === 'center-locked' || previous === undefined || previous.end - previous.start !== safeSlots ? clamped - Math.floor(safeSlots / 2) : Number.clamp(previous.start, { minimum: clamped - safeSlots + 1, maximum: clamped });
-    const start = safeCount <= safeSlots ? 0 : Number.clamp(raw, { minimum: 0, maximum: Number.max(0, safeCount - safeSlots) });
-    const end = Number.min(safeCount, start + safeSlots);
-    return WindowRange.make({ start, end, beforeCount: start, afterCount: safeCount - end });
+const window = ({ count, active, slots, mode = 'spatial-anchor', previous }: { readonly count: number; readonly active: number; readonly slots: number; readonly mode?: Layout['mode'] | undefined; readonly previous?: WindowRange | undefined }): WindowRange => {
+    const total = Number.max(0, count);
+    const width = Number.max(1, slots);
+    const focus = Number.clamp(active, { minimum: 0, maximum: Number.max(0, total - 1) });
+    const start = Number.clamp(Modes[mode].start(focus - Math.floor(width / 2), { active: focus, slots: width, previous }), { minimum: 0, maximum: Number.max(0, total - width) });
+    const end = Number.min(total, start + width);
+    return WindowRange.make({ start, end, beforeCount: start, afterCount: total - end });
 };
 
-const place = (spec: Layout, opts: { readonly count: number; readonly active: number; readonly window?: WindowRange | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
-    const { count, active, rtl = false, coupled } = opts;
-    const range = opts.window ?? window({ count, active, slots: spec.slots, mode: spec.mode });
+const place = (spec: Layout, { count, active, rtl = false, coupled, window: given }: { readonly count: number; readonly active: number; readonly window?: WindowRange | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
+    const range = given ?? window({ count, active, slots: spec.slots, mode: spec.mode });
     const indices = Array.makeBy(Number.max(0, range.end - range.start), (slot) => range.start + slot);
     const [totalWidth, centers] = Array.mapAccum(indices, 0, (cursor, index, slot) => {
-        const prev = indices[slot - 1];
-        const baseGap = prev === active || index === active ? spec.heroGap : spec.outerGap;
-        const gap = prev !== undefined && coupled?.(prev, index) === true ? (spec.coupledGap ?? spec.outerGap) : baseGap;
-        const startX = prev === undefined ? 0 : cursor + gap;
+        const adjacent = index - 1 === active || index === active ? spec.heroGap : spec.outerGap;
+        const gap = slot > 0 && coupled?.(index - 1, index) === true ? (spec.coupledGap ?? spec.outerGap) : adjacent;
+        const startX = slot === 0 ? 0 : cursor + gap;
         const width = index === active ? spec.heroWidth : spec.heroWidth * spec.neighborScale;
         return [startX + width, startX + width / 2] as const;
     });
-    const activeSlot = indices.indexOf(active);
-    const anchor = spec.mode === 'center-locked' && activeSlot !== -1 ? (centers[activeSlot] ?? totalWidth / 2) : totalWidth / 2;
+    const anchor = Modes[spec.mode].anchor(centers[active - range.start], totalWidth / 2);
     const items = Array.zipWith(indices, centers, (index, center) => ({
         index,
         slot: index - range.start,
@@ -109,59 +127,35 @@ const place = (spec: Layout, opts: { readonly count: number; readonly active: nu
         const high = Number.max(l.x + (spec.heroWidth * l.scale) / 2, r.x + (spec.heroWidth * r.scale) / 2);
         return coupled?.(l.index, r.index) === true ? Result.succeed({ leftIndex: l.index, rightIndex: r.index, leftSlot: l.slot, rightSlot: r.slot, centerX: Number.round((low + high) / 2, 3) + 0, width: Number.round(Number.max(0, high - low), 3) + 0 }) : Result.failVoid;
     });
-    return { totalWidth: Number.round(totalWidth, 3) + 0, heroX: activeSlot === -1 ? 0 : (items[activeSlot]?.x ?? 0), items, couplings };
+    return { totalWidth: Number.round(totalWidth, 3) + 0, heroX: items[active - range.start]?.x ?? 0, items, couplings };
 };
 
 const reconcile = (ids: readonly string[], activeId: Option.Option<string>, previousIds: readonly string[]): Option.Option<string> =>
-    Array.match(ids, {
-        onEmpty: Option.none,
-        onNonEmpty: (present) => {
-            const presentSet = new Set(present);
-            return Option.some(
-                activeId.pipe(
-                    Option.flatMap((current) => (presentSet.has(current) ? Option.some(current) : Array.findFirstIndex(previousIds, (id) => id === current).pipe(Option.flatMap((prevIndex) => Array.get(present, Number.min(prevIndex, present.length - 1)))))),
-                    Option.getOrElse(() => Array.headNonEmpty(present)),
-                ),
-            );
-        },
-    });
+    activeId.pipe(
+        Option.flatMap((current) => (ids.includes(current) ? Option.some(current) : Array.get(ids, Number.min(previousIds.indexOf(current), ids.length - 1)))),
+        Option.orElse(() => Array.head(ids)),
+    );
 
-const step = (ids: readonly string[], { activeId, delta, rtl = false, wrap = false }: { readonly activeId: Option.Option<string>; readonly delta: number; readonly rtl?: boolean | undefined; readonly wrap?: boolean | undefined }): Option.Option<string> =>
-    Array.match(ids, {
-        onEmpty: Option.none,
-        onNonEmpty: (present) => {
-            const cur = Option.match(activeId, { onNone: () => 0, onSome: (id) => Number.max(0, present.indexOf(id)) });
-            const d = rtl ? -delta : delta;
-            const offset = wrap ? (((cur + d) % present.length) + present.length) % present.length : Number.clamp(cur + d, { minimum: 0, maximum: present.length - 1 });
-            const target = d === -1 || d === 1 ? ListNavigation.step(cur, present.length - 1, d, wrap ? 'wrap' : 'none') : offset;
-            return Array.get(present, target);
-        },
-    });
+const step = (ids: readonly string[], { activeId, delta, rtl = false, wrap = false }: { readonly activeId: Option.Option<string>; readonly delta: number; readonly rtl?: boolean | undefined; readonly wrap?: boolean | undefined }): Option.Option<string> => {
+    const target = Number.max(0, indexOf(ids, activeId)) + (rtl ? -delta : delta);
+    return Array.get(ids, wrap ? ((target % ids.length) + ids.length) % ids.length : Number.clamp(target, { minimum: 0, maximum: ids.length - 1 }));
+};
 
-const reduce = (state: State, action: typeof Action.Type, { ids, slots, mode, rtl = false, wrap = false }: { readonly ids: readonly string[]; readonly slots: number; readonly mode: typeof Mode.Type; readonly rtl?: boolean | undefined; readonly wrap?: boolean | undefined }) => {
-    const locked = Pointer.guards.Armed(state.pointer) ? Pointer.cases.Idle.make({}) : state.pointer;
-    const apply = (nextActive: Option.Option<string>, pointer: typeof Pointer.Type, previousIds = ids) => {
-        const activeIndex = indexOf(ids, nextActive);
-        const nextWindow = window({ count: ids.length, active: Number.max(0, activeIndex), slots, mode, previous: state.window });
-        const windowChanged = nextWindow.start !== state.window.start || nextWindow.end !== state.window.end || nextWindow.beforeCount !== state.window.beforeCount || nextWindow.afterCount !== state.window.afterCount;
-        return { state: State.make({ activeId: nextActive, previousIds, window: nextWindow, pointer }), activeIndex, selectionChanged: Option.getOrUndefined(nextActive) !== Option.getOrUndefined(state.activeId), windowChanged };
-    };
-    const unchanged = (nextState = state) => ({ state: nextState, activeIndex: indexOf(ids, nextState.activeId), selectionChanged: false, windowChanged: false });
+const reduce = (state: State, action: typeof Action.Type, { ids, slots, mode, rtl = false, wrap = false }: { readonly ids: readonly string[]; readonly slots: number; readonly mode: Layout['mode']; readonly rtl?: boolean | undefined; readonly wrap?: boolean | undefined }): State => {
+    const locked = lock(state.pointer);
+    const apply = (activeId: Option.Option<string>, pointer: typeof Pointer.Type) => State.make({ activeId, previousIds: ids, window: window({ count: ids.length, active: Number.max(0, indexOf(ids, activeId)), slots, mode, previous: state.window }), pointer });
+    const move = (found: Option.Option<string>, pointer: Option.Option<typeof Pointer.Type> = Option.some(locked)) => Option.match(Option.all([found, pointer]), { onNone: () => state, onSome: ([id, next]) => apply(Option.some(id), next) });
+    const present = (id: string) => Option.liftPredicate(id, (candidate) => ids.includes(candidate));
     return Action.match(action, {
-        Synced: ({ activeId }) => apply(reconcile(ids, activeId === undefined ? state.activeId : Option.some(activeId), state.previousIds), state.pointer, ids),
+        Synced: ({ activeId }) => apply(reconcile(ids, Option.firstSomeOf([Option.fromUndefinedOr(activeId), state.activeId]), state.previousIds), state.pointer),
         Stepped: ({ delta }) => apply(step(ids, { activeId: state.activeId, delta, rtl, wrap }), locked),
-        Paged: ({ direction }) => apply(step(ids, { activeId: state.activeId, delta: direction * Number.max(1, slots), wrap: false }), locked),
-        Jumped: ({ ordinal }) => Option.match(isJumpOrdinal(ordinal) ? Array.get(ids, ordinal - 1) : Option.none(), { onNone: () => unchanged(), onSome: (id) => apply(Option.some(id), locked) }),
-        JumpedEdge: ({ edge }) => Option.match(edge === 'start' ? Array.head(ids) : Array.last(ids), { onNone: () => unchanged(), onSome: (id) => apply(Option.some(id), locked) }),
-        Selected: ({ id, source }) => ((source === 'keyboard' || Pointer.guards.Armed(state.pointer)) && ids.includes(id) ? apply(Option.some(id), source === 'keyboard' ? locked : state.pointer) : unchanged()),
-        PointerMoved: ({ x, y }) =>
-            Pointer.match(state.pointer, {
-                Idle: () => unchanged(State.make({ ...state, pointer: Pointer.cases.Resting.make({ x, y }) })),
-                Resting: (prev) => (prev.x === x && prev.y === y ? unchanged() : unchanged(State.make({ ...state, pointer: Pointer.cases.Armed.make({}) }))),
-                Armed: () => unchanged(),
-            }),
-        Activated: ({ id }) => (ids.includes(id) ? apply(Option.some(id), state.pointer) : unchanged()),
-        ActivatedCurrent: () => unchanged(),
+        Paged: ({ direction }) => apply(step(ids, { activeId: state.activeId, delta: direction * Number.max(1, slots) }), locked),
+        Jumped: ({ ordinal }) => move(Array.get(ids, ordinal - 1)),
+        JumpedEdge: ({ edge }) => move(Edges[edge].pick(ids)),
+        Selected: ({ id, source }) => move(present(id), Sources[source](state.pointer)),
+        PointerMoved: ({ x, y }) => Pointer.match(state.pointer, { Idle: () => State.make({ ...state, pointer: Pointer.cases.Resting.make({ x, y }) }), Resting: (rest) => (rest.x === x && rest.y === y ? state : State.make({ ...state, pointer: Pointer.cases.Armed.make({}) })), Armed: () => state }),
+        Activated: ({ id }) => move(present(id), Option.some(state.pointer)),
+        ActivatedCurrent: () => state,
     });
 };
 
@@ -196,8 +190,8 @@ const FocusStrip = {
     of: <A, I>(itemCodec: Schema.Codec<A, I>) => {
         const Events = UiSchema.TaggedEnum({
             Activated: { id: Schema.String, value: itemCodec, index: Schema.Int },
-            SelectionChanged: { id: Schema.Option(Schema.String), index: Schema.Int },
-            WindowChanged: { start: Schema.Int, end: Schema.Int, beforeCount: Schema.Int, afterCount: Schema.Int },
+            SelectionChanged: { id: State.fields.activeId, index: Schema.Int },
+            WindowChanged: WindowRange.fields,
         });
         const props = Schema.Struct({
             items: Schema.Array(Schema.Struct({ id: Schema.String, value: itemCodec, label: Schema.String })),
@@ -208,60 +202,48 @@ const FocusStrip = {
             wrap: Schema.optional(Schema.Boolean),
         });
         return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
-            init: ($) => {
-                const ids = $.props.items.map(Struct.get('id'));
-                const activeId = reconcile(ids, Option.fromUndefinedOr($.props.activeId), []);
-                return State.make({
-                    activeId,
-                    previousIds: ids,
-                    window: window({ count: ids.length, active: Number.max(0, indexOf(ids, activeId)), slots: $.props.layout.slots, mode: $.props.layout.mode }),
-                    pointer: Pointer.cases.Idle.make({}),
-                });
-            },
-            onPropsChange: (next, prev) => (next.activeId === prev.activeId && next.items.length === prev.items.length && next.items.every((e, i) => e.id === prev.items[i]?.id) && next.layout.slots === prev.layout.slots && next.layout.mode === prev.layout.mode ? undefined : Action.Synced({ activeId: next.activeId })),
-            update: ($, message) => {
-                const orientation = $.props.orientation ?? 'horizontal';
-                const { state, activeIndex, selectionChanged, windowChanged } = reduce($.model, message, {
+            init: ($) =>
+                reduce(State.make({ activeId: Option.none(), previousIds: [], window: window({ count: 0, active: 0, slots: 1 }), pointer: Pointer.cases.Idle.make({}) }), Action.Synced({ activeId: $.props.activeId }), {
                     ids: $.props.items.map(Struct.get('id')),
                     slots: $.props.layout.slots,
                     mode: $.props.layout.mode,
-                    rtl: orientation === 'horizontal' && Messages.direction($.reads) === 'rtl',
-                    wrap: $.props.wrap,
-                });
-                const activated = Option.flatMap(Action.matchOrElse(message, { Activated: ({ id }) => Option.some(id), ActivatedCurrent: () => state.activeId }, Option.none<string>), (id) =>
-                    Array.findFirstIndex($.props.items, (e) => e.id === id).pipe(Option.flatMap((index) => Option.map(Array.get($.props.items, index), (e) => Events.Activated({ id: e.id, value: e.value, index })))),
-                );
-                const emitted = [...(selectionChanged ? [Events.SelectionChanged({ id: state.activeId, index: activeIndex })] : []), ...(windowChanged ? [Events.WindowChanged(state.window)] : []), ...Option.toArray(activated)];
-                const scroll = orientation === 'vertical' && selectionChanged ? Option.map(state.activeId, (id) => HtmlCommand.ScrollIntoView.make({ ref: ItemRef.at(id), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop)) : Option.none();
-                return Option.match(scroll, {
-                    onNone: () => (state === $.model && emitted.length === 0 ? $.model : $.set(state).emit(...emitted)),
-                    onSome: (cmd) =>
-                        $.set(state)
-                            .emit(...emitted)
-                            .run(cmd),
-                });
+                }),
+            onPropsChange: (next, prev) => (next.activeId === prev.activeId && next.layout.slots === prev.layout.slots && next.layout.mode === prev.layout.mode && sameIds(next.items, prev.items) ? undefined : Action.Synced({ activeId: next.activeId })),
+            update: ($, message) => {
+                const axis = Axes[$.props.orientation ?? 'horizontal'];
+                const ids = $.props.items.map(Struct.get('id'));
+                const state = reduce($.model, message, { ids, slots: $.props.layout.slots, mode: $.props.layout.mode, rtl: axis.mirror[Messages.direction($.reads)], wrap: $.props.wrap });
+                const moved = Option.liftPredicate(state.activeId, Predicate.not(Equal.equals($.model.activeId)));
+                const activated = Option.flatMap(Action.matchOrElse(message, { Activated: ({ id }) => Option.some(id), ActivatedCurrent: () => state.activeId }, Option.none<string>), (id) => Array.findFirstWithIndex($.props.items, (e) => e.id === id));
+                return $.set(state)
+                    .emit(
+                        ...Array.getSomes([
+                            Option.map(moved, (id) => Events.SelectionChanged({ id, index: indexOf(ids, id) })),
+                            Option.map(Option.liftPredicate(state.window, Predicate.not(Equal.equals($.model.window))), Events.WindowChanged),
+                            Option.map(activated, ([e, index]) => Events.Activated({ id: e.id, value: e.value, index })),
+                        ]),
+                    )
+                    .run(
+                        ...Option.all([axis.scroll, Option.flatten(moved)]).pipe(
+                            Option.map(([options, id]) => HtmlCommand.ScrollIntoView.make({ ref: ItemRef.at(id), options }).pipe(Command.asNoop)),
+                            Option.toArray,
+                        ),
+                    );
             },
             parts: (p, model) => {
                 const { items, label, layout, orientation = 'horizontal' } = p.props;
                 const { beforeCount, afterCount } = model.window;
+                const axis = Axes[orientation];
                 const messages = Messages.builtin(p.reads.locale);
                 const activeIndex = Number.max(0, Option.match(model.activeId, { onNone: () => -1, onSome: (cur) => items.findIndex((e) => e.id === cur) }));
-                const placed = place(layout, { count: items.length, active: activeIndex, window: model.window, rtl: orientation === 'horizontal' && Messages.direction(p.reads) === 'rtl' });
-                const visible = Array.filterMap(placed.items, (slot) => Result.fromOption(Array.get(items, slot.index), Function.constVoid).pipe(Result.map((e) => ({ ...slot, id: e.id, value: e.value, label: e.label }))));
-                const overflow = ({ edge, count, direction, label: ariaLabel }: { readonly edge: 'start' | 'end'; readonly count: number; readonly direction: -1 | 1; readonly label: string }) =>
-                    p.part('button', (b) =>
-                        b
-                            .attrs({
-                                type: 'button',
-                                'aria-label': ariaLabel,
-                                'data-focus-strip-overflow': edge,
-                                'data-count': `${count}`,
-                                'aria-hidden': count === 0 ? 'true' : undefined,
-                                tabindex: count === 0 ? '-1' : '0',
-                                disabled: count === 0 ? '' : undefined,
-                            })
-                            .on('click', Action.Paged({ direction })),
+                const placed = place(layout, { count: items.length, active: activeIndex, window: model.window, rtl: axis.mirror[Messages.direction(p.reads)] });
+                const visible = Array.filterMap(placed.items, (slot) => Result.map(Result.fromNullishOr(items[slot.index], Function.constVoid), (e) => ({ ...slot, ...e })));
+                const overflow = (edge: keyof typeof Edges) => {
+                    const count = model.window[Edges[edge].count];
+                    return p.part('button', (b) =>
+                        b.attrs({ type: 'button', 'aria-label': messages[Edges[edge].label], 'data-focus-strip-overflow': edge, 'data-count': `${count}`, ...(count === 0 ? { 'aria-hidden': 'true', tabindex: '-1', disabled: '' } : { tabindex: '0' }) }).on('click', Action.Paged({ direction: Edges[edge].direction })),
                     );
+                };
                 return {
                     items: visible,
                     window: model.window,
@@ -269,7 +251,7 @@ const FocusStrip = {
                     heroX: placed.heroX,
                     totalWidth: placed.totalWidth,
                     root: p.part('div', (b) => {
-                        const a = b
+                        const root = b
                             .attrs({
                                 role: 'listbox',
                                 tabindex: '0',
@@ -278,22 +260,23 @@ const FocusStrip = {
                                 'aria-activedescendant': Option.match(model.activeId, { onNone: () => undefined, onSome: (id) => p.id('item', id) }),
                                 'data-focus-strip': '',
                                 'data-orientation': orientation,
+                                'data-overflow-start': beforeCount > 0 ? `${beforeCount}` : undefined,
+                                'data-overflow-end': afterCount > 0 ? `${afterCount}` : undefined,
                             })
-                            .attrs({ 'data-overflow-start': beforeCount > 0 ? `${beforeCount}` : undefined, 'data-overflow-end': afterCount > 0 ? `${afterCount}` : undefined });
-                        const s = a
-                            .style(orientation === 'horizontal' ? { '--hero-width': `${layout.heroWidth}px`, '--hero-x': `${placed.heroX}px`, '--strip-width': `${placed.totalWidth}px`, '--active': `${activeIndex}` } : { '--active': `${activeIndex}` })
-                            .on('keydown', KEY_HANDLERS[orientation], { preventDefault: true });
-                        return Pointer.guards.Armed(model.pointer) ? s : s.on('pointermove', ({ x, y }) => Action.PointerMoved({ x, y }));
+                            .style({ '--active': `${activeIndex}`, ...axis.geometry({ '--hero-width': `${layout.heroWidth}px`, '--hero-x': `${placed.heroX}px`, '--strip-width': `${placed.totalWidth}px` }) })
+                            .on('keydown', axis.keys, { preventDefault: true });
+                        return Pointer.guards.Armed(model.pointer) ? root : root.on('pointermove', ({ x, y }) => Action.PointerMoved({ x, y }));
                     }),
-                    item: p.part('div', (b, entry: (typeof visible)[number]) => {
-                        const a = b.ref(ItemRef.at(entry.id)).attrs({ id: p.id('item', entry.id), role: 'option', 'aria-selected': `${entry.active}`, 'aria-label': entry.label, 'data-focus-strip-item': '', 'data-active': entry.active ? '' : undefined });
-                        return a
-                            .style(orientation === 'horizontal' ? { '--slot': `${entry.slot}`, '--item-x': `${entry.x}px`, '--item-scale': `${entry.scale}` } : { '--slot': `${entry.slot}` })
+                    item: p.part('div', (b, entry: (typeof visible)[number]) =>
+                        b
+                            .ref(ItemRef.at(entry.id))
+                            .attrs({ id: p.id('item', entry.id), role: 'option', 'aria-selected': `${entry.active}`, 'aria-label': entry.label, 'data-focus-strip-item': '', 'data-active': entry.active ? '' : undefined })
+                            .style({ '--slot': `${entry.slot}`, ...axis.geometry({ '--item-x': `${entry.x}px`, '--item-scale': `${entry.scale}` }) })
                             .on('pointerenter', () => Action.Selected({ id: entry.id, source: 'pointer' }))
-                            .on('click', Action.Activated({ id: entry.id }));
-                    }),
-                    overflowStart: overflow({ edge: 'start', count: beforeCount, direction: -1, label: messages.previousItems }),
-                    overflowEnd: overflow({ edge: 'end', count: afterCount, direction: 1, label: messages.nextItems }),
+                            .on('click', Action.Activated({ id: entry.id })),
+                    ),
+                    overflowStart: overflow('start'),
+                    overflowEnd: overflow('end'),
                 };
             },
         });

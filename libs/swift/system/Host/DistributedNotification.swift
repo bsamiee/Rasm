@@ -30,9 +30,9 @@ public enum DistributedNotification: Sendable {
     ) -> AsyncStream<Element> {
         let (events, continuation) = AsyncStream<Element>.makeStream(bufferingPolicy: bufferingPolicy)
         let uniqueNames = OrderedSet(names)
-        switch uniqueNames.isEmpty {
-        case true: continuation.finish()
-        case false:
+        switch uniqueNames.first {
+        case nil: continuation.finish()
+        case .some:
             let registration = registry.register { notification in _ = decoding(notification).map { element in continuation.yield(element) } }
             let center = CFNotificationCenterGetDistributedCenter()
             let cfObject = object.map { value in value as CFString }

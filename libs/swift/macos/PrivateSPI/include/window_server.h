@@ -30,7 +30,8 @@ typedef const struct CF_BRIDGED_TYPE(id) sls_window_query_result* sls_window_que
 typedef const struct CF_BRIDGED_TYPE(id) sls_window_iterator* sls_window_iterator_ref CF_SWIFT_NAME(SLSWindowIterator);
 typedef const struct CF_BRIDGED_TYPE(id) sls_managed_display_iterator* sls_managed_display_iterator_ref CF_SWIFT_NAME(SLSManagedDisplayIterator);
 typedef const struct CF_BRIDGED_TYPE(id) sls_space_iterator* sls_space_iterator_ref CF_SWIFT_NAME(SLSSpaceIterator);
-typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* _Nullable data, size_t length, void* _Nullable context, int32_t connection) CF_SWIFT_NAME(SLSConnectionNotifyProc);
+typedef void (*sls_connection_notify_proc)(uint32_t notification, const void* __sized_by_or_null(length) _Nullable CF_NOESCAPE data, size_t length, void* _Nullable context, int32_t connection)
+    CF_SWIFT_NAME(SLSConnectionNotifyProc);
 typedef CGError (*sls_connection_notify_proc_registration)(int32_t connection, sls_connection_notify_proc proc, uint32_t notification, void* _Nullable context)
     CF_SWIFT_NAME(SLSConnectionNotifyProcRegistration);
 

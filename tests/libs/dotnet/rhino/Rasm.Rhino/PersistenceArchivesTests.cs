@@ -131,15 +131,16 @@ public sealed class PersistenceArchivesTests {
         using Curve boundary = new Circle(Plane.WorldXY, 5d).ToNurbsCurve();
         using Hatch hatch = Assert.Single(Hatch.Create(boundary, storedPattern.Index, 0d, 1d, 0.001d));
         Guid filled = model.Objects.AddHatch(hatch, byLayer);
-        using TextEntity text = TextEntity.Create("Label", Plane.WorldXY, storedStyle, wrapped: false, 0d, 0d);
-        Guid label = model.Objects.Add(text, byLayer);
+        using LinearDimension dimension = LinearDimension.Create(AnnotationType.Aligned, storedStyle, Plane.WorldXY, Vector3d.XAxis,
+            Point3d.Origin, new Point3d(4, 0, 0), new Point3d(2, 3, 0), 0d);
+        Guid measured = model.Objects.AddLinearDimension(dimension, byLayer);
         using Point mark = new(new Point3d(2, 3, 4));
         int blockIndex = model.AllInstanceDefinitions.Add("Block", "description", Point3d.Origin, mark, byLayer);
         InstanceDefinitionGeometry definition = model.AllInstanceDefinitions.FindIndex(blockIndex);
         Guid member = Assert.Single(definition.GetObjectIds());
         Guid placed = model.Objects.AddInstanceObject(blockIndex, Transform.Translation(4d, 5d, 6d), byLayer);
-        Assert.DoesNotContain(Guid.Empty, new[] { point, inherited, filled, label, member, placed });
-        Guid[] subjects = [point, inherited, filled, label, member, placed, storedChild.Id];
+        Assert.DoesNotContain(Guid.Empty, new[] { point, inherited, filled, measured, member, placed });
+        Guid[] subjects = [point, inherited, filled, measured, member, placed, storedChild.Id];
         (Guid Source, RelationKind Kind, Guid Target)[] expected = [
             (point, RelationKind.OnLayer, storedChild.Id),
             (point, RelationKind.UsesMaterial, storedMaterial.Id),
@@ -148,8 +149,8 @@ public sealed class PersistenceArchivesTests {
             (inherited, RelationKind.OnLayer, storedChild.Id),
             (filled, RelationKind.OnLayer, storedChild.Id),
             (filled, RelationKind.UsesHatchPattern, storedPattern.Id),
-            (label, RelationKind.OnLayer, storedChild.Id),
-            (label, RelationKind.UsesDimensionStyle, storedStyle.Id),
+            (measured, RelationKind.OnLayer, storedChild.Id),
+            (measured, RelationKind.UsesDimensionStyle, storedStyle.Id),
             (member, RelationKind.OnLayer, storedChild.Id),
             (member, RelationKind.MemberOf, definition.Id),
             (placed, RelationKind.OnLayer, storedChild.Id),

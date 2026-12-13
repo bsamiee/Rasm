@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto';
-import { dirname, extname, join, parse, posix, resolve } from 'node:path';
+import { dirname, extname, join, parse, posix, relative, resolve } from 'node:path';
 import { env } from 'node:process';
 import { escapeGlob, normalizePath } from '@nx/devkit';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
@@ -62,7 +62,11 @@ const unreal = executor(
                 const { data } = yield* Effect.fromNullishOr(projectGraph.nodes[project]).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: project }, descriptor)));
                 const searched = NxWorkspace.ancestorsOrSelf(NxWorkspace.normalizeRoot(data.root)).map((folder) => posix.join(folder, 'CMakePresets.json'));
                 const tree = posix.dirname(yield* Effect.findFirst(searched, (file) => fs.exists(join(root, file))).pipe(Effect.flatMap(Effect.fromOption(() => NxError.of({ _tag: 'Missing', searched }, data.root)))));
-                return { at, configuration, tree, installed: posix.relative(tree, data.root) };
+                const destination = resolve(dir, at);
+                if (!NxWorkspace.isContained(relative(dir, destination))) {
+                    return yield* NxError.of({ _tag: 'Refused', detail: `native package destination ${at} escapes the plug-in directory` }, descriptor);
+                }
+                return { destination, configuration, tree, installed: posix.relative(tree, data.root) };
             }),
         );
         yield* Effect.forEach(
@@ -71,16 +75,14 @@ const unreal = executor(
                 const variables = { UNREAL_ENGINE_ROOT: engine.root, CMAKE_SYSTEM_ENVIRONMENT_ID: hash('sha256', [env['CMAKE_SYSTEM_ENVIRONMENT_ID'] ?? '', engine.identity].join('\n')) };
                 yield* Effect.forEach(
                     natives,
-                    Effect.fnUntraced(function* ({ at, configuration, tree, installed }) {
-                        const prefix = join(dir, at, engine.host);
-                        const build = yield* fs.makeTempDirectoryScoped();
+                    Effect.fnUntraced(function* ({ destination, configuration, tree, installed }) {
+                        const [build, staged] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                         const cmake = { ...shell, cwd: join(root, tree), env: variables };
-                        yield* fs.remove(prefix, { recursive: true, force: true });
                         yield* run(['cmake', '--preset', configuration, '-B', build], cmake);
                         yield* run(['cmake', '--build', build, '--preset', configuration], cmake);
-                        yield* run(['cmake', '--install', join(build, installed), '--prefix', prefix], cmake);
-                        yield* fs.makeDirectory(prefix, { recursive: true });
-                        yield* fs.writeFileString(join(prefix, '.gitignore'), '*\n');
+                        yield* run(['cmake', '--install', join(build, installed), '--prefix', staged], cmake);
+                        yield* fs.writeFileString(join(staged, '.gitignore'), '*\n');
+                        yield* install([[staged, join(destination, engine.host)]]);
                     }),
                     { discard: true },
                 );

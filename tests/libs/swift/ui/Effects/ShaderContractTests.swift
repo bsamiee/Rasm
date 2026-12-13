@@ -32,25 +32,33 @@ import Testing
         #expect(gridIsColor)
         #expect(dissolveIsLayer)
 
-        for descriptor in descriptors {
-            do { try await harness.verifySwiftUIShader(descriptor.shader, usage: descriptor.usage) } catch { Issue.record("Shader.compile failed for \(descriptor.shader.function.name): \(error)") }
+        func verify(_ remaining: ArraySlice<(shader: Shader, usage: Shader.UsageType)>) async {
+            switch remaining.first {
+            case let descriptor?:
+                do { try await harness.verifySwiftUIShader(descriptor.shader, usage: descriptor.usage) } catch {
+                    Issue.record("Shader.compile failed for \(descriptor.shader.function.name): \(error)")
+                }
+                await verify(remaining.dropFirst())
+            case nil: break
+            }
         }
+        await verify(descriptors[...])
     }
 
-    @Test("surface_luma_reduce reflection matches the shared result layout") func verifyLumaSensorReflection() throws {
+    @Test("surface_luma_reduce reflection matches the shared result layout") func verifyLumaSensorReflection() async throws {
         let harness = try MetalOracleHarness()
         let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
-        let resultBinding = try BufferBindingContract(in: harness.reflectComputeBindings(in: library, functionName: "surface_luma_reduce"), index: 0)
+        let resultBinding = try await BufferBindingContract(in: harness.reflectComputeBindings(in: library, functionName: "surface_luma_reduce"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             LumaReduceResult.self, against: resultBinding,
             expectedOffsets: ["sum_luma": try #require(MemoryLayout<LumaReduceResult>.offset(of: \.sumLuma)), "sum_weight": try #require(MemoryLayout<LumaReduceResult>.offset(of: \.sumWeight))])
     }
 
-    @Test("ShaderLayout uniform layouts match Metal4Effects compute reflection") func verifyShaderLayoutComputeContracts() throws {
+    @Test("ShaderLayout uniform layouts match Metal4Effects compute reflection") func verifyShaderLayoutComputeContracts() async throws {
         let harness = try MetalOracleHarness()
         let metal4Library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
 
-        let clearGlassUniforms = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "clear_glass_effect"), index: 0)
+        let clearGlassUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "clear_glass_effect"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             ClearGlassUniforms.self, against: clearGlassUniforms,
             expectedOffsets: [
@@ -62,7 +70,7 @@ import Testing
                 "flags": try #require(MemoryLayout<ClearGlassUniforms>.offset(of: \.flags)), "specular_strength": try #require(MemoryLayout<ClearGlassUniforms>.offset(of: \.specularStrength))
             ])
 
-        let liquidLensUniforms = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "liquid_lens_effect"), index: 0)
+        let liquidLensUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "liquid_lens_effect"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             LiquidLensUniforms.self, against: liquidLensUniforms,
             expectedOffsets: [
@@ -75,7 +83,7 @@ import Testing
                 "flags": try #require(MemoryLayout<LiquidLensUniforms>.offset(of: \.flags))
             ])
 
-        let blurUniforms = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "blur_karis_downsample"), index: 0)
+        let blurUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "blur_karis_downsample"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             BlurUniforms.self, against: blurUniforms,
             expectedOffsets: [
@@ -84,7 +92,7 @@ import Testing
                 "flags": try #require(MemoryLayout<BlurUniforms>.offset(of: \.flags))
             ])
 
-        let rdUniforms = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "field_reaction_diffusion"), index: 0)
+        let rdUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "field_reaction_diffusion"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             ReactionDiffusionUniforms.self, against: rdUniforms,
             expectedOffsets: [
@@ -94,7 +102,7 @@ import Testing
                 "delta_time": try #require(MemoryLayout<ReactionDiffusionUniforms>.offset(of: \.deltaTime)), "tint_shift": try #require(MemoryLayout<ReactionDiffusionUniforms>.offset(of: \.tintShift))
             ])
 
-        let plasmaUniforms = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "field_procedural_plasma"), index: 0)
+        let plasmaUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "field_procedural_plasma"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             PlasmaUniforms.self, against: plasmaUniforms,
             expectedOffsets: [
@@ -103,7 +111,7 @@ import Testing
                 "intensity": try #require(MemoryLayout<PlasmaUniforms>.offset(of: \.intensity))
             ])
 
-        let particleUniformsBinding = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "particle_step"), index: 1)
+        let particleUniformsBinding = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "particle_step"), index: 1)
         try MetalOracleHarness.verifyStructLayout(
             ParticleUniforms.self, against: particleUniformsBinding,
             expectedOffsets: [
@@ -112,7 +120,7 @@ import Testing
                 "particle_count": try #require(MemoryLayout<ParticleUniforms>.offset(of: \.particleCount)), "seed": try #require(MemoryLayout<ParticleUniforms>.offset(of: \.seed))
             ])
 
-        let edt = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "edt_row_pass"), index: 0)
+        let edt = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "edt_row_pass"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             EdtUniforms.self, against: edt,
             expectedOffsets: [
@@ -120,7 +128,7 @@ import Testing
                 "alpha_threshold": try #require(MemoryLayout<EdtUniforms>.offset(of: \.alphaThreshold)), "invert_mask": try #require(MemoryLayout<EdtUniforms>.offset(of: \.invertMask))
             ])
 
-        let styles = try BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "layer_effects_composite"), index: 0)
+        let styles = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "layer_effects_composite"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             LayerEffectUniforms.self, against: styles,
             expectedOffsets: [

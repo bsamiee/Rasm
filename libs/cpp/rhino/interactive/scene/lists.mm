@@ -48,30 +48,38 @@ auto same_scalars(const Rows& rows, rasm_rhino_range from, rasm_rhino_range to) 
     return std::ranges::equal(slice(rows.scalars, from), slice(rows.scalars, to), std::bind_front(same_scalar, std::cref(rows)));
 }
 
-auto keeps(const List_snapshot& live, const Rows& next) -> bool {
-    return live.interaction.held()
-        .transform([&shown = *live.rows, &next](std::uint32_t held) {
-            const auto dragged = [held](const Rows& rows) { return drag_slice(rows, held, rows.motions, &rasm_rhino_drag::motions); };
-            return held < next.parts.size() && shown.parts[held].input.kind == next.parts[held].input.kind && identical(shown.parts[held].step, next.parts[held].step)
-                   && shown.facts[held].writes == next.facts[held].writes && std::ranges::equal(dragged(shown), dragged(next), alike);
-        })
-        .value_or(true);
+auto keeps(const List& live, const Rows& next) -> bool {
+    const auto compatible = [&shown = *live.rows, &next](std::uint32_t held) {
+        const auto dragged = [held](const Rows& rows) { return drag_slice(rows, held, rows.motions, &rasm_rhino_drag::motions); };
+        return held < next.parts.size() && shown.parts[held].input.kind == next.parts[held].input.kind && identical(shown.parts[held].step, next.parts[held].step)
+               && shown.facts[held].writes == next.facts[held].writes && std::ranges::equal(dragged(shown), dragged(next), alike);
+    };
+    const auto compatible_component = [&shown = live.rows->components, &next](std::uint32_t held) {
+        const rasm_rhino_component& before = shown[held];
+        const rasm_rhino_component& after = next.components[held];
+        return before.flags == after.flags && before.rest.count == after.rest.count && identical(before.range, after.range) && identical(before.soft, after.soft)
+               && identical(before.increment, after.increment) && identical(before.origin, after.origin);
+    };
+    const auto edit = live.editing.lock();
+    const auto pressed = live.interaction.held();
+    const bool kept = !edit || (live.values.size() == next.values.size() && std::ranges::all_of(edit->parts, compatible) && std::ranges::all_of(edit->components, compatible_component));
+    return kept && (!pressed || (edit && edit->parts.contains(*pressed)) || compatible(*pressed));
 }
 
-auto successor_of(const List_snapshot& live, const std::shared_ptr<const Rows>& rows) -> List_snapshot {
+auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> List_snapshot {
     const auto remaining = [count = rows->parts.size()](std::optional<std::uint32_t> part) { return part < count ? part : std::nullopt; };
     const auto resized = [count = rows->parts.size()](auto states) {
         states.resize(count);
         return states;
     };
-    const auto value_of = [&live, shaped = live.values.size() == rows->values.size(), written = written_by(live)](std::uint32_t component, double given) {
+    const auto value_of = [&live, shaped = live.values.size() == rows->values.size(), edit = live.editing.lock()](std::uint32_t component, double given) {
         const Value fresh{.current = given, .initial = given, .requested = given, .from = given};
-        const bool writes = std::ranges::binary_search(written, component);
+        const bool writes = edit && edit->components.contains(component);
         const Value& shown = writes || shaped ? live.values[component] : fresh;
         const Value& kept = writes || identical(shown.requested, given) ? shown : fresh;
         return Value{
             .current = kept.current,
-            .initial = live.interaction.pressed ? shown.initial : given,
+            .initial = writes ? shown.initial : given,
             .requested = kept.requested,
             .from = kept.from,
             .changed = kept.changed,

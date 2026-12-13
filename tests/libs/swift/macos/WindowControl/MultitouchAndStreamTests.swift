@@ -1,6 +1,5 @@
 internal import CoreGraphics
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import Desktop
 internal import Synchronization
@@ -25,11 +24,11 @@ private final class TestMultitouchState: Sendable {
     func makeClient() -> MultitouchClient {
         MultitouchClient(
             attachedDevices: { [self] _ in state.withLock { current in current.available ? current.devices.map { .init(id: $0) } : nil } },
-            startDevice: { [self] attachment, _ throws(DomainError<DesktopInputReason>) -> @Sendable () -> Void in
+            startDevice: { [self] attachment, _ throws(DesktopInputError) -> @Sendable () -> Void in
                 let deviceID = attachment.id
-                try state.withLock { current throws(DomainError<DesktopInputReason>) in
+                try state.withLock { current throws(DesktopInputError) in
                     switch current.failOnDeviceID {
-                    case deviceID: throw DomainError<DesktopInputReason>(subject: "device \(deviceID)", reason: .windowServer(DomainError(subject: "MTDeviceStart(\(deviceID))", reason: .refused)))
+                    case deviceID: throw DesktopInputError(subject: "device \(deviceID)", reason: .windowServer(WindowServerError(subject: "MTDeviceStart(\(deviceID))", reason: .refused)))
                     case nil, .some: current.started.append(deviceID)
                     }
                 }
@@ -80,12 +79,12 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
         }
         let recognizer = MultitouchRecognizer(client: double.makeClient())
 
-        #expect(throws: DomainError<DesktopInputReason>(subject: "device 20", reason: .windowServer(DomainError(subject: "MTDeviceStart(20)", reason: .refused)))) { try recognizer.start() }
+        #expect(throws: DesktopInputError(subject: "device 20", reason: .windowServer(WindowServerError(subject: "MTDeviceStart(20)", reason: .refused)))) { try recognizer.start() }
         expectNoDifference(double.state.withLock(\.started), [10])
         expectNoDifference(double.state.withLock(\.stopped), [])
 
         double.state.withLock { current in current.available = false }
-        #expect(throws: DomainError<DesktopInputReason>(subject: "MultitouchSupport", reason: .multitouchUnavailable)) { try recognizer.start() }
+        #expect(throws: DesktopInputError(subject: "MultitouchSupport", reason: .multitouchUnavailable)) { try recognizer.start() }
     }
 
     @Test func multitouchEmitsEndedOnFingerCountTransitionRejectsPalmsEnforcesTitlebarAndFiltersDockEvents() throws {

@@ -4,6 +4,7 @@
 #include <CoreFoundation/CFDictionary.h>
 #include <MacTypes.h>
 #include <mach/message.h>
+#include <ptrcheck.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -52,18 +53,14 @@ typedef enum [[clang::enum_extensibility(open)]] CF_SWIFT_NAME(TCCServiceIdentif
 #undef TCC_SERVICE_COMMA
 #undef TCC_SERVICE_CASE
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-#define TCC_SERVICE_CONSTANT(identifier, symbol, swift) [[clang::weak_import]] extern const CFStringRef kTCCService##symbol;
-TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_CONSTANT, )
-#undef TCC_SERVICE_CONSTANT
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] static inline CFStringRef _Nullable tcc_service_identifier_get_name(tcc_service_identifier service) CF_RETURNS_NOT_RETAINED CF_SWIFT_NAME(getter:TCCServiceIdentifier.name(self:)) {
 #define TCC_SERVICE_NAME(identifier, symbol, swift) \
-    case tcc_service_identifier_##identifier: \
-        return &kTCCService##symbol != NULL ? kTCCService##symbol : NULL;
+    case tcc_service_identifier_##identifier: { \
+        [[clang::weak_import]] extern const CFStringRef kTCCService##symbol; \
+        return &kTCCService##symbol != NULL ? kTCCService##symbol : NULL; \
+    }
     switch (service) {
         TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_NAME, )
     default:
@@ -78,7 +75,7 @@ TCC_SERVICE_IDENTIFIERS(TCC_SERVICE_CONSTANT, )
 [[clang::weak_import, gnu::nothrow]] tcc_access_preflight_result TCCAccessPreflightWithAuditToken(CFStringRef service, audit_token_t token, CFDictionaryRef _Nullable options);
 [[clang::weak_import, gnu::nothrow]] Boolean TCCAccessRestricted(CFStringRef service);
 SPI_WEAK_FUNCTION(tcc_service_t _Nullable, tcc_service_singleton_for_CF_name, CFStringRef name);
-SPI_WEAK_FUNCTION(int32_t, tcc_authorization_changed_for_service_notification_name, tcc_service_t service, char* _Nullable name, size_t size);
+SPI_WEAK_FUNCTION(int32_t, tcc_authorization_changed_for_service_notification_name, tcc_service_t service, char* __counted_by_or_null(size) _Nullable CF_NOESCAPE name, size_t size);
 
 #pragma clang assume_nonnull end
 

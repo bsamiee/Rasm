@@ -2,7 +2,6 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#include <pthread.h>
 #include <rhinoSdkPlugInDeclare.h>
 
 #include <algorithm>
@@ -144,7 +143,7 @@ auto release_handle(rasm_rhino_session& session, rasm_rhino_handle handle) -> st
 
 auto pin_session(std::optional<Session_key> session) -> std::expected<std::shared_ptr<rasm_rhino_session>, Refusal> {
     return require(session.has_value(), Refusal::invalid).and_then([session] {
-        const bool on_main = pthread_main_np() != 0 && ::RhinoIsMainThread();
+        const bool on_main = on_rhino_main_thread();
         auto& active = sessions();
         const std::scoped_lock lock{active.gate};
         const auto found = active.live.find(*session);
@@ -156,7 +155,7 @@ auto pin_session(std::optional<Session_key> session) -> std::expected<std::share
 
 extern "C" rasm_rhino_status rasm_rhino_open(uint64_t interface_digest, rasm_rhino_uuid product, rasm_rhino_session* _Nullable* _Nonnull session) noexcept {
     return boundary(borrowed(session), [interface_digest, id = std::bit_cast<ON_UUID>(product)] {
-        return require(pthread_main_np() != 0 && ::RhinoIsMainThread(), Refusal::declined)
+        return require(on_rhino_main_thread(), Refusal::declined)
             .and_then([interface_digest] {
                 return require(
                     interface_digest == RASM_RHINO_INTERFACE_DIGEST && RhinoSdkVersion() == RHINO_SDK_VERSION && RhinoSdkServiceRelease() >= RHINO_SDK_SERVICE_RELEASE, Refusal::unsupported);
@@ -171,12 +170,16 @@ extern "C" rasm_rhino_status rasm_rhino_open(uint64_t interface_digest, rasm_rhi
 extern "C" void rasm_rhino_close(rasm_rhino_session* _Nullable session) noexcept {
     contain([session] {
         auto closing = session_key_of(session).transform(withdraw_session).value_or(nullptr);
-        std::ranges::for_each(borrowed(closing.get()), [](rasm_rhino_session& held) { held.events->close(); });
+        std::ranges::for_each(borrowed(closing.get()), [](rasm_rhino_session& held) {
+            held.document->close();
+            held.events->close();
+        });
         Protected_region::end(std::move(closing));
     });
 }
 
 extern "C" rasm_rhino_status rasm_rhino_release(rasm_rhino_session* session, rasm_rhino_handle handle) noexcept {
+    // Keep a caller's callback region, but let an ordinary main-thread release finish synchronously.
     return boundary(with_session(session_key_of(session), std::bind_back(release_handle, handle)));
 }
 

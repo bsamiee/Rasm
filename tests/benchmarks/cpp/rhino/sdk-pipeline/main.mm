@@ -33,7 +33,6 @@ using rasm::bench::digest_seed;
 using rasm::bench::mix_f64;
 using rasm::bench::mix_u64;
 using rasm::bench::Pmu_scope;
-using rasm::bench::Scoped_measurement_pause;
 using rasm::bench::verify_oracle;
 using rasm::rhino::scene::build;
 using rasm::rhino::scene::device_of;
@@ -119,31 +118,27 @@ auto primitive_builds_bench(benchmark::State& state) -> void {
     const Reader reader{list, evaluation, 0U};
     const auto build_all = [&] { std::ranges::for_each(std::views::iota(0U, count), [&](std::uint32_t primitive) { build(reader, primitive); }); };
     build_all();
-    const auto valid = [&] {
-        return std::ranges::all_of(evaluation.built,
+    const auto valid = [](std::span<const Primitive_cache> caches) static {
+        return std::ranges::all_of(caches,
             [](const Primitive_cache& cache) { return !cache.strokes.empty() && std::ranges::all_of(cache.strokes, [](const auto& stroke) { return stroke.curve && stroke.curve->IsValid(); }); });
     };
-    if (!valid()) {
-        state.SkipWithError("Production primitive fixture did not build all curves");
-        return;
-    }
-    const auto expected_digest = primitive_digest(evaluation.built);
-    {
-        Pmu_scope pmu{state};
-        while (state.KeepRunning()) {
-            {
-                const Scoped_measurement_pause pause{state, pmu};
+    const auto fixture = valid(evaluation.built) ? std::optional{primitive_digest(evaluation.built)} : std::nullopt;
+    verify_oracle(state, fixture.has_value(), "Production primitive fixture did not build all curves");
+    std::ranges::for_each(fixture, [&](std::uint64_t expected_digest) {
+        const auto last = rasm::bench::measure(
+            state,
+            [&] {
+                build_all();
+                return std::span<const Primitive_cache>{evaluation.built};
+            },
+            [&](auto&) {
                 evaluation.built.clear();
                 evaluation.built.resize(count);
-            }
-            build_all();
-            benchmark::DoNotOptimize(evaluation.built.data());
-            benchmark::ClobberMemory();
-        }
-    }
-    verify_oracle(state, valid() && expected_digest != 0U && primitive_digest(evaluation.built) == expected_digest, "Production primitive build oracle mismatch");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
-    state.SetComplexityN(state.range(0));
+            });
+        verify_oracle(state, valid(last) && expected_digest != 0U && primitive_digest(last) == expected_digest, "Production primitive build oracle mismatch");
+        state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count));
+        state.SetComplexityN(state.range(0));
+    });
 }
 
 template <ON::view_projection Projection>
@@ -152,58 +147,57 @@ auto hit_testing_bench(benchmark::State& state) -> void {
     Deterministic_lcg lcg{sdk_pipeline_seed ^ count ^ static_cast<std::uint32_t>(Projection)};
     CRhinoViewport viewport;
     const auto vp = make_viewport<Projection>();
-    if (!viewport.SetVP(vp, false, false)) {
-        state.SkipWithError("Rhino viewport could not be initialized");
-        return;
-    }
+    const bool configured = viewport.SetVP(vp, false, false);
+    verify_oracle(state, configured, "Rhino viewport could not be initialized");
     ON_Xform world_to_screen;
-    if (!viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen)) {
-        state.SkipWithError("Rhino viewport screen transform unavailable");
-        return;
-    }
-    Rows rows{};
-    rows.styles.resize(1U);
-    rows.styles.front().pickbox_radius = 16.0;
-    rows.parts.resize(count);
-    std::ranges::for_each(std::views::zip(std::views::iota(0U, count), rows.parts), [](auto entry) {
-        auto [part, row] = entry;
-        row.primitives = {.first = part, .count = 1U};
-        row.group = part;
-        row.frame_kind = rasm_rhino_frame_kind_model;
-    });
-    rows.facts.resize(count);
-    rows.primitives.assign(count, Primitive{.shape = rasm_rhino_place{}});
-    List list{rasm::rhino::Registration{rasm_rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
-    list.marked.resize(count);
-    list.evaluations.resize(1U);
-    Evaluation& evaluation = list.evaluations.front();
-    evaluation.dpi = 1.0;
-    evaluation.viewport = viewport.RuntimeSerialNumber();
-    evaluation.built.resize(count);
-    evaluation.placements = std::views::iota(0U, count) | std::views::transform([&lcg](std::uint32_t) {
-        const ON_3dPoint origin{lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 18.0};
-        const ON_Xform xform = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
-        return Placement{.xform = xform, .sized = xform, .inverse = xform.Inverse(), .origin = origin, .shown = 1.0, .opacity = 1.0, .copies = 1U, .visible = true};
-    }) | std::ranges::to<std::vector>();
-    const auto pointers = std::views::indices(pick_pointer_count) | std::views::transform([&](std::size_t index) {
-        const ON_3dPoint projected = world_to_screen * evaluation.placements[index % count].origin;
-        return ON_2dPoint{projected.x, projected.y};
-    }) | std::ranges::to<std::vector>();
-    const auto run = [&] {
-        return std::ranges::fold_left(pointers, std::pair{digest_seed, std::size_t{}}, [&](auto held, ON_2dPoint pointer) {
-            const auto hit = pick(list, viewport, pointer, Selection{});
-            return std::pair{mix_u64(held.first, hit ? hit->part + 1U : 0U), held.second + static_cast<std::size_t>(hit.has_value())};
+    const bool has_projection = configured && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, world_to_screen);
+    verify_oracle(state, has_projection, "Rhino viewport screen transform unavailable");
+    const auto projection = has_projection ? std::optional<const ON_Xform&>{world_to_screen} : std::nullopt;
+    std::ranges::for_each(projection, [&](const ON_Xform& transform) {
+        Rows rows{};
+        rows.styles.resize(1U);
+        rows.styles.front().pickbox_radius = 16.0;
+        rows.parts.resize(count);
+        std::ranges::for_each(std::views::zip(std::views::iota(0U, count), rows.parts), [](auto entry) {
+            auto [part, row] = entry;
+            row.primitives = {.first = part, .count = 1U};
+            row.group = part;
+            row.frame_kind = rasm_rhino_frame_kind_model;
         });
-    };
-    const auto expected = run();
-    if (expected.second != pointers.size()) {
-        state.SkipWithError("Rhino hit test missed a projected fixture point");
-        return;
-    }
-    const auto last = rasm::bench::measure(state, run);
-    verify_oracle(state, last == expected, "Production Rhino hit testing oracle mismatch");
-    state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count * pick_pointer_count));
-    state.SetComplexityN(state.range(0));
+        rows.facts.resize(count);
+        rows.primitives.assign(count, Primitive{.shape = rasm_rhino_place{}});
+        List list{rasm::rhino::Registration{rasm_rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
+        list.marked.resize(count);
+        list.evaluations.resize(1U);
+        Evaluation& evaluation = list.evaluations.front();
+        evaluation.dpi = 1.0;
+        evaluation.viewport = viewport.RuntimeSerialNumber();
+        evaluation.built.resize(count);
+        evaluation.placements = std::views::iota(0U, count) | std::views::transform([&lcg](std::uint32_t) {
+            const ON_3dPoint origin{lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 35.0, lcg.next_signed_unit() * 18.0};
+            const ON_Xform xform = ON_Xform::TranslationTransformation(origin - ON_3dPoint::Origin);
+            return Placement{.xform = xform, .sized = xform, .inverse = xform.Inverse(), .origin = origin, .shown = 1.0, .opacity = 1.0, .copies = 1U, .visible = true};
+        }) | std::ranges::to<std::vector>();
+        const auto pointers = std::views::indices(pick_pointer_count) | std::views::transform([&](std::size_t index) {
+            const ON_3dPoint projected = transform * evaluation.placements[index % count].origin;
+            return ON_2dPoint{projected.x, projected.y};
+        }) | std::ranges::to<std::vector>();
+        const auto run = [&] {
+            return std::ranges::fold_left(pointers, std::pair{digest_seed, std::size_t{}}, [&](auto held, ON_2dPoint pointer) {
+                const auto hit = pick(list, viewport, pointer, Selection{});
+                return std::pair{mix_u64(held.first, hit ? hit->part + 1U : 0U), held.second + static_cast<std::size_t>(hit.has_value())};
+            });
+        };
+        const auto expected = run();
+        const bool all_hit = expected.second == pointers.size();
+        verify_oracle(state, all_hit, "Rhino hit test missed a projected fixture point");
+        std::ranges::for_each(all_hit ? std::optional{expected} : std::nullopt, [&](const auto& oracle) {
+            const auto last = rasm::bench::measure(state, run);
+            verify_oracle(state, last == oracle, "Production Rhino hit testing oracle mismatch");
+            state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(count * pick_pointer_count));
+            state.SetComplexityN(state.range(0));
+        });
+    });
 }
 
 auto projection_bench(benchmark::State& state) -> void {

@@ -177,7 +177,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         case let (.line(interpolation, _, _), viewport?):
             let positions = visibleLength == nil ? nil : visiblePositions
             let marks = model.lineMarks(
-                viewport, visible: positions, containerWidth: plotFrames?.container.width ?? 0, pixelLength: pixelLength, preservesTangents: interpolation != nil, maximumMarks: maximumVisibleMarks)
+                viewport, visible: positions, axis: plotAxis, containerWidth: plotFrames?.container.width ?? 0, pixelLength: pixelLength, preservesTangents: interpolation != nil,
+                maximumMarks: maximumVisibleMarks)
             let lower = min(viewport.values.lowerBound, valueGuides.min() ?? viewport.values.lowerBound)
             let upper = max(viewport.values.upperBound, valueGuides.max() ?? viewport.values.upperBound)
             chart(marks).chartYScale(domain: .automatic(dataType: Double.self) { (domain: inout [Double]) in domain = [lower, upper] }).accessibilityChartDescriptor(
@@ -191,8 +192,11 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let y: PlottableProjection<SeriesChartModel<Position>.Observation, Double> = .value(valueLabel, \.value)
         let run: PlottableProjection<SeriesChartModel<Position>.Observation, Int> = .value(Text("Run", bundle: .module), \.run)
         let series: PlottableProjection<SeriesChartModel<Position>.Observation, String> = .value(seriesLabel, \.series)
-        let plot = LinePlot(lines, x: x, y: y, series: run)
-        if differentiate { plot.lineStyle(by: series).foregroundStyle(by: series).interpolationMethod(interpolation) } else { plot.foregroundStyle(by: series).interpolationMethod(interpolation) }
+        let plot = LinePlot(lines, x: x, y: y, series: run).foregroundStyle(by: series)
+        switch differentiate ? series : nil {
+        case let style?: plot.lineStyle(by: style).interpolationMethod(interpolation)
+        case nil: plot.interpolationMethod(interpolation)
+        }
     }
 
     private func chart(_ visible: SeriesChartModel<Position>.LineMarks?) -> some View {
@@ -248,11 +252,14 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         let positions = model.lineViewport?.positions
         let first = positions?.first.flatMap { proxy.position(forX: $0) }
         let last = positions?.last.flatMap { proxy.position(forX: $0) }
-        plotAxis =
-            switch (first, last) {
-            case let (first?, last?) where first.isFinite && last.isFinite: .init(first: first, last: last)
+        plotAxis = frames.flatMap { frames in
+            let left = frames.plotPoint(at: .zero).x
+            let right = left + frames.container.width
+            return switch (first, last) {
+            case let (first?, last?) where first.isFinite && last.isFinite && left.isFinite && right.isFinite && left <= right: .init(first: first, last: last, visible: left...right)
             default: nil
             }
+        }
         visiblePositions = frames.flatMap { visiblePositions(in: $0, using: proxy) }
     }
 
@@ -261,8 +268,8 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
         switch (positions, plotAxis) {
         case let (positions?, axis?) where visibleLength != nil && frames.plot.width > frames.container.width && frames.container.width > 0 && axis.first != axis.last:
             let direction: CGFloat = axis.first < axis.last ? 1 : -1
-            let start = direction * frames.plotPoint(at: .zero).x
-            let end = direction * frames.plotPoint(at: CGPoint(x: frames.container.width, y: 0)).x
+            let start = direction * axis.visible.lowerBound
+            let end = direction * axis.visible.upperBound
             let low = min(start, end)
             let high = max(start, end)
             let lower = positions.partitioningIndex { position in proxy.position(forX: position).map { $0 * direction >= low } ?? false }
@@ -324,8 +331,7 @@ public struct SeriesChart<Position: Plottable & Sendable>: View where Position.P
     private func nearestPosition(to raw: Position.PrimitivePlottable) -> Position.PrimitivePlottable? {
         switch model.readings[raw] {
         case .some: raw
-        case nil where model.categories.isEmpty:
-            model.nearest(partitioningAt: { $0 >= raw }) { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) }
+        case nil where model.categories.isEmpty: model.nearest(partitioningAt: { $0 >= raw }) { position in SeriesChartModel<Position>.distance(from: raw, to: position).map(abs) }
         case nil: nil
         }
     }

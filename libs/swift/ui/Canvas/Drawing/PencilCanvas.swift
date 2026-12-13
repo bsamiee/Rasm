@@ -134,32 +134,35 @@ private struct InkRaster: Equatable, Sendable {
         let images: [(key: SIMD2<Int>, image: CGImage?)]
     }
 
-    static let tilePixels = 512
-    private static let maxEdge = 4096.0
-    private static let maxPixels = maxEdge * maxEdge / 4
+    private static let tilePixels = 512
+    private static let tilesPerEdge = 4096 / tilePixels
+    private static let tileBudget = tilesPerEdge * tilesPerEdge / 4
 
-    let bounds: CGRect
     let scale: CGFloat
     let isDark: Bool
 
-    init?(bounds: CGRect, backingScale: CGFloat, isDark: Bool) {
-        let width = bounds.width
-        let height = bounds.height
-        let longest = max(width, height)
-        let scale = min(backingScale, Self.maxEdge / longest, (Self.maxPixels / (width * height)).squareRoot())
-        switch scale {
-        case let scale where !bounds.isEmpty && bounds.origin.isFinite && bounds.size.isFinite && scale.isFinite && scale > 0:
-            self.bounds = CGRect(origin: bounds.origin, size: CGSize(width: (width * scale).rounded(.up) / scale, height: (height * scale).rounded(.up) / scale))
-            self.scale = scale
-            self.isDark = isDark
+    init?(viewport: CGSize, backingScale: CGFloat, isDark: Bool) {
+        switch viewport {
+        case let size where size.isFinite && size.width > 0 && size.height > 0 && backingScale.isFinite && backingScale > 0:
+            let capacity =
+                (2...Self.tilesPerEdge).map { columns in
+                    let rows = min(Self.tilesPerEdge, Self.tileBudget / columns)
+                    return min(CGFloat((columns - 1) * Self.tilePixels) / size.width, CGFloat((rows - 1) * Self.tilePixels) / size.height)
+                }.max() ?? 0
+            let scale = min(backingScale, capacity.nextDown)
+            switch scale {
+            case let scale where scale > 0 && (CGFloat(Self.tilePixels) / scale).isFinite:
+                self.scale = scale
+                self.isDark = isDark
+            default: return nil
+            }
         default: return nil
         }
     }
 
     private var tileLength: CGFloat { CGFloat(Self.tilePixels) / scale }
 
-    func tiles(in damage: CGRect) -> [SIMD2<Int>] {
-        let area = damage.intersection(bounds).offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+    func tiles(in area: CGRect) -> Set<SIMD2<Int>> {
         let length = tileLength
         return
             switch (
@@ -167,21 +170,27 @@ private struct InkRaster: Equatable, Sendable {
                 Int(exactly: (area.maxY / length).rounded(.up))
             )
         {
-        case let (left?, top?, right?, bottom?) where left < right && top < bottom: (top..<bottom).flatMap { row in (left..<right).map { column in SIMD2(column, row) } }
+        case let (left?, top?, right?, bottom?) where !area.isEmpty && left < right && top < bottom:
+            {
+                let columns = right.subtractingReportingOverflow(left)
+                let rows = bottom.subtractingReportingOverflow(top)
+                return !columns.overflow && !rows.overflow && columns.partialValue <= Self.tilesPerEdge && rows.partialValue <= Self.tilesPerEdge
+                    ? Set(product(left..<right, top..<bottom).prefix(Self.tileBudget).map { column, row in SIMD2(column, row) }) : []
+            }()
         default: []
         }
     }
 
     func frame(of tile: SIMD2<Int>) -> CGRect {
         let length = tileLength
-        return CGRect(x: bounds.minX + CGFloat(tile.x) * length, y: bounds.minY + CGFloat(tile.y) * length, width: length, height: length).intersection(bounds)
+        return CGRect(x: CGFloat(tile.x) * length, y: CGFloat(tile.y) * length, width: length, height: length)
     }
 
-    @concurrent func render(_ drawing: PKDrawing, damage: CGRect, preview: (tool: DrawingTool, stroke: PKStroke)?) async -> Patch? {
+    @concurrent func render(_ drawing: PKDrawing, tiles: Set<SIMD2<Int>>, damage: CGRect, preview: (tool: DrawingTool, stroke: PKStroke)?) async -> Patch? {
         let edit = preview.map { $0.tool.applying($0.stroke, to: drawing) }
         let drawing = edit?.drawing ?? drawing
         let damage = damage.union(edit?.damage ?? .null)
-        let keys = tiles(in: damage)
+        let keys = edit == nil ? tiles : tiles.filter { damage.intersects(frame(of: $0)) }
         let drawingBounds = drawing.bounds
         let drawn = await withTaskGroup(of: (key: SIMD2<Int>, image: CGImage?)?.self) { group in
             keys.forEach { key in
@@ -204,14 +213,13 @@ private struct InkRaster: Equatable, Sendable {
     }
 
     private func image(for drawing: PKDrawing, in region: CGRect) async -> CGImage? {
-        let width = Int(exactly: (region.width * scale).rounded())
-        let height = Int(exactly: (region.height * scale).rounded())
-        switch (width, height, CGColorSpace(name: CGColorSpace.sRGB)) {
-        case (let width?, let height?, let colorSpace?) where width > 0 && height > 0:
+        let edge = Self.tilePixels
+        switch CGColorSpace(name: CGColorSpace.sRGB) {
+        case let colorSpace?:
             let format = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
-            switch unsafe CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: format) {
+            switch unsafe CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace, bitmapInfo: format) {
             case let context?:
-                await drawing.draw(in: context, frame: CGRect(x: 0, y: 0, width: width, height: height), from: region, darkUserInterfaceStyle: isDark)
+                await drawing.draw(in: context, frame: CGRect(x: 0, y: 0, width: edge, height: edge), from: region, darkUserInterfaceStyle: isDark)
                 return context.makeImage()
             case nil: return nil
             }
@@ -227,7 +235,7 @@ private struct InkRaster: Equatable, Sendable {
 
     private struct Tile {
         let layer: CALayer
-        var accepted: CGImage?
+        let accepted: CGImage?
     }
 
     private struct Draft {
@@ -240,7 +248,10 @@ private struct InkRaster: Equatable, Sendable {
     private lazy var pacer = FramePacer(isPaused: true) { [weak self] _ in self?.drawFrame() }
 
     private var raster: InkRaster?
+    private var visibleTiles: Set<SIMD2<Int>> = []
+    private var mountedRaster: InkRaster?
     private var tiles: [SIMD2<Int>: Tile] = [:]
+    private var replacement: [SIMD2<Int>: CGImage?] = [:]
     private var rasterTask: Task<Void, Never>?
     private var committedDamage = CGRect.null
     private var shownDraft: Draft?
@@ -249,7 +260,8 @@ private struct InkRaster: Equatable, Sendable {
 
     private var source: PencilCanvas<ID>?
     private weak var documentUndo: UndoManager?
-    private var clippingObservation: NotificationCenter.ObservationToken?
+    private weak var observedClip: NSClipView?
+    private var clippingObservations: [NotificationCenter.ObservationToken] = []
     private var committed = PKDrawing()
     private var contact: DrawingContact<ID>?
     private var committing = false
@@ -278,13 +290,14 @@ private struct InkRaster: Equatable, Sendable {
 
     isolated deinit {
         rasterTask?.cancel()
-        clippingObservation.take().map(NotificationCenter.default.removeObserver)
+        clippingObservations.forEach(NotificationCenter.default.removeObserver)
     }
 
     override func layout() {
         super.layout()
         tablet.frame = bounds
         withoutLayerActions { drawingLayer.frame = bounds }
+        observeClip(enclosingScrollView?.contentView)
         updateRaster()
     }
 
@@ -303,7 +316,8 @@ private struct InkRaster: Equatable, Sendable {
         case let active? where source == nil || active.fieldID != configuration.drawing.id || active.undoManager !== editingUndo || active.original != current: tablet.cancelActiveStroke()
         default: break
         }
-        if !committing { synchronize(current ?? PKDrawing()) }
+        let incoming = committing ? nil : current ?? PKDrawing()
+        incoming.map(synchronize)
         updateRaster()
         scheduleFrame()
     }
@@ -313,7 +327,7 @@ private struct InkRaster: Equatable, Sendable {
         rasterTask?.cancel()
         renderActivity = .paused
         pacer.stop()
-        clippingObservation.take().map(NotificationCenter.default.removeObserver)
+        observeClip(nil)
         tablet.cancelActiveStroke()
         tablet.onSample = nil
         source = nil
@@ -323,7 +337,7 @@ private struct InkRaster: Equatable, Sendable {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         switch newWindow {
         case let replacement where unsafe window !== replacement:
-            clippingObservation.take().map(NotificationCenter.default.removeObserver)
+            observeClip(nil)
             pacer.stop()
         default: break
         }
@@ -336,19 +350,38 @@ private struct InkRaster: Equatable, Sendable {
         case .some: pacer.attach(to: self)
         case nil: break
         }
-        clippingObservation.take().map(NotificationCenter.default.removeObserver)
-        clippingObservation = enclosingScrollView.map { scroll in
-            let clip = scroll.contentView
-            clip.postsBoundsChangedNotifications = true
-            return NotificationCenter.default.addObserver(of: clip, for: NSView.BoundsDidChangeMessage.self) { [weak self] _ in self?.updateRaster() }
-        }
+        observeClip(enclosingScrollView?.contentView)
         updateRaster()
-        scheduleFrame()
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        observeClip(enclosingScrollView?.contentView)
+        updateRaster()
+    }
+
+    private func observeClip(_ clip: NSClipView?) {
+        switch (clip, observedClip) {
+        case let (clip?, current?) where clip === current: break
+        default:
+            clippingObservations.forEach(NotificationCenter.default.removeObserver)
+            observedClip = clip
+            clippingObservations =
+                clip.map { clip in
+                    clip.postsBoundsChangedNotifications = true
+                    clip.postsFrameChangedNotifications = true
+                    let center = NotificationCenter.default
+                    return [
+                        center.addObserver(of: clip, for: NSView.BoundsDidChangeMessage.self) { [weak self] _ in self?.updateRaster() },
+                        center.addObserver(of: clip, for: NSView.FrameDidChangeMessage.self) { [weak self] _ in self?.updateRaster() }
+                    ]
+                } ?? []
+        }
     }
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { tablet.cancelActiveStroke() }
+        (resigned ? tablet : nil)?.cancelActiveStroke()
         return resigned
     }
 
@@ -414,6 +447,7 @@ private struct InkRaster: Equatable, Sendable {
                         case let value? where value == edit.drawing && committed == current:
                             committed = value
                             revision &+= 1
+                            replacement.removeAll(keepingCapacity: true)
                             committedDamage = committedDamage.union(edit.damage).union(shownDraft?.damage ?? .null)
                         default:
                             restoreDraft(id)
@@ -439,9 +473,9 @@ private struct InkRaster: Equatable, Sendable {
     }
 
     private func restoreDraft(_ id: UUID) {
-        switch (shownDraft, raster) {
+        switch (shownDraft, mountedRaster) {
         case let (draft?, raster?) where draft.id == id:
-            withoutLayerActions { raster.tiles(in: draft.damage).forEach { key in tiles[key]?.layer.contents = tiles[key]?.accepted } }
+            withoutLayerActions { tiles.lazy.filter { key, _ in draft.damage.intersects(raster.frame(of: key)) }.forEach { _, tile in tile.layer.contents = tile.accepted } }
             shownDraft = nil
         default: break
         }
@@ -450,16 +484,41 @@ private struct InkRaster: Equatable, Sendable {
     // --- [RASTER]
 
     private func updateRaster() {
-        let next = InkRaster(bounds: bounds.intersection(visibleRect), backingScale: unsafe window?.backingScaleFactor ?? 1, isDark: isDark)
-        switch raster {
-        case next: break
+        let visible = bounds.intersection(visibleRect)
+        let next: InkRaster? =
+            switch unsafe window {
+            case .some:
+                {
+                    let viewport = observedClip.map { convert($0.bounds.size, from: $0) } ?? visible.size
+                    let density = convertToBacking(CGSize(width: 1, height: 1))
+                    return InkRaster(viewport: viewport, backingScale: max(density.width, density.height), isDark: isDark)
+                }()
+            case nil: nil
+            }
+        let keys = next?.tiles(in: visible) ?? []
+        switch (next == raster, keys == visibleTiles) {
+        case (true, true): break
         default:
-            revision &+= 1
+            switch next {
+            case raster: replacement = replacement.filter { keys.contains($0.key) }
+            default:
+                revision &+= 1
+                rasterTask?.cancel()
+                replacement.removeAll(keepingCapacity: true)
+            }
             raster = next
-            withoutLayerActions { tiles.values.forEach { $0.layer.removeFromSuperlayer() } }
-            tiles.removeAll(keepingCapacity: true)
-            shownDraft = nil
-            committedDamage = committed.bounds
+            visibleTiles = keys
+            switch next {
+            case mountedRaster:
+                let leaving = Set(tiles.keys).subtracting(keys)
+                withoutLayerActions { leaving.forEach { tiles.removeValue(forKey: $0)?.layer.removeFromSuperlayer() } }
+            case nil:
+                withoutLayerActions { tiles.values.forEach { $0.layer.removeFromSuperlayer() } }
+                tiles.removeAll(keepingCapacity: true)
+                mountedRaster = nil
+                shownDraft = nil
+            case let replacementRaster?: withoutLayerActions { mountReplacement(from: replacementRaster) }
+            }
             newSample = contact != nil
             scheduleFrame()
         }
@@ -474,36 +533,47 @@ private struct InkRaster: Equatable, Sendable {
             committedDamage = committedDamage.union(committed.bounds).union(drawing.bounds).insetBy(dx: -4, dy: -4)
             committed = drawing
             revision &+= 1
+            replacement.removeAll(keepingCapacity: true)
             scheduleFrame()
         }
     }
 
-    private func scheduleFrame() { pacer.isPaused = rasterTask != nil || raster == nil || (committedDamage.isNull && !newSample) }
+    private func scheduleFrame() {
+        let hasPending = !committedDamage.isNull || newSample || raster != mountedRaster || !visibleTiles.isSubset(of: tiles.keys)
+        pacer.isPaused = rasterTask != nil || visibleTiles.isEmpty || !hasPending
+    }
 
     private func drawFrame() {
         pacer.isPaused = true
-        switch (!renderActivity.isPaused && rasterTask == nil, raster, committedDamage.isNull) {
-        case (true, let raster?, false): render(in: raster, draft: nil, damage: committedDamage)
-        case (true, let raster?, true) where newSample:
-            newSample = false
-            switch (contact?.id, contact?.preview, contact?.tool) {
-            case let (id?, stroke?, tool?): render(in: raster, draft: (id, tool, stroke), damage: shownDraft?.damage ?? .null)
-            default: break
+        switch (!renderActivity.isPaused && rasterTask == nil, raster) {
+        case (true, let raster?) where !visibleTiles.isEmpty:
+            let damage = committedDamage
+            let keys = raster == mountedRaster ? visibleTiles.filter { tiles[$0] == nil || damage.intersects(raster.frame(of: $0)) } : visibleTiles.subtracting(replacement.keys)
+            switch (keys.isEmpty, newSample) {
+            case (false, _): render(in: raster, tiles: keys, draft: nil, damage: .null)
+            case (true, let hasSample):
+                shownDraft = damage.isNull ? shownDraft : nil
+                committedDamage = .null
+                newSample = false
+                switch (hasSample, contact?.id, contact?.preview, contact?.tool) {
+                case (true, let id?, let stroke?, let tool?): render(in: raster, tiles: visibleTiles, draft: (id, tool, stroke), damage: shownDraft?.damage ?? .null)
+                default: break
+                }
             }
         default: break
         }
     }
 
-    private func render(in raster: InkRaster, draft: (id: UUID, tool: DrawingTool, stroke: PKStroke)?, damage: CGRect) {
+    private func render(in raster: InkRaster, tiles: Set<SIMD2<Int>>, draft: (id: UUID, tool: DrawingTool, stroke: PKStroke)?, damage: CGRect) {
         let revision = revision
         let drawing = committed
         rasterTask = Task { @MainActor [weak self] in
-            let rendered = await raster.render(drawing, damage: damage, preview: draft.map { ($0.tool, $0.stroke) })
+            let rendered = await raster.render(drawing, tiles: tiles, damage: damage, preview: draft.map { ($0.tool, $0.stroke) })
             switch self {
             case let owner?:
                 owner.rasterTask = nil
                 switch (rendered, Task.isCancelled || owner.renderActivity.isPaused, owner.revision == revision) {
-                case (let patch?, false, true) where draft?.id == owner.contact?.id || draft == nil: owner.install(patch.images, from: raster, draft: draft?.id, damage: patch.damage)
+                case (let patch?, false, true) where draft?.id == owner.contact?.id || draft == nil: owner.install(patch, from: raster, draft: draft?.id)
                 case (_, _, true): owner.newSample = owner.contact != nil
                 default: break
                 }
@@ -516,28 +586,53 @@ private struct InkRaster: Equatable, Sendable {
         }
     }
 
-    private func install(_ images: [(key: SIMD2<Int>, image: CGImage?)], from raster: InkRaster, draft: UUID?, damage: CGRect) {
+    private func install(_ patch: InkRaster.Patch, from raster: InkRaster, draft: UUID?) {
+        let images = patch.images.filter { visibleTiles.contains($0.key) }
         withoutLayerActions {
-            images.forEach { key, image in
-                switch (tiles[key], image) {
-                case (nil, nil): break
-                case (let existing, let image):
-                    let layer = existing?.layer ?? CALayer()
-                    switch layer.superlayer {
-                    case nil: drawingLayer.addSublayer(layer)
-                    case .some: break
-                    }
-                    layer.frame = raster.frame(of: key)
-                    layer.contentsScale = raster.scale
-                    layer.contents = image
-                    tiles[key] = Tile(layer: layer, accepted: draft == nil ? image : existing?.accepted)
-                }
+            switch (raster == mountedRaster, draft) {
+            case (true, let id?):
+                images.forEach { key, image in tiles[key]?.layer.contents = image }
+                shownDraft = Draft(id: id, damage: patch.damage)
+            case (true, nil):
+                mount(images, from: raster)
+                shownDraft = committedDamage.isNull ? shownDraft : nil
+                committedDamage = .null
+            case (false, nil):
+                images.forEach { key, image in _ = replacement.updateValue(image, forKey: key) }
+                mountReplacement(from: raster)
+            case (false, .some): break
             }
         }
-        shownDraft = draft.map { Draft(id: $0, damage: damage) }
-        switch draft {
-        case nil: committedDamage = .null
-        case .some: break
+    }
+
+    private func mountReplacement(from raster: InkRaster) {
+        switch visibleTiles.first {
+        case .some where visibleTiles.isSubset(of: replacement.keys):
+            tiles.values.forEach { $0.layer.removeFromSuperlayer() }
+            tiles.removeAll(keepingCapacity: true)
+            mount(replacement.map { ($0.key, $0.value) }, from: raster)
+            mountedRaster = raster
+            replacement.removeAll(keepingCapacity: true)
+            shownDraft = nil
+            committedDamage = .null
+            newSample = contact != nil
+        default: break
+        }
+    }
+
+    private func mount(_ images: [(key: SIMD2<Int>, image: CGImage?)], from raster: InkRaster) {
+        images.forEach { key, image in
+            let layer: CALayer
+            switch tiles[key] {
+            case let existing?: layer = existing.layer
+            case nil:
+                layer = CALayer()
+                layer.frame = raster.frame(of: key)
+                layer.contentsScale = raster.scale
+                drawingLayer.addSublayer(layer)
+            }
+            layer.contents = image
+            tiles[key] = Tile(layer: layer, accepted: image)
         }
     }
 

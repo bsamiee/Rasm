@@ -1,4 +1,3 @@
-public import Encoding
 @unsafe @preconcurrency public import Metal
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -11,7 +10,7 @@ public struct TensorSlice: Sendable {
     fileprivate let type: MTLTensorDataType
     fileprivate let count: Int
 
-    public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(DomainError<MetalPipelineReason>) {
+    public init(_ tensor: any MTLTensor, origin: MTLTensorExtents, extent: MTLTensorExtents, plane: MTLTensorPlaneType = .data) throws(MetalPipelineError) {
         let shape = tensor.dimensions.extents
         let (planeShape, type): ([Int], MTLTensorDataType) =
             switch plane {
@@ -54,12 +53,11 @@ public struct TensorSlice: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    public mutating func copy(from source: TensorSlice, to target: TensorSlice) throws(DomainError<MetalPipelineReason>) {
+    public mutating func copy(from source: TensorSlice, to target: TensorSlice) throws(MetalPipelineError) {
         let device = commandQueue.device
-        switch source.tensor.device === device && target.tensor.device === device && source.type == target.type && source.count == target.count {
-        case true: ()
-        case false: throw .init(subject: "TensorCopy", reason: .invalidPassUsage("Tensor slices need the queue's device, equal element counts and compatible types"))
-        }
+        try Self.require(
+            source.tensor.device === device && target.tensor.device === device && source.type == target.type && source.count == target.count, subject: "TensorCopy",
+            message: "Tensor slices need the queue's device, equal element counts and compatible types")
         let usages = [PassResourceUsage(resource: source.tensor, access: .read(stages: .blit)), PassResourceUsage(resource: target.tensor, access: .write(stages: .blit))]
         try computePass(label: "Tensor copy", usages: usages) { scope in
             scope.encoder.copy(

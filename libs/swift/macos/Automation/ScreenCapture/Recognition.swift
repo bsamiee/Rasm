@@ -50,7 +50,7 @@ extension Recognition {
     private static let enabledContrastRatio: Float = 0.625
     private static let minimumEnabledContrast: Float = 0.08
 
-    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(DomainError<AutomationReason>) -> Self {
+    static func recognize(in image: CGImage, frame: CGRect, language: Locale.Language, purpose: Purpose) async throws(AutomationError) -> Self {
         let pixels = CGSize(width: image.width, height: image.height)
         let (labels, delivered, barcodes): (Set<String>, CGSize, Bool) =
             switch purpose {
@@ -89,9 +89,7 @@ extension Recognition {
             case nil: [(text: line.transcript, box: line.boundingBox, trailing: marked)]
             }
         }
-        let contrasts: [Float] = try DomainError<AutomationReason>.catching {
-            try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext)
-        }
+        let contrasts: [Float] = try AutomationError.catching { try image.contrasts(in: lines.map { line in line.box.toImageCoordinates(pixels) }, using: CapturePlan.imageContext) }
         let threshold: Float = max(Self.minimumEnabledContrast, (contrasts.max() ?? 0) * Self.enabledContrastRatio)
         return Self(
             text: zip(lines, contrasts).map { line, contrast in

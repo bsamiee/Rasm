@@ -40,9 +40,23 @@ struct TestPlan: Encodable, Equatable {
     let `default`: Bool
 }
 
+struct Buildable: Encodable, Equatable {
+    let container: String
+    let target: String
+}
+
+struct Actions: Encodable, Equatable {
+    let build: [Buildable]
+    let analyze: [Buildable]
+    let test: [Buildable]
+    let archive: [Buildable]
+}
+
 struct Scheme: Encodable, Equatable {
     let name: String
+    let file: String
     let containers: [String]
+    let actions: Actions
     let plans: [TestPlan]
     let tests: Bool
     let launch: String?
@@ -128,7 +142,8 @@ func joined(_ base: FilePath, _ relative: String) -> FilePath {
 }
 
 func checked(_ container: Container, _ references: [Reference]) throws(AnalyzerError) -> Container {
-    let missing = Set(references.compactMap(\.missing)).sorted()
-    guard missing.isEmpty else { throw AnalyzerError(subject: container.path, reason: .missing(missing)) }
-    return container
+    switch Set(references.compactMap(\.missing)).sorted() {
+    case []: container
+    case let missing: throw AnalyzerError(subject: container.path, reason: .missing(missing))
+    }
 }

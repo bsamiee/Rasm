@@ -96,10 +96,10 @@ package struct ViewSnapshotEnvironment: Equatable, Sendable {
     }
 
     @MainActor fileprivate func renderImage<V: View>(of view: V, fixedSize: CGSize?) -> NSImage {
-        switch renderer {
-        case .hostingView: return hostingView(for: view, fixedSize: fixedSize).rasterizedImage(scale: scale)
-        case .imageRenderer:
-            guard fixedSize?.isRenderable ?? true else { return NSImage(size: .zero) }
+        switch (renderer, fixedSize) {
+        case (.hostingView, _): return hostingView(for: view, fixedSize: fixedSize).rasterizedImage(scale: scale)
+        case (.imageRenderer, let size?) where !size.isRenderable: return NSImage(size: .zero)
+        case (.imageRenderer, _):
             let renderer = ImageRenderer(content: configured(view, fixedSize: fixedSize))
             renderer.scale = scale
             renderer.proposedSize = fixedSize.map(ProposedViewSize.init) ?? .unspecified
@@ -120,21 +120,24 @@ package struct ViewSnapshotEnvironment: Equatable, Sendable {
 
 extension NSView {
     @MainActor package func rasterizedImage(scale: CGFloat = defaultSnapshotScale) -> NSImage {
-        let size: CGSize = bounds.size
-        guard size.isRenderable else { return NSImage(size: .zero) }
-        let resolvedScale: CGFloat = scale.normalizedSnapshotScale
-        let pixelWidth: Int = max(1, Int((size.width * resolvedScale).rounded(.up)))
-        let pixelHeight: Int = max(1, Int((size.height * resolvedScale).rounded(.up)))
-        guard
-            let bitmap = unsafe NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: pixelWidth, pixelsHigh: pixelHeight, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                bytesPerRow: pixelWidth * 4, bitsPerPixel: 32)
-        else { return NSImage(size: .zero) }
-        bitmap.size = size
-        effectiveAppearance.performAsCurrentDrawingAppearance { cacheDisplay(in: bounds, to: bitmap) }
-        let image = NSImage(size: size)
-        image.addRepresentation(bitmap.retagging(with: .sRGB) ?? bitmap)
-        return image
+        let size = bounds.size
+        let representation =
+            size.isRenderable
+            ? {
+                let resolvedScale = scale.normalizedSnapshotScale
+                let pixelWidth = max(1, Int((size.width * resolvedScale).rounded(.up)))
+                let pixelHeight = max(1, Int((size.height * resolvedScale).rounded(.up)))
+                return unsafe NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: pixelWidth, pixelsHigh: pixelHeight, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                    bytesPerRow: pixelWidth * 4, bitsPerPixel: 32)
+            }() : nil
+        return representation.map { bitmap in
+            bitmap.size = size
+            effectiveAppearance.performAsCurrentDrawingAppearance { cacheDisplay(in: bounds, to: bitmap) }
+            let image = NSImage(size: size)
+            image.addRepresentation(bitmap.retagging(with: .sRGB) ?? bitmap)
+            return image
+        } ?? NSImage(size: .zero)
     }
 
     @MainActor package func scrubbedSubtreeDescription() -> String {
@@ -190,12 +193,8 @@ extension CGSize {
 
 private func onMainActor<Value, Output>(_ value: Value, _ work: @escaping @MainActor (Value) -> Output) -> Async<Output> {
     nonisolated(unsafe) let isolatedValue = value
-    return Async { callback in
+    return Async<Output> { callback in
         nonisolated(unsafe) let finish = callback
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { unsafe finish(work(isolatedValue)) }
-            return
-        }
-        DispatchQueue.main.async { MainActor.assumeIsolated { unsafe finish(work(isolatedValue)) } }
+        _ = Task.immediate { @MainActor in unsafe finish(work(isolatedValue)) }
     }
 }

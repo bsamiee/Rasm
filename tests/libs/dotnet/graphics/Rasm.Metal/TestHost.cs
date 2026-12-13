@@ -1,8 +1,16 @@
+using Metal;
+
 namespace Rasm.Metal.Tests;
 
 // --- [COMPOSITION] ----------------------------------------------------------------------
 
 internal static class TestHost {
-    private static Task<int> Main(string[] args) =>
-        Task.Run(() => MicrosoftTestingPlatformApplication.RunAsync(args));
+    private static async Task<int> Main(string[] args) {
+        try {
+            return await Task.Run(() => MicrosoftTestingPlatformApplication.RunAsync(args)).ConfigureAwait(false);
+        } finally {
+            using NSAutoreleasePool pool = new();
+            Optional(MTLDevice.SystemDefault).IfSome(PassEncoder.DisposeCached);
+        }
+    }
 }

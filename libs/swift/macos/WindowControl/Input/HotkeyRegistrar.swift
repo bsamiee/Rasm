@@ -36,27 +36,27 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 @MainActor struct HotKeyClient {
-    var reservedShortcuts: @MainActor () throws(DomainError<KeyboardReason>) -> Set<SystemShortcut>
+    var reservedShortcuts: @MainActor () throws(KeyboardError) -> Set<SystemShortcut>
     var runLoopMode: @MainActor () -> RunLoop.Mode
-    var isSymbolicHotKeyEnabled: @MainActor (UInt32) throws(DomainError<DesktopInputReason>) -> Bool
-    var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(DomainError<DesktopInputReason>) -> Void
-    var keyMappings: @MainActor (Set<HIDKeyUsage>) throws(DomainError<KeyboardReason>) -> [HIDKeyUsage: [HIDKeyUsage]]
-    var replaceKeyMappings: @MainActor ([HIDKeyUsage: UserKeyMappings.Change]) throws(DomainError<KeyboardReason>) -> Void
-    var register: @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(DomainError<KeyboardReason>) -> AnyObject
+    var isSymbolicHotKeyEnabled: @MainActor (UInt32) throws(DesktopInputError) -> Bool
+    var setSymbolicHotKey: @MainActor (UInt32, Bool) throws(DesktopInputError) -> Void
+    var keyMappings: @MainActor (Set<HIDKeyUsage>) throws(KeyboardError) -> [HIDKeyUsage: [HIDKeyUsage]]
+    var replaceKeyMappings: @MainActor ([HIDKeyUsage: UserKeyMappings.Change]) throws(KeyboardError) -> Void
+    var register: @MainActor (SystemShortcut, @escaping @MainActor @Sendable (GlobalHotKeyEventKind) -> Void) throws(KeyboardError) -> AnyObject
 
     static let carbon = Self(
-        reservedShortcuts: { () throws(DomainError<KeyboardReason>) in try KeyboardLayout.reservedShortcuts }, runLoopMode: { RunLoop.current.currentMode ?? .default },
-        isSymbolicHotKeyEnabled: { id throws(DomainError<DesktopInputReason>) in
+        reservedShortcuts: { () throws(KeyboardError) in try KeyboardLayout.reservedShortcuts }, runLoopMode: { RunLoop.current.currentMode ?? .default },
+        isSymbolicHotKeyEnabled: { id throws(DesktopInputError) in
             switch SymbolicHotKeys.isEnabled(id) {
             case let enabled?: enabled
             case nil: throw .init(subject: "symbolic hotkey \(id)", reason: .graphics(GraphicsStatus(.notImplemented)))
             }
         },
-        setSymbolicHotKey: { id, enabled throws(DomainError<DesktopInputReason>) in
-            try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.windowServer) { () throws(DomainError<WindowServerReason>) in try SymbolicHotKeys.setEnabled(id, enabled: enabled) }
-        }, keyMappings: { sources throws(DomainError<KeyboardReason>) in try UserKeyMappings.destinations(for: sources) },
-        replaceKeyMappings: { changes throws(DomainError<KeyboardReason>) in try UserKeyMappings.replace(changes) },
-        register: { shortcut, handler throws(DomainError<KeyboardReason>) in try GlobalHotKey(shortcut: shortcut, handler: handler) })
+        setSymbolicHotKey: { id, enabled throws(DesktopInputError) in
+            try DesktopInputError.catching(as: DesktopInputError.Reason.windowServer) { () throws(WindowServerError) in try SymbolicHotKeys.setEnabled(id, enabled: enabled) }
+        }, keyMappings: { sources throws(KeyboardError) in try UserKeyMappings.destinations(for: sources) },
+        replaceKeyMappings: { changes throws(KeyboardError) in try UserKeyMappings.replace(changes) },
+        register: { shortcut, handler throws(KeyboardError) in try GlobalHotKey(shortcut: shortcut, handler: handler) })
 }
 
 @MainActor final class HotkeyRegistrar {
@@ -67,6 +67,8 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         let generation: UUID
         let token: AnyObject
         var held = false
+
+        var native: GlobalHotKey? { token as? GlobalHotKey }
     }
 
     private struct Mapping {
@@ -84,9 +86,23 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
     private var mapping: Mapping?
     private var layout: KeyboardLayout?
     private var reserved: (shortcuts: Set<SystemShortcut>, fetchedAt: ContinuousClock.Instant)?
+    private weak var eventTap: EventTapRouter?
 
     var bindings: [HotKeyBinding] { registered.values.map(\.binding) }
     nonisolated var acceptsInput: Bool { suspended.withLock { !$0 } }
+    var registrationAvailability: [SystemShortcut: GlobalHotKey.Availability] {
+        let admitsInput = acceptsInput
+        return Dictionary(
+            uniqueKeysWithValues: registered.map { shortcut, entry in
+                let native = entry.native?.availability ?? .registered
+                let effective: GlobalHotKey.Availability =
+                    switch (admitsInput, native) {
+                    case (false, .registered), (false, .appLocalWhileTracking): .suspended
+                    default: native
+                    }
+                return (shortcut, effective)
+            })
+    }
 
     init(broadcast: Broadcast<InputEvent>, client: HotKeyClient = .carbon, journal: FilePath? = nil) {
         self.client = client
@@ -98,21 +114,21 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
 
     isolated deinit {
         unregisterAll()
-        do throws(DomainError<DesktopInputReason>) { try restoreSymbolicHotKeys() } catch { logger.error("Failed to restore symbolic hotkeys: \(error.localizedDescription)") }
+        do throws(DesktopInputError) { try restoreSymbolicHotKeys() } catch { logger.error("Failed to restore symbolic hotkeys: \(error.localizedDescription)") }
     }
 
     // --- [BINDINGS]
 
-    func configure(bindings: BindingStore<KeyChord>, input: WindowSettings.Input) throws(DomainError<DesktopInputReason>) -> BindingStore<SystemShortcut> {
+    func configure(bindings: BindingStore<KeyChord>, input: WindowSettings.Input, eventTap: EventTapRouter? = nil) throws(DesktopInputError) -> BindingStore<SystemShortcut> {
         let needsLayout = bindings.bindings.contains { link in
             switch link.trigger.key {
             case .character: true
             case .special, .code: false
             }
         }
-        let nextLayout = try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout) { () throws(DomainError<KeyboardReason>) in needsLayout ? try KeyboardLayout.current() : nil }
-        let resolved = try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout) { () throws(DomainError<KeyboardReason>) in
-            try bindings.bindings.map { link throws(DomainError<KeyboardReason>) in
+        let nextLayout = try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout) { () throws(KeyboardError) in needsLayout ? try KeyboardLayout.current() : nil }
+        let resolved = try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout) { () throws(KeyboardError) in
+            try bindings.bindings.map { link throws(KeyboardError) in
                 let shortcut = try link.trigger.shortcut(on: nextLayout)
                 return BindingLink(trigger: shortcut, command: link.command, id: link.id, sequenceOriginID: link.sequenceOriginID, allowsReservedShortcut: link.allowsReservedShortcut)
             }
@@ -126,24 +142,27 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             default: true
             }
         let previousMapping = mapping?.policy
-        let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, pending, systemChanged throws(DomainError<DesktopInputReason>) in
+        let staged = try withSymbolicHotKeys(input.symbolicHotKeys) { ownership, pending, systemChanged throws(DesktopInputError) in
             let staged = try stage(desired, revalidateAll: changed || systemChanged, cacheTTL: input.reservedShortcutCacheTTL)
             try record(ownership, over: pending)
             try remap(input.hyperKey)
             return staged
         }
         commit(staged, cancelHeld: changed || previousMapping != mapping?.policy)
+        self.eventTap = eventTap
         layout = nextLayout
+        retryUnavailable()
         return BindingStore(bindings: resolved)
     }
 
-    func reconcile(_ desired: some Sequence<HotKeyBinding>) throws(DomainError<DesktopInputReason>) {
+    func reconcile(_ desired: some Sequence<HotKeyBinding>) throws(DesktopInputError) {
         let wanted = Array(desired)
         try validate(wanted)
         commit(try stage(wanted), cancelHeld: false)
+        retryUnavailable()
     }
 
-    private func validate(_ desired: [HotKeyBinding]) throws(DomainError<DesktopInputReason>) {
+    private func validate(_ desired: [HotKeyBinding]) throws(DesktopInputError) {
         let uses = Dictionary(desired.map { binding in (binding.shortcut, 1) }, uniquingKeysWith: +)
         switch desired.first(where: { binding in uses[binding.shortcut, default: 0] > 1 }) {
         case let duplicate?: throw .init(subject: "binding \(duplicate.id)", reason: .duplicateBinding(duplicate.shortcut))
@@ -151,7 +170,7 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         }
     }
 
-    private func stage(_ desired: [HotKeyBinding], revalidateAll: Bool = false, cacheTTL: Duration = .zero) throws(DomainError<DesktopInputReason>) -> OrderedDictionary<SystemShortcut, Registration> {
+    private func stage(_ desired: [HotKeyBinding], revalidateAll: Bool = false, cacheTTL: Duration = .zero) throws(DesktopInputError) -> OrderedDictionary<SystemShortcut, Registration> {
         reserved = revalidateAll ? nil : reserved
         let checked = desired.filter { binding in !binding.allowReserved && (revalidateAll || registered[binding.shortcut]?.binding != binding) }
         let shortcuts = checked.isEmpty ? [] : try reservedShortcuts(cacheTTL: cacheTTL)
@@ -159,54 +178,68 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         case let claimed?: throw .init(subject: "binding \(claimed.id)", reason: .reservedShortcut(claimed.shortcut))
         case nil: break
         }
-        let entries = try desired.map { binding throws(DomainError<DesktopInputReason>) -> (SystemShortcut, Registration) in
+        let entries = try desired.map { binding throws(DesktopInputError) -> (SystemShortcut, Registration) in
             let shortcut = binding.shortcut
             switch registered[shortcut] {
-            case let current?:
+            case let current? where current.native?.availability != .cancelled:
                 let held = current.binding.id == binding.id && current.held
                 return (shortcut, Registration(binding: binding, generation: current.generation, token: current.token, held: held))
-            case nil:
+            case .some, nil:
                 let generation = UUID()
-                let token = try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout) { () throws(DomainError<KeyboardReason>) in
+                let token = try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout) { () throws(KeyboardError) in
                     try client.register(shortcut) { [weak self] kind in self?.deliver(shortcut, generation: generation, kind: kind) }
                 }
-                return (shortcut, Registration(binding: binding, generation: generation, token: token))
+                let entry = Registration(binding: binding, generation: generation, token: token)
+                entry.native?.observeAvailability { [weak self] in
+                    guard let self, registered[shortcut]?.generation == generation else { return }
+                    broadcast.yield(.hotKeyAvailabilityChanged)
+                }
+                return (shortcut, entry)
             }
         }
         return OrderedDictionary(uniqueKeysWithValues: entries)
     }
 
-    private func reservedShortcuts(cacheTTL: Duration) throws(DomainError<DesktopInputReason>) -> Set<SystemShortcut> {
+    private func reservedShortcuts(cacheTTL: Duration) throws(DesktopInputError) -> Set<SystemShortcut> {
         let now = ContinuousClock.now
         switch reserved {
         case let cached? where now - cached.fetchedAt < cacheTTL: return cached.shortcuts
         case .some, nil:
-            let shortcuts = try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout, client.reservedShortcuts)
+            let shortcuts = try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout, client.reservedShortcuts)
             reserved = (shortcuts, now)
             return shortcuts
         }
     }
 
     private func commit(_ staged: OrderedDictionary<SystemShortcut, Registration>, cancelHeld: Bool) {
+        let availability = registrationAvailability
         let previous = registered
         registered = cancelHeld ? staged.mapValues { value in Registration(binding: value.binding, generation: value.generation, token: value.token) } : staged
         previous.values.lazy.filter { entry in entry.held && (cancelHeld || self.registered[entry.binding.shortcut]?.binding.id != entry.binding.id) }.forEach { entry in
             broadcast.yield(.hotKey(bindingID: entry.binding.id, shortcut: entry.binding.shortcut, kind: .cancelled))
         }
+        _ = availability == registrationAvailability ? nil : broadcast.yield(.hotKeyAvailabilityChanged)
     }
 
     func unregisterAll() {
         commit([:], cancelHeld: true)
-        do throws(DomainError<DesktopInputReason>) { try remap(nil) } catch { logger.error("Failed to restore user key mapping: \(error.localizedDescription)") }
+        do throws(DesktopInputError) { try remap(nil) } catch { logger.error("Failed to restore user key mapping: \(error.localizedDescription)") }
     }
 
     func setSuspended(_ active: Bool) {
         let changed = suspended.withLock { value in exchange(&value, with: active) != active }
         switch (active, changed) {
-        case (true, true): commit(registered, cancelHeld: true)
+        case (true, true):
+            commit(registered, cancelHeld: true)
+            broadcast.yield(.hotKeyAvailabilityChanged)
+        case (false, true):
+            retryUnavailable()
+            broadcast.yield(.hotKeyAvailabilityChanged)
         default: break
         }
     }
+
+    func retryUnavailable() { registered.values.forEach { $0.native?.retryRegistration() } }
 
     private func deliver(_ shortcut: SystemShortcut, generation: UUID, kind: GlobalHotKeyEventKind) {
         switch registered[shortcut] {
@@ -225,7 +258,10 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
                 default: break
                 }
                 registered[shortcut]?.held = edge == .pressed
-                broadcast.yield(.hotKey(bindingID: entry.binding.id, shortcut: shortcut, kind: edge))
+                switch edge {
+                case .pressed where eventTap?.capturedKey(shortcut.keyCode) == true: break
+                default: broadcast.yield(.hotKey(bindingID: entry.binding.id, shortcut: shortcut, kind: edge))
+                }
             }
         default: break
         }
@@ -233,13 +269,13 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
 
     // --- [HYPER_KEY]
 
-    func remap(_ desired: HyperKeyPolicy?) throws(DomainError<DesktopInputReason>) {
+    func remap(_ desired: HyperKeyPolicy?) throws(DesktopInputError) {
         switch (mapping?.policy, desired) {
         case (nil, nil): break
         case let (old?, new?) where old == new: break
         default:
             let sources = Set([mapping?.policy.source, desired?.source].compactMap(\.self))
-            let current = try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout) { () throws(DomainError<KeyboardReason>) in try client.keyMappings(sources) }
+            let current = try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout) { () throws(KeyboardError) in try client.keyMappings(sources) }
             let stillOwned = mapping.flatMap { mapping in current[mapping.policy.source, default: []] == [mapping.policy.destination] ? mapping : nil }
             let next = desired.map { policy in
                 let previous = stillOwned.flatMap { prior in prior.policy.source == policy.source ? prior.previous : nil }
@@ -251,34 +287,30 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
                 let existing = current[source, default: []]
                 return existing == replacement ? nil : (source, UserKeyMappings.Change(expected: existing, replacement: replacement))
             }
-            try DomainError<DesktopInputReason>.catching(as: DesktopInputReason.keyLayout) { () throws(DomainError<KeyboardReason>) in
-                try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes))
-            }
+            try DesktopInputError.catching(as: DesktopInputError.Reason.keyLayout) { () throws(KeyboardError) in try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) }
             mapping = next
         }
     }
 
     // --- [SYMBOLIC_HOTKEYS]
 
-    func takeOverSymbolicHotKeys(_ hotKeyIDs: some Sequence<UInt32>) throws(DomainError<DesktopInputReason>) {
+    func takeOverSymbolicHotKeys(_ hotKeyIDs: some Sequence<UInt32>) throws(DesktopInputError) {
         let desired = try Set(pending().map(\.hotKeyID)).union(hotKeyIDs)
-        try withSymbolicHotKeys(desired) { ownership, pending, _ throws(DomainError<DesktopInputReason>) in try record(ownership, over: pending) }
+        try withSymbolicHotKeys(desired) { ownership, pending, _ throws(DesktopInputError) in try record(ownership, over: pending) }
     }
 
     private func withSymbolicHotKeys<Value>(
-        _ desired: Set<UInt32>, _ install: ([SymbolicHotKeyJournalEntry], [SymbolicHotKeyJournalEntry], Bool) throws(DomainError<DesktopInputReason>) -> Value
-    ) throws(DomainError<DesktopInputReason>) -> Value {
+        _ desired: Set<UInt32>, _ install: ([SymbolicHotKeyJournalEntry], [SymbolicHotKeyJournalEntry], Bool) throws(DesktopInputError) -> Value
+    ) throws(DesktopInputError) -> Value {
         let prior = try pending()
         let formerlyOwned = Set(prior.map(\.hotKeyID))
-        let captured = try formerlyOwned.union(desired).sorted().map { id throws(DomainError<DesktopInputReason>) in
-            try SymbolicHotKeyJournalEntry(hotKeyID: id, wasEnabled: client.isSymbolicHotKeyEnabled(id))
-        }
+        let captured = try formerlyOwned.union(desired).sorted().map { id throws(DesktopInputError) in try SymbolicHotKeyJournalEntry(hotKeyID: id, wasEnabled: client.isSymbolicHotKeyEnabled(id)) }
         let newEntries = captured.filter { entry in !formerlyOwned.contains(entry.hotKeyID) }
         let provisional = (prior + newEntries).sorted(using: KeyPathComparator(\.hotKeyID))
         let ownership = provisional.filter { entry in desired.contains(entry.hotKeyID) }
         let goals = provisional.map { entry in desired.contains(entry.hotKeyID) ? SymbolicHotKeyJournalEntry(hotKeyID: entry.hotKeyID, wasEnabled: false) : entry }
         try record(provisional, over: prior)
-        do throws(DomainError<DesktopInputReason>) {
+        do throws(DesktopInputError) {
             switch goals.firstNonNil(applySymbolic) {
             case let (_, refusal)?: throw refusal
             case nil: break
@@ -288,8 +320,8 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
             let failed = captured.compactMap(applySymbolic)
             let affected = Set(failed.map { entry, _ in entry.hotKeyID })
             let recovered = (prior + newEntries.filter { entry in affected.contains(entry.hotKeyID) }).sorted(using: KeyPathComparator(\.hotKeyID))
-            let failures: [DomainError<DesktopInputReason>]
-            do throws(DomainError<DesktopInputReason>) {
+            let failures: [DesktopInputError]
+            do throws(DesktopInputError) {
                 try record(recovered, over: taken)
                 failures = failed.map(\.1)
             } catch { failures = failed.map(\.1) + [error] }
@@ -300,7 +332,7 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         }
     }
 
-    @discardableResult func restoreSymbolicHotKeys() throws(DomainError<DesktopInputReason>) -> [UInt32] {
+    @discardableResult func restoreSymbolicHotKeys() throws(DesktopInputError) -> [UInt32] {
         let prior = try pending()
         let failed = prior.compactMap(applySymbolic)
         try record(failed.map(\.0), over: prior)
@@ -309,9 +341,9 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         return prior.map(\.hotKeyID).filter { id in !unhandled.contains(id) }
     }
 
-    private func applySymbolic(_ entry: SymbolicHotKeyJournalEntry) -> (SymbolicHotKeyJournalEntry, DomainError<DesktopInputReason>)? {
+    private func applySymbolic(_ entry: SymbolicHotKeyJournalEntry) -> (SymbolicHotKeyJournalEntry, DesktopInputError)? {
         let (id, enabled) = (entry.hotKeyID, entry.wasEnabled)
-        do throws(DomainError<DesktopInputReason>) {
+        do throws(DesktopInputError) {
             switch try client.isSymbolicHotKeyEnabled(id) {
             case enabled: return nil
             default:
@@ -322,17 +354,15 @@ struct SymbolicHotKeyJournalEntry: Codable, Hashable, Sendable {
         } catch { return (entry, error) }
     }
 
-    private func pending() throws(DomainError<DesktopInputReason>) -> [SymbolicHotKeyJournalEntry] {
+    private func pending() throws(DesktopInputError) -> [SymbolicHotKeyJournalEntry] {
         switch journal {
-        case let journal?: try DomainError<DesktopInputReason>.catching(subject: journal.path.string) { try journal.load() }
+        case let journal?: try DesktopInputError.catching(subject: journal.path.string) { try journal.load() }
         case nil: taken
         }
     }
 
-    private func record(_ entries: [SymbolicHotKeyJournalEntry], over prior: [SymbolicHotKeyJournalEntry]) throws(DomainError<DesktopInputReason>) {
-        _ = try (entries == prior ? nil : journal).map { journal throws(DomainError<DesktopInputReason>) in
-            try DomainError<DesktopInputReason>.catching(subject: journal.path.string) { try journal.save(entries) }
-        }
+    private func record(_ entries: [SymbolicHotKeyJournalEntry], over prior: [SymbolicHotKeyJournalEntry]) throws(DesktopInputError) {
+        _ = try (entries == prior ? nil : journal).map { journal throws(DesktopInputError) in try DesktopInputError.catching(subject: journal.path.string) { try journal.save(entries) } }
         taken = entries
     }
 }

@@ -23,11 +23,13 @@ public sealed class PlugInRegistryTests {
 
     [Fact]
     public void MalformedDeclaredGuidIsAnInvalidIdentityRatherThanAMissingOne() {
-        AssemblyBuilder assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("InvalidIdentity"), AssemblyBuilderAccess.RunAndCollect);
         ConstructorInfo? constructor = typeof(GuidAttribute).GetConstructor([typeof(string)]);
         Assert.NotNull(constructor);
-        assembly.SetCustomAttribute(new CustomAttributeBuilder(constructor, ["not-a-guid"]));
-        Expect.FailedReason(PlugInRegistry.Identity(assembly), RhinoReason.Invalid);
+        PersistedAssemblyBuilder assembly = new(new AssemblyName("InvalidIdentity"), typeof(object).Assembly, [new CustomAttributeBuilder(constructor, ["not-a-guid"])]);
+        _ = assembly.DefineDynamicModule(nameof(PlugInRegistryTests));
+        using MemoryStream image = new();
+        assembly.Save(image);
+        Expect.FailedReason(PlugInRegistry.Identity(Assembly.Load(image.ToArray())), RhinoReason.Invalid);
     }
 
     // --- [REGISTRY]

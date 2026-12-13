@@ -85,6 +85,19 @@ auto read_pixels(const IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino
     });
 }
 
+auto read_pixels(const IRhRdkPostEffectPipeline::IChannel& channel, const rasm_rhino_pixel_buffer& buffer, std::span<std::uint8_t> pixels) -> std::expected<void, Refusal> {
+    return present(channel.CPU(), Refusal::unsupported).and_then([&](const IRhRdkRenderWindow::IChannelEx& cpu) { return read_pixels(cpu, buffer, pixels); });
+}
+
+auto read_channel(const auto* channel, const rasm_rhino_pixel_buffer* buffer, std::uint8_t* pixels) noexcept -> rasm_rhino_status {
+    return boundary(
+        [pixels](const auto& held, const rasm_rhino_pixel_buffer& output) {
+            return elements_of(pixels, output.count).and_then([&](std::span<std::uint8_t> bytes) { return read_pixels(held, output, bytes); });
+        },
+        borrowed(channel),
+        borrowed(buffer));
+}
+
 auto write_pixels(IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino_pixel_buffer& buffer, std::span<const std::uint8_t> pixels) -> std::expected<void, Refusal> {
     return layout(buffer, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) {
         const auto [left, top, width, height] = buffer.region;
@@ -158,9 +171,30 @@ auto run_effects(IRhRdkRenderWindow& window, const rasm_rhino_effect_run& spec, 
             return present(pipeline.get(), Refusal::missing)
                 .and_then([&](IRhRdkPostEffectPipeline& held) { return require(held.Execute(region, spec.rendering, context, histograms), Refusal::declined); })
                 .and_then([&] { return present(pipeline->GetChannelForRead(result, 0U), Refusal::missing); })
-                .and_then([](const IRhRdkPostEffectPipeline::IChannel& read) static { return present(read.CPU(), Refusal::unsupported); })
-                .and_then([&](const IRhRdkRenderWindow::IChannelEx& cpu) { return read_pixels(cpu, output, pixels); });
+                .and_then([&](const IRhRdkPostEffectPipeline::IChannel& read) { return read_pixels(read, output, pixels); });
         });
+}
+
+constexpr auto file_result(IRhRdkRenderWindow::FileResult result) noexcept -> rasm_rhino_render_file_result {
+    switch (result) {
+    case IRhRdkRenderWindow::FileResult::Success:
+        return rasm_rhino_render_file_result_success;
+    case IRhRdkRenderWindow::FileResult::OpenReadFail:
+        return rasm_rhino_render_file_result_open_read_fail;
+    case IRhRdkRenderWindow::FileResult::OpenWriteFail:
+        return rasm_rhino_render_file_result_open_write_fail;
+    case IRhRdkRenderWindow::FileResult::ReadFail:
+        return rasm_rhino_render_file_result_read_fail;
+    case IRhRdkRenderWindow::FileResult::WriteFail:
+        return rasm_rhino_render_file_result_write_fail;
+    case IRhRdkRenderWindow::FileResult::ReadException:
+        return rasm_rhino_render_file_result_read_exception;
+    case IRhRdkRenderWindow::FileResult::WriteException:
+        return rasm_rhino_render_file_result_write_exception;
+    case IRhRdkRenderWindow::FileResult::WrongRenderer:
+        return rasm_rhino_render_file_result_wrong_renderer;
+    }
+    unreachable_enumerator();
 }
 
 }
@@ -183,6 +217,18 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, 
 
 extern "C" void rasm_rhino_render_window_destroy(void* _Nullable window) noexcept {
     contain([window] { const auto held = std::unique_ptr<IRhRdkRenderWindow>{static_cast<IRhRdkRenderWindow*>(window)}; });
+}
+
+extern "C" rasm_rhino_status rasm_rhino_render_window_save(const void* window, const void* filename, rasm_rhino_uuid renderer, bool save_alpha, rasm_rhino_render_file_result* result) noexcept {
+    return boundary(
+        borrowed(result),
+        [engine = std::bit_cast<ON_UUID>(renderer), save_alpha](const IRhRdkRenderWindow& target, const ON_wString& path) {
+            const int length = path.Length();
+            return require(length > 0 && length == ON_wString::Length(path.Array()), Refusal::invalid)
+                .transform([&] { return file_result(target.SaveRenderImageAs(path.Array(), engine, save_alpha)); });
+        },
+        borrowed(static_cast<const IRhRdkRenderWindow*>(window)),
+        borrowed(static_cast<const ON_wString*>(filename)));
 }
 
 // --- [CHANNELS] ------------------------------------------------------------------------
@@ -222,7 +268,16 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_channel_write(void* window
         borrowed(buffer));
 }
 
+extern "C" rasm_rhino_status rasm_rhino_render_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
+    const auto* const opened = static_cast<const IRhRdkRenderWindow::IChannel*>(channel);
+    return read_channel(static_cast<const IRhRdkRenderWindow::IChannelEx*>(opened), buffer, pixels);
+}
+
 // --- [EFFECTS] -------------------------------------------------------------------------
+
+extern "C" rasm_rhino_status rasm_rhino_post_effect_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
+    return read_channel(static_cast<const IRhRdkPostEffectPipeline::IChannel*>(channel), buffer, pixels);
+}
 
 extern "C" rasm_rhino_status rasm_rhino_render_effects_run(void* window, const rasm_rhino_effect_run* run, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
     return boundary(

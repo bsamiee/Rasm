@@ -117,6 +117,11 @@ private final class CountingFact: ErrorFactFormattable, Equatable, Sendable {
     static func == (lhs: CountingFact, rhs: CountingFact) -> Bool { lhs === rhs }
 }
 
+private struct SampledError: DomainError {
+    let subject: String
+    let reason: CountingError.Reason
+}
+
 private struct CountingError: ModuleError, Equatable {
     @ErrorReason(tag: "CounterError") enum Reason { case sampled(CountingFact) }
 
@@ -126,14 +131,16 @@ private struct CountingError: ModuleError, Equatable {
 
 private struct PlainLocalizedFailure: LocalizedError, Equatable { var errorDescription: String? { "localized failure" } }
 
-@ErrorReason private enum RecoveryReason {
-    case refused(PlainLocalizedFailure)
-    case missing
+@ErrorStorage private struct RecoveryError: DomainError {
+    @ErrorReason enum Reason {
+        case refused(PlainLocalizedFailure)
+        case missing
 
-    func recoverySuggestion(for subject: String) -> String? {
-        switch self {
-        case .refused: "Retry \(subject)"
-        case .missing: nil
+        func recoverySuggestion(for subject: String) -> String? {
+            switch self {
+            case .refused: "Retry \(subject)"
+            case .missing: nil
+            }
         }
     }
 }
@@ -249,8 +256,8 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let cause = PlainLocalizedFailure()
-        let error = DomainError(subject: "session", reason: RecoveryReason.refused(cause))
-        expectNoDifference(DomainError<RecoveryReason>.errorTag, "RecoveryError")
+        let error = RecoveryError(subject: "session", reason: RecoveryError.Reason.refused(cause))
+        expectNoDifference(RecoveryError.errorTag, "RecoveryError")
         expectNoDifference((error as NSError).domain, "RecoveryError")
         expectNoDifference(error.recoverySuggestion, "Retry session")
         expectNoDifference(error.errorUserInfo[NSUnderlyingErrorKey] as? PlainLocalizedFailure, cause)
@@ -259,8 +266,8 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
             String(decoding: try encoder.encode(error), as: UTF8.self),
             #"{"_tag":"RecoveryError","cause":{"message":"localized failure","name":"\#((cause as NSError).domain)"},"message":"session refused localized failure","reason":"refused","recoverySuggestion":"Retry session","subject":"session","values":["localized failure"]}"#
         )
-        expectNoDifference(DomainError(subject: "account", reason: RecoveryReason.refused(cause)).recoverySuggestion, "Retry account")
-        let missing = DomainError(subject: "session", reason: RecoveryReason.missing)
+        expectNoDifference(RecoveryError(subject: "account", reason: RecoveryError.Reason.refused(cause)).recoverySuggestion, "Retry account")
+        let missing = RecoveryError(subject: "session", reason: RecoveryError.Reason.missing)
         expectNoDifference(String(decoding: try encoder.encode(missing), as: UTF8.self), #"{"_tag":"RecoveryError","message":"session missing","reason":"missing","subject":"session","values":[]}"#)
         expectNoDifference(UnconstrainedGenericReason<Int>.errorTag, "UnconstrainedGenericError")
         expectNoDifference(SampleError.Reason.errorTag, "SampleError")
@@ -269,7 +276,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
     @Test func domainErrorHonorsExplicitTagAndEvaluatesReasonOnce() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        let error = DomainError(subject: "probe", reason: CountingError.Reason.sampled(CountingFact()))
+        let error = SampledError(subject: "probe", reason: .sampled(CountingFact()))
         expectNoDifference(
             String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"probe sampled call-1","reason":"sampled","subject":"probe","values":["call-1"]}"#)
     }

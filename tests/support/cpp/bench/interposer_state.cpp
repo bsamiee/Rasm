@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -14,14 +15,12 @@
 #include <pthread.h>
 #include <sys/_pthread/_pthread_key_t.h>
 #include <sys/_pthread/_pthread_once_t.h>
-#else
-#include <memory>
-#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+#endif
+#if !defined(__APPLE__) && !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
 #include <malloc.h>
 
 #include <cstdlib>
 #include <new>
-#endif
 #endif
 
 namespace {
@@ -95,18 +94,18 @@ class Tracker final {
 public:
     static auto tracking_epoch() noexcept -> std::uint64_t { return active_epoch.load(std::memory_order_seq_cst); }
 
-    static auto release_slot(Thread_slot& slot) noexcept -> void { slot.in_use.store(false, std::memory_order_release); }
+    static constexpr auto release_slot = [](Thread_slot* slot) static noexcept { slot->in_use.store(false, std::memory_order_release); };
 
     static auto record(std::uint64_t epoch, const std::invocable<Totals&> auto& update) noexcept -> void {
         if (epoch == 0U) {
             return;
         }
         if (const auto slot = current_thread_slot()) {
-            slot->get().recording.store(true, std::memory_order_seq_cst);
+            slot->recording.store(true, std::memory_order_seq_cst);
             if (epoch == tracking_epoch()) {
-                std::invoke(update, slot->get().totals);
+                std::invoke(update, slot->totals);
             }
-            slot->get().recording.store(false, std::memory_order_seq_cst);
+            slot->recording.store(false, std::memory_order_seq_cst);
         } else {
             state.overflow_writers.fetch_add(1U, std::memory_order_seq_cst);
             if (epoch == tracking_epoch()) {
@@ -152,39 +151,38 @@ public:
 #endif
 
 private:
-    static auto claim_slot() noexcept -> std::optional<std::reference_wrapper<Thread_slot>> {
-        const auto claimed = std::ranges::find_if(state.slots, [](Thread_slot& slot) static noexcept {
+    static auto claim_slot() noexcept -> std::optional<Thread_slot&> {
+        for (auto& slot : state.slots) {
             bool expected = false;
-            return slot.in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed);
-        });
-        return claimed != state.slots.end() ? std::optional{std::ref(*claimed)} : std::nullopt;
+            if (slot.in_use.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+                return slot;
+            }
+        }
+        return std::nullopt;
     }
 
-    static auto current_thread_slot() noexcept -> std::optional<std::reference_wrapper<Thread_slot>> {
+    static auto current_thread_slot() noexcept -> std::optional<Thread_slot&> {
 #ifdef __APPLE__
         if (!state.key_ready.load(std::memory_order_acquire)) {
             return std::nullopt;
         }
-        if (auto* const slot = static_cast<Thread_slot*>(pthread_getspecific(state.cleanup_key)); slot != nullptr) {
-            return *slot;
-        }
-        const auto claimed = claim_slot();
-        if (!claimed) {
-            return std::nullopt;
-        }
-        if (pthread_setspecific(state.cleanup_key, &claimed->get()) != 0) {
-            release_slot(claimed->get());
-            return std::nullopt;
-        }
-        return claimed->get();
+        auto* const slot = static_cast<Thread_slot*>(pthread_getspecific(state.cleanup_key));
+        const auto bound = slot != nullptr ? std::optional<Thread_slot&>{*slot} : std::nullopt;
+        return bound.or_else([] static noexcept {
+            return claim_slot().and_then([](Thread_slot& claimed) static noexcept -> std::optional<Thread_slot&> {
+                std::unique_ptr<Thread_slot, decltype(release_slot)> pending{&claimed};
+                return pthread_setspecific(state.cleanup_key, pending.get()) == 0 ? std::optional<Thread_slot&>{*pending.release()} : std::nullopt;
+            });
+        });
 #else
-        thread_local std::unique_ptr<Thread_slot, decltype([](Thread_slot* slot) static noexcept { release_slot(*slot); })> guard{};
-        if (!guard) {
-            if (const auto claimed = claim_slot()) {
-                guard.reset(&claimed->get());
-            }
-        }
-        return guard ? std::optional{std::ref(*guard)} : std::nullopt;
+        thread_local std::unique_ptr<Thread_slot, decltype(release_slot)> guard{};
+        const auto bound = guard ? std::optional<Thread_slot&>{*guard} : std::nullopt;
+        return bound.or_else([] static noexcept {
+            return claim_slot().and_then([](Thread_slot& claimed) static noexcept -> std::optional<Thread_slot&> {
+                guard.reset(&claimed);
+                return std::optional<Thread_slot&>{claimed};
+            });
+        });
 #endif
     }
 
@@ -221,11 +219,7 @@ private:
 #ifdef __APPLE__
 extern "C" {
 
-static void rasm_bench_slot_exit(void* const raw_slot) noexcept {
-    if (raw_slot != nullptr) {
-        Tracker::release_slot(*static_cast<Thread_slot*>(raw_slot));
-    }
-}
+static void rasm_bench_slot_exit(void* const raw_slot) noexcept { Tracker::release_slot(static_cast<Thread_slot*>(raw_slot)); }
 
 static void rasm_bench_init_key() noexcept { Tracker::init_cleanup_key(); }
 }
@@ -263,22 +257,25 @@ auto allocate(std::size_t size, std::align_val_t alignment) -> void* {
 
 auto allocated_bytes(void* block, std::align_val_t alignment) noexcept -> std::size_t {
 #ifdef _WIN32
-    if (alignment != std::align_val_t{}) {
-        return _aligned_msize(block, static_cast<std::size_t>(alignment), 0U);
-    }
+    return alignment != std::align_val_t{} ? _aligned_msize(block, static_cast<std::size_t>(alignment), 0U) : usable_bytes(block);
 #else
     static_cast<void>(alignment);
-#endif
     return usable_bytes(block);
+#endif
+}
+
+template <auto Record>
+auto track_block(void* block, std::align_val_t alignment) noexcept -> void {
+    const auto epoch = block != nullptr ? rasm_bench_tracking_epoch() : 0U;
+    if (epoch != 0U) {
+        Record(allocated_bytes(block, alignment), epoch);
+    }
 }
 
 auto new_block(std::size_t size, std::align_val_t alignment = {}) -> void* {
     for (;;) {
         if (void* const block = allocate(size, alignment)) {
-            const auto epoch = rasm_bench_tracking_epoch();
-            if (epoch != 0U) {
-                rasm_bench_record_alloc(allocated_bytes(block, alignment), epoch);
-            }
+            track_block<rasm_bench_record_alloc>(block, alignment);
             return block;
         }
         const auto handler = std::get_new_handler();
@@ -290,12 +287,7 @@ auto new_block(std::size_t size, std::align_val_t alignment = {}) -> void* {
 }
 
 auto delete_block(void* pointer, std::align_val_t alignment = {}) noexcept -> void {
-    if (pointer != nullptr) {
-        const auto epoch = rasm_bench_tracking_epoch();
-        if (epoch != 0U) {
-            rasm_bench_record_free(allocated_bytes(pointer, alignment), epoch);
-        }
-    }
+    track_block<rasm_bench_record_free>(pointer, alignment);
 #ifdef _WIN32
     if (alignment != std::align_val_t{}) {
         _aligned_free(pointer);

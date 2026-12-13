@@ -101,7 +101,7 @@ package struct SurfaceSleepState: Equatable, Sendable {
                 await withDiscardingTaskGroup { group in
                     group.addTask { [weak self] in await LoginSession.changes().forEach { session in await self?.setSession(SessionAvailability(session.availability)) } }
                     group.addTask { [weak self] in
-                        await SystemSleep.powerChanges(acknowledgment: .manual).forEach { outcome in
+                        await SystemSleep.powerChanges().forEach { outcome in
                             switch outcome {
                             case .success(let change): await self?.applyPowerChange(change)
                             case .failure(let error): await self?.recordPowerFailure(error)
@@ -113,9 +113,9 @@ package struct SurfaceSleepState: Equatable, Sendable {
     }
 
     public func stopMonitoring() {
-        monitorTask?.cancel()
-        monitorTask = nil
+        monitorTask.take()?.cancel()
         detachWindowObserver()
+        state.isSystemSleeping = false
     }
 
     package func attach(to observer: WindowObserver) {
@@ -143,7 +143,7 @@ package struct SurfaceSleepState: Equatable, Sendable {
 
     public func setSystemSleeping(_ isSleeping: Bool) { state.isSystemSleeping = isSleeping }
 
-    private func recordPowerFailure(_ error: DomainError<HostReason>) {
+    private func recordPowerFailure(_ error: HostError) {
         lastPowerAllowanceDiagnostic = SystemMonitorDiagnostic(domain: (error as NSError).domain, reason: error.reason.wireCase.label, message: error.localizedDescription)
     }
 
@@ -155,12 +155,10 @@ package struct SurfaceSleepState: Equatable, Sendable {
     }
 
     private func applyPowerChange(_ change: SystemSleep.PowerChange) {
-        switch change.message {
-        case .canSleep: allowPowerChange(change)
-        case .willSleep:
-            state.isSystemSleeping = true
-            allowPowerChange(change)
-        case .willNotSleep, .willPowerOn, .hasPoweredOn: state.isSystemSleeping = false
+        switch (Task.isCancelled, change.message) {
+        case (true, _), (false, .canSleep): break
+        case (false, .willSleep): state.isSystemSleeping = true
+        case (false, .willNotSleep), (false, .willPowerOn), (false, .hasPoweredOn): state.isSystemSleeping = false
         }
     }
 
@@ -168,8 +166,6 @@ package struct SurfaceSleepState: Equatable, Sendable {
         windowToken.take().map { observedWindowObserver?.removeHandler($0) }
         observedWindowObserver = nil
     }
-
-    private func allowPowerChange(_ change: SystemSleep.PowerChange) { do throws(DomainError<HostReason>) { try change.allow() } catch { recordPowerFailure(error) } }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -37,7 +37,12 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     return {float4(device_position, 0.0F, 1.0F), at, index};
 }
 
-[[fragment]] auto stroke_draw(const Path_vertex input [[stage_in]], const device float4* const paths [[buffer(0)]], const device float4* const vertices [[buffer(2)]]) -> float4 {
+[[fragment]] auto stroke_draw(const Path_vertex input [[stage_in]],
+    const device float4* const paths [[buffer(0)]],
+    const device float4* const vertices [[buffer(2)]],
+    const texture2d<float> substrate [[texture(0), function_constant(has_dry_substrate)]],
+    const constant float4& substrate_bounds [[buffer(3), function_constant(has_dry_substrate)]],
+    const constant float2& substrate_height [[buffer(4), function_constant(has_dry_substrate)]]) -> float4 {
     const device float4* const path = paths + input.index * 7U;
     const uint2 limits = as_type<uint2>(path[1].xy);
     const float4 style = path[2];
@@ -47,6 +52,13 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     const bool dry = style.y < 0.0F;
     const float length = vertices[limits.y - 1U].w;
     const float visible = link ? length : length * saturate(style.x);
+    const auto threshold_at = [&]() {
+        const float2 page = input.at + path[6].xy;
+        const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
+        return dry_threshold(page, highlight.xy, path[5], path[6], as_type<uint>(style.w), tooth);
+    };
+    const float threshold = dry ? threshold_at() : 0.0F;
+    const auto deposit_at = [&](const float distance, const float pressure) { return sdf_aa_fill(distance, 1.0F) * dry_contact(pressure / style.z, threshold, path[5], path[6].w); };
     const auto measures = [&](const auto& self, const uint index, const float4 held) -> float4 {
         const auto segment = [&]() {
             const float4 start = vertices[index];
@@ -59,14 +71,15 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
             const float along = mix(start.w, tip.w, t);
             const float pulse = abs(fract((along - style.w) / max(style.y, FLT_MIN) + 0.5F) - 0.5F) * style.y;
             const float pulse_distance = max(d, pulse - style.z * 0.5F);
-            const float pressure = mix(start.z, tip.z, t);
-            return float4(min(held.xy, float2(d, pulse_distance)), d < held.x ? pressure : held.z, 0.0F);
+            const float deposit = dry ? deposit_at(d, mix(start.z, tip.z, t)) : 0.0F;
+            return float4(min(held.xy, float2(d, pulse_distance)), max(held.z, deposit), 0.0F);
         };
         return index + 1U < limits.y && vertices[index].w < visible ? self(self, index + 1U, segment()) : held;
     };
     const auto dot_stroke = [&]() {
         const float3 pen = vertices[limits.x].xyz;
-        return float4(fast::length(input.at - pen.xy) - pen.z, INFINITY, pen.z, 0.0F);
+        const float distance = fast::length(input.at - pen.xy) - pen.z;
+        return float4(distance, INFINITY, dry ? deposit_at(distance, pen.z) : 0.0F, 0.0F);
     };
     const float4 distances = limits.y == limits.x + 1U && style.x > 0.0F ? dot_stroke() : measures(measures, limits.x, float4(INFINITY, INFINITY, 0.0F, 0.0F));
     const auto arrow = [&]() {
@@ -75,8 +88,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
         return path_tip(input.at, end.xy, prior.xy, float2(path[1].w, path[1].z));
     };
     const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : INFINITY;
-    const float deposit = dry ? dry_deposit(input.at, distances.z / style.z, highlight.xy, path[5], path[6], as_type<uint>(style.w)) : 1.0F;
-    const float4 base = premultiply(tint, sdf_aa_fill(min(distances.x, tip), 1.0F) * deposit);
+    const float4 base = premultiply(tint, dry ? distances.z : sdf_aa_fill(min(distances.x, tip), 1.0F));
     const float4 active = premultiply(highlight, link && style.z > 0.0F ? sdf_aa_fill(distances.y, 1.0F) : 0.0F);
     return blend_normal_premul(base, active);
 }

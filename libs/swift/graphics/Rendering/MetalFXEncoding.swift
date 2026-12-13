@@ -1,52 +1,11 @@
 internal import Caching
-public import Encoding
+internal import Encoding
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import MetalFX
 internal import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-enum NativeMetalFXEffect: Sendable {
-    case spatial(any MTL4FXSpatialScaler)
-    case temporal(any MTL4FXTemporalScaler)
-    case denoised(any MTL4FXTemporalDenoisedScaler)
-    case interpolation(any MTL4FXFrameInterpolator)
-
-    var identity: ObjectIdentifier {
-        switch self {
-        case .spatial(let scaler): ObjectIdentifier(scaler)
-        case .temporal(let scaler): ObjectIdentifier(scaler)
-        case .denoised(let scaler): ObjectIdentifier(scaler)
-        case .interpolation(let interpolator): ObjectIdentifier(interpolator)
-        }
-    }
-
-    func encode(commandBuffer: any MTL4CommandBuffer, fence: any MTLFence) {
-        switch self {
-        case .spatial(let scaler):
-            let previous = scaler.fence
-            defer { scaler.fence = previous }
-            scaler.fence = fence
-            scaler.encode(commandBuffer: commandBuffer)
-        case .temporal(let scaler):
-            let previous = scaler.fence
-            defer { scaler.fence = previous }
-            scaler.fence = fence
-            scaler.encode(commandBuffer: commandBuffer)
-        case .denoised(let scaler):
-            let previous = scaler.fence
-            defer { scaler.fence = previous }
-            scaler.fence = fence
-            scaler.encode(commandBuffer: commandBuffer)
-        case .interpolation(let interpolator):
-            let previous = interpolator.fence
-            defer { interpolator.fence = previous }
-            interpolator.fence = fence
-            interpolator.encode(commandBuffer: commandBuffer)
-        }
-    }
-}
 
 private struct ScalingLayout: Hashable, Sendable {
     let inputFormat: MTLPixelFormat
@@ -73,12 +32,12 @@ final class MetalFXResources: Sendable {
     private let compiler = Mutex<(any MTL4Compiler)?>(nil)
     private let spatialScalers = Mutex(BoundedCache<SpatialKey, any MTL4FXSpatialScaler>(capacity: 8))
 
-    func compiler(for device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTL4Compiler {
-        try compiler.withLock { compiler throws(DomainError<MetalPipelineReason>) in
+    func compiler(for device: any MTLDevice) throws(MetalPipelineError) -> any MTL4Compiler {
+        try compiler.withLock { compiler throws(MetalPipelineError) in
             switch compiler {
             case let cached?: return cached
             case nil:
-                let created = try DomainError<MetalPipelineReason>.catching(subject: "MetalFX", as: { (error: any Error) in .resourceCreationFailed(error.localizedDescription) }) {
+                let created = try MetalPipelineError.catching(subject: "MetalFX", as: { (error: any Error) in .resourceCreationFailed(nil, cause: error as NSError) }) {
                     try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
                 }
                 compiler = created
@@ -87,17 +46,14 @@ final class MetalFXResources: Sendable {
         }
     }
 
-    func spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode, device: any MTLDevice) throws(DomainError<MetalPipelineReason>) -> any MTL4FXSpatialScaler
-    {
+    func spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode, device: any MTLDevice) throws(MetalPipelineError) -> any MTL4FXSpatialScaler {
         let layout = ScalingLayout(input: source, output: target)
-        switch MTLFXSpatialScalerDescriptor.supportsMetal4FX(device) && source.device === device && target.device === device && source !== target && source.textureType == .type2D
-            && target.textureType == .type2D && target.storageMode == .private && layout.input.x <= layout.output.x && layout.input.y <= layout.output.y
-        {
-        case true: ()
-        case false: throw .init(subject: "MetalFX", reason: .invalidPassUsage("Unsupported device or incompatible textures for spatial scaling"))
-        }
+        try PassGraph.require(
+            MTLFXSpatialScalerDescriptor.supportsMetal4FX(device) && source.device === device && target.device === device && source !== target && source.textureType == .type2D
+                && target.textureType == .type2D && target.storageMode == .private && all(layout.input .<= layout.output), subject: "MetalFX",
+            message: "Unsupported device or incompatible textures for spatial scaling")
         let key = SpatialKey(layout: layout, mode: mode)
-        return try spatialScalers.withLock { cache throws(DomainError<MetalPipelineReason>) in
+        return try spatialScalers.withLock { cache throws(MetalPipelineError) in
             switch cache.touch(key) {
             case let cached?: return cached
             case nil:
@@ -176,37 +132,41 @@ public final class TemporalUpscaler: Sendable {
         let outputResolutionMotion: Bool
     }
 
-    private struct SubmittedFrame: Sendable {
+    private final class Submission: Sendable {
         let configuration: Configuration
         let queueRevision: UInt64
         let time: Double
         let depthReversed: Bool
         let scaler: any MTL4FXTemporalScaler
+
+        init(_ frame: Frame, configuration: Configuration, queueRevision: UInt64, scaler: any MTL4FXTemporalScaler) {
+            self.configuration = configuration
+            self.queueRevision = queueRevision
+            time = frame.time
+            depthReversed = frame.depthReversed
+            self.scaler = scaler
+        }
     }
 
     private struct State {
-        var queue: (any MTL4CommandQueue)?
-        var revision: UInt64 = 0
-        var frame: SubmittedFrame?
+        weak var owner: FrameHistory?
+        weak var recording: Submission?
+        var committed: Submission?
     }
 
     private let state = Mutex(State())
 
     public init() {}
 
-    public func reset() {
-        state.withLock { state in
-            state.frame = nil
-            state.revision &+= 1
-        }
-    }
+    /// Discard the current history and permit the next frame to use a different queue.
+    public func reset() { state.withLock { $0 = State() } }
 
     // --- [ENCODING]
 
-    fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    fileprivate func encode(_ frame: Frame, into graph: inout PassGraph) throws(MetalPipelineError) {
         let identity = ObjectIdentifier(self)
-        let queue = graph.commandQueue
-        let device = queue.device
+        let history = graph.history
+        let device = graph.commandQueue.device
         let layout = ScalingLayout(input: frame.color, output: frame.output)
         let motionExtent = frame.motion.pixelExtent
         let (exposureTexture, automaticExposure): ((any MTLTexture)?, Bool) =
@@ -222,33 +182,38 @@ public final class TemporalUpscaler: Sendable {
         let textures = [frame.color, frame.depth, frame.motion, frame.output, frame.reactiveMask, exposureTexture].compactMap(\.self)
         let resident = textures.allSatisfy { $0.device === device && $0.textureType == .type2D }
         let dimensions =
-            frame.depth.pixelExtent == layout.input && (motionExtent == layout.input || motionExtent == layout.output) && layout.input.x <= layout.output.x && layout.input.y <= layout.output.y
+            frame.depth.pixelExtent == layout.input && (motionExtent == layout.input || motionExtent == layout.output) && all(layout.input .<= layout.output)
             && (frame.reactiveMask?.pixelExtent ?? layout.input) == layout.input
         let exposed = exposureTexture.map { texture in texture.pixelFormat == .r16Float && texture.pixelExtent == SIMD2(repeating: 1) } ?? true
         let validTime = frame.time.isFinite && frame.previousTime?.isFinite != false
         let finite = [frame.preExposure, frame.jitter.x, frame.jitter.y, frame.motionScale.x, frame.motionScale.y].allSatisfy(\.isFinite)
-        switch MTLFXTemporalScalerDescriptor.supportsMetal4FX(device) && resident && dimensions && frame.output.storageMode == .private && exposed && validTime && finite && frame.preExposure > 0 {
-        case true: ()
-        case false: throw .init(subject: "MetalFX", reason: .invalidPassUsage("Unsupported temporal scaling device, input layout, exposure or frame parameters"))
+        switch frame.output.storageMode {
+        case .private where MTLFXTemporalScalerDescriptor.supportsMetal4FX(device) && resident && dimensions && exposed && validTime && finite && frame.preExposure > 0: ()
+        default: throw .init(subject: "MetalFX", reason: .invalidPassUsage("Unsupported temporal scaling device, input layout, exposure or frame parameters"))
         }
         let configuration = Configuration(
             layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat, automaticExposure: automaticExposure,
             jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionExtent != layout.input)
-        let queueRevision = graph.history.revision
-        let (revision, previous) = try state.withLock { state throws(DomainError<MetalPipelineReason>) -> (UInt64, SubmittedFrame?) in
-            switch state.queue {
-            case let owner? where owner !== queue: throw .init(subject: "MetalFX", reason: .invalidPassUsage("Temporal history belongs to another Metal queue"))
-            default:
-                state.queue = queue
-                return (state.revision, state.frame.take())
+        let queueRevision = history.revision
+        // The graph owns a pending submission. Abandoning it releases the claim without publishing history.
+        let submitted = try state.withLock { state throws(MetalPipelineError) -> Submission in
+            switch (state.recording, state.owner) {
+            case (.some, _): throw .init(subject: "MetalFX", reason: .invalidPassUsage("A temporal frame is already being recorded"))
+            case (_, let owner?) where owner !== history: throw .init(subject: "MetalFX", reason: .invalidPassUsage("Temporal history belongs to another Metal queue"))
+            default: ()
             }
+            let previous = state.committed.flatMap { state.owner === history && $0.configuration == configuration && $0.queueRevision == queueRevision ? $0 : nil }
+            let scaler: any MTL4FXTemporalScaler =
+                switch previous {
+                case let previous?: previous.scaler
+                case nil: try makeScaler(configuration, device: device, compiler: history.metalFX.compiler(for: device))
+                }
+            scaler.reset = previous.map { $0.time != frame.previousTime || $0.depthReversed != frame.depthReversed } ?? true
+            let submission = Submission(frame, configuration: configuration, queueRevision: queueRevision, scaler: scaler)
+            state.recording = submission
+            return submission
         }
-        let retained = previous.flatMap { $0.configuration == configuration && $0.queueRevision == queueRevision ? $0 : nil }
-        let scaler: any MTL4FXTemporalScaler =
-            switch retained {
-            case let previous?: previous.scaler
-            case nil: try makeScaler(configuration, device: device, compiler: graph.history.metalFX.compiler(for: device))
-            }
+        let scaler = submitted.scaler
         scaler.colorTexture = frame.color
         scaler.depthTexture = frame.depth
         scaler.motionTexture = frame.motion
@@ -263,7 +228,6 @@ public final class TemporalUpscaler: Sendable {
         scaler.motionVectorScaleY = frame.motionScale.y
         scaler.isDepthReversed = frame.depthReversed
         scaler.preExposure = frame.preExposure
-        scaler.reset = retained.map { $0.time != frame.previousTime || $0.depthReversed != frame.depthReversed } ?? true
         defer {
             scaler.colorTexture = nil
             scaler.depthTexture = nil
@@ -273,11 +237,27 @@ public final class TemporalUpscaler: Sendable {
             scaler.exposureTexture = nil
         }
         try graph.encode(scaler)
-        let submitted = SubmittedFrame(configuration: configuration, queueRevision: queueRevision, time: frame.time, depthReversed: frame.depthReversed, scaler: scaler)
-        graph.submittedHistory[identity] = { [self] in state.withLock { state in if state.revision == revision { state.frame = submitted } } }
+        state.withLock { state in
+            switch (state.recording, state.committed) {
+            case (let recording?, let previous?) where recording === submitted && previous.scaler === scaler:
+                state.committed = nil
+            default: ()
+            }
+        }
+        graph.submittedHistory[identity] = { [self] in
+            state.withLock { state in
+                switch state.recording {
+                case let recording? where recording === submitted:
+                    state.owner = history
+                    state.committed = submitted
+                    state.recording = nil
+                default: ()
+                }
+            }
+        }
     }
 
-    private func makeScaler(_ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(DomainError<MetalPipelineReason>) -> any MTL4FXTemporalScaler {
+    private func makeScaler(_ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(MetalPipelineError) -> any MTL4FXTemporalScaler {
         let descriptor = MTLFXTemporalScalerDescriptor()
         let layout = configuration.layout
         descriptor.colorTextureFormat = layout.inputFormat
@@ -307,60 +287,99 @@ public final class TemporalUpscaler: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PassGraph {
-    public mutating func encode(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) throws(DomainError<MetalPipelineReason>) { try upscaler.encode(frame, into: &self) }
+    public mutating func encode(_ frame: TemporalUpscaler.Frame, using upscaler: TemporalUpscaler) throws(MetalPipelineError) { try upscaler.encode(frame, into: &self) }
 
-    public mutating func encode(_ scaler: any MTL4FXSpatialScaler) throws(DomainError<MetalPipelineReason>) {
-        try encodeMetalFX(.spatial(scaler), inputs: [(scaler.colorTexture, scaler.colorTextureUsage)], optionalInputs: [], output: (scaler.outputTexture, scaler.outputTextureUsage))
+    public mutating func encode(_ scaler: any MTL4FXSpatialScaler) throws(MetalPipelineError) {
+        let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
+        let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
+        try metalFXPass(
+            scaler, fence: \.fence, encode: scaler.encode,
+            usages: [
+                .metalFX(scaler.colorTexture, scaler.colorTextureUsage, scaler.colorTextureFormat, input, content: SIMD2(scaler.inputContentWidth, scaler.inputContentHeight)),
+                .metalFX(scaler.outputTexture, scaler.outputTextureUsage, scaler.outputTextureFormat, output, access: .write(stages: .dispatch))
+            ])
     }
 
-    public mutating func encode(_ scaler: any MTL4FXTemporalScaler) throws(DomainError<MetalPipelineReason>) {
-        let inputs = [(scaler.colorTexture, scaler.colorTextureUsage), (scaler.depthTexture, scaler.depthTextureUsage), (scaler.motionTexture, scaler.motionTextureUsage)]
-        let optional = [(scaler.exposureTexture, MTLTextureUsage.shaderRead), (scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage)]
-        try encodeMetalFX(.temporal(scaler), inputs: inputs, optionalInputs: optional, output: (scaler.outputTexture, scaler.outputTextureUsage))
+    /// Match motion resolution and reactive mask usage to the creation descriptor. Leave exposure unbound for automatic exposure.
+    public mutating func encode(_ scaler: any MTL4FXTemporalScaler) throws(MetalPipelineError) {
+        let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
+        let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
+        let content = SIMD2(scaler.inputContentWidth, scaler.inputContentHeight)
+        let motion = scaler.motionTexture
+        try metalFXPass(
+            scaler, fence: \.fence, encode: scaler.encode,
+            usages: [
+                .metalFX(scaler.colorTexture, scaler.colorTextureUsage, scaler.colorTextureFormat, input, offset: SIMD2(scaler.colorContentOffsetX, scaler.colorContentOffsetY), content: content),
+                .metalFX(scaler.depthTexture, scaler.depthTextureUsage, scaler.depthTextureFormat, input, offset: SIMD2(scaler.depthContentOffsetX, scaler.depthContentOffsetY), content: content),
+                .metalFX(motion, scaler.motionTextureUsage, scaler.motionTextureFormat, motion?.pixelExtent == output ? output : input, offset: SIMD2(scaler.motionContentOffsetX, scaler.motionContentOffsetY), content: content),
+                .metalFX(scaler.exposureTexture, .shaderRead, .r16Float, SIMD2(repeating: 1), optional: true),
+                .metalFX(scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage, scaler.reactiveMaskTextureFormat, input, offset: SIMD2(scaler.reactiveMaskContentOffsetX, scaler.reactiveMaskContentOffsetY), content: content, optional: true),
+                .metalFX(scaler.outputTexture, scaler.outputTextureUsage, scaler.outputTextureFormat, output, offset: SIMD2(scaler.outputOffsetX, scaler.outputOffsetY), access: .write(stages: .dispatch))
+            ])
     }
 
-    public mutating func encode(_ scaler: any MTL4FXTemporalDenoisedScaler) throws(DomainError<MetalPipelineReason>) {
-        let inputs = [
-            (scaler.colorTexture, scaler.colorTextureUsage), (scaler.depthTexture, scaler.depthTextureUsage), (scaler.motionTexture, scaler.motionTextureUsage),
-            (scaler.diffuseAlbedoTexture, scaler.diffuseAlbedoTextureUsage), (scaler.specularAlbedoTexture, scaler.specularAlbedoTextureUsage), (scaler.normalTexture, scaler.normalTextureUsage),
-            (scaler.roughnessTexture, scaler.roughnessTextureUsage)
-        ]
-        let optional = [
-            (scaler.specularHitDistanceTexture, scaler.specularHitDistanceTextureUsage), (scaler.denoiseStrengthMaskTexture, scaler.denoiseStrengthMaskTextureUsage),
-            (scaler.transparencyOverlayTexture, scaler.transparencyOverlayTextureUsage), (scaler.exposureTexture, .shaderRead), (scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage)
-        ]
-        try encodeMetalFX(.denoised(scaler), inputs: inputs, optionalInputs: optional, output: (scaler.outputTexture, scaler.outputTextureUsage))
+    /// Bind the optional inputs enabled on the denoiser descriptor. Leave exposure unbound for automatic exposure.
+    public mutating func encode(_ scaler: any MTL4FXTemporalDenoisedScaler) throws(MetalPipelineError) {
+        let input = SIMD2(scaler.inputWidth, scaler.inputHeight)
+        let output = SIMD2(scaler.outputWidth, scaler.outputHeight)
+        try metalFXPass(
+            scaler, fence: \.fence, encode: scaler.encode,
+            usages: [
+                .metalFX(scaler.colorTexture, scaler.colorTextureUsage, scaler.colorTextureFormat, input), .metalFX(scaler.depthTexture, scaler.depthTextureUsage, scaler.depthTextureFormat, input),
+                .metalFX(scaler.motionTexture, scaler.motionTextureUsage, scaler.motionTextureFormat, input),
+                .metalFX(scaler.diffuseAlbedoTexture, scaler.diffuseAlbedoTextureUsage, scaler.diffuseAlbedoTextureFormat, input),
+                .metalFX(scaler.specularAlbedoTexture, scaler.specularAlbedoTextureUsage, scaler.specularAlbedoTextureFormat, input),
+                .metalFX(scaler.normalTexture, scaler.normalTextureUsage, scaler.normalTextureFormat, input),
+                .metalFX(scaler.roughnessTexture, scaler.roughnessTextureUsage, scaler.roughnessTextureFormat, input),
+                .metalFX(scaler.specularHitDistanceTexture, scaler.specularHitDistanceTextureUsage, scaler.specularHitDistanceTextureFormat, input, optional: true),
+                .metalFX(scaler.denoiseStrengthMaskTexture, scaler.denoiseStrengthMaskTextureUsage, scaler.denoiseStrengthMaskTextureFormat, input, optional: true),
+                .metalFX(scaler.transparencyOverlayTexture, scaler.transparencyOverlayTextureUsage, scaler.transparencyOverlayTextureFormat, input, optional: true),
+                .metalFX(scaler.exposureTexture, .shaderRead, .r16Float, SIMD2(repeating: 1), optional: true),
+                .metalFX(scaler.reactiveMaskTexture, scaler.reactiveMaskTextureUsage, scaler.reactiveMaskTextureFormat, input, optional: true),
+                .metalFX(scaler.outputTexture, scaler.outputTextureUsage, scaler.outputTextureFormat, output, access: .write(stages: .dispatch))
+            ])
     }
 
-    public mutating func encode(_ interpolator: any MTL4FXFrameInterpolator) throws(DomainError<MetalPipelineReason>) {
-        let inputs = [
-            (interpolator.colorTexture, interpolator.colorTextureUsage), (interpolator.depthTexture, interpolator.depthTextureUsage), (interpolator.motionTexture, interpolator.motionTextureUsage)
-        ]
-        let optional = [(interpolator.prevColorTexture, interpolator.colorTextureUsage), (interpolator.uiTexture, interpolator.uiTextureUsage), (interpolator.distortionTexture, .shaderRead)]
-        try encodeMetalFX(.interpolation(interpolator), inputs: inputs, optionalInputs: optional, output: (interpolator.outputTexture, interpolator.outputTextureUsage))
+    /// Supply the previous color unless the descriptor manages history or this frame resets it.
+    public mutating func encode(_ interpolator: any MTL4FXFrameInterpolator) throws(MetalPipelineError) {
+        let input = SIMD2(interpolator.inputWidth, interpolator.inputHeight)
+        let content = SIMD2(interpolator.contentWidth, interpolator.contentHeight)
+        let output = SIMD2(interpolator.outputWidth, interpolator.outputHeight)
+        try metalFXPass(
+            interpolator, fence: \.fence, encode: interpolator.encode,
+            usages: [
+                .metalFX(interpolator.colorTexture, interpolator.colorTextureUsage, interpolator.colorTextureFormat),
+                .metalFX(interpolator.prevColorTexture, interpolator.colorTextureUsage, interpolator.colorTextureFormat, optional: true),
+                .metalFX(interpolator.depthTexture, interpolator.depthTextureUsage, interpolator.depthTextureFormat, input, offset: SIMD2(interpolator.depthContentOffsetX, interpolator.depthContentOffsetY), content: content),
+                .metalFX(interpolator.motionTexture, interpolator.motionTextureUsage, interpolator.motionTextureFormat, input, offset: SIMD2(interpolator.motionContentOffsetX, interpolator.motionContentOffsetY), content: content),
+                .metalFX(interpolator.uiTexture, interpolator.uiTextureUsage, interpolator.uiTextureFormat, optional: true),
+                .metalFX(interpolator.distortionTexture, .shaderRead, nil, output, offset: SIMD2(interpolator.distortionOffsetX, interpolator.distortionOffsetY), content: SIMD2(interpolator.distortionWidth, interpolator.distortionHeight), optional: true),
+                .metalFX(interpolator.outputTexture, interpolator.outputTextureUsage, interpolator.outputTextureFormat, output, offset: SIMD2(interpolator.outputOffsetX, interpolator.outputOffsetY), access: .write(stages: .dispatch))
+            ])
     }
+}
 
-    private mutating func encodeMetalFX(
-        _ effect: NativeMetalFXEffect, inputs: [((any MTLTexture)?, MTLTextureUsage)], optionalInputs: [((any MTLTexture)?, MTLTextureUsage)], output: ((any MTLTexture)?, MTLTextureUsage)
-    ) throws(DomainError<MetalPipelineReason>) {
-        let supplied = inputs + optionalInputs.filter { $0.0 != nil }
-        let device = commandQueue.device
-        let textures: [any MTLTexture] = try (supplied + [output]).map { source, usage throws(DomainError<MetalPipelineReason>) in
-            switch source {
-            case let texture?
-            where texture.device === device && texture.textureType == .type2D && !texture.isFramebufferOnly && texture.storageMode != .memoryless && texture.usage.isSuperset(of: usage): texture
-            default: throw .init(subject: "MetalFX", reason: .invalidPassUsage("A required texture is absent or has incompatible device, type or usage"))
-            }
+extension PassResourceUsage {
+    fileprivate static func metalFX(
+        _ texture: (any MTLTexture)?, _ usage: MTLTextureUsage, _ format: MTLPixelFormat?, _ extent: SIMD2<Int>? = nil, offset: SIMD2<Int> = .zero, content: SIMD2<Int> = .zero, optional: Bool = false, access: ResourceAccess = .read(stages: .dispatch)
+    ) throws(MetalPipelineError) -> Self? {
+        switch texture {
+        case nil where optional: return nil
+        case let texture?:
+            try PassGraph.require(
+                texture.textureType == .type2D && !texture.isFramebufferOnly && texture.storageMode != .memoryless && texture.usage.isSuperset(of: usage), subject: "MetalFX",
+                message: "Incompatible texture type, storage or usage")
+            try PassGraph.require(
+                format.map { $0 == texture.pixelFormat } != false && extent.map { $0 == texture.pixelExtent } != false, subject: "MetalFX",
+                message: "The texture format or dimensions do not match the effect")
+            let bounds = texture.pixelExtent
+            try PassGraph.require(
+                all(offset .>= .zero) && all(offset .< bounds) && all(content .>= .zero) && all(content .<= bounds &- offset), subject: "MetalFX",
+                message: "The content region lies outside its texture")
+            try PassGraph.require(access.writeStages.isEmpty || texture.storageMode == .private, subject: "MetalFX", message: "The output texture requires private storage")
+            return Self(resource: texture, access: access)
+        case nil: throw .init(subject: "MetalFX", reason: .invalidPassUsage("A required texture is absent"))
         }
-        let target = textures[textures.count - 1]
-        let reads = textures.dropLast()
-        switch (target.storageMode, reads.contains { StorageIdentity.overlaps($0, target) }) {
-        case (.private, false): ()
-        case (_, true): throw .init(subject: "MetalFX", reason: .invalidPassUsage("Input and output textures share storage"))
-        case (_, false): throw .init(subject: "MetalFX", reason: .invalidPassUsage("The output texture requires private storage"))
-        }
-        let uses = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [PassResourceUsage(resource: target, access: .write(stages: .dispatch))]
-        try metalFXPass(effect, usages: uses)
     }
 }
 

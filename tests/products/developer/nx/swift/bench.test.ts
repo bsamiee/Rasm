@@ -131,10 +131,10 @@ describe('Swift benchmark package inference and companion configurations', () =>
             update: bench.benchmarkArgv({ subcommand: 'update', thresholdsPath: 'Thresholds/6.4', target: undefined, words: [] }),
             stacks: bench.benchmarkArgv({ subcommand: 'stacks', thresholdsPath: 'Thresholds/6.4', target: 'EncodingBenchmarks', words: [] }),
         }).toStrictEqual({
-            check: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4'],
-            checkTarget: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4', '--target', 'MetalBenchmarks', '--filter', 'blur'],
-            update: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--allow-writing-to-package-directory', 'benchmark', 'thresholds', 'update', '--path', 'Thresholds/6.4'],
-            stacks: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', 'benchmark', '--allocation-stacks', '--target', 'EncodingBenchmarks'],
+            check: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4'],
+            checkTarget: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', 'thresholds', 'check', '--path', 'Thresholds/6.4', '--target', 'MetalBenchmarks', '--filter', 'blur'],
+            update: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', '--allow-writing-to-package-directory', 'benchmark', 'thresholds', 'update', '--path', 'Thresholds/6.4'],
+            stacks: ['swift', 'package', '--disable-sandbox', '--force-resolved-versions', '--no-color-diagnostics', 'benchmark', '--allocation-stacks', '--target', 'EncodingBenchmarks'],
         });
     });
 });
@@ -325,7 +325,7 @@ describe('bench executor runtime behavior', () => {
             updatedAfterTightened: afterTightened.includes('"instructions": 900') && afterTightened.includes('"objectAllocCount": 0'),
             addedCreated,
             companion: companion.success,
-            companionRanInPackageCwd: companionLog.endsWith('/benches|run --force-resolved-versions -c release SmoothnessHost'),
+            companionRanInPackageCwd: companionLog.endsWith('/benches|run --force-resolved-versions --no-color-diagnostics -c release SmoothnessHost'),
         }).toStrictEqual({
             improved: true,
             restoredAfterLoosened: true,
@@ -377,7 +377,7 @@ describe('bench executor runtime behavior', () => {
         expect({
             dryRunBenchmark: dryRunBenchmark.success,
             dryRunFirst: dryRunFirst.success,
-            loggedWouldRun: logged.some((line) => line.startsWith('would run: swift package --disable-sandbox --force-resolved-versions benchmark thresholds check --path Thresholds/6.4')),
+            loggedWouldRun: logged.some((line) => line.startsWith('would run: swift package --disable-sandbox --force-resolved-versions --no-color-diagnostics benchmark thresholds check --path Thresholds/6.4')),
             loggedFirstRecording: logged.some((line) => line.endsWith('benchmark thresholds update --path Thresholds/first')),
         }).toStrictEqual({
             dryRunBenchmark: true,

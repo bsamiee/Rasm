@@ -88,17 +88,29 @@ public static class Links {
     private static LayerLook Look(rasm_rhino_layer_look row) =>
         new(Color.FromArgb(unchecked((int)row.color.argb)), row.visible is not 0, row.linetype_index);
 
-    public static IO<Unit> Reset(RhinoDoc doc, Seq<LinkedLayer> layers) =>
-        Products.Each(layers.Map(layer =>
-            (from staged in use(Products.Of(() => doc.Layers.FindId(layer.Id)))
-             from modified in when(layer.Authored != new LayerLook(staged.Color, staged.IsVisible, staged.LinetypeIndex), Products.Accepted(() => {
-                 staged.EnsurePrivateCopy();
-                 staged.Color = layer.Authored.Color;
-                 staged.IsVisible = layer.Authored.Visible;
-                 staged.LinetypeIndex = layer.Authored.LinetypeIndex;
-                 return doc.Layers.Modify(staged, layer.Id, quiet: true);
-             })).As()
-             select modified).Bracket())).Map(unit).OnUiThread();
+    [SupportedOSPlatform("macos")]
+    public static IO<Unit> Reset(RhinoDoc doc, Guid definition, Seq<Guid> nested = default, Option<Seq<Guid>> layers = default) =>
+        (from owner in use(Products.Of(() => doc.InstanceDefinitions.Find(definition, ignoreDeletedInstanceDefinitions: true)))
+         from linked in IO.lift(Fault.Unless(owner.IsLinkedType, RhinoReason.Unsupported, definition))
+         from current in Layers(doc, definition, nested)
+         let byId = toHashMap(current.Map(static layer => (layer.Id, layer)))
+         from selected in IO.lift(layers.Match(
+             Some: ids => ids.Distinct().Traverse(id => byId.Find(id).ToFin(Fault.Of(RhinoReason.Missing, id))).As(),
+             None: () => current))
+         from staged in selected.Filter(static layer => layer.Authored != layer.Current).TraverseM(layer =>
+             from copy in use(Products.Of(() => doc.Layers.FindId(layer.Id)))
+             from canModify in IO.lift(Fault.Unless(layer.Authored.Visible || copy.Index != doc.Layers.CurrentLayerIndex, RhinoReason.Declined, layer.Id))
+             from prepared in IO.lift(() => {
+                 copy.EnsurePrivateCopy();
+                 copy.Color = layer.Authored.Color;
+                 copy.IsVisible = layer.Authored.Visible;
+                 copy.LinetypeIndex = layer.Authored.LinetypeIndex;
+             })
+             select (layer.Id, Layer: copy)).As()
+         from committed in unless(staged.IsEmpty, Commits.Commit(doc, LocalText.Of("Reset Linked Layer Properties").Local,
+             new RedrawPolicy.Suppressed(Deferred: true, RepaintLayers: true),
+             staged.TraverseM(row => Products.Accepted(() => doc.Layers.Modify(row.Layer, row.Id, quiet: true))).As()).Map(unit)).As()
+         select unit).Bracket().OnUiThread();
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<Unit> Keep(RhinoDoc doc, Guid definition, Option<string> name = default) =>

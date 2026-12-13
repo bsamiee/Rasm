@@ -1,6 +1,6 @@
 """Faults and result accumulation, record field domains and bases, the words of a name, record files with atomic writes and content hashes, and keyed record trees."""
 
-__lazy_modules__ = frozenset({"rasm.records._faults", "rasm.records._fields", "rasm.records._stores", "rasm.records._trees"})
+__lazy_modules__ = frozenset(f"{__name__}.{module}" for module in ("_faults", "_fields", "_stores", "_trees"))
 
 from ._faults import accumulated, Fault, Faults, Outcome, paired, Reason, shown, typed
 from ._fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words

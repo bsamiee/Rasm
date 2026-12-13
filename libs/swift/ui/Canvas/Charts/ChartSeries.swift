@@ -193,6 +193,13 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
     struct PlotAxis: Equatable, Sendable {
         let first: CGFloat
         let last: CGFloat
+        let visible: ClosedRange<CGFloat>
+
+        func viewportFraction(at domainFraction: CGFloat) -> CGFloat {
+            let point = first.addingProduct(last - first, domainFraction)
+            let width = visible.upperBound - visible.lowerBound
+            return width > 0 && point.isFinite ? (point - visible.lowerBound) / width : domainFraction
+        }
     }
 
     let observations: [Observation]
@@ -256,9 +263,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             area: viewportArea, extrema: extrema, categories: categories, readings: readings, observations: built.observations, seriesRanges: built.seriesRanges, baseline: baseline)
     }
 
-    func nearest<Distance: Comparable>(
-        partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?
-    ) -> Position.PrimitivePlottable? {
+    func nearest<Distance: Comparable>(partitioningAt boundary: (Position.PrimitivePlottable) -> Bool, distance: (Position.PrimitivePlottable) -> Distance?) -> Position.PrimitivePlottable? {
         let keys = readings.keys
         let index = keys.partitioningIndex(where: boundary)
         let candidates = keys[((index - 1)..<(index + 1)).clamped(to: keys.indices)]
@@ -386,7 +391,7 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         }
     }
 
-    func lineMarks(_ viewport: LineViewport, visible: Range<Int>?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?) -> LineMarks {
+    func lineMarks(_ viewport: LineViewport, visible: Range<Int>?, axis: PlotAxis?, containerWidth: CGFloat, pixelLength: CGFloat, preservesTangents: Bool, maximumMarks: Int?) -> LineMarks {
         let pixels = Int(exactly: (containerWidth / pixelLength).rounded(.up))
         let budget = max(1, maximumMarks ?? pixels.flatMap { $0 > 0 ? $0 : nil } ?? 256)
         let neighbors = preservesTangents ? 2 : 1
@@ -411,33 +416,60 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
             default: return Array(indices)
             }
         }
+        let start = viewport.positions.first
+        let span = start.flatMap { first in viewport.positions.last.flatMap { Self.distance(from: first, to: $0) } }
+        let project: (Int) -> CGFloat = { index in
+            let rank = viewport.ranks[index]
+            let ordinal = CGFloat(rank) / CGFloat(max(1, viewport.positions.count - 1))
+            let fraction: CGFloat =
+                switch (start, span) {
+                case let (start?, span?) where span.isFinite && span > 0:
+                    Self.distance(from: start, to: viewport.positions[rank]).map { offset in offset.isFinite ? CGFloat(offset / span) : ordinal } ?? ordinal
+                default: ordinal
+                }
+            return axis?.viewportFraction(at: fraction) ?? fraction
+        }
+        let gapPairs = candidates.adjacentPairs().compactMap { first, second -> (first: Int, second: Int, midpoint: CGFloat, width: CGFloat)? in
+            let earlier = observations[first]
+            let later = observations[second]
+            switch later.run {
+            case earlier.run: return nil
+            case _ where second == first + 1 && earlier.series == later.series:
+                let left = project(first)
+                let right = project(second)
+                let low = max(0, min(left, right))
+                let high = min(1, max(left, right))
+                return high >= low && (high > low || earlier.value != later.value) ? (first, second, (low + high) / 2, high - low) : nil
+            default: return nil
+            }
+        }
         let chordCost = viewport.hasArea ? 2 : 1
-        let sampleLimit = max(1, budget / chordCost)
-        let selected = candidates.count <= sampleLimit ? candidates : decimate(candidates, to: sampleLimit, neighbors: neighbors)
+        let additionalBridges = candidates.count <= budget / chordCost ? (budget - candidates.count * chordCost) / 2 : 0
+        let gapLimit = budget >= 4 ? max(additionalBridges, 1, budget / (2 + 2 * chordCost)) : 0
+        let bridges = Self.representatives(gapPairs, across: gapLimit, at: \.midpoint) { bucket in bucket.max { left, right in left.width < right.width }.map { [$0] } ?? [] }
+        let gapEndpoints = OrderedSet(bridges.flatMap { [$0.first, $0.second] })
+        let readingBudget = budget - 2 * bridges.count
+        let sampleLimit = max(1, readingBudget / chordCost, gapEndpoints.count)
+        let selected = candidates.count <= sampleLimit ? candidates : decimate(candidates, to: sampleLimit, neighbors: neighbors, endpoints: gapEndpoints, project: project)
         let sourcePoints = Set(points)
         let sampledRuns = selected.chunked(by: { first, second in observations[first].run == observations[second].run })
-        let lines = sampledRuns.filter { $0.count > 1 }.flatMap { $0.map { observations[$0] } }
-        let markers = sampledRuns.flatMap { run in run.lazy.map { observations[$0] }.filter { run.count == 1 || sourcePoints.contains($0) } }
-        let points = Self.spread(markers, across: max(0, budget - lines.count * chordCost))
-        let remaining = max(0, budget - lines.count * chordCost - points.count)
-        let gapPairs = selected.adjacentPairs().compactMap { first, second -> (Int, Int)? in
-            let firstReading = observations[first]
-            let secondReading = observations[second]
-            return second == first + 1 && firstReading.series == secondReading.series && firstReading.run != secondReading.run ? (first, second) : nil
-        }
-        let gaps = Self.spread(gapPairs, across: remaining / 2).flatMap { first, second in
-            [first, second].map { index in (observations[index].position, observations[index].value, observations[second].run) }
-        }
+        let (isolated, connected) = sampledRuns.partitioned { $0.count > 1 }
+        let lines = connected.flatMap { $0.map { observations[$0] } }
+        let singletons = isolated.compactMap { run in run.first.map { observations[$0] } }
+        let pointRoom = readingBudget - lines.count * chordCost - singletons.count
+        let points = singletons + Self.spread(lines.filter(sourcePoints.contains), across: max(0, pointRoom))
+        let gaps = bridges.flatMap { bridge in [bridge.first, bridge.second].map { index in (observations[index].position, observations[index].value, observations[bridge.second].run) } }
         return LineMarks(lines: lines, gaps: gaps, points: points)
     }
 
-    private func decimate(_ candidates: [Int], to limit: Int, neighbors: Int) -> [Int] {
+    private func decimate(_ candidates: [Int], to limit: Int, neighbors: Int, endpoints: OrderedSet<Int>, project: (Int) -> CGFloat) -> [Int] {
         let byValue: (Int, Int) -> Bool = { first, second in observations[first].value < observations[second].value }
-        let extrema = candidates.minAndMax(by: byValue)
-        let landmarks = OrderedSet([candidates.first, candidates.last, extrema?.min, extrema?.max].compactMap(\.self)).prefix(limit)
+        let landmarks = OrderedSet(chain(endpoints, [candidates.first, candidates.last].compactMap(\.self))).prefix(limit)
         let runs = candidates.chunked(on: { observations[$0].run })
         let boundaries = Array(runs.flatMap { _, run in chain(run.prefix(neighbors), run.suffix(neighbors)) }.uniqued().filter { !landmarks.contains($0) })
-        let anchors = OrderedSet(chain(landmarks, Self.spread(boundaries, across: limit - landmarks.count)))
+        let limits = chain(landmarks, Self.representatives(boundaries, across: limit - landmarks.count, at: project) { $0.first.map { [$0] } ?? [] })
+        let extrema = candidates.minAndMax(by: byValue)
+        let anchors = OrderedSet(chain(limits, [extrema?.min, extrema?.max].compactMap(\.self)).uniqued().prefix(limit))
         let room = limit - anchors.count
         let interior = candidates.filter { !anchors.contains($0) }
         let turningPoints = runs.flatMap { _, run in
@@ -453,15 +485,30 @@ struct SeriesChartModel<Position: Plottable & Sendable> where Position.Primitive
         switch turningPoints.count {
         case ...room:
             let turns = Set(turningPoints)
-            detail = turningPoints + Self.spread(interior.filter { !turns.contains($0) }, across: room - turningPoints.count)
+            detail = turningPoints + Self.representatives(interior.filter { !turns.contains($0) }, across: room - turningPoints.count, at: project) { [$0[$0.count / 2]] }
         default:
-            let groupSize = (interior.count - 1) / max(1, room / 2) + 1
-            let peaks = interior.chunks(ofCount: groupSize).flatMap { group -> [Int] in
-                group.minAndMax(by: byValue).map { extrema in byValue(extrema.min, extrema.max) ? [extrema.min, extrema.max] : [group[group.startIndex + group.count / 2]] } ?? []
+            let peaks = Self.representatives(interior, across: room, at: project, perBucket: 2) { group in
+                group.minAndMax(by: byValue).map { extrema in byValue(extrema.min, extrema.max) ? [extrema.min, extrema.max] : [group[group.count / 2]] } ?? []
             }
-            detail = Self.spread(peaks, across: room)
+            let selected = Set(peaks)
+            let turns = turningPoints.filter { !selected.contains($0) }
+            detail = peaks + Self.spread(turns, across: room - peaks.count)
         }
         return (anchors.elements + detail).sorted()
+    }
+
+    private static func representatives<Item>(_ items: [Item], across count: Int, at project: (Item) -> CGFloat, perBucket: Int = 1, choose: ([Item]) -> [Item]) -> [Item] {
+        switch (items.count, count) {
+        case (_, 0), (0, _): return []
+        case (let size, let count) where size <= count: return items
+        default:
+            let buckets = max(1, count / perBucket)
+            let groups = Dictionary(grouping: items) { item in
+                let fraction = project(item)
+                return fraction.isFinite ? min(buckets - 1, Int((min(1, max(0, fraction)) * CGFloat(buckets)).rounded(.down))) : 0
+            }
+            return Array(groups.sorted { lhs, rhs in lhs.key < rhs.key }.flatMap { group in choose(group.value) }.prefix(count))
+        }
     }
 
     private static func spread<Item>(_ items: [Item], across count: Int) -> [Item] {
@@ -494,7 +541,7 @@ internal struct ChartInspectionCallout<Body: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: theme.radii.control, style: .continuous)
+        let shape = theme.surfaceShape(.control)
         VStack(alignment: .leading, spacing: theme.spacing.xs) {
             heading.fontWeight(.semibold).foregroundStyle(theme.colors.primary)
             content.foregroundStyle(theme.colors.secondary)

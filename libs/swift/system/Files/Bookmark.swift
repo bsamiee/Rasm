@@ -1,4 +1,4 @@
-public import Encoding
+internal import Encoding
 public import Foundation
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -12,18 +12,18 @@ public struct Bookmark: Equatable, Sendable {
     public let url: URL
     public let isStale: Bool
 
-    public static func create(for url: URL, access: Access = .readWrite, including keys: Set<URLResourceKey>? = nil, relativeTo base: URL? = nil) throws(DomainError<FileReason>) -> Data {
+    public static func create(for url: URL, access: Access = .readWrite, including keys: Set<URLResourceKey>? = nil, relativeTo base: URL? = nil) throws(FileError) -> Data {
         let options: URL.BookmarkCreationOptions =
             switch access {
             case .readWrite: [.withSecurityScope]
             case .readOnly: [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
             }
-        return try DomainError<FileReason>.catching(subject: url.path(percentEncoded: false)) { try url.bookmarkData(options: options, includingResourceValuesForKeys: keys, relativeTo: base) }
+        return try FileError.catching(subject: url.path(percentEncoded: false)) { try url.bookmarkData(options: options, includingResourceValuesForKeys: keys, relativeTo: base) }
     }
 
-    public static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI], relativeTo base: URL? = nil) throws(DomainError<FileReason>) -> Self {
+    public static func resolve(_ data: Data, options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI], relativeTo base: URL? = nil) throws(FileError) -> Self {
         var isStale = false
-        return try DomainError<FileReason>.catching(subject: "bookmark") {
+        return try FileError.catching(subject: "bookmark") {
             let url = try URL(resolvingBookmarkData: data, options: options, relativeTo: base, bookmarkDataIsStale: &isStale)
             return Self(url: url, isStale: isStale)
         }

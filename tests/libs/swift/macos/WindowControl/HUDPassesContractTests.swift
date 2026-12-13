@@ -1,6 +1,5 @@
 import CustomDump
 import Effects
-import Encoding
 import Foundation
 import Metal
 import Rendering
@@ -137,8 +136,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let completedInput = WindowProxyPassInput(
             rimColor: SIMD4(1, 1, 1, 0.5), shadowColor: SIMD4(0, 0, 0, 0.5), burnColor: SIMD4(1, 0.4, 0.1, 1), mode: mode,
             instances: [WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: 1.0, opacity: 1.0)])
-        let subA = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
-            try graph.hudPass([.windowProxies(completedInput, texture: sourceTexture)], viewport: viewport, target: completedTarget)
+        let subA = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.windowProxies(completedInput, texture: sourceTexture)], viewport: viewport, target: completedTarget)
         }
         let metricsA = try await ring.awaitCompletion(subA)
         let succeededA = metricsA.error == nil
@@ -151,9 +149,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let startInput = WindowProxyPassInput(
             rimColor: .zero, shadowColor: .zero, burnColor: .zero, mode: mode,
             instances: [WindowProxyInstanceInput(bounds: CGRect(x: 8, y: 8, width: 48, height: 48), targetBounds: CGRect(x: 24, y: 56, width: 16, height: 8), progress: 0.0, opacity: 1.0)])
-        let subB = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
-            try graph.hudPass([.windowProxies(startInput, texture: sourceTexture)], viewport: viewport, target: startTarget)
-        }
+        let subB = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.windowProxies(startInput, texture: sourceTexture)], viewport: viewport, target: startTarget) }
         let metricsB = try await ring.awaitCompletion(subB)
         let succeededB = metricsB.error == nil
         #expect(succeededB)
@@ -176,7 +172,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             bounds: CGRect(x: 0, y: 0, width: 64, height: 64), fillColor: SIMD4(1, 0, 0, 1), accentColor: SIMD4(1, 0, 0, 1), borderColor: .zero,
             cornerRadii: BezelRadii(topLeading: 0, topTrailing: 0, bottomLeading: 28, bottomTrailing: 0), borderWidth: 0, glowRadius: 0, progress: 1)
         let passInput = ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: [gpuInstance], shadowFeather: 0, hdrBoost: 0, glassRimIntensity: 0, appearance: .custom)
-        let sub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.zoneQuads(passInput)], viewport: viewport, target: target) }
+        let sub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.zoneQuads(passInput)], viewport: viewport, target: target) }
         let metrics = try await ring.awaitCompletion(sub)
         let succeeded = metrics.error == nil
         #expect(succeeded)
@@ -205,7 +201,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         _ = try await HUDPipelineRegistry.shared.prewarm(.zoneField(appearance: .custom), pixelFormat: .rgba8Unorm, device: harness.device).get()
         let target = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm)
         let ring = try FrameRing(device: harness.device)
-        let sub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.zoneField(sliceInput)], viewport: viewport, target: target) }
+        let sub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.zoneField(sliceInput)], viewport: viewport, target: target) }
         let metrics = try await ring.awaitCompletion(sub)
         let succeeded = metrics.error == nil
         #expect(succeeded)
@@ -229,7 +225,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             center: SIMD2(32, 32), pointer: SIMD2(32, 10), sectorAxis: SIMD2(0, -1), sectorCosine: 0.8, commitRadius: 6, time: 0, progress: 1, innerRadius: 12, outerRadius: 28, cornerRadius: 28,
             borderWidth: 1, deadzoneRadius: 6, ringStepWidth: 4, rimIntensity: 0.4, rippleAmplitude: 0.1, hdrBoost: 0, entryScale: 0.84, ringIndex: 0, maxVisitedRing: 0, segmentCount: 4,
             flags: [.hasSelection], ringOrigin: 12, reserved: (0, 0, 0))
-        let radialSub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.radialMenu(radialInput)], viewport: viewport, target: radialTarget) }
+        let radialSub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.radialMenu(radialInput)], viewport: viewport, target: radialTarget) }
         let radialMetrics = try await ring.awaitCompletion(radialSub)
         let radialSucceeded = radialMetrics.error == nil
         #expect(radialSucceeded)
@@ -241,7 +237,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let guideTarget = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm)
         let guideInstance = TilingGuideInstanceInput(
             bounds: CGRect(x: 8, y: 8, width: 48, height: 48), primaryColor: SIMD4(0.2, 0.8, 0.4, 0.9), secondaryColor: SIMD4(1, 1, 1, 0.9), pointer: SIMD2(32, 32), kind: .dropZone)
-        let guideSub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.tilingGuides([guideInstance])], viewport: viewport, target: guideTarget) }
+        let guideSub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.tilingGuides([guideInstance])], viewport: viewport, target: guideTarget) }
         let guideMetrics = try await ring.awaitCompletion(guideSub)
         let guideSucceeded = guideMetrics.error == nil
         #expect(guideSucceeded)
@@ -254,7 +250,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
             bounds: CGRect(x: 8, y: 40, width: 48, height: 20).flippedTopLeft(in: CGRect(x: 0, y: 0, width: 64, height: 64)), fillColor: SIMD4(1, 0, 0, 1), accentColor: SIMD4(1, 0, 0, 1),
             borderColor: .zero, cornerRadii: .zero, borderWidth: 0, glowRadius: 0)
         let zonePassInput = ZonePassInput(glowColor: .zero, shadowColor: .zero, instances: [zone], shadowFeather: 0, appearance: .custom)
-        let zoneSub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.zoneQuads(zonePassInput)], viewport: viewport, target: zoneTarget) }
+        let zoneSub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.zoneQuads(zonePassInput)], viewport: viewport, target: zoneTarget) }
         let zoneMetrics = try await ring.awaitCompletion(zoneSub)
         let zoneSucceeded = zoneMetrics.error == nil
         #expect(zoneSucceeded)
@@ -267,7 +263,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
         let composedTarget = try harness.makeTexture(width: 64, height: 64, pixelFormat: .rgba8Unorm)
         let lowerGuide = TilingGuideInstanceInput(
             bounds: CGRect(x: 8, y: 40, width: 48, height: 20), primaryColor: SIMD4(0.2, 0.9, 0.4, 1), secondaryColor: SIMD4(0.2, 0.9, 0.4, 0.8), pointer: SIMD2(32, 50), kind: .dropZone)
-        let composedSub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in
+        let composedSub = try await ring.submit { graph throws(MetalPipelineError) in
             try graph.hudPass([.zoneQuads(zonePassInput), .tilingGuides([lowerGuide])], viewport: viewport, target: composedTarget)
         }
         let composedMetrics = try await ring.awaitCompletion(composedSub)
@@ -285,7 +281,7 @@ private let hasMetal4Device: Bool = MTLCreateSystemDefaultDevice()?.supportsFami
                     bounds: SIMD4(12, 12, 40, 40), cornerRadii: SIMD4(repeating: 6), primaryColor: SIMD4(0.2, 0.7, 1, 1), secondaryColor: SIMD4(1, 0.4, 0.7, 1), glowColor: SIMD4(0.2, 0.7, 1, 0.6),
                     thickness: 4, glowRadius: 0, progress: 1, animationSpeed: 1, railOffset: 0, railSpan: 0, alignment: .outside, flags: [])
             ], style: .rotatingGradient)
-        let borderSub = try await ring.submit { graph throws(DomainError<MetalPipelineReason>) in try graph.hudPass([.focusBorders(borderInput)], viewport: viewport, target: borderTarget) }
+        let borderSub = try await ring.submit { graph throws(MetalPipelineError) in try graph.hudPass([.focusBorders(borderInput)], viewport: viewport, target: borderTarget) }
         let borderMetrics = try await ring.awaitCompletion(borderSub)
         let borderSucceeded = borderMetrics.error == nil
         #expect(borderSucceeded)

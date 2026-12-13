@@ -1,11 +1,10 @@
 #include "bench/barriers.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string_view>
+#include <span>
 
 #ifdef __APPLE__
 #include <sys/sysctl.h>
@@ -18,16 +17,11 @@ namespace {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __APPLE__
-auto read_sysctl_size(std::string_view name) noexcept -> std::optional<std::size_t> {
-    std::array<char, 64> key{};
-    if (name.size() >= key.size()) {
-        return std::nullopt;
-    }
-    const auto copied = std::ranges::copy(name, key.begin());
-    *copied.out = '\0';
+auto read_sysctl_size(std::span<const char> name) noexcept -> std::optional<std::size_t> {
     std::uint64_t value = 0U;
     std::size_t length = sizeof(value);
-    return sysctlbyname(key.data(), &value, &length, nullptr, 0U) == 0 && value > 0U ? std::optional<std::size_t>{static_cast<std::size_t>(value)} : std::nullopt;
+    return !name.empty() && name.back() == '\0' && sysctlbyname(name.data(), &value, &length, nullptr, 0U) == 0 && value > 0U ? std::optional<std::size_t>{static_cast<std::size_t>(value)}
+                                                                                                                              : std::nullopt;
 }
 #endif
 

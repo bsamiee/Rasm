@@ -96,18 +96,16 @@ foreach(header IN LISTS inventory)
     endforeach()
 endforeach()
 
-foreach(case IN ITEMS bad_digest null_output null_error)
-    add_executable(${case} "${case}.mm")
-    target_link_libraries(${case} PRIVATE rasm-denoising::rasm-denoising "${metal_framework}" "${foundation_framework}")
-    target_compile_options(${case} PRIVATE ${warnings} -fobjc-arc)
-endforeach()
+add_executable(denoiser denoiser.mm)
+target_link_libraries(denoiser PRIVATE rasm-denoising::rasm-denoising "${metal_framework}" "${foundation_framework}")
+target_compile_options(denoiser PRIVATE ${warnings} -fobjc-arc)
 
 add_test(
     NAME bad_digest
-    COMMAND "${CMAKE_COMMAND}" "-Dconsumer=$<TARGET_FILE:bad_digest>" "-Dprefix=${CMAKE_PREFIX_PATH}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake"
+    COMMAND "${CMAKE_COMMAND}" "-Dconsumer=$<TARGET_FILE:denoiser>" "-Dprefix=${CMAKE_PREFIX_PATH}" -P "${CMAKE_CURRENT_SOURCE_DIR}/runtime.cmake"
 )
 foreach(case IN ITEMS null_output null_error)
-    add_test(NAME ${case} COMMAND ${case})
+    add_test(NAME ${case} COMMAND denoiser ${case})
 endforeach()
 foreach(case IN ITEMS bad_digest null_output null_error)
     set_tests_properties(${case} PROPERTIES TIMEOUT 120 ENVIRONMENT_MODIFICATION "DYLD_LIBRARY_PATH=unset:;DYLD_FALLBACK_LIBRARY_PATH=unset:;DYLD_INSERT_LIBRARIES=unset:")

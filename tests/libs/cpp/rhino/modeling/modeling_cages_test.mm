@@ -14,6 +14,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -94,6 +95,13 @@ auto coordinates(const ON_3dPoint& point) { return std::array{point.x, point.y, 
 
 auto coordinates(const rasm_rhino_point& point) { return std::array{point.x, point.y, point.z}; }
 
+auto editable_cage(ON_NurbsCage& cage [[clang::lifetimebound]]) -> ON_NurbsCage& { return cage; }
+
+auto editable_cage(ON_MorphControl& control [[clang::lifetimebound]]) -> ON_NurbsCage& {
+    control.m_varient = 3;
+    return control.m_nurbs_cage;
+}
+
 constexpr auto cage_control(const rasm_rhino_cage& dimensions) -> rasm_rhino_control_definition {
     return {
         .kind = rasm_rhino_control_kind_cage,
@@ -126,10 +134,11 @@ auto curved_surface() -> ON_NurbsSurface {
     REQUIRE(surface.MakeClampedUniformKnotVector(0, 1.0));
     REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
     const auto section = std::array{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{2.0, 0.0, 2.0}, ON_3dPoint{4.0, 0.0, 0.0}};
-    for (const auto [index, point] : std::views::zip(std::views::iota(0), section)) {
+    std::ranges::for_each(std::views::zip(std::views::iota(0), section), [&surface](const auto& indexed) {
+        const auto& [index, point] = indexed;
         REQUIRE(surface.SetCV(index, 0, point));
         REQUIRE(surface.SetCV(index, 1, point + ON_3dVector{0.0, 10.0, 0.0}));
-    }
+    });
     REQUIRE(surface.IsValid());
     return surface;
 }
@@ -137,14 +146,15 @@ auto curved_surface() -> ON_NurbsSurface {
 auto kinked_surface(double deviation) -> ON_NurbsSurface {
     ON_NurbsSurface surface{3, false, 3, 2, 5, 2};
     REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
-    for (const auto [index, knot] : std::views::zip(std::views::iota(0), std::array{0.0, 0.0, 0.5, 0.5, 1.0, 1.0})) {
+    std::ranges::for_each(std::views::zip(std::views::iota(0), std::array{0.0, 0.0, 0.5, 0.5, 1.0, 1.0}), [&surface](const auto& indexed) {
+        const auto& [index, knot] = indexed;
         REQUIRE(surface.SetKnot(0, index, knot));
-    }
-    for (const int index : std::views::iota(0, 10)) {
+    });
+    std::ranges::for_each(std::views::iota(0, 10), [&surface, deviation](int index) {
         const int u_index = index / 2;
         const int v_index = index % 2;
         REQUIRE(surface.SetCV(u_index, v_index, ON_3dPoint{static_cast<double>(u_index), 3.0 * v_index, u_index == 3 ? deviation : 0.0}));
-    }
+    });
     REQUIRE(surface.IsValid());
     return surface;
 }
@@ -173,9 +183,10 @@ auto line_curve(int dimension, double elevation) -> ON_NurbsCurve {
 auto mesh_strip() -> ON_Mesh {
     ON_Mesh mesh;
     const auto vertices = std::array{ON_3dPoint{0.0, 0.0, 0.0}, ON_3dPoint{2.0, 0.0, 0.0}, ON_3dPoint{6.0, 0.0, 0.0}, ON_3dPoint{0.0, 3.0, 0.0}, ON_3dPoint{2.0, 3.0, 0.0}, ON_3dPoint{6.0, 3.0, 0.0}};
-    for (const auto [index, point] : std::views::zip(std::views::iota(0), vertices)) {
+    std::ranges::for_each(std::views::zip(std::views::iota(0), vertices), [&mesh](const auto& indexed) {
+        const auto& [index, point] = indexed;
         REQUIRE(mesh.SetVertex(index, point));
-    }
+    });
     REQUIRE(mesh.SetQuad(0, 0, 1, 4, 3));
     REQUIRE(mesh.SetQuad(1, 1, 2, 5, 4));
     REQUIRE(mesh.IsValid());
@@ -186,16 +197,16 @@ auto prism_mesh() -> ON_Mesh {
     ON_Mesh mesh;
     constexpr auto ring_size = static_cast<int>(prism_ring.size());
     constexpr int vertex_count = static_cast<int>(prism_elevations.size()) * ring_size;
-    for (const int vertex_index : std::views::iota(0, vertex_count)) {
+    std::ranges::for_each(std::views::iota(0, vertex_count), [&mesh](int vertex_index) {
         const auto row = static_cast<std::size_t>(vertex_index / ring_size);
         const auto column = static_cast<std::size_t>(vertex_index % ring_size);
         const auto& point = prism_ring[column];
         REQUIRE(mesh.SetVertex(vertex_index, ON_3dPoint{point.x, point.y, point.z + prism_elevations[row]}));
-    }
-    for (const int index : std::views::iota(0, 8)) {
+    });
+    std::ranges::for_each(std::views::iota(0, 8), [&mesh](int index) {
         const int next = ((index / 4) * 4) + ((index + 1) % 4);
         REQUIRE(mesh.SetQuad(index, index, next, next + 4, index + 4));
-    }
+    });
     REQUIRE(mesh.IsValid());
     return mesh;
 }
@@ -429,16 +440,12 @@ TEST_CASE("straightening repairs near-G1 kinks within tolerance and declines unc
         const auto* const changed_brep = ON_Brep::Cast(owned.get());
         const ON_Surface* const resolved = kind == Straighten_geometry::brep ? (changed_brep != nullptr && changed_brep->m_F.Count() == 1 ? changed_brep->m_S[0] : nullptr) : surface;
         REQUIRE(resolved != nullptr);
-        if (resolved == nullptr) {
-            return;
-        }
         const ON_Surface& straightened = *resolved;
         REQUIRE(straightened.IsValid());
         CHECK_THAT(tangent_jump(straightened), WithinAbs(0.0, 1.0e-10));
         CHECK_THAT(tangent_jump(original), WithinAbs(kink, 1.0e-10));
-        for (const double parameter : {0.0, 0.25, 0.5, 0.75, 1.0}) {
-            CHECK(straightened.PointAt(parameter, 0.4).DistanceTo(original.PointAt(parameter, 0.4)) <= repair_limit);
-        }
+        std::ranges::for_each(
+            std::array{0.0, 0.25, 0.5, 0.75, 1.0}, [&](double parameter) { CHECK(straightened.PointAt(parameter, 0.4).DistanceTo(original.PointAt(parameter, 0.4)) <= repair_limit); });
     }
     SECTION("declines excessive kinks and already straight geometry") {
         const auto [deviation, limit] = GENERATE(table<double, double>({{0.01, 0.001}, {0.0, tolerance}}));
@@ -642,13 +649,14 @@ TEST_CASE("SubD edge slider detaches from source geometry, measures opposite pic
     rasm_rhino_edge_slider_track_result invalid_pick{};
     CHECK(rasm_rhino_modeling_edge_slider_track(slider.get(), {.x = nan, .y = 0.0, .z = 0.0}, {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = false, .reserved = {}}, &invalid_pick)
           == rasm_rhino_status_invalid);
-    for (const auto [amount, smoothness] : std::array{std::pair{nan, 0.0}, std::pair{0.0, nan}}) {
+    std::ranges::for_each(std::array{std::pair{nan, 0.0}, std::pair{0.0, nan}}, [&slider](const auto& parameters) {
+        const auto& [amount, smoothness] = parameters;
         void* invalid_result{};
         const auto invalid = rasm_rhino_modeling_edge_slider_slide(slider.get(), {.amount = amount, .smoothness = smoothness, .across = true, .absolute = true, .reserved = {}}, &invalid_result);
         const std::unique_ptr<ON_Geometry> rejected{static_cast<ON_Geometry*>(invalid_result)};
         CHECK(invalid == rasm_rhino_status_invalid);
         CHECK(rejected == nullptr);
-    }
+    });
 
     void* result{};
     const auto slid = rasm_rhino_modeling_edge_slider_slide(slider.get(), {.amount = 0.0, .smoothness = 0.0, .across = true, .absolute = true, .reserved = {}}, &result);
@@ -696,33 +704,28 @@ TEST_CASE("a coplanar cage preserves the degenerate axis through construction an
     REQUIRE(knots.Count() == 10);
     const auto controls = homogeneous_points(values);
     const auto points = controls | std::views::transform([](const ON_4dPoint& point) { return ON_3dPoint{point}; });
-    for (const auto [actual, expected] : std::views::zip(readback.box_corners, definition.box_corners)) {
+    std::ranges::for_each(std::views::zip(readback.box_corners, definition.box_corners), [](const auto& paired) {
+        const auto& [actual, expected] = paired;
         CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
-    }
+    });
     CHECK(std::ranges::all_of(points, [](const ON_3dPoint& point) { return point.z == 3.0; }));
 }
 
 TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice and all eight corners", "[modeling][cages]", ON_NurbsCage, ON_MorphControl) {
     const auto corners = std::bit_cast<std::array<ON_3dPoint, 8>>(box.box_corners);
     TestType geometry;
-    auto& cage = [&]<typename Geometry>(Geometry& subject) -> ON_NurbsCage& {
-        if constexpr (std::same_as<Geometry, ON_NurbsCage>) {
-            return subject;
-        } else {
-            subject.m_varient = 3;
-            return subject.m_nurbs_cage;
-        }
-    }(geometry);
+    auto& cage = editable_cage(geometry);
     REQUIRE(cage.Create(corners.data(), 2, 3, 2, 2, 3, 4));
     REQUIRE(cage.MakeRational());
-    const auto lattice = std::views::iota(0, 24) | std::views::transform([](int index) { return std::tuple{index / 12, (index / 4) % 3, index % 4}; }) | std::ranges::to<std::vector>();
+    const auto lattice = std::views::indices(24) | std::views::transform([](int index) { return std::tuple{index / 12, (index / 4) % 3, index % 4}; });
     const auto point_at = [](int iu, int iv, int iw) { return ON_3dPoint{1.0 + (4.0 * iu), 2.0 + (3.0 * iv), 3.0 + (2.0 * iw) + (iu * iv)}; };
     const auto weight_at = [](int iu, int iv, int iw) { return 1.0 + iu + (2.0 * iv) + (3.0 * iw); };
-    for (const auto [iu, iv, iw] : lattice) {
+    std::ranges::for_each(lattice, [&](const auto& indices) {
+        const auto& [iu, iv, iw] = indices;
         const auto point = point_at(iu, iv, iw);
         const auto weight = weight_at(iu, iv, iw);
         REQUIRE(cage.SetCV(iu, iv, iw, ON_4dPoint{point.x * weight, point.y * weight, point.z * weight, weight}));
-    }
+    });
     REQUIRE(cage.IsValid());
     rasm_rhino_cage received{};
     ON_SimpleArray<double> values;
@@ -738,9 +741,10 @@ TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice 
     const auto expected_points = lattice | std::views::transform([&](const auto& at) { return std::apply(point_at, at); });
     const auto expected_weights = lattice | std::views::transform([&](const auto& at) { return std::apply(weight_at, at); });
     CHECK_THAT(weights, approx_vec(expected_weights, tolerance, 0.0));
-    for (const auto [actual, expected] : std::views::zip(points, expected_points)) {
+    std::ranges::for_each(std::views::zip(points, expected_points), [](const auto& paired) {
+        const auto& [actual, expected] = paired;
         CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
-    }
+    });
     const std::array expected_corners{
         ON_3dPoint{1.0, 2.0, 3.0},
         ON_3dPoint{5.0, 2.0, 3.0},
@@ -752,14 +756,16 @@ TEMPLATE_TEST_CASE("cage read preserves a nonsymmetric rational control lattice 
         ON_3dPoint{1.0, 8.0, 9.0},
     };
     const std::array corner_indices{0, 12, 20, 8, 3, 15, 23, 11};
-    for (const auto [index, expected] : std::views::zip(corner_indices, expected_corners)) {
+    std::ranges::for_each(std::views::zip(corner_indices, expected_corners), [&points](const auto& paired) {
+        const auto& [index, expected] = paired;
         CHECK_THAT(coordinates(points[index]), approx_vec(coordinates(expected), tolerance, 0.0));
-    }
-    if constexpr (std::same_as<TestType, ON_NurbsCage>) {
-        for (const auto [actual, expected] : std::views::zip(received.box_corners, expected_corners)) {
-            CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
-        }
-    }
+    });
+    const auto readback_corners = std::span{received.box_corners};
+    const auto checked_corners = readback_corners.first(std::same_as<TestType, ON_NurbsCage> ? readback_corners.size() : 0UZ);
+    std::ranges::for_each(std::views::zip(checked_corners, expected_corners), [](const auto& paired) {
+        const auto& [actual, expected] = paired;
+        CHECK_THAT(coordinates(actual), approx_vec(coordinates(expected), tolerance, 0.0));
+    });
 }
 
 TEST_CASE("cage reader refuses wrong morph variants and morph control refuses invalid localizers", "[modeling][cages]") {
@@ -836,14 +842,15 @@ TEST_CASE("morph localizers restrict deformation using their specified geometry"
         std::array{none, none, full},
         std::array{full, full, attenuated},
     };
-    for (const auto [probe, expected] : std::views::zip(probes, displacement[std::to_underlying(kind)])) {
+    std::ranges::for_each(std::views::zip(probes, displacement[std::to_underlying(kind)]), [&](const auto& paired) {
+        const auto& [probe, expected] = paired;
         CAPTURE(kind, probe.x, probe.y, probe.z);
         const auto moved = morph.MorphPoint(probe);
         CHECK_THAT(moved.x, WithinAbs(probe.x, tolerance));
         CHECK_THAT(moved.y, WithinAbs(probe.y, tolerance));
         CHECK(moved.z - probe.z >= expected.Min());
         CHECK(moved.z - probe.z <= expected.Max());
-    }
+    });
 }
 
 }

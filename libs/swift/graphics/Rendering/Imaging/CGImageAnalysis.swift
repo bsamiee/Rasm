@@ -2,7 +2,7 @@ internal import Accelerate
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-public import Encoding
+internal import Encoding
 internal import Foundation
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -42,7 +42,7 @@ private struct RGBByteLayout {
 extension CGImage {
     // --- [SCALING]
 
-    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> CGImage {
+    public func scaled(longestSide: Int, using context: CIContext? = nil) throws(ImagingError) -> CGImage {
         let refusal = "Scale \(width)x\(height)"
         let longest = max(width, height)
         switch (min(width, height), longestSide) {
@@ -79,7 +79,7 @@ extension CGImage {
 
     // --- [DRAW_COMPARISON]
 
-    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> Bool {
+    public func drew(after first: CGImage, _ second: CGImage, using context: CIContext? = nil) throws(ImagingError) -> Bool {
         switch (first.width, first.height, second.width, second.height, self === second) {
         case (width, height, width, height, false) where width > 0 && height > 0:
             switch drewInProvider(after: first, second) {
@@ -137,7 +137,7 @@ extension CGImage {
         }
     }
 
-    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(DomainError<ImagingReason>) -> Bool {
+    private func drewWithCoreImage(after first: CGImage, _ second: CGImage, context: CIContext) throws(ImagingError) -> Bool {
         let subject = "Drawn \(width)x\(height)"
         let stripHeight = min(height, 32)
         let bytesPerColumn = stripHeight * 3 * MemoryLayout<SIMD4<Float>>.stride
@@ -147,7 +147,7 @@ extension CGImage {
         }
         let a = CIImage(cgImage: first), b = CIImage(cgImage: second), c = CIImage(cgImage: self)
         let stripPixels = width * stripHeight
-        return try DomainError<ImagingReason>.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
+        return try ImagingError.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
             try withUnsafeTemporaryAllocation(of: SIMD4<Float>.self, capacity: stripPixels * 3) { pixels in
                 let before = unsafe pixels.baseAddress.unsafelyUnwrapped
                 let reference = unsafe before + stripPixels
@@ -171,7 +171,7 @@ extension CGImage {
 
     // --- [CONTRAST]
 
-    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(DomainError<ImagingReason>) -> [Float] {
+    public func contrasts(in regions: [CGRect], using context: CIContext? = nil) throws(ImagingError) -> [Float] {
         let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         let clipped = regions.lazy.map { bounds.intersection($0).integral }
         switch clipped.first(where: \.hasFinitePixels) {
@@ -218,7 +218,7 @@ extension CGImage {
         }
     }
 
-    private func contrastsWithCoreImage(in regions: some Sequence<CGRect>, context: CIContext) throws(DomainError<ImagingReason>) -> [Float] {
+    private func contrastsWithCoreImage(in regions: some Sequence<CGRect>, context: CIContext) throws(ImagingError) -> [Float] {
         let subject = "Contrast \(width)x\(height)"
         let weights = CIVector(x: CGFloat(rec709.R_Yp), y: CGFloat(rec709.G_Yp), z: CGFloat(rec709.B_Yp), w: 0)
         let matrix = CIFilter.colorMatrix()
@@ -227,13 +227,13 @@ extension CGImage {
         matrix.rVector = weights
         let range = CIFilter.areaMinMaxRed()
         range.inputImage = matrix.outputImage
-        return try regions.map { region throws(DomainError<ImagingReason>) in
+        return try regions.map { region throws(ImagingError) in
             switch region {
             case let region where region.hasFinitePixels:
                 range.extent = region
                 switch range.outputImage {
                 case let output?:
-                    return try DomainError<ImagingReason>.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
+                    return try ImagingError.catching(subject: subject, as: { (error: any Error) in .renderFailed(error as NSError) }) {
                         var pixel = SIMD4<Float>.zero
                         try unsafe context.renderFloatRGBA(output, into: &pixel, bounds: output.extent)
                         return pixel.y - pixel.x

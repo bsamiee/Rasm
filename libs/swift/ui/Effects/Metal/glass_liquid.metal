@@ -17,8 +17,6 @@
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_tint_color, const half4 arg_rim_color, const float material) {
 #pragma METAL fp math_mode(fast)
     const shader_clear_glass_uniforms uniforms = load_uniforms<shader_clear_glass_uniforms>(ptr, size);
-    const float4 tint_color = unpremultiply(float4(arg_tint_color));
-    const float4 rim_color = unpremultiply(float4(arg_rim_color));
     const bool placed = metal::all(uniforms.bounds.zw > 0.0F);
     const float4 frame = placed ? float4(bounds.xy + uniforms.bounds.xy, uniforms.bounds.zw) : bounds;
     const float2 half_size = swiftui_rect_half_size(frame);
@@ -34,7 +32,8 @@
         const float3 normal = safe_normalize(float3(-local / metal::max(half_size, 1.0F), 1.0F));
         const float dispersion = uniforms.dispersion * rim;
         const float depth = metal::max(half_size.x, half_size.y) * uniforms.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
-        const Optical_refraction optics = {packed_float3(normal), depth, metal::max(uniforms.refractive_index, 1.0F), dispersion, Optical_material(uint(material))};
+        const auto medium = Optical_material(uint(material));
+        const Optical_refraction optics{packed_float3(normal), depth, optical_reference_ior(medium, uniforms.refractive_index), dispersion, medium};
         const float2 source = optical_refraction_position(position, optics, optics.base_ior);
         const half4 refracted = depth != 0.0F && dispersion != 0.0F ? half4(spectral_refraction(sample, position, optics)) : sample(source);
         const auto scattered = [&] {
@@ -51,12 +50,11 @@
         };
         const half4 frosted = uniforms.frost > 0.0F ? scattered() : refracted;
 
-        const half4 tint = premultiply(half4(tint_color));
-        const half4 edge = premultiply(half4(rim_color), half(sdf_aa_stroke(distance, uniforms.rim_width, px_w)));
-        const half4 glass = blend_normal_premul(blend_normal_premul(frosted, tint), edge);
+        const half4 edge = arg_rim_color * half(sdf_aa_stroke(distance, uniforms.rim_width, px_w));
+        const half4 glass = blend_normal_premul(blend_normal_premul(frosted, arg_tint_color), edge);
         const float fresnel = dielectric_fresnel(normal.z, optics.base_ior);
-        const half4 lit = screen_surface(glass, half3(rim_color.rgb) * half(rim * uniforms.specular_strength * fresnel));
-        return dithered(lit, position);
+        const half4 lit = optical_highlight(glass, arg_rim_color.rgb, rim * uniforms.specular_strength * fresnel);
+        return optical_dither(lit, position);
     };
     return coverage > 0.0F ? metal::mix(base, glazed(), half(coverage)) : base;
 }
@@ -65,33 +63,26 @@
     const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device void* const ptr, const int size, const half4 arg_tint_color, const half4 arg_rim_color, const float material) {
 #pragma METAL fp math_mode(fast)
     const shader_liquid_lens_uniforms uniforms = load_uniforms<shader_liquid_lens_uniforms>(ptr, size);
-    const float4 tint_color = unpremultiply(float4(arg_tint_color));
-    const float4 rim_color = unpremultiply(float4(arg_rim_color));
     const bool placed = metal::all(uniforms.extent > 0.0F);
     const float4 region = metal::all(uniforms.bounds.zw > 0.0F) ? float4(bounds.xy + uniforms.bounds.xy, uniforms.bounds.zw) : bounds;
     const float4 frame = placed ? float4(bounds.xy + uniforms.center, uniforms.extent) : float4(swiftui_rect_center(region), swiftui_rect_half_size(region));
     const float2 local = position - frame.xy;
-    const auto field = [&](const float2 at)
-                           __attribute__((always_inline)) { return sdf_shape_distance(at, frame.zw, float4(uniforms.corner_radius), (uniforms.flags & shader_clear_glass_flags_continuous) != 0U); };
-    const float distance = field(local);
+    const Rounded_lens lens{frame.zw, uniforms.corner_radius, uniforms.thickness, (uniforms.flags & shader_clear_glass_flags_continuous) != 0U};
+    const float distance = lens.distance(local);
     const float pixel_width = swiftui_pixel_width(position);
     const float coverage = sdf_aa_fill(distance, pixel_width);
     const half4 base = swiftui_sample_inside(layer, position, bounds);
     const auto refracted = [&]() -> half4 {
-        constexpr float2 eps = float2(0.75F, 0.0F);
-        const float bezel = metal::max3(uniforms.corner_radius, 0.25F * metal::min(frame.z, frame.w), eps.x);
-        const float4 edge = metal::smoothstep(-bezel, 0.0F, float4(field(local + eps.xy), field(local - eps.xy), field(local + eps.yx), field(local - eps.yx)));
-        const float4 height = metal::sqrt(metal::max(1.0F - edge * edge, 0.0F));
-        const float2 tilt = (height.yw - height.xz) * uniforms.thickness;
-        const float3 normal = safe_normalize(float3(tilt, 2.0F * eps.x));
+        const Optical_surface surface = convex_lens_surface(lens, local, float2(distance, pixel_width));
         const auto sample = [&](const float2 point) { return swiftui_sample_clamped(layer, point, bounds); };
-        const Optical_refraction optics = {packed_float3(normal), uniforms.thickness * 12.0F, metal::max(uniforms.refractive_index, 1.0F), uniforms.dispersion, Optical_material(uint(material))};
-        const half4 spectral = metal::any(tilt != 0.0F) ? half4(spectral_refraction(sample, position, optics)) : base;
-        const float fresnel = dielectric_fresnel(normal.z, optics.base_ior) * uniforms.fresnel_strength;
+        const auto medium = Optical_material(uint(material));
+        const float index = optical_reference_ior(medium, uniforms.refractive_index);
+        const half4 spectral = planar_lens_refraction(sample, position, base, surface, {medium, index, uniforms.dispersion});
+        const float fresnel = dielectric_fresnel(surface.normal.z, index) * uniforms.fresnel_strength;
         const float glow = optical_diagonal_band(local, frame.zw, float3(uniforms.band_angle, uniforms.band_width, uniforms.corner_radius));
-        const half4 rim = premultiply(half4(rim_color), half(metal::saturate(sdf_aa_stroke(distance, 1.5F, pixel_width) * fresnel)));
-        const half4 lens = blend_normal_premul(blend_normal_premul(spectral, premultiply(half4(tint_color))), rim);
-        return screen_surface(lens, half3(rim_color.rgb) * half(glow * fresnel * 0.5F));
+        const half4 rim = arg_rim_color * half(metal::saturate(sdf_aa_stroke(distance, 1.5F * pixel_width, pixel_width) * fresnel));
+        const half4 glass = blend_normal_premul(blend_normal_premul(spectral, arg_tint_color), rim);
+        return optical_highlight(glass, arg_rim_color.rgb, glow * fresnel * 0.5F);
     };
     return coverage > 0.0F ? metal::mix(base, refracted(), half(coverage)) : base;
 }

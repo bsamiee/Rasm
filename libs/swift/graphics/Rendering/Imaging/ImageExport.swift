@@ -1,7 +1,7 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import Darwin
-public import Encoding
+internal import Encoding
 public import Foundation
 public import ImageIO
 internal import System
@@ -54,11 +54,11 @@ public enum ImageEncodingRange: Sendable {
         self.byteCount = byteCount
     }
 
-    static func make(byteCount: Int) throws(DomainError<ImagingReason>) -> MappedStagingRegion {
+    static func make(byteCount: Int) throws(ImagingError) -> MappedStagingRegion {
         let fileName = "imaging-export-\(UUID().uuidString).bin"
         let directory = URL.temporaryDirectory
         let path = (FilePath(directory) ?? FilePath(directory.path(percentEncoded: false))).appending(fileName)
-        return try DomainError<ImagingReason>.catching(subject: fileName, as: { (error: any Error) in .exportFailed(error as NSError) }) {
+        return try ImagingError.catching(subject: fileName, as: { (error: any Error) in .exportFailed(error as NSError) }) {
             let descriptor = try FileDescriptor.open(path, .readWrite, options: [.create, .exclusiveCreate, .closeOnExec], permissions: .ownerReadWrite)
             return try descriptor.closeAfter {
                 switch unsafe path.withPlatformString({ pointer in unsafe Darwin.unlink(pointer) }) {
@@ -81,13 +81,13 @@ public enum ImageEncodingRange: Sendable {
 
     deinit { unsafe munmap(baseAddress, byteCount) }
 
-    func renderStrip(_ image: CIImage, using context: CIContext, byteOffset: Int, bytesPerRow: Int, bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace) throws(DomainError<ImagingReason>) {
+    func renderStrip(_ image: CIImage, using context: CIContext, byteOffset: Int, bytesPerRow: Int, bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace) throws(ImagingError) {
         let destinationPointer = unsafe baseAddress.advanced(by: byteOffset)
         let destination = unsafe CIRenderDestination(bitmapData: destinationPointer, width: Int(bounds.width), height: Int(bounds.height), bytesPerRow: bytesPerRow, format: format)
         destination.colorSpace = colorSpace
         destination.alphaMode = .premultiplied
         destination.isFlipped = true
-        _ = try DomainError<ImagingReason>.catching(subject: "ImageExport", as: { (error: any Error) in .renderFailed(error as NSError) }) {
+        _ = try ImagingError.catching(subject: "ImageExport", as: { (error: any Error) in .renderFailed(error as NSError) }) {
             try context.startTask(toRender: image, from: bounds, to: destination, at: .zero).waitUntilCompleted()
         }
     }
@@ -121,8 +121,8 @@ public enum ImageStreamExporter: Sendable {
     public static func export(
         _ revision: RasterRevision, to destinationURL: URL, as type: UTType? = nil, region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil,
         context: CIContext? = nil, compressionQuality: Double = 0.92, maximumStripBytes: Int = 4_194_304, range: ImageEncodingRange = .preserve, metadata: Metadata = .preserve,
-        optimizeColorForSharing: Bool = true
-    ) throws(DomainError<ImagingReason>) {
+        optimizeColorForSharing: Bool = true, embedThumbnail: Bool = false, auxiliaryData: [CFString: CFDictionary] = [:]
+    ) throws(ImagingError) {
         let subject = destinationURL.lastPathComponent.isEmpty ? destinationURL.absoluteString : destinationURL.lastPathComponent
         try checkImagingCancellation(subject: subject)
         let (extent, width, height) = try revision.pixelBounds(in: region).finitePixelExtent(subject: subject)
@@ -142,18 +142,12 @@ public enum ImageStreamExporter: Sendable {
             case .remove: nil
             case .replace(let supplied): supplied
             }
-        let adjustedMetadata = sourceMetadata.flatMap(CGImageMetadataCreateMutableCopy).map { metadata in
-            _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, NSNumber(value: CGImagePropertyOrientation.up.rawValue))
-            _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelXDimension, NSNumber(value: width))
-            _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelYDimension, NSNumber(value: height))
-            return metadata
-        }
         let resolvedSpace = colorSpace ?? revision.outputColorSpace(for: layout)
         let renderContext = context ?? ImagingContextCache.displayP3
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
-        try withImageDestination(to: destinationURL, as: targetType, count: 1) { destination, _ throws(DomainError<ImagingReason>) in
+        try withImageDestination(to: destinationURL, as: targetType, count: 1) { destination, file, subject throws(ImagingError) in
             let staging = try MappedStagingRegion.make(byteCount: totalBytes)
-            _ = try stride(from: 0, to: height, by: stripRows).map { stripStart throws(DomainError<ImagingReason>) in
+            _ = try stride(from: 0, to: height, by: stripRows).map { stripStart throws(ImagingError) in
                 try checkImagingCancellation(subject: subject)
                 let rowCount = min(stripRows, height - stripStart)
                 let yOrigin = extent.maxY - CGFloat(stripStart + rowCount)
@@ -164,7 +158,10 @@ public enum ImageStreamExporter: Sendable {
             try checkImagingCancellation(subject: subject)
             switch staging.makeCGImage(width: width, height: height, bytesPerRow: bytesPerRow, layout: layout, colorSpace: resolvedSpace) {
             case let cgImage?:
-                try destination.write(cgImage, subject: subject, compressionQuality: compressionQuality, range: range, metadata: adjustedMetadata, optimizeColorForSharing: optimizeColorForSharing)
+                try destination.write(
+                    cgImage, subject: subject, compressionQuality: compressionQuality, range: range, metadata: sourceMetadata, orientation: .up,
+                    optimizeColorForSharing: optimizeColorForSharing, embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
+                ) { CGImageSourceCreateWithURL(file as CFURL, nil) }
             case nil: throw .init(subject: subject, reason: .exportFailed(nil))
             }
         }
@@ -174,9 +171,7 @@ public enum ImageStreamExporter: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RasterRevision {
-    @concurrent public func preview(
-        maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil
-    ) async throws(DomainError<ImagingReason>) -> CGImage {
+    @concurrent public func preview(maximumPixelDimension: Int, in region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) async throws(ImagingError) -> CGImage {
         let subject = "RasterRevision"
         switch maximumPixelDimension {
         case 1...: ()
@@ -209,7 +204,9 @@ extension RasterRevision {
 
 private let supportedImageTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
 
-func withImageDestination(to url: URL, as type: UTType, count: Int, _ write: (CGImageDestination, String) throws(DomainError<ImagingReason>) -> Void) throws(DomainError<ImagingReason>) {
+func withImageDestination(
+    to url: URL, as type: UTType, count: Int, options: CFDictionary? = nil, _ write: (CGImageDestination, URL, String) throws(ImagingError) -> Void
+) throws(ImagingError) {
     let subject = url.lastPathComponent.isEmpty ? url.absoluteString : url.lastPathComponent
     let manager = FileManager.default
     try checkImagingCancellation(subject: subject)
@@ -217,13 +214,13 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, _ write: (CG
     case (true, true, true): ()
     default: throw .init(subject: subject, reason: .exportFailed(nil))
     }
-    let staging = try DomainError<ImagingReason>.catching(subject: subject, as: { (error: any Error) in .exportFailed(error as NSError) }) {
+    let staging = try ImagingError.catching(subject: subject, as: { (error: any Error) in .exportFailed(error as NSError) }) {
         try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
     }
     defer { try? manager.removeItem(at: staging) }
     let file = staging.appending(path: url.lastPathComponent)
-    switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, nil) {
-    case let destination?: try write(destination, subject)
+    switch CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, count, options) {
+    case let destination?: try write(destination, file, subject)
     case nil: throw .init(subject: subject, reason: .exportFailed(nil))
     }
     try checkImagingCancellation(subject: subject)
@@ -243,13 +240,16 @@ func withImageDestination(to url: URL, as type: UTType, count: Int, _ write: (CG
 
 extension CGImage {
     public func encodedData(
-        as type: UTType = .png, compressionQuality: Double = 0.92, range: ImageEncodingRange = .preserve, metadata: CGImageMetadata? = nil, optimizeColorForSharing: Bool = true
-    ) throws(DomainError<ImagingReason>) -> Data {
+        as type: UTType = .png, compressionQuality: Double = 0.92, range: ImageEncodingRange = .preserve, metadata: CGImageMetadata? = nil, optimizeColorForSharing: Bool = true,
+        embedThumbnail: Bool = false, auxiliaryData: [CFString: CFDictionary] = [:]
+    ) throws(ImagingError) -> Data {
         let encoded = NSMutableData()
-        switch CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) {
+        switch supportedImageTypes.contains(type.identifier) ? CGImageDestinationCreateWithData(encoded, type.identifier as CFString, 1, nil) : nil {
         case let destination?:
             try destination.write(
-                self, subject: "\(type.identifier) \(width)x\(height)", compressionQuality: compressionQuality, range: range, metadata: metadata, optimizeColorForSharing: optimizeColorForSharing)
+                self, subject: "\(type.identifier) \(width)x\(height)", compressionQuality: compressionQuality, range: range, metadata: metadata, orientation: nil,
+                optimizeColorForSharing: optimizeColorForSharing, embedThumbnail: embedThumbnail, auxiliaryData: auxiliaryData
+            ) { CGImageSourceCreateWithData(encoded as Data as CFData, nil) }
             return encoded as Data
         case nil: throw .init(subject: type.identifier, reason: .exportFailed(nil))
         }
@@ -258,15 +258,49 @@ extension CGImage {
 
 extension CGImageDestination {
     fileprivate func write(
-        _ image: CGImage, subject: String, compressionQuality: Double, range: ImageEncodingRange, metadata: CGImageMetadata?, optimizeColorForSharing: Bool
-    ) throws(DomainError<ImagingReason>) {
+        _ image: CGImage, subject: String, compressionQuality: Double, range: ImageEncodingRange, metadata: CGImageMetadata?, orientation: CGImagePropertyOrientation?,
+        optimizeColorForSharing: Bool, embedThumbnail: Bool, auxiliaryData: [CFString: CFDictionary], reopen: () -> CGImageSource?
+    ) throws(ImagingError) {
+        let hasGainMap = auxiliaryData[kCGImageAuxiliaryDataTypeHDRGainMap] != nil || auxiliaryData[kCGImageAuxiliaryDataTypeISOGainMap] != nil
+        switch (range, hasGainMap) {
+        case (.sdr, true), (.isoHDR, true), (.isoGainMap, true): throw .init(subject: subject, reason: .invalidInput("An auxiliary gain map requires the preserve range"))
+        default: break
+        }
+        let adjustedMetadata = metadata.flatMap(CGImageMetadataCreateMutableCopy).map { metadata in
+            _ = orientation.map { value in CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyTIFFDictionary, kCGImagePropertyTIFFOrientation, NSNumber(value: value.rawValue)) }
+            _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelXDimension, NSNumber(value: image.width))
+            _ = CGImageMetadataSetValueMatchingImageProperty(metadata, kCGImagePropertyExifDictionary, kCGImagePropertyExifPixelYDimension, NSNumber(value: image.height))
+            let tiff = kCGImageMetadataPrefixTIFF as String
+            [("\(tiff):ImageWidth", image.width), ("\(tiff):ImageLength", image.height)].forEach { path, value in
+                let path = path as CFString
+                switch CGImageMetadataCopyTagWithPath(metadata, nil, path) {
+                case .some: _ = CGImageMetadataSetValueWithPath(metadata, nil, path, NSNumber(value: value))
+                case nil: break
+                }
+            }
+            return metadata
+        }
         var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: min(max(compressionQuality, 0), 1), kCGImageDestinationOptimizeColorForSharing: optimizeColorForSharing]
         properties[kCGImageDestinationEncodeRequest] = range.request
-        CGImageDestinationAddImageAndMetadata(self, image, metadata, properties as CFDictionary)
+        properties[kCGImageDestinationEmbedThumbnail] = embedThumbnail ? true : nil
+        properties[kCGImagePropertyOrientation] = adjustedMetadata == nil ? nil : orientation?.rawValue
+        CGImageDestinationAddImageAndMetadata(self, image, adjustedMetadata, properties as CFDictionary)
+        let auxiliaryImages = auxiliaryData.sorted { ($0.key as String) < ($1.key as String) }
+        auxiliaryImages.forEach { kind, data in CGImageDestinationAddAuxiliaryDataInfo(self, kind, data) }
         try finish(subject: subject)
+        switch auxiliaryImages.isEmpty ? nil : reopen() {
+        case let source?:
+            let index = CGImageSourceGetPrimaryImageIndex(source)
+            switch auxiliaryImages.first(where: { kind, _ in CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, index, kind) == nil }) {
+            case let (missing, _)?: throw .init(subject: subject, reason: .invalidInput("ImageIO could not embed auxiliary data of type \(missing)"))
+            case nil: break
+            }
+        case nil where auxiliaryImages.isEmpty: break
+        case nil: throw .init(subject: subject, reason: .exportFailed(nil))
+        }
     }
 
-    func finish(subject: String) throws(DomainError<ImagingReason>) {
+    func finish(subject: String) throws(ImagingError) {
         switch CGImageDestinationFinalize(self) {
         case true: ()
         case false: throw .init(subject: subject, reason: .exportFailed(nil))

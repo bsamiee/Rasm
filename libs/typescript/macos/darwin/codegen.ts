@@ -59,7 +59,7 @@ runMain(
         const artifacts = path.join(workspace, '.artifacts', 'darwin');
         yield* Effect.all([fs.makeDirectory(cache, { recursive: true }), fs.makeDirectory(artifacts, { recursive: true })], { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: 'darwin-sdk.' });
-        yield* run('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--product', PRODUCT, '--force-resolved-versions', '--disable-index-store']);
+        yield* run('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--product', PRODUCT, '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store']);
         const [products, clangxx, sdkPath] = yield* Effect.all([capture('swift', ['build', '--package-path', workspace, '--configuration', 'release', '--show-bin-path']), capture('xcrun', ['--find', 'clang++']), capture('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])], { concurrency: 'unbounded' }).pipe(
             Effect.map(([bin, compiler, sysroot]) => [bin.trim(), compiler.trim(), sysroot.trim()] as const),
         );

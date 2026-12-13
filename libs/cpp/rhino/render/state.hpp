@@ -20,7 +20,7 @@ public:
     explicit State(std::uint32_t first_pool);
     ~State();
 
-    auto pause(std::uint32_t expected_changes, bool wait_cursor) -> std::expected<rasm_rhino_handle, Refusal>;
+    auto pause(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rasm_rhino_handle, Refusal>;
 
     auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal>;
 

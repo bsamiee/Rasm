@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "../effects/particle_flow.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
@@ -24,12 +25,6 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     return float4(random.xy, random.z * life, life);
 }
 
-static inline auto flow_vector(const texture2d<float> vectors, const float2 at) -> float2 {
-    constexpr sampler lookup(coord::normalized, address::clamp_to_edge, filter::linear);
-    const float2 sample = vectors.sample(lookup, at).xy;
-    return select(float2(0.0F), sample, isfinite(sample));
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] auto flow_trails_seed(
@@ -44,10 +39,11 @@ static inline auto flow_vector(const texture2d<float> vectors, const float2 at) 
     const texture2d<float> vectors [[texture(0)]],
     const uint index [[thread_position_in_grid]]) -> void {
     const float4 state = previous[index];
-    const float2 start = flow_vector(vectors, state.xy);
-    const float2 middle = state.xy + start * (step.x * 0.5F);
-    const auto integrate = [&]() { return state.xy + flow_vector(vectors, middle) * step.x; };
-    const float2 position = all(isfinite(middle)) ? integrate() : float2(NAN);
+    const auto velocity = [&](const float2 at) {
+        const float2 sample = particle_flow_sample(vectors, at).xy;
+        return select(float2(0.0F), sample, isfinite(sample));
+    };
+    const float2 position = particle_flow_step(state.xy, step.x, velocity);
     const float age = state.z + step.y;
     const bool alive = age < state.w && all(position >= 0.0F) && all(position <= 1.0F);
     const auto respawn = [&]() {

@@ -95,7 +95,7 @@ public static class Booleans {
 
     // --- [OPERANDS]
 
-    internal static IO<Seq<Grouped<T, int>>> Mapped<T>(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
+    private static IO<Seq<Grouped<T, int>>> Mapped<T>(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : GeometryBase =>
         from answered in Products.Many(() => call(), required: false, member, line)
         from map in IO.lift(Conversions.Required(answered.Out, member: member, line: line))
         let inputs = toSeq(map).Strict()

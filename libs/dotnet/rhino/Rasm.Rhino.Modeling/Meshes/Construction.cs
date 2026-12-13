@@ -58,15 +58,23 @@ public static class MeshConstruction {
     public static IO<Mesh> QuadRemesh(QuadSource source, QuadRemeshParameters parameters, Seq<Curve> guides, Option<IProgress<int>> progress) =>
         from remeshed in source.Switch(
             (Parameters: parameters, Guides: guides, Progress: progress.ValueUnsafe()),
-            brep: static (state, brep) => IO.lift(env => Mesh.QuadRemeshBrep(brep, state.Parameters, state.Guides, state.Progress, env.Token)),
-            mesh: static (state, mesh) => IO.lift(env => mesh.QuadRemesh(Seq<int>(), state.Parameters, state.Guides, state.Progress, env.Token)),
+            brep: static (state, brep) => IO.lift<Mesh?>(env => Mesh.QuadRemeshBrep(brep, state.Parameters, state.Guides, state.Progress, env.Token)),
+            mesh: static (state, mesh) => QuadRemeshMesh(mesh, [], state.Parameters, state.Guides, state.Progress),
             blocks: static (state, parts) =>
                 from joined in use(static () => new Mesh())
                 from appended in IO.lift(() => joined.Append(parts))
-                from merged in IO.lift(env => joined.QuadRemesh(parts.Scan(0, static (faces, part) => faces + part.Faces.Count), state.Parameters, state.Guides, state.Progress, env.Token))
+                from merged in QuadRemeshMesh(joined, parts.Scan(0, static (faces, part) => faces + part.Faces.Count), state.Parameters, state.Guides, state.Progress)
                 select merged)
         from mesh in Products.Of(() => remeshed)
         select mesh;
+
+    private static IO<Mesh?> QuadRemeshMesh(Mesh mesh, Seq<int> blocks, QuadRemeshParameters parameters, Seq<Curve> guides, IProgress<int>? progress) =>
+        IO.lift<Mesh?>(env => {
+            using Mesh? withNormals = mesh.Normals.Count == mesh.Vertices.Count ? null : mesh.DuplicateMesh();
+            return from indexed in Fault.Unless(withNormals is null || (withNormals.Normals.ComputeNormals() && withNormals.Normals.Count == withNormals.Vertices.Count),
+                       RhinoReason.Invalid, mesh.ObjectType)
+                   select (withNormals ?? mesh).QuadRemesh(blocks, parameters, guides, progress, env.Token);
+        });
 
     public static IO<Mesh> ShrinkWrap(ShrinkWrapSource source, ShrinkWrapParameters parameters) =>
         from wrapped in IO.lift(env => source.Switch(
@@ -104,9 +112,34 @@ public static class MeshConstruction {
         from refined in IO.lift(env => refinement.Switch(
             (Mesh: mesh, Settings: new RefinementSettings { Level = level, NakedEdgeMode = nakedEdgeMode, ContinueRequest = env.Token }),
             catmullClark: static (at, _) => Mesh.CreateRefinedCatmullClarkMesh(at.Mesh, at.Settings),
-            loop: static (at, of) => Mesh.CreateRefinedLoopMesh(at.Mesh, of.Formula, at.Settings)))
+            loop: static (at, of) => at.Settings is { Level: > 0, NakedEdgeMode: CreaseEdges.NakedFixed }
+                ? RefineFixedLoop(at.Mesh, of.Formula, at.Settings)
+                : Mesh.CreateRefinedLoopMesh(at.Mesh, of.Formula, at.Settings)))
         from product in Products.Of(() => refined)
         select product;
+
+    private static Mesh RefineFixedLoop(Mesh mesh, LoopFormula formula, RefinementSettings settings) {
+        RefinementSettings single = new() { Level = 1, NakedEdgeMode = CreaseEdges.NakedSmooth, ContinueRequest = settings.ContinueRequest };
+        return Enumerable.Range(0, settings.Level).Aggregate(mesh, (previous, _) => {
+            using Mesh? intermediate = ReferenceEquals(previous, mesh) ? null : previous;
+            Mesh refined = Mesh.CreateRefinedLoopMesh(previous, formula, single);
+            try {
+                bool[] naked = previous.GetNakedEdgePointStatus();
+                bool hasTextures = refined.TextureCoordinates.Count > 0;
+                foreach ((int target, int source) in Enumerable.Range(0, previous.Vertices.Count)
+                    .DistinctBy(index => previous.Vertices[index]).Index().Where(pair => naked[pair.Item])) {
+                    refined.Vertices[target] = previous.Vertices[source];
+                    if (hasTextures)
+                        refined.TextureCoordinates[target] = previous.TextureCoordinates[source];
+                }
+                refined.RebuildNormals();
+                return refined;
+            } catch {
+                refined.Dispose();
+                throw;
+            }
+        });
+    }
 
     // --- [DERIVED]
 

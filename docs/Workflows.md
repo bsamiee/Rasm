@@ -20,8 +20,9 @@ CI runs on pull requests, pushes to `main`, and dispatches. Dispatch input `unca
 
 Runner setup follows the toolchain each job uses.
 
-- Linux and macOS use Forge’s `nix-env` action with the matrix’s `ci-*` shell. Jobs run the matching `nix run .#<shell>-setup -- <steps>` app
-- Apple toolchain setup selects Xcode, checks the SDK and verifies Metal for jobs that request it
+- Linux and macOS use Forge’s `nix-env` action with the matrix shell, and jobs call `dev-setup <steps>` to reuse the environment the runner loaded
+- Apple toolchain setup selects Xcode, checks the SDK, and verifies Metal for jobs that request it
+- Swift CI and native release jobs require the complete project graph, and a missing analyzer or unreadable report stops the job
 - Windows toolchain setup uses Node, pnpm, MSVC and the Windows SDK, then selects `ci-rust` or `ci-dotnet`
 - Windows setup installs the frozen pnpm workspace and adds `node_modules/.bin` to PATH. The .NET variant builds the MSBuild graph analyzer
 - Top-level `permissions: {}` leaves grants to jobs. Cache authentication and cloud identity use job-scoped OIDC where configured
@@ -30,6 +31,9 @@ Runner setup follows the toolchain each job uses.
 
 Use [Infrastructure](Infrastructure.md) for cache service ownership.
 
+- Runners hold a temporary Nix profile until the job ends
+- Pulumi sets `UNREAL_RUNNER_TEMP` from Derby’s temporary directory in the host inventory
+- Unreal mounts `UNREAL_RUNNER_TEMP` at the same path, so the host daemon follows the profile link
 - Forge’s Nix action uses Niks3 for toolchain closures when a cache URL is available. CI leaves the private URL empty on fork pull requests
 - GitHub Actions caches pnpm store, NuGet downloads, and vcpkg binary archives. The steps run during provisioning and finish before dependency setup
 - Nx task results use the configured remote cache with write access on main pushes and read access on other CI events when a token is available
@@ -42,7 +46,7 @@ Dispatch Host tests on `main` with a suite name.
 - `rhino-windows` installs the matching Rhino release on `windows-2025` with licensed access
 - `rhino-macos`, `metal`, and `blender-ui` use Apple silicon runners labeled `rhino-licensed`, `metal`, and `blender-ui`
 - `rhino-macos` and `blender-ui` require the active Aqua session. The Blender UI job resolves the installed app before entering the Nix shell
-- `blender` uses the pinned Linux host from `ci-blender` and runs the extension and Darkroom suites headless
+- `blender` job uses the Blender shell’s pinned Linux host and runs extension and Darkroom suites headless
 
 ## [05]-[DEPLOY]
 

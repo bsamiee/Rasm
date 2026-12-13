@@ -28,11 +28,34 @@ public sealed record Overlay(BoundingBox Bounds, Action<DisplayPipeline> Draw) {
     // --- [IMAGES]
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) =>
-        from handle in image.Acquire()
-        select new Overlay(BoundingBox.Empty, pipeline => Session.Run(
-            () => Native.Invoke<Unit>(pipeline.Viewport.Id, (session, _) =>
-                NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, destination(pipeline))), unit));
+    public static unsafe IO<Overlay> Image(DisplayImage image, Func<DisplayPipeline, Rectangle> destination) {
+        return from handle in image.Acquire()
+               from failures in IO.lift(static () => Ref(HashMap<Guid, Rectangle>()))
+               select new Overlay(BoundingBox.Empty, pipeline => Session.Run(() => Render(pipeline, handle, failures), unit));
+
+        Fin<Unit> Render(DisplayPipeline pipeline, rasm_rhino_handle handle, LanguageExt.Ref<HashMap<Guid, Rectangle>> failures) {
+            Guid viewport = pipeline.Viewport.Id;
+            Rectangle area = destination(pipeline);
+            Option<Rectangle> current = Some(area);
+            Option<Rectangle> previous = failures.Value.Find(viewport);
+            Fin<Unit>? drawn = previous == current && image is DisplayImage.Svg
+                ? null
+                : Native.Invoke<Unit>((viewport, area), (session, _) =>
+                    NativeMethods.rasm_rhino_display_image_draw(session, (void*)Interop.NativeNonConstPointer(pipeline), handle, area));
+            HashMap<Guid, Rectangle> Commit(HashMap<Guid, Rectangle> rows) => drawn switch {
+                Fin<Unit>.Fail => rows.AddOrUpdate(viewport, area),
+                _ when rows.Find(viewport) == previous => rows.Remove(viewport),
+                _ => rows,
+            };
+            Fin<Unit> Report(HashMap<Guid, Rectangle> prior) => prior.Find(viewport) == current ? unit : drawn ?? unit;
+            return drawn switch {
+                null => unit,
+                Fin<Unit>.Fail when previous == current => unit,
+                Fin<Unit>.Succ when previous.IsNone => drawn,
+                _ => failures.Exchange(Commit).RunSafe().Bind(Report),
+            };
+        }
+    }
 
     // --- [OVERLAYS]
 
@@ -179,6 +202,9 @@ public abstract class RenderState {
         private Seq<Action<DisplayPipelineAttributes>> Edits { get; } = edits;
         private rasm_rhino_frame_push_flags Options { get; } = options;
 
+        public bool SavesDepthAfterClear(FrameState inner) =>
+            Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth_in_place) && inner.Options.HasFlag(rasm_rhino_frame_push_flags.clears_depth);
+
         public FrameState Then(FrameState next) => new(
             next.Projected | Projected,
             next.Lighting | Lighting,
@@ -267,6 +293,7 @@ public abstract class RenderState {
         (Option<FrameState> Frame, Action<DisplayPipeline> Body) plan = states.FoldBack(
             (Frame: Option<FrameState>.None, Body: draw),
             static (next, state) => state switch {
+                FrameState frame when next.Frame.Exists(frame.SavesDepthAfterClear) => (Some(frame), WithinFrame(next.Frame, next.Body)),
                 FrameState frame => (Some(next.Frame.Match(Some: frame.Then, None: () => frame)), next.Body),
                 Managed managed => (None, AroundManaged(managed, WithinFrame(next.Frame, next.Body))),
                 _ => throw new UnreachableException(),

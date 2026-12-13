@@ -13,6 +13,7 @@ uv roots and the Python version each resolves:
 
 Rules each uv root follows:
 - Each root declares its interpreter constraint in `requires-python` and resolves dependencies in its own `uv.lock`
+- Nix shells give uv the compiler, SDK, headers, and libraries for native wheels, and other tools keep each project's compiler settings
 - Blender workspace members include external directories for Darkroom, hosted suites, and standalone imaging benchmarks
 - Blender resolves shared Python 3.13 libraries through `{ workspace = "../../.." }`
 - Darkroom is a virtual member with `package = false`. Blender installs its extension ZIP
@@ -69,6 +70,9 @@ nix run .#blender-setup -- blender
 ```
 
 - Each setup runs locked uv sync for all workspace members and installs the `dev` and `test` default groups into that workspace’s `.venv`
+- Run `dev-setup uv` in the default shell or `dev-setup blender` in the Blender shell to sync the selected environment
+- `dev-setup` registers the selected interpreter at `.venv/.nix`, which cleanup keeps for the editor
+- Each workspace's `tool.uv.environments` decides where `dev-setup` offers sync, and ARM Linux gets interpreters and uv with no workspace environment
 - Enter `nix develop .#blender` for manual Blender commands from the checkout root. Forge shells route Blender member directories through `flakenv`
 - Nix supplies the matching CPython, uv, and native libraries. The default shell supplies Ruff, ty, and Tombi
 - Nix-backed uv uses `UV_PYTHON_DOWNLOADS=never` and `UV_PYTHON_PREFERENCE=only-system`. Blender loads the extension with its embedded CPython

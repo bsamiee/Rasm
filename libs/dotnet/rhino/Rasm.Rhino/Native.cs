@@ -217,10 +217,10 @@ internal static unsafe class Native {
     [SupportedOSPlatform("macos")]
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static void Released(void* context) =>
-        Session.Run(Fin<Unit> () => {
+        ignore(Try.lift(() => Session.Run(Fin<Unit> () => {
             Free(GCHandle<object>.FromIntPtr((nint)context));
             return unit;
-        }, unit);
+        }, unit)).Run());
 
     private static void Free(GCHandle<object> context) {
         using GCHandle<object> held = context;

@@ -16,5 +16,5 @@
         }
     },
     "additionalProperties": true,
-    "description": "Installs an unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it"
+    "description": "Loads the unpacked Chrome extension build into the running Chrome through chrome-devtools"
 }

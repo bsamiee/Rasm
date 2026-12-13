@@ -19,14 +19,6 @@ public enum NotchPresentation: Equatable, Sendable {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public enum SurfaceCornerPolicy: Equatable, Sendable {
-    case themed(SurfaceRadiusTier)
-    case concentric
-    case concentricMinimum(CGFloat)
-    case fixed(CGFloat)
-    case capsule(maximumRadius: CGFloat?)
-}
-
 public struct SurfaceCornerRadii: Equatable, Sendable {
     public let topLeft: CGFloat?
     public let topRight: CGFloat?
@@ -62,14 +54,9 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
     }
 
     func resolved(in theme: Theme) -> Self {
-        let corners: SurfaceCornerPolicy =
-            switch cornerPolicy {
-            case .themed(let tier): theme.surface.usesConcentricCorners ? .concentricMinimum(theme.radii.value(for: tier)) : .fixed(theme.radii.value(for: tier))
-            default: cornerPolicy
-            }
-        return Self(
-            glassStyle: glassStyle, cornerPolicy: corners, cornerRadii: cornerRadii, interaction: interaction.isInteractive(in: theme.surface, isEnabled: true) ? .interactive : .passive,
-            hasShadow: hasShadow, tint: tint)
+        Self(
+            glassStyle: glassStyle, cornerPolicy: cornerPolicy.resolved(in: theme), cornerRadii: cornerRadii,
+            interaction: interaction.isInteractive(in: theme.surface, isEnabled: true) ? .interactive : .passive, hasShadow: hasShadow, tint: tint)
     }
 
     var role: SurfaceConfiguration.GlassRole { glassStyle == .clear ? .clearPanel : .panel }
@@ -77,14 +64,7 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
     func usesNativeGlass(in theme: Theme, reduceTransparency: Bool) -> Bool { glassStyle != nil && theme.surface.usesGlass(reduceTransparency: reduceTransparency) && theme.surface.glass[role] == nil }
 
     func outline(in direction: LayoutDirection) -> ConcentricRectangle {
-        let uniform: Edge.Corner.Style =
-            switch cornerPolicy {
-            case .themed(let tier): .fixed(Theme.default.radii.value(for: tier))
-            case .concentric: .concentric
-            case .concentricMinimum(let minimum): .concentric(minimum: .fixed(max(0, minimum)))
-            case .fixed(let radius): .fixed(max(0, radius))
-            case .capsule(let maximum): .fixed(max(0, maximum ?? .infinity))
-            }
+        let uniform = cornerPolicy.cornerStyle
         let leadingIsLeft = direction == .leftToRight
         func style(_ radius: CGFloat?) -> Edge.Corner.Style { radius.map { .fixed(max(0, $0)) } ?? uniform }
         return switch cornerRadii {
@@ -92,7 +72,7 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
             ConcentricRectangle(
                 topLeadingCorner: style(leadingIsLeft ? radii.topLeft : radii.topRight), topTrailingCorner: style(leadingIsLeft ? radii.topRight : radii.topLeft),
                 bottomLeadingCorner: style(leadingIsLeft ? radii.bottomLeft : radii.bottomRight), bottomTrailingCorner: style(leadingIsLeft ? radii.bottomRight : radii.bottomLeft))
-        case nil: ConcentricRectangle(corners: uniform)
+        case nil: ConcentricRectangle(corners: uniform, isUniform: true)
         }
     }
 }

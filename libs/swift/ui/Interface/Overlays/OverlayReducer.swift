@@ -25,7 +25,7 @@ public enum OverlayEvent: Equatable, Sendable {
     case requestDismiss(id: UUID, reason: OverlayCloseReason, disablesAnimations: Bool, now: OverlayInstant)
     case interact(id: UUID, mountID: UUID, reason: OverlayCloseReason, now: OverlayInstant)
     case requestDismissUnlessBeingReplaced(id: UUID, now: OverlayInstant)
-    case dismissAll(lane: OverlayLane?, now: OverlayInstant)
+    case dismissAll(lane: OverlayLane?, disablesAnimations: Bool = false, now: OverlayInstant)
     case escapePressed(mountID: UUID, now: OverlayInstant)
     case panelEscapePressed(id: UUID, now: OverlayInstant)
     case disarmEscape(id: UUID)
@@ -48,7 +48,7 @@ public enum OverlayEvent: Equatable, Sendable {
     var timestamp: OverlayInstant? {
         switch self {
         case .submit(_, let now), .install(_, _, let now), .didPresent(_, _, let now), .didRemove(_, _, let now), .requestDismiss(_, _, _, let now), .interact(_, _, _, let now),
-            .requestDismissUnlessBeingReplaced(_, let now), .dismissAll(_, let now), .escapePressed(_, let now), .panelEscapePressed(_, let now), .closeVetoResolved(_, _, _, let now),
+            .requestDismissUnlessBeingReplaced(_, let now), .dismissAll(_, _, let now), .escapePressed(_, let now), .panelEscapePressed(_, let now), .closeVetoResolved(_, _, _, let now),
             .hoverChanged(_, _, _, let now), .cancel(_, _, let now), .panelExposure(_, _, let now), .readingHeldChanged(_, _, let now), .wakeupFired(let now), .attach(_, _, _, _, let now),
             .setActive(_, _, _, _, let now), .detach(_, let now), .setSuspended(_, let now), .setRenderActivity(_, let now), .acquireLease(_, _, _, let now), .releaseLease(_, let now),
             .invalidate(let now), .ownerReleased(let now):
@@ -190,6 +190,7 @@ public struct OverlaySlotEntry: Identifiable, Equatable, Sendable {
     fileprivate var panelExposure: OverlayPanelExposure?
     fileprivate var pendingAnnouncement: AttributedString?
     fileprivate var veto: Veto?
+    fileprivate(set) var closeRequest: OverlayCloseReason?
 
     public var id: UUID { request.id }
     public var isInstalled: Bool { installation == .installed }
@@ -311,9 +312,7 @@ public struct OverlayReducerState: Equatable, Sendable {
     public var orderedEntries: [OverlaySlotEntry] { entriesWithSlots.map(\.entry).sorted(by: Self.rendersBehind) }
 
     var entriesWithSlots: some BidirectionalCollection<(slotID: UUID, entry: OverlaySlotEntry)> {
-        routes.values.lazy.flatMap { route in
-            route.slots.lazy.flatMap { slot, entries in entries.lazy.map { (slotID: slot, entry: $0) } }
-        }
+        routes.values.lazy.flatMap { route in route.slots.lazy.flatMap { slot, entries in entries.lazy.map { (slotID: slot, entry: $0) } } }
     }
 
     fileprivate var canvasProjection: CanvasProjection {
@@ -327,9 +326,7 @@ public struct OverlayReducerState: Equatable, Sendable {
     private static func rendersBehind(_ lhs: OverlaySlotEntry, _ rhs: OverlaySlotEntry) -> Bool { (lhs.request.band, lhs.request.position) < (rhs.request.band, rhs.request.position) }
 
     private func frontmost(where includes: @escaping (OverlaySlotEntry) -> Bool) -> OverlaySlotEntry? {
-        entriesWithSlots.reversed().lazy.map(\.entry).filter { entry in
-            entry.request.backend == .inWindow && entry.isInstalled && includes(entry)
-        }.max(by: Self.rendersBehind)
+        entriesWithSlots.reversed().lazy.map(\.entry).filter { entry in entry.request.backend == .inWindow && entry.isInstalled && includes(entry) }.max(by: Self.rendersBehind)
     }
 
     private func topInteractiveEntry(blockedBy modal: UUID?) -> OverlaySlotEntry? {
@@ -450,7 +447,7 @@ public enum OverlayReducer: Sendable {
                 default: requestDismiss(id: id, reason: .programmatic)
                 }
             case .cancel(let id, let disablesAnimations, _): cancel(id: id, disablesAnimations: disablesAnimations)
-            case .dismissAll(let lane, _): dismissAll(in: lane)
+            case .dismissAll(let lane, let disablesAnimations, _): dismissAll(in: lane, disablesAnimations: disablesAnimations)
             case .escapePressed(let mountID, _) where state.mountID == mountID && state.acceptsInput: escape(state.topInteractiveEntry)
             case .panelEscapePressed(let id, _): escape(state.entry(id: id).flatMap { entry in entry.request.backend == .inWindow ? nil : entry })
             case .disarmEscape(let id): setEscapeArmed(id: id, isArmed: false)
@@ -629,7 +626,7 @@ public enum OverlayReducer: Sendable {
                     effects.append(.evaluateCloseVeto(id: id, reason: reason))
                     touchedLanes.append(location.route.lane)
                 case (true, .some): break
-                case (false, _): depart(id, reason: reason.endReason, disablesAnimations: disablesAnimations)
+                case (false, _): depart(id, reason: reason.endReason, disablesAnimations: disablesAnimations, closeRequest: reason)
                 }
                 refresh()
             default: break
@@ -642,12 +639,16 @@ public enum OverlayReducer: Sendable {
             case (var entry?, let veto?, let location?) where entry.phase == .awaitingCloseVeto(reason):
                 effects.append(.publishEvent(.vetoEvaluated(id: id, reason: reason, decision: decision)))
                 switch decision {
-                case .allow: depart(id, reason: reason.endReason, disablesAnimations: veto.disablesAnimations)
+                case .allow: depart(id, reason: reason.endReason, disablesAnimations: veto.disablesAnimations, closeRequest: reason)
                 case .refuse:
                     entry.veto = nil
                     entry.phase = veto.wasPresented ? .presented : .presenting
                     state.replace(entry, at: location)
                     setEscapeArmed(id: id, isArmed: false)
+                    switch entry.request.backend {
+                    case .panel where entry.isInstalled: effects.append(.presentBackend(id: id, backend: entry.request.backend, placement: entry.request.placement))
+                    case .panel, .inWindow: break
+                    }
                     effects.append(.publishPhase(id: id, phase: entry.phase))
                     touchedLanes.append(location.route.lane)
                 }
@@ -664,14 +665,20 @@ public enum OverlayReducer: Sendable {
             refresh()
         }
 
-        private mutating func dismissAll(in lane: OverlayLane?) {
+        private mutating func dismissAll(in lane: OverlayLane?, disablesAnimations: Bool) {
             let routes = state.routes.filter { route, _ in lane == nil || route.lane == lane }
             routes.forEach { route, queue in queue.waiting.ids.forEach { removeWaiter($0, route: route, reason: .dismissed) } }
-            routes.values.flatMap(\.entries).filter(\.phase.isLive).forEach { entry in depart(entry.id, reason: .dismissed, disablesAnimations: false) }
+            routes.values.flatMap(\.entries).forEach { entry in
+                switch (entry.phase, entry.request.backend) {
+                case (.dismissing, .panel) where disablesAnimations: effects.append(.dismissBackend(id: entry.id, animated: false))
+                case let (phase, _) where phase.isLive: depart(entry.id, reason: .dismissed, disablesAnimations: disablesAnimations)
+                default: break
+                }
+            }
             refresh()
         }
 
-        private mutating func depart(_ id: UUID, reason: OverlayEndReason, disablesAnimations: Bool, holdsReplacedSlot: Bool = false) {
+        private mutating func depart(_ id: UUID, reason: OverlayEndReason, disablesAnimations: Bool, holdsReplacedSlot: Bool = false, closeRequest: OverlayCloseReason? = nil) {
             switch (state.entry(id: id), state.location(of: id)) {
             case (var entry?, let location?) where entry.phase.isLive:
                 let route = location.route
@@ -682,6 +689,7 @@ public enum OverlayReducer: Sendable {
                 settleReplacement(for: entry, route: route, slot: location.slotID)
                 let occupied = state.routes[route].map { queue in queue.occupiedSlots(policy: queue.queue(fallback: fallback(for: route))) } ?? 0
                 entry.phase = .dismissing(reason)
+                entry.closeRequest = closeRequest
                 entry.veto = nil
                 entry.isReadingHeld = false
                 entry.isHovered = false

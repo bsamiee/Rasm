@@ -60,9 +60,9 @@ public struct Pasteboard: Encodable, Sendable {
 extension Pasteboard {
     // --- [READING]
 
-    public init(reading: Bool, from name: NSPasteboard.Name = .general) async throws(DomainError<AutomationReason>) { self = try await Self.read(name, reading: reading, attempts: 3) }
+    public init(reading: Bool, from name: NSPasteboard.Name = .general) async throws(AutomationError) { self = try await Self.read(name, reading: reading, attempts: 3) }
 
-    private static func read(_ name: NSPasteboard.Name, reading: Bool, attempts: Int) async throws(DomainError<AutomationReason>) -> Self {
+    private static func read(_ name: NSPasteboard.Name, reading: Bool, attempts: Int) async throws(AutomationError) -> Self {
         let board = NSPasteboard(name: name)
         let (changeCount, accessBehavior, types) = (board.changeCount, board.accessBehavior, board.types ?? [])
         let content: Content? =
@@ -73,12 +73,12 @@ extension Pasteboard {
             case (nil, .default), (nil, .alwaysAllow): board.string(forType: .string).map(Content.text(value:))
             @unknown default: .withheld
             }
-        let detected: Result<(Set<__NSPasteboardDetectionPattern>, UTType?), DomainError<AutomationReason>> =
+        let detected: Result<(Set<__NSPasteboardDetectionPattern>, UTType?), AutomationError> =
             switch content {
             case .concealed: .success(([], nil))
             case .text, .withheld, nil:
-                await Result { () async throws(DomainError<AutomationReason>) in
-                    try await DomainError<AutomationReason>.catching(subject: name.rawValue) {
+                await Result { () async throws(AutomationError) in
+                    try await AutomationError.catching(subject: name.rawValue) {
                         async let found = NSPasteboard(name: name).__detectPatterns(forPatterns: detecting)
                         async let file = types.contains(.fileURL) ? NSPasteboard(name: name).detectedMetadata(for: [\.contentType]).contentType : nil
                         return try await (found, file)
@@ -96,13 +96,11 @@ extension Pasteboard {
 
     // --- [WRITING]
 
-    static func write(_ text: String, to name: NSPasteboard.Name) throws(DomainError<AutomationReason>) {
+    static func write(_ text: String, to name: NSPasteboard.Name) throws(AutomationError) {
         let board = NSPasteboard(name: name)
         _ = board.prepareForNewContents(with: .currentHostOnly)
-        switch board.setString(text, forType: .string) {
-        case true: break
-        case false: throw .init(subject: name.rawValue, reason: .refused)
-        }
+        let written: Result<Void, AutomationError> = board.setString(text, forType: .string) ? .success(()) : .failure(.init(subject: name.rawValue, reason: .refused))
+        try written.get()
     }
 
     // --- [LOCATION]

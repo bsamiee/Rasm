@@ -22,7 +22,8 @@ public sealed record ApplicationSetting<T>(string Section, string Key) where T :
     public IO<Unit> Write(T value) => Preference.WriteSettings([Change(value)]);
 
     public ApplicationSettingChange Change(T value) =>
-        new(from supported in IO.lift(SettingOverloads<T>.Supported)
+        new((Section, Key),
+            from supported in IO.lift(SettingOverloads<T>.Supported)
             let node = Node
             from source in node.Created
             from writable in IO.lift(Fault.Unless(!(source.TryGetSettingIsReadOnly(Key, out bool locked) && locked), RhinoReason.Unwritable, Key))
@@ -31,7 +32,9 @@ public sealed record ApplicationSetting<T>(string Section, string Key) where T :
 }
 
 public sealed class ApplicationSettingChange {
-    internal ApplicationSettingChange(IO<Option<IO<Unit>>> prepare) => Prepare = prepare;
+    internal ApplicationSettingChange((string Section, string Key) address, IO<Option<IO<Unit>>> prepare) => (Address, Prepare) = (address, prepare);
+
+    internal (string Section, string Key) Address { get; }
 
     internal IO<Option<IO<Unit>>> Prepare { get; }
 }
@@ -124,7 +127,7 @@ public static class Preference {
         select settings;
 
     public static IO<Unit> WriteSettings(Seq<ApplicationSettingChange> changes) =>
-        (from writes in Products.Each(changes.Map(static change => change.Prepare))
+        (from writes in Products.Each(toSeq(changes.Reverse().DistinctBy(static change => change.Address).Reverse()).Map(static change => change.Prepare))
          let pending = writes.Somes()
          from committed in when(!pending.IsEmpty, Products.Each(pending).Map(unit)
              .Finally(IO.lift(static () => PlugIn.FlushSettingsSavedQueue()))).As()

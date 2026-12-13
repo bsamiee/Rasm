@@ -16,6 +16,7 @@ enum DragKind: Hashable, Sendable {
 enum DragInput: Sendable {
     case tap(TapEventSample)
     case sample(DragSample)
+    case windowChanged(CGWindowID, WindowRecord?)
     case refresh
     case cancel
 }
@@ -87,9 +88,21 @@ struct DragEnvironmentSnapshot: Equatable, Sendable {
     var displays: [DisplayFrame] = []
     var zonesByDisplay: [DisplayFrame.ID: ZoneLayout] = [:]
     var windows: [WindowRecord] = []
-    var focusedWindow: WindowSnapshot?
     var dropZones: DropPrecedence?
+    var dropZonesByDisplay: [DisplayFrame.ID: DropPrecedence] = [:]
     var missionControlActive = false
+}
+
+struct DragDropTarget: Hashable, Sendable {
+    let id: WindowSnapshot.ID
+    let ownerPID: pid_t
+    let bounds: CGRect
+    let zone: DropZone
+
+    init(_ window: WindowRecord, at cursor: CGPoint) {
+        (id, ownerPID, bounds) = (.init(rawValue: window.id), window.ownerPID, window.bounds)
+        zone = DropZone(at: cursor, in: bounds)
+    }
 }
 
 struct DragSample: Equatable, Sendable {
@@ -119,20 +132,30 @@ struct DragMonitor: Sendable {
         let latest: DragSample
         let targets: (snap: EdgeSnapState?, drop: DropZone?, anchor: (displayID: DisplayFrame.ID, index: Int)?)?
 
-        var observesNativeMovement: Bool {
-            switch (origin.dragKind, origin.isModifierDrag, targets) {
-            case (.move, false, .some): true
-            case (.move, _, _), (.resize, _, _): false
-            }
+        var observesNativeMovement: Bool { !origin.isModifierDrag && targets != nil }
+
+        private func window(in environment: DragEnvironmentSnapshot) -> WindowRecord? { environment.windows.first { $0.id == origin.windowID?.rawValue && $0.bounds.isFiniteNonEmpty } }
+
+        func updatingWindow(_ id: CGWindowID, with record: WindowRecord?) -> Self {
+            let windows = origin.dragKind == .move && id != origin.windowID?.rawValue ? latest.environment.windows : []
+            return windows.firstIndex { $0.id == id }.map { index in
+                let sample = latest.with { sample in
+                    switch record {
+                    case let record? where record.id == id && record.bounds.isFiniteNonEmpty: sample.environment.windows[index] = record
+                    default: sample.environment.windows.remove(at: index)
+                    }
+                }
+                return Self(origin: origin, latest: sample, targets: targets)
+            } ?? self
         }
 
         func verifiedNativeMovement(in environment: DragEnvironmentSnapshot, toward cursor: CGPoint) -> Bool {
-            let id = origin.windowID?.rawValue
-            let initial = origin.environment.windows.first { $0.id == id }
-            let current = environment.windows.first { $0.id == id }
-            return switch (initial, current) {
+            switch (window(in: origin.environment), window(in: environment)) {
             case let (initial?, current?) where initial.ownerPID == current.ownerPID:
-                (current.bounds.minX - initial.bounds.minX) * (cursor.x - origin.cursor.x) + (current.bounds.minY - initial.bounds.minY) * (cursor.y - origin.cursor.y) > 0
+                switch origin.dragKind {
+                case .move: (current.bounds.minX - initial.bounds.minX) * (cursor.x - origin.cursor.x) + (current.bounds.minY - initial.bounds.minY) * (cursor.y - origin.cursor.y) > 0
+                case .resize: true
+                }
             default: false
             }
         }
@@ -163,18 +186,14 @@ struct DragMonitor: Sendable {
                 case (.began, .move), (.changed, .move), (.ended, .move): sample.environment
                 case (.cancelled, _), (_, .resize): DragEnvironmentSnapshot()
                 }
-            let drop: DropZone? = desktop.dropZones.flatMap { _ in
-                let frame =
-                    desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.contains(cursor) }?.bounds
-                    ?? desktop.focusedWindow.flatMap { window in window.id != origin.windowID && window.frame.contains(cursor) ? window.frame : nil }
-                return frame.map { DropZone(at: cursor, in: $0) }
-            }
             let displays = desktop.displays.filter(\.isUsable)
-            let display: DisplayFrame? =
-                switch (desktop.dropZones, drop) {
-                case (.preferred, _?): nil
-                case (.preferred, nil), (.alongside, _), (nil, _): DisplayFrame.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
+            let display = DisplayFrame.containing(cursor, in: displays, previous: targets?.snap?.displayID, velocity: velocity)
+            let precedence = display.flatMap { desktop.dropZonesByDisplay[$0.id] } ?? desktop.dropZones
+            let drop = precedence.flatMap { _ in
+                desktop.windows.first { window in window.id != origin.windowID?.rawValue && window.bounds.isFiniteNonEmpty && window.bounds.contains(cursor) }.map {
+                    DragDropTarget($0, at: cursor)
                 }
+            }
             let zones = policy.enableZoneSnap ? desktop.zonesByDisplay : [:]
             let surface = { (id: DisplayFrame.ID) -> (layout: ZoneLayout, bounds: CGRect)? in
                 zones[id].flatMap { layout in displays.first { display in display.id == id }.map { display in (layout: layout, bounds: display.usableBounds) } }
@@ -194,16 +213,22 @@ struct DragMonitor: Sendable {
                     return ZoneLayout.combinedZonesRect(across: selections).map { frame in ZonePreview(layoutID: layout.id, zoneIndices: selections.flatMap(\.indices), frame: frame) }
                 }
             }
-            let snap = display.flatMap { display in
+            let snap = (precedence == .preferred && drop != nil ? nil : display).flatMap { display in
                 EdgeSnapState.resolve(
                     cursor: cursor, on: display, mode: policy.snapMode, velocity: velocity, otherDisplays: displays.filter { other in other.id != display.id }, previous: targets?.snap,
                     policy: policy.snapPolicy)
             }
+            let nativeResize: WindowRecord? =
+                switch (origin.dragKind, origin.isModifierDrag, sample.outcome) {
+                case (.resize, false, .began): window(in: origin.environment)
+                case (.resize, false, .ended): window(in: sample.environment)
+                default: nil
+                }
             let event = DragHoverEvent(
                 windowID: origin.windowID, cursor: cursor, phase: sample.outcome, velocity: velocity, modifiers: sample.modifierMask.modifiers, dragKind: origin.dragKind,
-                deltaFromOrigin: CGVector(dx: cursor.x - origin.cursor.x, dy: cursor.y - origin.cursor.y), isModifierDrag: origin.isModifierDrag, multiZoneSpanningRequested: spanning,
-                snapPreview: snap, zonePreview: zone, dropZone: drop)
-            return (event, Self(origin: origin, latest: sample, targets: (snap, drop, anchor)))
+                deltaFromOrigin: CGVector(dx: cursor.x - origin.cursor.x, dy: cursor.y - origin.cursor.y), isModifierDrag: origin.isModifierDrag, nativeResize: nativeResize,
+                multiZoneSpanningRequested: spanning, snapPreview: snap, zonePreview: zone, dropTarget: drop)
+            return (event, Self(origin: origin, latest: sample, targets: (snap, drop?.zone, anchor)))
         }
     }
 
@@ -235,11 +260,13 @@ struct DragMonitor: Sendable {
             switch input {
             case .tap(let tap): follow(tap, policy: policy, in: environment)
             case .sample(let sample): (sample, false)
+            case .windowChanged: (nil, false)
             case .refresh: (drag?.latest.with { sample in (sample.phase, sample.environment) = (.changed, environment(sample.cursor)) }, false)
             case .cancel: (drag?.latest.with { sample in sample.phase = .cancelled }, false)
             }
         switch input {
         case .sample(let sample) where sample.outcome == .began: drag = Drag(origin: sample, latest: sample, targets: nil)
+        case .windowChanged(let id, let record): drag = drag?.updatingWindow(id, with: record)
         case .tap, .sample, .refresh, .cancel: break
         }
         latestSample = sample ?? latestSample

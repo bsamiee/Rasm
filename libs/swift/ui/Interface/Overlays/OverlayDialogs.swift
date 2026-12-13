@@ -107,7 +107,7 @@ private struct DialogCard<BodyContent: View, Actions: View>: View {
                 Spacer(minLength: 0)
                 actions()
             }
-        }.padding(theme.spacing.lg).frame(minWidth: width.lowerBound, maxWidth: width.upperBound).surface(.panel, in: theme.radii.concentricShape(tier: .panel))
+        }.padding(theme.spacing.lg).frame(minWidth: width.lowerBound, maxWidth: width.upperBound).surface(.panel, in: theme.surfaceShape(.panel))
     }
 }
 
@@ -177,7 +177,7 @@ struct ChoiceDialogCard<Item: Identifiable & Sendable, Row: View>: View {
                     }
                 }.padding(.horizontal, theme.spacing.sm)
             }.frame(maxHeight: 320)
-        }.padding(.bottom, theme.spacing.sm).frame(minWidth: 280, maxWidth: 460).surface(.panel, in: theme.radii.concentricShape(tier: .panel))
+        }.padding(.bottom, theme.spacing.sm).frame(minWidth: 280, maxWidth: 460).surface(.panel, in: theme.surfaceShape(.panel))
     }
 }
 
@@ -198,6 +198,6 @@ struct OverlayHUDCard: View {
                 case nil: EmptyView()
                 }
             }
-        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.radii.concentricShape(tier: .pill)).accessibilityElement(children: .combine)
+        }.padding(.horizontal, theme.spacing.md).padding(.vertical, theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.pill)).accessibilityElement(children: .combine)
     }
 }

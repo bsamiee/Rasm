@@ -75,7 +75,7 @@ struct MetricKitReports: Service {
             ]
             let entry: (level: Logging.Logger.Level, message: Logging.Logger.Message, tree: CallStackTree)?
             switch report.result {
-            case .crash(let crash): entry = (.critical, "Crash reported by MetricKit", crash.callStackTree)
+            case .crash: entry = nil
             case .hang(let hang): entry = (.error, "Hang of \(hang.hangDuration.formatted()) reported by MetricKit", hang.callStackTree)
             case .cpuException(let exception):
                 let (cpu, sampled): (String, String) = (exception.totalCPUTime.formatted(), exception.totalSampledTime.formatted())

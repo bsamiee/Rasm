@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
+using MetalFX;
+using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -20,18 +22,37 @@ public sealed class ScalerCoreImagePresenterTests {
 
     [TestMethod]
     public void MetalFxSpatialTemporalAndTemporalDenoisedScaleCleanlyAndValidateBounds() {
+        IMTLDevice? device = MTLDevice.SystemDefault;
+        Assert.IsNotNull(device);
         PixelExtent low = PixelExtent.Validated(64, 64).ThrowIfFail();
         PixelExtent high = PixelExtent.Validated(128, 128).ThrowIfFail();
-        Vector4[] color = [.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 64 * 64)];
-        Vector4[] zeros = [.. Enumerable.Repeat(new Vector4(0f, 0f, 0f, 1f), 64 * 64)];
-        Vector4[] depth = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), 64 * 64)];
-        Vector4[] normal = [.. Enumerable.Repeat(new Vector4(0f, 0f, 1f, 1f), 64 * 64)];
+        int pixels = low.Width * low.Height;
+        Vector4[] color = [.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), pixels)];
+        Vector4[] zeros = [.. Enumerable.Repeat(new Vector4(0f, 0f, 0f, 1f), pixels)];
+        Vector4[] depth = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), pixels)];
+        Vector4[] normal = [.. Enumerable.Repeat(new Vector4(0f, 0f, 1f, 1f), pixels)];
         PixelPass colorPass = MetalTests.Data(color, low).Opaque;
 
-        for (int round = 0; round < 3; round++) {
-            PixelFrame spatial = PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Spatial(UpscaleColorMode.Linear)), high).Run();
-            Assert.AreEqual(high, spatial.Extent);
-            Assert.AreEqual(0.5f, spatial.View.Span[64, 64].X, 5e-2f);
+        UpscaleMethod.Spatial spatialMode = new(UpscaleColorMode.Linear);
+        PixelPass spatialPass = new PixelPass.Upscaled(colorPass, high, spatialMode);
+        if (MTLFXSpatialScalerDescriptor.SupportsDevice(device)) {
+            for (int round = 0; round < 3; round++) {
+                PixelFrame spatial = PassEncoder.Rendered(spatialPass, high).Run();
+                Assert.AreEqual(high, spatial.Extent);
+                Assert.AreEqual(0.5f, spatial.View.Span[high.Height / 2, high.Width / 2].X, 5e-2f);
+            }
+
+            using PassEncoder encoder = PassEncoder.For(device).Run();
+            using IMTLTexture source = MetalTests.Texture(device, low, color);
+            using IMTLTexture shared = RenderTarget(device, high);
+            PixelPass boundSpatialPass = new PixelPass.Upscaled(new PixelPass.Frame(), high, spatialMode);
+            using MPSCommandBuffer command = encoder.Encode(boundSpatialPass, new FrameTextures(source, shared, [])).Run();
+            command.Commit();
+            command.WaitUntilCompleted();
+            Assert.AreEqual(MTLCommandBufferStatus.Completed, command.Status);
+            Assert.IsTrue(MetalTests.Read(shared, high).All(pixel => Vector4.Distance(pixel, color[0]) <= 5e-2f));
+        } else {
+            MetalTests.AssertFailedReason(PassEncoder.Rendered(spatialPass, high).RunSafe(), MetalReason.Missing);
         }
 
         TemporalHistory history = new();
@@ -39,17 +60,28 @@ public sealed class ScalerCoreImagePresenterTests {
         TemporalInputs inputs = new(history, MetalTests.Data(depth, low).Opaque, MetalTests.Data(zeros, low).Opaque, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) {
             Exposure = Some(exposure),
         };
-        PixelFrame temporal = PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(inputs)), high).Run();
-        Assert.AreEqual(high, temporal.Extent);
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(temporal.View.Span[64, 64])));
+        IO<PixelFrame> temporalResult = PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(inputs)), high);
+        if (MTLFXTemporalScalerDescriptor.SupportsDevice(device)) {
+            PixelFrame temporal = temporalResult.Run();
+            Assert.AreEqual(high, temporal.Extent);
+            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(temporal.View.Span[high.Height / 2, high.Width / 2])));
+
+            int excessiveScale = (int)float.Floor(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device)) + 1;
+            PixelExtent huge = PixelExtent.Validated(low.Width * excessiveScale, low.Height * excessiveScale).ThrowIfFail();
+            MetalTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, huge, new UpscaleMethod.Temporal(inputs)), huge).RunSafe(), ImagingReason.Range);
+        } else {
+            MetalTests.AssertFailedReason(temporalResult.RunSafe(), MetalReason.Missing);
+        }
 
         TemporalDenoiseGuides guides = new(colorPass, MetalTests.Data(zeros, low).Opaque, MetalTests.Data(normal, low).Opaque, MetalTests.Data(depth, low).Opaque, Matrix4x4.Identity, Matrix4x4.Identity);
-        PixelFrame temporalDenoised = PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.TemporalDenoised(inputs with { History = new TemporalHistory() }, guides)), high).Run();
-        Assert.AreEqual(high, temporalDenoised.Extent);
-        Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(temporalDenoised.View.Span[64, 64])));
-
-        PixelExtent huge = PixelExtent.Validated(1024, 1024).ThrowIfFail();
-        MetalTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, huge, new UpscaleMethod.Temporal(inputs)), huge).RunSafe(), ImagingReason.Range);
+        IO<PixelFrame> denoisedResult = PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.TemporalDenoised(inputs with { History = new TemporalHistory() }, guides)), high);
+        if (MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device)) {
+            PixelFrame temporalDenoised = denoisedResult.Run();
+            Assert.AreEqual(high, temporalDenoised.Extent);
+            Assert.IsTrue(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(temporalDenoised.View.Span[high.Height / 2, high.Width / 2])));
+        } else {
+            MetalTests.AssertFailedReason(denoisedResult.RunSafe(), MetalReason.Missing);
+        }
 
         PixelExtent mismatched = PixelExtent.Validated(32, 32).ThrowIfFail();
         TemporalInputs badGuide = inputs with { Depth = MetalTests.Data([.. Enumerable.Repeat(Vector4.One, 32 * 32)], mismatched).Opaque };

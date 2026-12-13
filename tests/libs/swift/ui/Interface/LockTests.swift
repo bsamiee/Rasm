@@ -142,7 +142,7 @@ private func makeRightMouseDownEvent() -> NSEvent? {
         let lock = Lock(
             driver: LockDriver(
                 associateCursor: { _ in .success }, hideCursor: {}, unhideCursor: { unhideCount.withLock { count in count += 1 } }, readDelta: { (0, 0) }, isSessionAvailable: { true },
-                sessionAvailabilityChanges: { stream }))
+                sessionAvailabilityChanges: { stream }), applicationNotifications: NotificationCenter())
 
         let releaseReason = await withCheckedContinuation { releasedContinuation in
             let locked = lock.lock(onDelta: { _ in }, onRelease: { reason in releasedContinuation.resume(returning: reason) })

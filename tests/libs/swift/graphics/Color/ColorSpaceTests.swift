@@ -11,7 +11,7 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
 
 @Suite struct ColorSpaceTests {
     @Test(arguments: ColorGamut.d65Gamuts) func gamutRoundTripsPreserveLinearRGBAndXYZ(gamut: ColorGamut) {
-        for sample in roundTripSeeds {
+        roundTripSeeds.forEach { sample in
             let color = PerceptualColor(gamut: gamut, linear: sample, alpha: 0.75)
             let recovered = color.linear(gamut)
             let rebuiltFromLab = PerceptualColor(oklab: color.oklab, alpha: 0.75)
@@ -258,10 +258,9 @@ private let roundTripSeeds: [SIMD3<Double>] = [SIMD3(0.0, 0.0, 0.0), SIMD3(1.0, 
         expectNoDifference(decoded, grid)
 
         let error = #expect(throws: DecodingError.self) { try JSONDecoder().decode(MeshGrid.self, from: Data(#"{"rows":2,"columns":2,"points":[]}"#.utf8)) }
-        guard case .dataCorrupted(let context)? = error else {
-            Issue.record("Expected corrupt mesh geometry")
-            return
+        switch error {
+        case .dataCorrupted(let context): expectNoDifference(context.codingPath.last?.stringValue, "points")
+        default: Issue.record("Expected corrupt mesh geometry")
         }
-        expectNoDifference(context.codingPath.last?.stringValue, "points")
     }
 }

@@ -1,7 +1,5 @@
 """Type tests against RNA collection structs no runtime value matches."""
 
-from collections import deque
-
 from mypy.nodes import CallExpr, OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
 from mypy.patterns import ClassPattern
 from mypy.types import flatten_nested_unions, get_proper_type, Instance
@@ -41,15 +39,15 @@ def check(node: CallExpr | ClassPattern, errors: list[Error]) -> None:
     """Reports each `isinstance`, `issubclass`, or class pattern naming a struct the stubs derive from both `bpy_prop_collection` and `bpy_struct`."""
     match node:
         case CallExpr(callee=RefExpr(fullname="builtins.isinstance" | "builtins.issubclass"), args=[_, tested]) | ClassPattern(class_ref=tested):
-            pending = deque((tested,))
+            pending = [tested]
         case _:
             return
     while pending:
-        match reference := pending.popleft():
+        match reference := pending.pop():
             case TupleExpr(items=items):
-                pending.extendleft(reversed(items))
+                pending.extend(reversed(items))
             case OpExpr(op="|", left=left, right=right):
-                pending.extendleft((right, left))
+                pending.extend((right, left))
             case RefExpr(node=(TypeInfo() | TypeAlias()) as owner):
                 errors.extend(
                     ErrorCollectionTypeTestError.from_node(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")

@@ -42,7 +42,9 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     internal static IO<Unit> SetDisplayModeOverride(ObjectAttributes staged, Guid slot, Guid mode) =>
         DisplayModes.With(mode, description =>
             from allowed in IO.lift(() => Assignable(description))
-            from written in IO.lift(() => { staged.SetDisplayModeOverride(description, slot); })
+            from written in OperatingSystem.IsMacOSVersionAtLeast(27)
+                ? AttributeEdits.WriteOverride(staged, slot, Some(mode))
+                : Products.Accepted(() => staged.SetDisplayModeOverride(description, slot))
             select written);
 
     private static Fin<Unit> Assignable(DisplayModeDescription mode) => Fault.Unless(mode.AllowObjectAssignment, RhinoReason.Unsupported, mode.EnglishName);
@@ -62,16 +64,18 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
 
     [SupportedOSPlatform("macos")]
     public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<DisplayModeRule> rules, Seq<RhinoObject> objects, RedrawPolicy redraw) =>
-        Commits.WithinRedraw(doc, redraw,
-            from slots in Products.Each(rules.Map(rule => rule.Viewport
-                .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
-                .Map(slot => (Slot: slot, Rule: rule))))
-            from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
-            from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
-            let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
-            from written in AttributeEdits.Modify(doc, objects, found =>
-                writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
-            select written);
+        (from slots in Products.Each(rules.Map(rule => rule.Viewport
+             .Match(Some: target => Viewports.With(doc, target, static row => IO.pure(row.Viewport.Id)), None: static () => IO.pure(Guid.Empty))
+             .Map(slot => (Slot: slot, Rule: rule))))
+         from current in DisplayMaterialRefs(doc, objects.Map(static found => found.Id))
+         from planned in Products.Each(objects.Map(found => Planned(found, slots, current.Find(found.Id).IfNone(HashMap<Guid, Guid>()))))
+         let writes = toHashMap(planned.Somes().Map(static row => (row.Id, row)))
+         let apply = AttributeEdits.Modify(doc, objects, found =>
+             writes.Find(found.Id).Map(static row => Rows.Write<ObjectAttributes>(staged => Written(staged, row)).Write).ToSeq(), quiet: true)
+         from written in writes.IsEmpty ? IO.pure(Seq<Guid>())
+             : doc.UndoRecordingIsActive ? Commits.WithinRedraw(doc, redraw, apply)
+             : Commits.Commit(doc, "Apply display mode rules", redraw, apply).Map(static result => result.Value)
+         select written).OnUiThread();
 
     private static IO<Option<RuledObject>> Planned(RhinoObject found, Seq<(Guid Slot, DisplayModeRule Rule)> slots, HashMap<Guid, Guid> current) =>
         from marked in Marked(found.Attributes)
@@ -87,7 +91,7 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
     private static IO<Unit> Written(ObjectAttributes staged, RuledObject row) =>
         from overridden in Products.Each(toSeq<(Guid Slot, Option<Guid> Mode)>(row.Writes).Map(write => write.Mode.Match(
             Some: mode => SetDisplayModeOverride(staged, write.Slot, mode),
-            None: () => AttributeEdits.ClearOverride(staged, write.Slot))))
+            None: () => AttributeEdits.WriteOverride(staged, write.Slot, None))))
         let owner = DictionaryOwner.Of(IO.pure(staged))
         from marked in row.Mark.IsEmpty ? ArchivableDictionaries.Remove(owner, s_mark) : ArchivableDictionaries.Write(owner, s_mark, row.Mark)
         select unit;
@@ -106,8 +110,8 @@ public sealed record DisplayModeRule(Func<RhinoObject, bool> Applies, Option<Vie
                 watcher.AddRhinoObject += h;
                 watcher.UndeleteRhinoObject += h;
             }).Documents(static args => args.TheObject?.Document), static args => Optional(args.TheObject)),
-            Touches(Subscriptions.On<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
-                .Documents(static args => args.DocumentSerialNumber), static args => Optional(args.RhinoObject)),
+            Touches(Subscriptions.Inline<RhinoModifyObjectAttributesEventArgs>(static h => RhinoDoc.ModifyObjectAttributes += h, static h => RhinoDoc.ModifyObjectAttributes -= h)
+                .Documents(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? doc : null), static args => Optional(args.RhinoObject)),
             Touches(Subscriptions.On<LayerTableEventArgs>(static h => RhinoDoc.LayerTableEvent += h, static h => RhinoDoc.LayerTableEvent -= h)
                 .Documents(static args => args.Document), static _ => Option<RhinoObject>.None),
             Documents.Arrived.Choose(static serial => Some((serial, Option<Guid>.None))));

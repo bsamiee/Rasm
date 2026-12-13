@@ -1,5 +1,5 @@
 internal import AsyncAlgorithms
-public import Encoding
+internal import Encoding
 public import Foundation
 public import IOKit.ps
 
@@ -70,15 +70,15 @@ public struct PowerSources: Equatable, Sendable {
 }
 
 extension PowerSources.Source {
-    init?(description: [String: Any]) throws(DomainError<HostReason>) {
+    init?(description: [String: Any]) throws(HostError) {
         switch description[kIOPSIsPresentKey] as? Bool {
         case .some(let present) where present: try self.init(present: description)
         default: return nil
         }
     }
 
-    private init(present description: [String: Any]) throws(DomainError<HostReason>) {
-        func field<Value>(_ key: String) throws(DomainError<HostReason>) -> Value {
+    private init(present description: [String: Any]) throws(HostError) {
+        func field<Value>(_ key: String) throws(HostError) -> Value {
             switch description[key] as? Value {
             case let value?: value
             case nil: throw .init(subject: key, reason: description[key].map { value in .malformed(String(describing: value)) } ?? .absent)
@@ -116,14 +116,14 @@ extension PowerSources.Source {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PowerSources {
-    public init() throws(DomainError<HostReason>) {
+    public init() throws(HostError) {
         switch unsafe IOPSCopyPowerSourcesInfo()?.takeRetainedValue() {
         case nil: throw .init(subject: "IOPSCopyPowerSourcesInfo", reason: .absent)
         case let info?:
             switch unsafe IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [AnyObject] {
             case nil: throw .init(subject: "IOPSCopyPowerSourcesList", reason: .absent)
             case let list?:
-                let descriptions = try list.map { source throws(DomainError<HostReason>) in
+                let descriptions = try list.map { source throws(HostError) in
                     switch unsafe IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] {
                     case let description?: description
                     case nil: throw .init(subject: "IOPSGetPowerSourceDescription", reason: .absent)
@@ -137,7 +137,7 @@ extension PowerSources {
         }
     }
 
-    init(descriptions: [[String: Any]], providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel, adapterWatts: Int?) throws(DomainError<HostReason>) {
+    init(descriptions: [[String: Any]], providing: String?, remainingSeconds: TimeInterval, batteryWarningLevel: IOPSLowBatteryWarningLevel, adapterWatts: Int?) throws(HostError) {
         let remaining: TimeRemaining =
             switch remainingSeconds {
             case kIOPSTimeRemainingUnlimited: .unlimited
@@ -155,15 +155,14 @@ extension PowerSources {
             }
         let sources: [Source] = try descriptions.map(Source.init(description:)).compactMap(\.self)
         self.init(
-            sources: sources.sorted { $0.id < $1.id }, provider: provider, timeRemaining: remaining, batteryWarningLevel: batteryWarningLevel,
+            sources: sources.sorted { left, right in left.id < right.id }, provider: provider, timeRemaining: remaining, batteryWarningLevel: batteryWarningLevel,
             powerAdapter: adapterWatts.map { watts in Measurement(value: Double(watts), unit: .watts) })
     }
 
-    public static func changes(
-        triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]
-    ) throws(DomainError<HostReason>) -> some AsyncSequence<Result<Self, DomainError<HostReason>>, Never> & Sendable {
+    public static func changes(triggeredBy triggers: Set<Trigger> = [.sourceDetails, .connectedSources, .lowBattery]) throws(HostError) -> some AsyncSequence<Result<Self, HostError>, Never> & Sendable
+    {
         let names = Trigger.allCases.filter { triggers.contains($0) }.map(\.notificationName)
-        let wakes = try DomainError<HostReason>.catching(subject: names.joined(separator: ", "), as: HostReason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
-        return chain([()].async, wakes).map { _ in Result { () throws(DomainError<HostReason>) in try Self() } }.removeDuplicates()
+        let wakes = try HostError.catching(subject: names.joined(separator: ", "), as: HostError.Reason.notify) { () throws(NotifyStatus) in try DarwinNotification.observe(names) }
+        return chain([()].async, wakes).map { _ in Result { () throws(HostError) in try Self() } }.removeDuplicates()
     }
 }

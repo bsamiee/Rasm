@@ -73,6 +73,17 @@ struct Settings {
     int elevator{};
 };
 
+class Snap_exclusions {
+public:
+    Snap_exclusions() = default;
+    explicit Snap_exclusions(const Settings& settings);
+
+    auto allows(const CRhinoGetPoint& getter) const -> bool;
+
+private:
+    std::flat_map<unsigned int, ON_UuidList> objects_;
+};
+
 // --- [POINTERS]
 
 struct Snap_mark {
@@ -102,6 +113,11 @@ struct Pane {
     double value;
     bool distance;
     bool drawn;
+};
+
+struct Drag_result {
+    CRhinoGet::result result;
+    std::optional<ON_Xform> transform{};
 };
 
 // --- [MOTION]
@@ -153,12 +169,14 @@ struct Event {
 
 class Lowering {
 public:
-    explicit Lowering(std::weak_ptr<scene::List> list);
+    Lowering(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
     Lowering(const Lowering&) = delete("one loop serves one hold");
     Lowering(Lowering&&) noexcept = default;
     auto operator=(const Lowering&) -> Lowering& = delete("one loop serves one hold");
     auto operator=(Lowering&&) noexcept -> Lowering& = default;
     ~Lowering() = default;
+
+    auto components() const noexcept -> const auto& { return edit_->components; }
 
     auto mark(scene::Clock::time_point at) -> void;
 
@@ -167,6 +185,7 @@ public:
 private:
     struct Loop;
     std::shared_ptr<Loop> loop_;
+    std::shared_ptr<scene::Active_edit> edit_;
 };
 
 // --- [HOLDING]
@@ -180,7 +199,6 @@ struct Drag {
     std::vector<rasm_rhino_range> frames;
     ON_Xform placed;
     std::vector<std::uint32_t> order;
-    std::vector<std::uint32_t> carried{};
     std::optional<Capture> capture{};
     ON_3dPoint start;
     ON_3dPoint sampled;
@@ -222,6 +240,8 @@ private:
 
 // --- [GETTERS]
 
+class Defined_drag;
+
 class Subject {
 public:
     Subject() = default;
@@ -229,9 +249,9 @@ public:
     auto operator=(Subject&&) -> Subject& = delete("getter holds the subject by reference");
     virtual ~Subject();
 
-    virtual auto on_press(CRhinoGetXform& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
+    virtual auto on_press(Defined_drag& getter, CRhinoViewport& viewport, const Pointer& pointer) -> void = 0;
 
-    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::optional<ON_Xform> = 0;
+    virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<ON_Xform>, Refusal> = 0;
 
     virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, scene::Clock::time_point now) -> void = 0;
 
@@ -244,7 +264,9 @@ class Defined_drag final : public CRhinoGetXform {
 public:
     explicit Defined_drag(Subject& subject);
 
-    auto get(std::reference_wrapper<decltype(scene::Clock::now)> read_time) -> CRhinoGet::result;
+    auto configure(const Settings& settings) -> std::expected<void, Refusal>;
+
+    auto get(std::reference_wrapper<decltype(scene::Clock::now)> read_time) -> std::expected<Drag_result, Refusal>;
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
@@ -255,11 +277,17 @@ public:
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
 private:
-    auto sample(CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) -> void;
+    struct Sampled {
+        Pointer pointer;
+        unsigned int viewport;
+        std::optional<std::expected<std::optional<ON_Xform>, Refusal>> motion{};
+    };
+
+    auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, scene::Clock::time_point now) const -> std::expected<Sampled, Refusal>;
 
     Subject& subject_;
-    std::expected<Pointer, Refusal> pointer_{std::unexpect, Refusal::missing};
-    unsigned int pointer_viewport_{};
+    Snap_exclusions exclusions_;
+    std::expected<Sampled, Refusal> sampled_{std::unexpect, Refusal::missing};
 };
 
 class Resolver final {
@@ -278,6 +306,7 @@ public:
 private:
     CRhinoGetPoint getter_;
     CRhinoXformObjectList previews_;
+    Snap_exclusions exclusions_;
     std::expected<void, Refusal> configured_;
 };
 
@@ -341,7 +370,7 @@ auto press(const std::shared_ptr<scene::List>& list, std::uint32_t part, const O
 
 auto press(const std::shared_ptr<scene::List>& list, std::span<const std::uint32_t> components, std::uint32_t document) -> std::expected<Hold, Refusal>;
 
-auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void;
+auto move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<void, Refusal>;
 
 auto apply_move(scene::List& list, Hold& held, const CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<ON_Xform, Refusal>;
 
@@ -372,8 +401,6 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optio
 // --- [GETTERS]
 
 auto apply(const Settings& settings, CRhinoGetPoint& getter) -> std::expected<void, Refusal>;
-
-auto apply(const Settings& settings, CRhinoGetXform& getter) -> std::expected<void, Refusal>;
 
 // --- [EVENTS]
 

@@ -118,10 +118,15 @@ public struct BoardSnapshot<ID: Hashable & Sendable, Card: Identifiable> where C
         }
         switch (ids.isEmpty || moving.count != ids.count || sources.count != ids.count, target, row) {
         case (false, let target?, let row?):
-            let permitted = sources.allSatisfy { source in
-                let column = columns[source.column]
-                return source.column == target || allows(column.cards[source.row], column.id, destination.collectionID)
-            }
+            let column = columns[target]
+            let arrivals = sources.count { source in source.column != target }
+            let fits = arrivals == 0 || (column.capacity.map { capacity in column.cards.count <= capacity && arrivals <= capacity - column.cards.count } ?? true)
+            let permitted =
+                fits
+                && sources.allSatisfy { source in
+                    let column = columns[source.column]
+                    return allows(column.cards[source.row], column.id, destination.collectionID)
+                }
             return permitted
                 ? Move(
                     cards: ids, target: destination, sourceColumns: sources.map { source in columns[source.column].id }, sources: sources,

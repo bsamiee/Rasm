@@ -1,7 +1,7 @@
 use core::any::TypeId;
-use core::iter;
 use core::num::NonZero;
 use core::ops::Div;
+use core::{fmt, mem};
 
 use itertools::{Itertools as _, Position};
 use rasm_drawing::Visibility;
@@ -10,9 +10,9 @@ use rust_decimal::prelude::{FromPrimitive as _, ToPrimitive as _};
 use uom::Conversion;
 use uom::si::angle::{self, degree, minute, radian, second};
 use uom::si::f64::{Angle, Area, Length, Ratio, Volume};
-use uom::si::length::{self, inch};
+use uom::si::length::{self, foot, inch};
 use uom::si::ratio::{percent, ratio};
-use uom::si::{self, Unit as _, area, volume};
+use uom::si::{self, area, volume};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -162,37 +162,42 @@ where
 
 #[must_use]
 pub fn linear(notation: &Linear, length: Length, sign: Sign) -> String {
-    fn imperial(sign: &str, magnitude: rust_decimal::Decimal, feet: Option<Zeros>, exact: bool, inches: impl Fn(rust_decimal::Decimal, bool) -> String) -> String {
-        match feet.zip(split(magnitude, rust_decimal::Decimal::from(12))) {
-            None => format!("{sign}{}\"", inches(magnitude, false)),
-            Some((zeros, (count, rest))) => match (zeros.feet == Visibility::Visible || !count.is_zero(), exact && rest.is_zero() && zeros.inches == Visibility::Hidden) {
-                (false, _) => format!("{sign}{}\"", inches(rest, false)),
-                (true, true) => format!("{sign}{count}'"),
-                (true, false) => format!("{sign}{count}'-{}\"", inches(rest, true)),
-            },
-        }
-    }
     match *notation {
         Linear::Decimal { unit, decimal: digits, symbol } => quantity(&digits, unit, symbol, length, sign),
-        Linear::Imperial { inches: Inches::Fractional(denominator), feet } => {
+        Linear::Imperial { inches, feet } => {
             let value = length.get::<inch>();
-            let parts = denominator.into_inner();
-            let Some((count, (whole, numerator))) = rounded(value * f64::from(parts.get()), rust_decimal::Decimal::ONE).and_then(|count| Some((count, split(count.abs(), parts.get().into())?))) else {
-                return value.to_string();
+            let step = match inches {
+                Inches::Fractional(denominator) => rust_decimal::Decimal::ONE / rust_decimal::Decimal::from(denominator.into_inner().get()),
+                Inches::Decimal(digits) => digits.increment.into_inner(),
             };
-            let fraction = numerator.to_u16().and_then(NonZero::new).map(|numerator| {
-                let shift = numerator.trailing_zeros().min(parts.trailing_zeros());
-                format!("{}/{}", numerator.get() >> shift, parts.get() >> shift)
-            });
-            imperial(signed(count, sign), whole, feet, fraction.is_none(), |inches, shown| match &fraction {
-                Some(reduced) if !shown && inches.is_zero() => reduced.clone(),
-                Some(reduced) => format!("{inches} {reduced}"),
-                None => inches.to_string(),
-            })
-        }
-        Linear::Imperial { inches: Inches::Decimal(digits), feet } => {
-            let value = length.get::<inch>();
-            rounded(value, digits.increment.into_inner()).map_or_else(|| value.to_string(), |total| imperial(signed(total, sign), total.abs(), feet, true, |inches, _| written(&digits, inches)))
+            let shown = |magnitude: rust_decimal::Decimal, footed: bool| {
+                fmt::from_fn(move |formatter| match inches {
+                    Inches::Fractional(denominator) => {
+                        let (whole, parts) = (magnitude.trunc(), denominator.into_inner());
+                        match (magnitude.fract() * rust_decimal::Decimal::from(parts.get()))
+                            .to_u16()
+                            .and_then(NonZero::new)
+                            .map(|top| (top.get() >> top.trailing_zeros(), parts.get() >> top.trailing_zeros()))
+                        {
+                            Some((top, bottom)) if !footed && whole.is_zero() => write!(formatter, "{top}/{bottom}"),
+                            Some((top, bottom)) => write!(formatter, "{whole} {top}/{bottom}"),
+                            None => write!(formatter, "{whole}"),
+                        }
+                    }
+                    Inches::Decimal(digits) => write!(formatter, "{}", written(&digits, magnitude)),
+                })
+            };
+            rounded(value, step).zip(rounded(Length::new::<foot>(1.0).get::<inch>(), rust_decimal::Decimal::ONE)).map_or_else(
+                || value.to_string(),
+                |(total, per_foot)| {
+                    let ((count, rest), mark) = (split(total.abs(), per_foot), signed(total, sign));
+                    match (feet, count.is_zero()) {
+                        (None, _) | (Some(Zeros { feet: Visibility::Hidden, .. }), true) => format!("{mark}{}\"", shown(total.abs(), false)),
+                        (Some(Zeros { inches: Visibility::Hidden, .. }), _) if rest.is_zero() => format!("{mark}{count}'"),
+                        (Some(_), _) => format!("{mark}{count}'-{}\"", shown(rest, true)),
+                    }
+                },
+            )
         }
     }
 }
@@ -202,27 +207,30 @@ pub fn angular(notation: &Angular, angle: Angle, sign: Sign) -> String {
     match *notation {
         Angular::Decimal { unit, decimal: digits } => quantity(&digits, unit, Visibility::Visible, angle, sign),
         Angular::Sexagesimal { subdivision, decimal: digits } => {
-            let (rank, value) = match subdivision {
-                Subdivision::Minute => (1, angle.get::<minute>()),
-                Subdivision::Second => (2, angle.get::<second>()),
+            let finest = match subdivision {
+                Subdivision::Minute => Unit::<Angle>::new::<minute>(),
+                Subdivision::Second => Unit::<Angle>::new::<second>(),
             };
-            let sixty = rust_decimal::Decimal::from(60);
-            let Some((total, (degrees, places))) = rounded(value, digits.increment.into_inner()).and_then(|total| {
-                let parts = (0..rank).try_fold((total.abs(), Vec::new()), |(rest, mut places), _| {
-                    let (quotient, remainder) = split(rest, sixty)?;
-                    places.push(remainder);
-                    Some((quotient, places))
-                })?;
-                Some((total, parts))
-            }) else {
-                return value.to_string();
-            };
-            let numbers = iter::once(degrees.to_string()).chain(places.iter().rev().with_position().map(|(position, place)| match position {
-                Position { is_last: true, .. } => written(&digits, *place),
-                Position { is_last: false, .. } => place.to_string(),
-            }));
-            let marks = [degree::abbreviation(), minute::abbreviation(), second::abbreviation()];
-            format!("{}{}", signed(total, sign), numbers.zip(marks).map(|(number, mark)| format!("{number}{mark}")).join(""))
+            let value = (angle / finest.one).get::<ratio>();
+            let places = [Unit::<Angle>::new::<degree>(), Unit::<Angle>::new::<minute>(), Unit::<Angle>::new::<second>()]
+                .try_map(|unit| rounded((unit.one / finest.one).get::<ratio>(), rust_decimal::Decimal::ONE).map(|size| (size, unit.symbol)));
+            rounded(value, digits.increment.into_inner()).zip(places).map_or_else(
+                || value.to_string(),
+                |(total, places)| {
+                    let numbers = places.into_iter().take_while(|(size, _)| !size.is_zero()).scan(total.abs(), |held, (size, mark)| {
+                        let (place, rest) = split(*held, size);
+                        Some((mem::replace(held, rest), place, mark))
+                    });
+                    format!(
+                        "{}{}",
+                        signed(total, sign),
+                        numbers.with_position().format_with("", |(position, (held, place, mark)), emit| match position {
+                            Position { is_last: true, .. } => emit(&format_args!("{}{mark}", written(&digits, held))),
+                            Position { is_last: false, .. } => emit(&format_args!("{place}{mark}")),
+                        })
+                    )
+                },
+            )
         }
     }
 }
@@ -255,7 +263,7 @@ fn rounded(value: f64, step: rust_decimal::Decimal) -> Option<rust_decimal::Deci
     rust_decimal::Decimal::from_f64(value)?.checked_div(step)?.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero).checked_mul(step)
 }
 
-fn split(value: rust_decimal::Decimal, radix: rust_decimal::Decimal) -> Option<(rust_decimal::Decimal, rust_decimal::Decimal)> { Some((value.checked_div(radix)?.trunc(), value.checked_rem(radix)?)) }
+fn split(value: rust_decimal::Decimal, radix: rust_decimal::Decimal) -> (rust_decimal::Decimal, rust_decimal::Decimal) { ((value / radix).trunc(), value % radix) }
 
 const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
     match (sign, value.is_zero(), value.is_sign_negative()) {
@@ -265,24 +273,23 @@ const fn signed(value: rust_decimal::Decimal, sign: Sign) -> &'static str {
     }
 }
 
-fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> String {
+fn written(notation: &Decimal, magnitude: rust_decimal::Decimal) -> impl fmt::Display + use<> {
     let Decimal { leading, trailing, separator, grouping, .. } = *notation;
     let shown = match trailing {
         Visibility::Visible => magnitude,
         Visibility::Hidden => magnitude.normalize(),
     };
-    let text = shown.to_string();
-    let (integer, decimals) = match text.split_once('.') {
-        Some((integer, decimals)) => (integer, Some(decimals)),
-        None => (text.as_str(), None),
-    };
-    let whole = match (leading, decimals.is_some() && shown.trunc().is_zero()) {
-        (Visibility::Hidden, true) => String::new(),
-        (Visibility::Visible, true | false) | (Visibility::Hidden, false) =>
-            grouping.map_or_else(|| integer.to_owned(), |mark| integer.chars().collect::<Vec<_>>().rchunks(3).rev().map(|group| group.iter().collect::<String>()).join(&mark.to_string())),
-    };
-    match decimals {
-        Some(decimals) => format!("{whole}{separator}{decimals}"),
-        None => whole,
-    }
+    let (places, digits) = (shown.scale(), shown.mantissa().unsigned_abs());
+    let (integer, fraction) = (digits / 10_u128.pow(places), digits % 10_u128.pow(places));
+    let groups = (!matches!((leading, places, integer), (Visibility::Hidden, 1.., 0))).then(|| grouping.and_then(|_| integer.checked_ilog(1000)).unwrap_or_default());
+    fmt::from_fn(move |formatter| {
+        groups
+            .into_iter()
+            .flat_map(|count| (0..=count).rev().map(move |power| (power, grouping.filter(|_| power < count))))
+            .try_for_each(|(power, mark)| match mark {
+                None => write!(formatter, "{}", integer / 1000_u128.pow(power)),
+                Some(mark) => write!(formatter, "{mark}{:03}", integer / 1000_u128.pow(power) % 1000),
+            })
+            .and_then(|()| NonZero::new(places).map_or(Ok(()), |width| write!(formatter, "{separator}{fraction:0width$}", width = width.get() as usize)))
+    })
 }

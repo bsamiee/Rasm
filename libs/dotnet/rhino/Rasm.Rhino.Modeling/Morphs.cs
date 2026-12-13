@@ -70,40 +70,6 @@ public abstract partial record MorphKind {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class PointSpaceMorph(Func<Point3d, Point3d> map) : SpaceMorph {
-
-    // --- [STATE]
-
-    private readonly Atom<Fin<Unit>> _outcome = Atom(Fin.Succ(unit));
-
-    // --- [POINTS]
-
-    internal Func<Point3d, Point3d> Map { get; } = map;
-
-    public override Point3d MorphPoint(Point3d point) =>
-        Try.lift(() => _outcome.Value.IsFail ? point : Map(point)).Run().IfFail(error => {
-            _outcome.Swap(held => held.Bind(Fin<Unit> (_) => error));
-            return point;
-        });
-
-    // --- [MORPHS]
-
-    internal static PointSpaceMorph Configured(SpaceMorph morph, rasm_rhino_morph_settings settings) =>
-        new(point => MappedPoint(morph, point)) {
-            Tolerance = settings.tolerance,
-            PreserveStructure = settings.preserve_structure,
-            QuickPreview = settings.quick_preview,
-        };
-
-    internal static Point3d MappedPoint(SpaceMorph morph, Point3d point) =>
-        morph is PointSpaceMorph managed ? managed.Map(point) : morph.MorphPoint(point);
-
-    internal static Fin<bool> Applied(SpaceMorph morph, Func<bool> apply) =>
-        morph is PointSpaceMorph { _outcome: var outcome }
-            ? outcome.Swap(static _ => unit).Map(_ => apply()).Bind(accepted => outcome.Value.Map(_ => accepted))
-            : apply();
-}
-
 file sealed class MorphBatch : IDisposable {
     private readonly System.Collections.Generic.HashSet<GeometryBase> _owned = [with(ReferenceEqualityComparer.Instance)];
 
@@ -138,6 +104,14 @@ file sealed class MorphBatch : IDisposable {
 
 public static class Morphs {
 
+    // --- [DOCUMENTS]
+
+    public static IO<Guid> Apply(RhinoDoc doc, Guid id, Tolerances tolerances, MorphKind kind, ObjectMorphMode mode, bool replace, bool preserveStructure, bool quickPreview) =>
+        (from morph in Made(kind, tolerances)
+         from space in IO.lift(morph.ToOption().ToFin(Fault.Of(RhinoReason.Unsupported, kind)))
+         from applied in ObjectMorphs.Apply(doc, id, space, mode, replace, Settings(tolerances, preserveStructure, quickPreview))
+         select applied).Bracket();
+
     // --- [GEOMETRY]
 
     public static IO<Seq<T>> Morph<T>(Tolerances tolerances, Seq<T> targets, MorphKind kind, bool preserveStructure, bool quickPreview) where T : GeometryBase =>
@@ -149,7 +123,9 @@ public static class Morphs {
              Left: control => IO.lift(() => ControlApply(control, settings, staged)),
              Right: space => NativeAvailable && NativeGeometryMorph.CanBorrow(space)
                  ? IO.lift(() => NativeApply(space, staged, settings))
-                 : IO.lift(() => Applied(PointSpaceMorph.Configured(space, settings), staged)))
+                 : IO.lift(() => PointSpaceMorph.WithSettings(space, settings, configured =>
+                     Products.Each(staged, (geometry, index) => configured.Apply(() => configured.Morph(geometry), geometry.ObjectType, index))
+                         .Map(static _ => unit))))
          from validated in staged.Map((geometry, index) =>
              from valid in IO.lift(() => geometry.IsValidWithLog(out string log)
                  ? Fin.Succ(unit)
@@ -167,11 +143,9 @@ public static class Morphs {
          let settings = Settings(tolerances, preserveStructure: false, quickPreview)
          from morphed in NativeAvailable && NativeGeometryMorph.CanBorrow(space)
              ? NativePlanes(space, planes, settings)
-             : IO.lift(() => {
-                 PointSpaceMorph configured = PointSpaceMorph.Configured(space, settings);
-                 return Products.Each<Plane, Plane>(planes, (plane, index) => PointSpaceMorph.Applied(configured, () => configured.Morph(ref plane))
-                     .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, plane, index)).Map(_ => plane));
-             })
+             : IO.lift(() => PointSpaceMorph.WithSettings(space, settings, configured =>
+                 Products.Each<Plane, Plane>(planes, (plane, index) => configured.Apply(() => configured.Morph(ref plane), plane, index)
+                     .Map(_ => plane))))
          select morphed).Bracket();
 
     public static IO<Seq<Point3d>> MorphPoint(Tolerances tolerances, Seq<Point3d> points, MorphKind kind) =>
@@ -181,10 +155,6 @@ public static class Morphs {
              ? NativePoints(space, points)
              : IO.lift(() => points.Map(point => PointSpaceMorph.MappedPoint(space, point)).Strict())
          select morphed).Bracket();
-
-    private static Fin<Unit> Applied(SpaceMorph morph, Seq<GeometryBase> subjects) =>
-        Products.Each(subjects, (geometry, index) => PointSpaceMorph.Applied(morph, () => morph.Morph(geometry))
-            .Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, geometry.ObjectType, index))).Map(static _ => unit);
 
     private static Fin<Unit> ControlApply(MorphControl control, rasm_rhino_morph_settings settings, Seq<GeometryBase> subjects) {
         lock (control) {

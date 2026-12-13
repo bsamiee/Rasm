@@ -113,7 +113,11 @@ CheckOptions:
     modernize-use-auto.MinTypeNameLength: 0
     performance-inefficient-string-concatenation.StrictMode: true
     portability-restrict-system-includes.Includes: '*,-iosfwd,-ios,-streambuf,-istream,-ostream,-iostream,-fstream,-sstream,-spanstream,-syncstream,-strstream,-iomanip,-cassert,-assert.h,-regex,-execution,-csetjmp,-setjmp.h'
+    # SDK macros can expand a single diagnostic call to several nested statements.
+    readability-function-size.IgnoreMacros: true
     readability-function-size.NestingThreshold: 4
+    # clang-format owns enum commas. Counting a separator after an empty {} as its trailing comma removes required syntax.
+    readability-trailing-comma.SingleLineCommaPolicy: Ignore
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
     readability-identifier-length.IgnoredVariableNames: '^_$'

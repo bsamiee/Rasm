@@ -10,7 +10,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
 
 #include "bench/interposer.h"
@@ -42,9 +41,9 @@ auto read_zone_bytes_in_use() noexcept -> std::size_t {
 
 constinit std::atomic<Allocation_tracker*> Allocation_tracker::active_tracker{nullptr};
 
-auto Allocation_tracker::current() noexcept -> std::optional<std::reference_wrapper<Allocation_tracker>> {
+auto Allocation_tracker::current() noexcept -> std::optional<Allocation_tracker&> {
     auto* const tracker = active_tracker.load(std::memory_order_acquire);
-    return tracker != nullptr ? std::optional{std::ref(*tracker)} : std::nullopt;
+    return tracker != nullptr ? std::optional<Allocation_tracker&>{*tracker} : std::nullopt;
 }
 
 Allocation_tracker::~Allocation_tracker() noexcept {
@@ -173,28 +172,12 @@ Allocation_scope::~Allocation_scope() noexcept { benchmark::RegisterMemoryManage
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto begin_allocation_window() noexcept -> void {
-    if (const auto tracker = Allocation_tracker::current()) {
-        tracker->get().begin_timed_window();
-    }
-}
+auto begin_allocation_window() noexcept -> void { std::ranges::for_each(Allocation_tracker::current(), &Allocation_tracker::begin_timed_window); }
 
-auto pause_allocation_window() noexcept -> void {
-    if (const auto tracker = Allocation_tracker::current()) {
-        tracker->get().pause_timed_window();
-    }
-}
+auto pause_allocation_window() noexcept -> void { std::ranges::for_each(Allocation_tracker::current(), &Allocation_tracker::pause_timed_window); }
 
-auto resume_allocation_window() noexcept -> void {
-    if (const auto tracker = Allocation_tracker::current()) {
-        tracker->get().resume_timed_window();
-    }
-}
+auto resume_allocation_window() noexcept -> void { std::ranges::for_each(Allocation_tracker::current(), &Allocation_tracker::resume_timed_window); }
 
-auto end_allocation_window() noexcept -> void {
-    if (const auto tracker = Allocation_tracker::current()) {
-        tracker->get().end_timed_window();
-    }
-}
+auto end_allocation_window() noexcept -> void { std::ranges::for_each(Allocation_tracker::current(), &Allocation_tracker::end_timed_window); }
 
 }

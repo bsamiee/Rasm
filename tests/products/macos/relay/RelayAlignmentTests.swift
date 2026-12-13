@@ -2,7 +2,6 @@ internal import AppKit
 internal import CoreGraphics
 internal import CoreText
 internal import CustomDump
-internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
 internal import Interface
@@ -62,11 +61,12 @@ private struct PixelBuffer: Sendable {
         let matchingRows: [(y: Int, minX: Int, maxX: Int)] = (0..<height).compactMap { row in
             longestLitRun(inRow: row, threshold: threshold).flatMap { run in run.maxX - run.minX + 1 >= minimumRunWidth ? (row, run.minX, run.maxX) : nil }
         }
-        return matchingRows.reduce(into: []) { bands, row in
-            if let last = bands.last, row.y == last.maxY + 1 {
-                bands[bands.count - 1] = RenderedBand(minX: min(last.minX, row.minX), maxX: max(last.maxX, row.maxX), minY: last.minY, maxY: row.y)
-            } else {
-                bands.append(RenderedBand(minX: row.minX, maxX: row.maxX, minY: row.y, maxY: row.y))
+        let runs = Dictionary(grouping: matchingRows.enumerated()) { row in row.element.y - row.offset }
+        return runs.sorted { earlier, later in earlier.key < later.key }.compactMap { _, run in
+            let rows = run.lazy.map(\.element)
+            return switch (rows.map(\.minX).min(), rows.map(\.maxX).max(), rows.first?.y, rows.last?.y) {
+            case let (minX?, maxX?, minY?, maxY?): RenderedBand(minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+            default: nil
             }
         }
     }
@@ -123,7 +123,8 @@ private struct PixelBuffer: Sendable {
 
         let ordinaryDisallowed = AccountUsage(windows: [weekly], ordinaryUsageAllowed: false, observedAt: epoch, signInExpiresAt: nil)
         #expect(ordinaryDisallowed.isBlocked(at: epoch))
-        expectNoDifference(ordinaryDisallowed.blockingReset(at: epoch), weekly)
+        expectNoDifference(ordinaryDisallowed.blockingReset(at: epoch), nil)
+        expectNoDifference(ordinaryDisallowed.reportedRestriction, .includedUsage)
     }
 
     @Test func accountUsageDuplicateKeyResolutionAndRangeValidation() throws {
@@ -155,14 +156,14 @@ private struct PixelBuffer: Sendable {
         expectNoDifference(direct.windows[.secondaryWeekly]?.percent, 100)
         #expect(direct.isBlocked(at: epoch))
 
-        let negative = #expect(throws: DomainError<AccountReason>.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
+        let negative = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: -0.1, resetsAt: nil) }
         expectNoDifference(negative?.reason, .outOfRange)
 
-        let overflow = #expect(throws: DomainError<AccountReason>.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
+        let overflow = #expect(throws: AccountError.self) { _ = try RateLimitWindow(kind: .weekly, percent: 100.1, resetsAt: nil) }
         expectNoDifference(overflow?.reason, .outOfRange)
     }
 
-    @Test func codexProtocolDisambiguatesDistinctWeeklyWindowsAndHandlesBoundaryCases() throws {
+    @Test func codexProtocolPreservesDurationsAndPrefersWeeklyWindowsForPresentation() throws {
         let epoch = Date.testEpoch
         let identity = try AccountIdentity(accountID: "user-1", organizationID: "org-1", email: "codex@example.com", plan: "pro")
 
@@ -179,10 +180,10 @@ private struct PixelBuffer: Sendable {
             """
         let distinctLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(distinctJSON.utf8))
         let distinctUsage = try distinctLimits.usage(identity: identity, observedAt: epoch)
-        expectNoDifference(Array(distinctUsage.windows.keys), [.weekly, .secondaryWeekly])
+        expectNoDifference(Array(distinctUsage.windows.keys), [.weekly, .interval(minutes: 20_160)])
         expectNoDifference(distinctUsage.windows[.weekly]?.percent, 40)
-        expectNoDifference(distinctUsage.windows[.secondaryWeekly]?.percent, 75)
-        expectNoDifference(RateLimitKind.secondaryWeekly.name, "Secondary Weekly")
+        expectNoDifference(distinctUsage.windows[.interval(minutes: 20_160)]?.percent, 75)
+        expectNoDifference(distinctUsage.displayedWindows(at: epoch).map(\.kind), [.weekly, .interval(minutes: 20_160)])
 
         let duplicateDurationJSON = """
             {
@@ -213,7 +214,8 @@ private struct PixelBuffer: Sendable {
             """
         let filteredLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(shortAndWeeklyJSON.utf8))
         let filteredUsage = try filteredLimits.usage(identity: identity, observedAt: epoch)
-        expectNoDifference(Array(filteredUsage.windows.keys), [.weekly])
+        expectNoDifference(Array(filteredUsage.windows.keys), [.interval(minutes: 300), .weekly])
+        expectNoDifference(filteredUsage.displayedWindows(at: epoch).map(\.kind), [.weekly])
         expectNoDifference(filteredUsage.windows[.weekly]?.percent, 51)
 
         let shortOnlyJSON = """
@@ -244,8 +246,8 @@ private struct PixelBuffer: Sendable {
             }
             """
         let wrongAccountLimits = try JSONDecoder().decode(CodexProtocol.AccountRateLimits.self, from: Data(wrongAccountJSON.utf8))
-        let mismatch = #expect(throws: DomainError<AccountReason>.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
-        expectNoDifference(mismatch?.reason, .signInRequired(.otherAccount))
+        let mismatch = #expect(throws: AccountError.self) { _ = try wrongAccountLimits.usage(identity: identity, observedAt: epoch) }
+        expectNoDifference(mismatch?.reason, .usageWorkspaceMismatch)
     }
 
     @Test func antigravityReadingOrdersBucketsFiltersDisabledAndDeduplicatesSafely() throws {
@@ -360,11 +362,11 @@ private struct PixelBuffer: Sendable {
         expectNoDifference(restoredCommand.statusLine.command, "echo custom")
 
         try Data(#"{"statusLine":false}"#.utf8).write(to: settingsFile, options: [])
-        let disabled = await #expect(throws: DomainError<AccountReason>.self) { try await observation.track(identity) }
+        let disabled = await #expect(throws: AccountError.self) { try await observation.track(identity) }
         expectNoDifference(disabled?.reason, .antigravitySettingsDisabled)
 
         try Data(#"{"statusLine":42}"#.utf8).write(to: settingsFile, options: [])
-        let invalid = await #expect(throws: DomainError<AccountReason>.self) { try await observation.track(identity) }
+        let invalid = await #expect(throws: AccountError.self) { try await observation.track(identity) }
         expectNoDifference(invalid?.reason, .antigravityInvalidStatusLine)
     }
 
@@ -442,7 +444,7 @@ private struct PixelBuffer: Sendable {
         expectNoDifference(bars.count, 8)
 
         let firstBar = try #require(bars.first)
-        for bar in bars {
+        bars.forEach { bar in
             expectNoDifference(bar.minX, firstBar.minX)
             expectNoDifference(bar.maxX, firstBar.maxX)
             expectNoDifference(bar.width, firstBar.width)
@@ -491,7 +493,7 @@ private struct PixelBuffer: Sendable {
         let capHeightInRange = capHeight > 5 && capHeight < 11
         #expect(capHeightInRange)
 
-        for result in [activeResult, inactiveResult, signInResult] {
+        try [activeResult, inactiveResult, signInResult].forEach { result in
             let bar = try #require(result.bars.first)
             let glyphBounds = try #require(result.pixels.litVerticalBounds(xRange: 32..<(bar.minX - 12), yRange: (bar.minY - 44)..<bar.maxY))
             let labelBounds = try #require(result.pixels.litVerticalBounds(xRange: bar.minX..<(bar.minX + 180), yRange: (bar.minY - 36)..<(bar.minY - 2)))
@@ -524,7 +526,7 @@ private struct PixelBuffer: Sendable {
         let regularBars = try measureBars(controlSize: .regular)
         let largeBars = try measureBars(controlSize: .large)
 
-        for group in [smallBars, regularBars, largeBars] {
+        try [smallBars, regularBars, largeBars].forEach { group in
             expectNoDifference(group.count, 2)
             let first = try #require(group.first)
             let second = try #require(group.last)

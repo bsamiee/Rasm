@@ -8,7 +8,7 @@ const rust = createRequire(import.meta.url)(join(process.cwd(), 'grammar.js'));
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 export default grammar(rust, {
-    name: 'rust',
+    name: rust.grammar.name,
     supertypes: (_, original) => original.filter(({ name }) => !rust.grammar.inline.includes(name)),
     rules: {
         _declaration_statement: ($, original) => choice(original, $.trait_alias),

@@ -1,5 +1,5 @@
 internal import Algorithms
-public import Encoding
+internal import Encoding
 internal import Foundation
 internal import simd
 
@@ -10,6 +10,17 @@ public enum SchemeVariant: String, CaseIterable, Codable, CodingKeyRepresentable
     case tonal
     case vibrant
     case monochrome
+
+    fileprivate func toward(_ source: PerceptualColor, _ target: PerceptualColor, step: Double, sight: SightModel) -> PerceptualColor {
+        switch self {
+        case .monochrome where sight.glare > 0 && sight.white != .white && sight.white.oklch.hue != nil:
+            let viewed = sight.seen(source)
+            return PerceptualColor.solve(
+                curve: { ratio in source.mixed(with: target, ratio: ratio, in: .xyzD65) }, accepts: { color in viewed.deltaE(to: sight.seen(color)) >= step }, from: 0, to: 1,
+                steps: Double.significandBitCount) ?? target
+        default: return sight.toward(source, target, step: step)
+        }
+    }
 }
 
 public enum SchemeMode: String, CaseIterable, Codable, CodingKeyRepresentable, Hashable, Sendable {
@@ -233,12 +244,12 @@ public struct SolvedSchemeRoles: Codable, Equatable, Hashable, Sendable {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         let chart = try fields.decode([PerceptualColor].self, forKey: .chart)
         let indices = try fields.decodeIfPresent([Int].self, forKey: .chartIndices) ?? Array(chart.indices)
-        switch indices.count == chart.count && Set(indices).count == chart.count && indices.allSatisfy({ $0 >= 0 && $0 < Int.max }) {
-        case true:
+        switch indices.count {
+        case chart.count where Set(indices).count == chart.count && indices.allSatisfy({ (0..<Int.max).contains($0) }):
             try self.init(
                 values: fields.decode([SchemeRoleKey: PerceptualColor].self, forKey: .values), chart: chart, chartIndices: indices,
                 sequential: fields.decode([PerceptualColor].self, forKey: .sequential), diverging: fields.decode([PerceptualColor].self, forKey: .diverging))
-        case false: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
+        default: throw DecodingError.dataCorruptedError(forKey: .chartIndices, in: fields, debugDescription: "Chart colors require distinct nonnegative indices.")
         }
     }
 
@@ -285,7 +296,7 @@ public enum VerificationFinding: Equatable, Hashable, Sendable {
         }
     }
 
-    fileprivate var reason: ColorReason {
+    fileprivate var reason: ColorError.Reason {
         switch self {
         case .contrast(_, _, _, _, let measured, let minimum): .unsolvedContrast(residual: minimum - measured)
         case .distinction(_, _, _, let distance, let minimum): .unsolvedContrast(residual: minimum - distance)
@@ -306,7 +317,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     // --- [DEFAULT]
 
     public static let `default`: Self = {
-        switch Result(catching: { () throws(DomainError<ColorReason>) in try solve() }) {
+        switch Result(catching: { () throws(ColorError) in try solve() }) {
         case .success(let scheme): scheme
         case .failure(let error): preconditionFailure("Default color scheme failed verification: \(error)")
         }
@@ -330,7 +341,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     public static func derive(
         seeds: SchemeSeeds = SchemeSeeds(), variant: SchemeVariant = .fidelity, contrast: SchemeContrast = .standard, distinction: Double = PerceptualColor.jnd, gamut: ColorGamut = .sRGB,
         viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil, policy: SchemePolicy = .standard
-    ) throws(DomainError<ColorReason>) -> Self {
+    ) throws(ColorError) -> Self {
         try candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: max(distinction, PerceptualColor.jnd), gamut: gamut, viewing: viewing, policy: policy).validated()
     }
 
@@ -339,17 +350,12 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         policy: SchemePolicy
     ) -> Self {
         let resolved = resolveSeeds(seeds, variant: variant, gamut: gamut, viewing: viewing)
-        let lines = (
-            accent: resolved.lightViewing.correlates(of: resolved.tuned.accent), success: resolved.lightViewing.correlates(of: resolved.tuned.success),
-            warning: resolved.lightViewing.correlates(of: resolved.tuned.warning), danger: resolved.lightViewing.correlates(of: resolved.tuned.danger),
-            info: resolved.lightViewing.correlates(of: resolved.tuned.info)
-        )
         let lightSolved = deriveRoles(
-            canvas: resolved.tuned.light, pole: resolved.tuned.dark, hues: resolved.tuned, lines: lines, contrast: contrast, gamut: gamut, distinction: distinction, viewing: resolved.lightViewing,
-            policy: policy)
+            canvas: resolved.tuned.light, pole: resolved.tuned.dark, hues: resolved.tuned, variant: variant, contrast: contrast, gamut: gamut, distinction: distinction, viewing: resolved.lightViewing,
+            reference: resolved.lightViewing, policy: policy)
         let darkSolved = deriveRoles(
-            canvas: resolved.tuned.dark, pole: resolved.tuned.light, hues: resolved.tuned, lines: lines, contrast: contrast, gamut: gamut, distinction: distinction, viewing: resolved.darkViewing,
-            policy: policy)
+            canvas: resolved.tuned.dark, pole: resolved.tuned.light, hues: resolved.tuned, variant: variant, contrast: contrast, gamut: gamut, distinction: distinction, viewing: resolved.darkViewing,
+            reference: resolved.lightViewing, policy: policy)
         let bands = policy.chartRequirements(for: contrast).count
         let separationMinimum = 2 * distinction
         func isDistinct(_ sample: PerceptualColor, among accepted: [PerceptualColor]) -> Bool {
@@ -381,7 +387,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
     public static func solve(
         mode: SchemeMode? = nil, seeds: SchemeSeeds = SchemeSeeds(), variant: SchemeVariant = .fidelity, contrast: SchemeContrast = .standard, distinction: Double = PerceptualColor.jnd,
         gamut: ColorGamut = .sRGB, viewing: (light: ViewingConditions, dark: ViewingConditions)? = nil, policy: SchemePolicy = .standard
-    ) throws(DomainError<ColorReason>) -> Self {
+    ) throws(ColorError) -> Self {
         let requiredDistinction = max(distinction, PerceptualColor.jnd)
         func scheme(_ seeds: SchemeSeeds) -> Self { candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: requiredDistinction, gamut: gamut, viewing: viewing, policy: policy) }
         let initial = scheme(seeds)
@@ -389,7 +395,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         return findings.isEmpty ? initial : try initial.correcting(canvasesIn: mode, findings: findings, viewing: viewing)
     }
 
-    private func correcting(canvasesIn mode: SchemeMode?, findings: [VerificationFinding], viewing: (light: ViewingConditions, dark: ViewingConditions)?) throws(DomainError<ColorReason>) -> Self {
+    private func correcting(canvasesIn mode: SchemeMode?, findings: [VerificationFinding], viewing: (light: ViewingConditions, dark: ViewingConditions)?) throws(ColorError) -> Self {
         func scheme(_ seeds: SchemeSeeds) -> Self { Self.candidate(seeds: seeds, variant: variant, contrast: contrast, distinction: distinction, gamut: gamut, viewing: viewing, policy: policy) }
         let failedModes = Set(findings.map(\.mode))
         let modes = mode.map { [$0] } ?? SchemeMode.allCases.sorted { lhs, rhs in !failedModes.contains(lhs) && failedModes.contains(rhs) }
@@ -427,8 +433,8 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
                             ]
                             return contexts.allSatisfy { context in
                                 arrangeGrounds(
-                                    canvas: context.canvas, pole: context.pole, hues: resolved.tuned, contrast: contrast, gamut: gamut, distinction: distinction, viewing: context.viewing,
-                                    policy: policy
+                                    canvas: context.canvas, pole: context.pole, hues: resolved.tuned, variant: variant, contrast: contrast, gamut: gamut, distinction: distinction,
+                                    viewing: context.viewing, policy: policy
                                 ).satisfiesConstraints
                             }
                         }, from: startL, to: endL)
@@ -439,7 +445,7 @@ public struct SolvedColorScheme: Equatable, Hashable, Sendable {
         return try scheme(adjusted).validated()
     }
 
-    private func validated() throws(DomainError<ColorReason>) -> Self {
+    private func validated() throws(ColorError) -> Self {
         switch verify().min(by: { lhs, rhs in lhs.ratio < rhs.ratio }) {
         case let worst?: throw .init(subject: worst.descriptionSubject, reason: worst.reason)
         case nil: self
@@ -560,7 +566,8 @@ private func resolveSeeds(
 }
 
 private func arrangeGrounds(
-    canvas: PerceptualColor, pole: PerceptualColor, hues: SchemeSeeds, contrast: SchemeContrast, gamut: ColorGamut, distinction: Double, viewing: ViewingConditions, policy: SchemePolicy
+    canvas: PerceptualColor, pole: PerceptualColor, hues: SchemeSeeds, variant: SchemeVariant, contrast: SchemeContrast, gamut: ColorGamut, distinction: Double, viewing: ViewingConditions,
+    policy: SchemePolicy
 ) -> (grounds: [SchemeRoleKey: PerceptualColor], satisfiesConstraints: Bool) {
     let sight = viewing.sight
     let isDarkerPreference = canvas.luminance > pole.luminance
@@ -582,7 +589,9 @@ private func arrangeGrounds(
             keeps(ground) && ordered.prefix(index).allSatisfy { prior in !isIndistinct(sight.distance(from: prior, to: ground), minimum: distinction) }
         }
     }
-    func ray(from start: PerceptualColor, to end: PerceptualColor) -> (Double) -> PerceptualColor { { step in sight.toward(start, end, step: step * distinction).gamutMapped(to: gamut) } }
+    func ray(from start: PerceptualColor, to end: PerceptualColor) -> (Double) -> PerceptualColor {
+        { step in variant.toward(start, end, step: step * distinction, sight: sight).gamutMapped(to: gamut) }
+    }
     let planeCount = planeOrder.count
     let planeLayouts = (0..<planeCount).lazy.map { index in
         let poleward = planeCount - 1 - index
@@ -599,7 +608,7 @@ private func arrangeGrounds(
         ?? {
             let anchorLab = sight.seen(canvas).oklab
             let poleOffset = sight.seen(pole).oklab - anchorLab
-            let tintHue = PerceptualColor(oklab: SIMD3(0.0, poleOffset.y, poleOffset.z)).oklch.hue
+            let tintHue = variant == .monochrome ? nil : PerceptualColor(oklab: SIMD3(0.0, poleOffset.y, poleOffset.z)).oklch.hue
             func apexRays(for end: PerceptualColor) -> [(Double) -> PerceptualColor] {
                 let span = sight.seen(end).oklab - anchorLab
                 let spanLengthSquared = simd_length_squared(span)
@@ -636,15 +645,15 @@ private func arrangeGrounds(
 }
 
 private func deriveRoles(
-    canvas: PerceptualColor, pole: PerceptualColor, hues: SchemeSeeds, lines: (accent: CAMCorrelates, success: CAMCorrelates, warning: CAMCorrelates, danger: CAMCorrelates, info: CAMCorrelates),
-    contrast: SchemeContrast, gamut: ColorGamut, distinction: Double, viewing: ViewingConditions, policy: SchemePolicy
+    canvas: PerceptualColor, pole: PerceptualColor, hues: SchemeSeeds, variant: SchemeVariant, contrast: SchemeContrast, gamut: ColorGamut, distinction: Double, viewing: ViewingConditions,
+    reference: ViewingConditions, policy: SchemePolicy
 ) -> (values: [SchemeRoleKey: PerceptualColor], sequential: [PerceptualColor], diverging: [PerceptualColor], candidate: (Int) -> ContrastSolution) {
     let ladder = policy.chartRequirements(for: contrast)
     let sight = viewing.sight
     let prefer: LightnessPreference = canvas.luminance > pole.luminance ? .darker : .lighter
     let white = PerceptualColor(gamut: gamut, linear: .one)
     let black = PerceptualColor(gamut: gamut, linear: .zero)
-    let grounds = arrangeGrounds(canvas: canvas, pole: pole, hues: hues, contrast: contrast, gamut: gamut, distinction: distinction, viewing: viewing, policy: policy).grounds
+    let grounds = arrangeGrounds(canvas: canvas, pole: pole, hues: hues, variant: variant, contrast: contrast, gamut: gamut, distinction: distinction, viewing: viewing, policy: policy).grounds
     let groundColors = groundOrder.compactMap { key in grounds[key] }
     let washes = Dictionary(
         uniqueKeysWithValues: washSpecs.map { spec in
@@ -657,36 +666,41 @@ private func deriveRoles(
     func solve(_ role: SchemeRoleKey, from start: PerceptualColor) -> PerceptualColor {
         start.withContrast(against: behind, requirement: requirement(role), gamut: gamut, prefer: prefer, view: sight.view).color
     }
-    let evaluation = ContrastEvaluation(backdrops: behind, backing: nil, view: sight.view)
-    let extremeJ = viewing.correlates(of: prefer == .darker ? black : white).j
-    func hued(_ role: SchemeRoleKey, from target: CAMCorrelates) -> PerceptualColor {
-        func curve(_ lightness: Double) -> PerceptualColor {
-            let fitted = PerceptualColor.solve(
-                curve: { colorfulness in viewing.color(from: CAMInput(j: lightness, m: colorfulness, h: target.h)) }, accepts: { color in color.inGamut(gamut) }, from: target.m, to: 0)
-            return fit(fitted ?? viewing.color(from: CAMInput(j: lightness, m: 0, h: target.h)))
+    let appearance =
+        variant == .monochrome ? nil : (evaluation: ContrastEvaluation(backdrops: behind, backing: nil, view: sight.view), extremeJ: viewing.correlates(of: prefer == .darker ? black : white).j)
+    func ink(_ role: SchemeRoleKey, from seed: PerceptualColor) -> PerceptualColor {
+        switch appearance {
+        case nil: return solve(role, from: seed.withAlpha(1))
+        case let (evaluation, extremeJ)?:
+            let target = reference.correlates(of: seed)
+            func curve(_ lightness: Double) -> PerceptualColor {
+                let fitted = PerceptualColor.solve(
+                    curve: { colorfulness in viewing.color(from: CAMInput(j: lightness, m: colorfulness, h: target.h)) }, accepts: { color in color.inGamut(gamut) }, from: target.m, to: 0)
+                return fit(fitted ?? viewing.color(from: CAMInput(j: lightness, m: 0, h: target.h)))
+            }
+            let level = requirement(role)
+            return PerceptualColor.solve(curve: curve, accepts: { evaluation.margin(for: $0, requirement: level, view: sight.view) >= 1 }, from: target.j, to: extremeJ)
+                ?? evaluation.solve(from: target.j, towards: [extremeJ], landmarks: [], requirement: level, view: sight.view, curve: curve).color
         }
-        let level = requirement(role)
-        return PerceptualColor.solve(curve: curve, accepts: { evaluation.margin(for: $0, requirement: level, view: sight.view) >= 1 }, from: target.j, to: extremeJ)
-            ?? evaluation.solve(from: target.j, towards: [extremeJ], landmarks: [], requirement: level, view: sight.view, curve: curve).color
     }
     func fill(_ role: SchemeRoleKey, rest: PerceptualColor) -> (hover: PerceptualColor, pressed: PerceptualColor, label: PerceptualColor) {
         let level = requirement(role)
         let candidates: [PerceptualColor] = [canvas, pole]
         let label = candidates.max { lhs, rhs in lhs.margin(against: [rest], requirement: level, view: sight.view) < rhs.margin(against: [rest], requirement: level, view: sight.view) } ?? pole
         let pressedStep = policy.separation(for: .pressed, unit: distinction)
-        let probe = sight.toward(rest, label, step: pressedStep)
+        let probe = variant.toward(rest, label, step: pressedStep, sight: sight)
         let target = label.meetsMinimum(against: [probe], requirement: level, view: sight.view) ? label : rest.withOKLCH(lightness: { _ in label.luminance > rest.luminance ? 0 : 1 }, in: gamut)
-        let hover = fit(sight.toward(rest, target, step: policy.separation(for: .hover, unit: distinction)))
-        let pressed = fit(sight.toward(rest, target, step: pressedStep))
+        let hover = fit(variant.toward(rest, target, step: policy.separation(for: .hover, unit: distinction), sight: sight))
+        let pressed = fit(variant.toward(rest, target, step: pressedStep, sight: sight))
         let resolvedLabel = label.withContrast(against: [rest, hover, pressed], requirement: level, gamut: gamut, view: sight.view).color
         return (hover, pressed, resolvedLabel)
     }
     let threshold = solve(.controlBorder, from: canvas)
     let muted = solve(.muted, from: canvas)
     let foreground = solve(.foreground, from: pole)
-    let accent = hued(.accent, from: lines.accent)
-    let danger = hued(.danger, from: lines.danger)
-    let edge = hued(.borderAccent, from: lines.accent)
+    let accent = ink(.accent, from: hues.accent)
+    let danger = ink(.danger, from: hues.danger)
+    let edge = ink(.borderAccent, from: hues.accent)
     let strong = fill(.inverse, rest: foreground)
     let primary = fill(.accentForeground, rest: accent)
     let destructive = fill(.dangerForeground, rest: danger)
@@ -700,11 +714,11 @@ private func deriveRoles(
             from: 0.0, to: 1.0) ?? black
     let shadow = sight.wash(black, minimumDistance: 4.0 * distinction, over: groundColors)
     let values: [SchemeRoleKey: PerceptualColor] = groundAndWashLayers.merging([
-        .foreground: foreground, .secondary: solve(.secondary, from: foreground.mixed(with: muted)), .muted: muted, .accent: accent, .success: hued(.success, from: lines.success),
-        .warning: hued(.warning, from: lines.warning), .danger: danger, .info: hued(.info, from: lines.info),
+        .foreground: foreground, .secondary: solve(.secondary, from: foreground.mixed(with: muted)), .muted: muted, .accent: accent, .success: ink(.success, from: hues.success),
+        .warning: ink(.warning, from: hues.warning), .danger: danger, .info: ink(.info, from: hues.info),
         .disabled: requirement(.disabled) == requirement(.controlBorder) ? threshold : solve(.disabled, from: canvas), .controlBorder: threshold,
-        .borderFocused: requirement(.borderFocused) == requirement(.borderAccent) ? edge : hued(.borderFocused, from: lines.accent), .borderAccent: edge,
-        .borderDanger: hued(.borderDanger, from: lines.danger), .inverse: strong.label, .foregroundHover: strong.hover, .foregroundPressed: strong.pressed, .accentForeground: primary.label,
+        .borderFocused: requirement(.borderFocused) == requirement(.borderAccent) ? edge : ink(.borderFocused, from: hues.accent), .borderAccent: edge,
+        .borderDanger: ink(.borderDanger, from: hues.danger), .inverse: strong.label, .foregroundHover: strong.hover, .foregroundPressed: strong.pressed, .accentForeground: primary.label,
         .accentHover: primary.hover, .accentPressed: primary.pressed, .dangerForeground: destructive.label, .dangerHover: destructive.hover, .dangerPressed: destructive.pressed,
         .borderSubtle: borderSubtle, .border: border, .scrim: scrim, .shadow: shadow
     ]) { _, rhs in rhs }

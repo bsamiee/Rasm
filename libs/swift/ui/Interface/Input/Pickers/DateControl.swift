@@ -232,7 +232,7 @@ public struct DateControl: View {
         let month = currentMonth
         let weeks = month.weeks(in: calendar, referenceToday: referenceToday, bounds: bounds)
         let weekdays = month.weekdaySymbols(in: selectionCalendar)
-        let shape = theme.radii.concentricShape(tier: .card)
+        let shape = theme.surfaceShape(.card)
 
         return VStack(alignment: .leading, spacing: theme.spacing.sm) {
             headerBar(month: month)
@@ -301,12 +301,12 @@ public struct DateControl: View {
 
     private func monthButton(month: CalendarMonth, direction: Int) -> some View {
         let target = month.stepping(byMonths: direction, in: calendar)
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         return Button {
             displayedMonth = target
         } label: {
             Image(systemName: direction < 0 ? "chevron.backward" : "chevron.forward").font(theme.typography.callout).frame(width: 24, height: 24).focusVisibleRing(
-                isFocused: focusedHeader == direction)
+                isFocused: focusedHeader == direction, in: shape)
         }.buttonStyle(.plain).focused($focusedHeader, equals: direction).focusEffectDisabled().surface(.control(), in: shape).disabled(!canDisplay(target)).accessibilityLabel(
             direction < 0 ? Text(.previousMonth) : Text(.nextMonth))
     }
@@ -322,7 +322,7 @@ public struct DateControl: View {
         let isFocused = focusedDate.map { date in calendar.isDate(date, inSameDayAs: cell.date) } ?? false
         let dayNumber = calendar.component(.day, from: cell.date)
         let isEndpoint = position == .single || position == .rangeStart || position == .rangeEnd
-        let cellShape = theme.radii.concentricShape(tier: .control)
+        let cellShape = theme.surfaceShape(.control)
 
         return Button {
             select(day: cell.date)
@@ -335,7 +335,7 @@ public struct DateControl: View {
                 case .rangeMiddle: Rectangle().fill(theme.colors[.selected])
                 case .unselected: EmptyView()
                 }
-            }.focusVisibleRing(isFocused: isFocused).hairlineBorder(theme.colors.accent, in: cellShape, widthMultiplier: cell.isToday && !isEndpoint ? 1.5 : 0)
+            }.focusVisibleRing(isFocused: isFocused, in: cellShape).hairlineBorder(theme.colors.accent, in: cellShape, widthMultiplier: cell.isToday && !isEndpoint ? 1.5 : 0)
         }.buttonStyle(.plain).disabled(!cell.isSelectable || !isEnabled).focused($focusedDate, equals: cell.date).focusEffectDisabled().accessibilityLabel(
             Text(cell.date, format: dateFormat.month().day().year())
         ).accessibilityAddTraits(position != .unselected ? .isSelected : [])

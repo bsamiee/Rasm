@@ -54,10 +54,9 @@ TEST_CASE("Compute harness returns every GPU-written element and preserves an ex
 
 TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "[gpu]") {
     @autoreleasepool {
-        using Pixel = std::array<float, 4>;
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(3, 2, 1);
-        const std::array<Pixel, 6> source{
+        const std::array<std::array<float, 4>, 6> source{
             {
                 {1.0F, 0.5F, 0.25F, 0.0F},
                 {0.0F, 2.0F, -1.0F, 0.25F},
@@ -68,14 +67,18 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
             },
         };
         const std::array<float, 1> scale{2.0F};
-        const auto input = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
-        const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+        constexpr auto format = MTLPixelFormatRGBA32Float;
+        const auto input = checked(harness.texture(extent, format, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
+        const auto output = checked(harness.texture(extent, format, MTLTextureUsageShaderWrite));
         const auto uniform = upload_buffer(harness, scale);
         const std::array buffers{Buffer_binding{.index = 0, .buffer = uniform}};
         const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
         checked(harness.dispatch("texture_probe", extent, buffers, std::nullopt, textures));
-        const auto expected = source | std::views::transform([](Pixel pixel) { return Pixel{pixel[0] * 2.0F, pixel[1] * 2.0F, pixel[2] * 2.0F, pixel[3] + 0.25F}; }) | std::ranges::to<std::vector>();
-        REQUIRE_THAT(checked(harness.read_texture<Pixel>(output)), Catch::Matchers::RangeEquals(expected));
+        const auto expected = source | std::views::transform([scale](const auto& pixel) {
+            const auto [red, green, blue, alpha] = pixel;
+            return std::array{red * scale[0], green * scale[0], blue * scale[0], alpha + 0.25F};
+        }) | std::ranges::to<std::vector>();
+        REQUIRE_THAT(checked(harness.read_texture<std::array<float, 4>>(output, format)), Catch::Matchers::RangeEquals(expected));
     }
 }
 

@@ -21,7 +21,7 @@ internal import WindowServer
         policy.cursorFollowFocus = true
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)], policy: policy)
 
-        let modeEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(spaceID: 10, mode: .bsp))))
+        let modeEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
         #expect(modeEffects.contains { effect in effect.is(\.writeFrames) })
         let workspace = try #require(state.workspaceKey(for: 10))
         expectNoDifference(state.projection(for: workspace)?.frames[1]?.width, 960)
@@ -34,14 +34,17 @@ internal import WindowServer
     }
 
     @Test func stripModeReconcilesEmitsEdgePeeksAndCyclesVerticalMembers() {
-        var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3)])
+        let windows = [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2), DesktopFixtures.makeWindow(id: 3)]
+        var state = DesktopFixtures.makeState(windows: windows, focusedWindowID: windows.last?.id)
 
-        let stripEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(spaceID: 10, mode: .strip))))
+        let stripEffects = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .strip))))
         #expect(stripEffects.contains { effect in effect.is(\.refreshWorkspaceNavigation) })
 
+        expectNoDifference(state.visibleWorkspace(for: 10)?.strip.activeMember, windows.last?.id)
         _ = state.reduce(.execute(command: .stripConsume(direction: .left)))
+        expectNoDifference(state.focusedWindowID, 2)
         let upEffects = state.reduce(.execute(command: .tileFocus(direction: .up)))
-        #expect(upEffects.contains { effect in effect.is(\.focusWindow) })
+        #expect(upEffects.contains { effect in effect[case: \.focusWindow]?.windowID == windows.last?.id })
 
         let centerEffects = state.reduce(.execute(command: .stripCenter))
         #expect(centerEffects.contains { effect in effect.is(\.animateStrip) })
@@ -53,7 +56,7 @@ internal import WindowServer
 
     @Test func yabaiDropZoneStacksAndSplitsDirectionally() throws {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1), DesktopFixtures.makeWindow(id: 2)])
-        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(spaceID: 10, mode: .bsp))))
+        _ = state.reduce(.execute(command: .workspace(action: .setLayoutMode(on: .space(id: 10), mode: .bsp))))
 
         let split = try #require(state.tileDrop(.split(edge: .left), dragging: 2, at: CGPoint(x: 100, y: 200)))
         _ = state.drop(split)
@@ -121,7 +124,7 @@ internal import WindowServer
         state.layoutParkedWindows = [3]
 
         let effects = state.reduce(.execute(command: .workspace(action: .switchTo(slot: 2))))
-        expectNoDifference(state.activeVirtualWorkspace, 2)
+        expectNoDifference(state.activeWorkspace?.slot, 2)
         #expect(effects.contains(.parkWindow(windowID: 1, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
         #expect(!effects.contains(.parkWindow(windowID: 2, displayBounds: DesktopFixtures.primaryDisplay.bounds)))
         #expect(effects.contains(.unparkWindow(windowID: 3, targetSpaceID: 10)))
@@ -242,7 +245,7 @@ internal import WindowServer
         #expect(restoredOnSpace.contains(.writeFrames([FrameWriteRequest(windowID: 40, pid: 400, targetFrame: initialFrame, lane: .ordinary)])))
 
         _ = state.reduce(.execute(command: .stash(edge: .left), target: .window(id: 40)))
-        _ = state.reduce(.windowServer(.frontmostApplicationChanged(pid: 400, connection: 0)))
+        _ = state.reduce(.windowServer(.frontmostApplicationChanged(pid: 400)))
         expectNoDifference(state.stash.entries[40]?.isRevealed, true)
 
         let shutdownEffects = state.reduce(.shutdown)

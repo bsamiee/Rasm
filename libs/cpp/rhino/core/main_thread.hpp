@@ -28,7 +28,9 @@ public:
 
     public:
         Retire_node() noexcept = default;
+        Retire_node(const Retire_node&) = delete("Retire_node sits in the intrusive retirement queue by address");
         Retire_node(Retire_node&&) = delete("Retire_node sits in the intrusive retirement queue by address");
+        auto operator=(const Retire_node&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
         auto operator=(Retire_node&&) -> Retire_node& = delete("Retire_node sits in the intrusive retirement queue by address");
         ~Retire_node() noexcept = default;
 
@@ -64,6 +66,8 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto on_rhino_main_thread() noexcept -> bool;
 
 template <std::move_constructible Work>
     requires std::invocable<Work&>

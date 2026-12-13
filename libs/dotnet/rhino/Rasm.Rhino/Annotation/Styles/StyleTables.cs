@@ -70,9 +70,9 @@ public static class StyleTables {
         let tables = Seq(
             Applied(doc, HatchPatterns.Kind, plan.HatchPatterns),
             Applied(doc, Linetypes.Kind, plan.Linetypes),
-            Applied(doc, SectionStyles.Kind, plan.SectionStyles),
+            Applied(doc, SectionStyles.Pruning(plan), plan.SectionStyles),
             Applied(doc, DimensionStyles.Kind, plan.DimensionStyles))
-        from committed in Commits.Commit(doc, LocalText.Of(name).Local, redraw,
+        from committed in Commits.Commit(doc, name, redraw,
             from written in tables.TraverseM(static table => table.Written).As()
             from hatchPattern in spec.CurrentHatchPattern.Traverse(address => HatchPatterns.SetCurrent(doc, address)).As()
             from linetype in spec.LinetypeTable.Traverse(state => Linetypes.WriteTable(doc, state)).As()

@@ -22,6 +22,7 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
     @State private var localCustomization = TableColumnCustomization<Row>()
     @Environment(\.theme) private var theme
     @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.isEnabled) private var isEnabled
 
     public init(
         _ rows: [Row], selection: Binding<Set<Row.ID>>, sortOrder: Binding<[KeyPathComparator<Row>]>, onActivate: (@MainActor (Row.ID) -> Void)? = nil, include: ((Row) -> Bool)? = nil,
@@ -70,13 +71,8 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
                 (ids: pageIDs == resultIDs ? [] : pageIDs, select: LocalizedStringResource("Select Page", bundle: .module), deselect: LocalizedStringResource("Deselect Page", bundle: .module)),
                 (ids: resultIDs, select: LocalizedStringResource("Select Results", bundle: .module), deselect: LocalizedStringResource("Deselect Results", bundle: .module))
             ].filter { !$0.ids.isEmpty } : nil
-        let nativeSelection = Binding(
-            get: { selection.intersection(pageIDs) },
-            set: { ids, transaction in
-                let retained = selection.intersection(eligible).subtracting(pageIDs)
-                $selection.transaction(transaction).wrappedValue = retained.union(ids.intersection(pageIDs))
-            })
-        let primaryAction: ((Set<Row.ID>) -> Void)? = onActivate == nil ? nil : { ids in (appearsActive ? activation(in: displayed, for: ids.intersection(pageIDs)) : nil)?() }
+        let nativeSelection = $selection.visibleSelection(in: eligible, visible: pageIDs, permitsChanges: isEnabled)
+        let primaryAction: ((Set<Row.ID>) -> Void)? = onActivate == nil ? nil : { ids in (appearsActive ? activation(for: ids.intersection(pageIDs)) : nil)?() }
 
         VStack(spacing: 0) {
             Table(of: Row.self, selection: nativeSelection, sortOrder: $sortOrder, columnCustomization: customization ?? $localCustomization, columns: columns) {
@@ -85,7 +81,7 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
                 forSelectionType: Row.ID.self,
                 menu: { ids in
                     let current = ids.intersection(pageIDs)
-                    activation(in: displayed, for: current).map { open in Button(LocalizedStringResource("Open", bundle: .module), action: open) }
+                    activation(for: current).map { open in Button(LocalizedStringResource("Open", bundle: .module), action: open) }
                     actions(current)
                 }, primaryAction: primaryAction)
             bulk.map { scopes in
@@ -104,8 +100,11 @@ public struct DataTable<Row: Identifiable & Sendable, Columns: TableColumnConten
         }.correcting($selection, to: selected).scrollContentBackground(.hidden).background(theme.colors.canvas)
     }
 
-    private func activation(in displayed: ArraySlice<Row>, for ids: Set<Row.ID>) -> (@MainActor () -> Void)? {
-        onActivate.flatMap { activate in displayed.first { row in ids.contains(row.id) }.map { row in { @MainActor in activate(row.id) } } }
+    private func activation(for ids: Set<Row.ID>) -> (@MainActor () -> Void)? {
+        switch (isEnabled && ids.count == 1, onActivate, ids.first) {
+        case let (true, activate?, id?): { @MainActor in activate(id) }
+        default: nil
+        }
     }
 }
 

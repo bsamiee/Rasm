@@ -13,6 +13,15 @@ using Rhino.UI;
 
 namespace Rasm.Rhino.Document.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum WriteState {
+    Idle = (int)rasm_rhino_write_state.idle,
+    Writing = (int)rasm_rhino_write_state.writing,
+    Succeeded = (int)rasm_rhino_write_state.succeeded,
+    Failed = (int)rasm_rhino_write_state.failed,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [RegularUnion]
@@ -36,18 +45,28 @@ public abstract partial record DocumentSource {
 public abstract partial record SaveDestination {
     public sealed record Document(string Path) : SaveDestination;
 
-    public sealed record Export(string Path, Option<Guid> Format) : SaveDestination;
+    public sealed record Export(string Path, Option<ExportFormat> Format) : SaveDestination;
 
     public sealed record Template(string Path) : SaveDestination;
 
     public sealed record Clipboard() : SaveDestination;
 
     public sealed record Reported(string Path) : SaveDestination;
+
+    internal Option<string> FilePath => Switch(
+        document: static save => Some(save.Path),
+        export: static save => Some(save.Path),
+        template: static save => Some(save.Path),
+        clipboard: static _ => Option<string>.None,
+        reported: static save => Some(save.Path));
 }
+
+public sealed record ExportFormat(Guid PlugInId, uint Index);
 
 public sealed record WriteFailure(uint Code, string Description);
 
-public sealed record DocumentSave(RhinoDoc Document, SaveDestination Destination, bool Automatic, bool Selected, bool Batch, Option<WriteFailure> Failure);
+public sealed record DocumentSave(
+    RhinoDoc Document, SaveDestination Destination, bool Automatic, bool Selected, bool Batch, Option<WriteState> State, Option<WriteFailure> Failure);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -203,31 +222,36 @@ public static class Documents {
 
     private static Option<DocumentSave> Save(DocumentSaveEventArgs args) =>
         Optional(args.Document).Map(doc => OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? NativeSave(doc).ToOption().IfNone(() => Reported(doc, args))
+            ? NativeSave(doc, args.FileName).ToOption().IfNone(() => Reported(doc, args))
             : Reported(doc, args));
 
     private static DocumentSave Reported(RhinoDoc doc, DocumentSaveEventArgs args) =>
-        new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None);
+        new(doc, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None);
 
     [SupportedOSPlatform("macos")]
-    private static unsafe Fin<DocumentSave> NativeSave(RhinoDoc doc) {
+    private static unsafe Fin<DocumentSave> NativeSave(RhinoDoc doc, string reported) {
         using StringWrapper path = new();
         using StringWrapper reason = new();
         return Native.Invoke<rasm_rhino_document_write>(doc.RuntimeSerialNumber, (_, data) =>
-            NativeMethods.rasm_rhino_document_write_read(doc.RuntimeSerialNumber, (void*)path.NonConstPointer, (void*)reason.NonConstPointer, data)).Map(held =>
-            new DocumentSave(doc, held.destination switch {
-                rasm_rhino_write_destination.document => new SaveDestination.Document(path.ToString()),
-                rasm_rhino_write_destination.export => new SaveDestination.Export(path.ToString(), Conversions.Present(held.file_type)),
-                rasm_rhino_write_destination.template => new SaveDestination.Template(path.ToString()),
-                rasm_rhino_write_destination.clipboard => new SaveDestination.Clipboard(),
-            }, held.autosave is not 0, held.selected is not 0, held.batch is not 0,
-            Conversions.Present(held.failure is not 0, new WriteFailure(held.failure, reason.ToString()))));
+            NativeMethods.rasm_rhino_document_write_read(doc.RuntimeSerialNumber, (void*)path.NonConstPointer, (void*)reason.NonConstPointer, data)).Map(held => {
+                string destination = Conversions.Present(path.ToString()).IfNone(reported);
+                WriteState state = (WriteState)held.state;
+                return new DocumentSave(doc, held.destination switch {
+                    rasm_rhino_write_destination.document => new SaveDestination.Document(destination),
+                    rasm_rhino_write_destination.export => new SaveDestination.Export(destination,
+                        Conversions.Present(held.file_type).Map(id => new ExportFormat(id, held.file_type_index))),
+                    rasm_rhino_write_destination.template => new SaveDestination.Template(destination),
+                    rasm_rhino_write_destination.clipboard => new SaveDestination.Clipboard(),
+                }, held.autosave is not 0, held.selected is not 0, held.batch is not 0, Some(state),
+                    held.failure is not 0 || state is WriteState.Failed ? Some(new WriteFailure(held.failure, reason.ToString())) : None);
+            });
     }
 
     [SupportedOSPlatform("macos")]
-    public static unsafe IO<nuint> CullUndo(RhinoDoc doc, uint minimum, nuint memoryBudget) =>
-        Native.Call<nuint>(doc.RuntimeSerialNumber, (_, remaining) =>
-            NativeMethods.rasm_rhino_document_undo_cull(doc.RuntimeSerialNumber, minimum, memoryBudget, remaining));
+    public static unsafe IO<(int RecordsRemoved, nuint RemainingBytes)> CullUndo(RhinoDoc doc, uint minimum, nuint memoryBudget) =>
+        Native.Call<rasm_rhino_undo_cull>(doc.RuntimeSerialNumber, (_, result) =>
+            NativeMethods.rasm_rhino_document_undo_cull(doc.RuntimeSerialNumber, minimum, memoryBudget, result))
+            .Map(static result => (result.records_removed, result.remaining_bytes));
 
     // --- [SCRIPTS]
 

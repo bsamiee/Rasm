@@ -1,6 +1,5 @@
 import CasePathsCore
 import CustomDump
-import Encoding
 import Foundation
 import Testing
 import TestSupport
@@ -55,7 +54,7 @@ private func sdef(command name: String, code: String) -> Data {
         let fallback = directory.appending(component: "fallback.sdef")
         let cache = DictionaryCache()
 
-        let failure = try await #require(throws: DomainError<AppleEventReason>.self) { try await cache.dictionary(for: installation, fallbackDefinition: fallback) }
+        let failure = try await #require(throws: AppleEventError.self) { try await cache.dictionary(for: installation, fallbackDefinition: fallback) }
         #expect(failure.reason.is(\.undeclared))
 
         try sdef(command: "open", code: "aevtodoc").write(to: fallback)

@@ -60,7 +60,8 @@ public static class Conversions {
 
     // --- [SEQUENCES]
 
-    public static Seq<T> Rows<T>(IEnumerable<T?>? rows) => toSeq(rows).Choose(static row => Optional(row)).Strict();
+    public static Seq<T> Rows<T>(IEnumerable<T?>? rows) =>
+        rows is null ? [] : LanguageExt.Seq.createRange(rows).Choose(static row => Optional(row)).Strict();
 
     public static Fin<Seq<TRow>> Unique<TRow, TKey>(Seq<TRow> rows, Func<TRow, TKey> key, IEqualityComparer<TKey>? comparer = null)
         where TKey : notnull =>

@@ -1,10 +1,50 @@
 public import CoreGraphics
+@unsafe @preconcurrency public import Metal
+internal import Rendering
 public import SwiftUI
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct CoverageField: Equatable, Sendable {
     public enum ImageFit: UInt8, Equatable, Sendable { case stretch, contain, cover }
+
+    public struct Raster: Sendable {
+        public enum Channel: UInt32, Sendable { case red, green, blue, alpha }
+
+        public enum Values: Sendable {
+            case coverage
+            case signedDistance(featherInTexels: Float = 1)
+        }
+
+        public let texture: any MTLTexture
+        public let pixelExtent: CGRect
+        public let fit: ImageFit
+        public let channel: Channel
+        public let values: Values
+
+        public init(_ texture: any MTLTexture, pixelExtent: CGRect, fit: ImageFit = .stretch, channel: Channel? = nil, values: Values = .coverage) {
+            self.texture = texture
+            self.pixelExtent = pixelExtent
+            self.fit = fit
+            self.values = values
+            let defaultChannel: Channel =
+                switch (values, texture.pixelFormat) {
+                case (.signedDistance, _), (_, .r8Unorm), (_, .r16Unorm), (_, .r16Float), (_, .r32Float), (_, .rg8Unorm), (_, .rg16Unorm), (_, .rg16Float), (_, .rg32Float): .red
+                default: .alpha
+                }
+            self.channel = channel ?? defaultChannel
+        }
+
+        internal func geometry() throws(MetalPipelineError) -> SIMD4<Float> {
+            let size = pixelExtent.size
+            let origin = pixelExtent.origin
+            let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+            try PassGraph.require(
+                size.width > 0 && size.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), subject: "CoverageField",
+                message: "The pixel extent must be nonempty, texel-aligned and inside the texture")
+            return SIMD4(Float(origin.x), Float(origin.y), Float(size.width), Float(size.height))
+        }
+    }
 
     public enum Source: Equatable, Sendable {
         case constant(Float)
@@ -21,15 +61,20 @@ public struct CoverageField: Equatable, Sendable {
         self.inverted = inverted
     }
 
-    internal var binding: (arguments: [Shader.Argument], image: Shader.Argument?) {
-        let (kind, geometry, detail, image): (Float, SIMD4<Float>, SIMD2<Float>, Shader.Argument?) =
+    internal var layout: (geometry: SIMD4<Float>, control: SIMD4<Float>, image: Image?) {
+        let (kind, geometry, detail, image): (Float, SIMD4<Float>, SIMD2<Float>, Image?) =
             switch source {
             case .constant(let opacity): (0, SIMD4(opacity, 0, 0, 0), .zero, nil)
             case .linear(let start, let end): (1, SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y)), .zero, nil)
             case .roundedRectangle(let center, let extent, let radius, let feather):
                 (2, SIMD4(Float(center.x), Float(center.y), Float(max(extent.width, 0)), Float(max(extent.height, 0))), SIMD2(Float(max(radius, 0)), Float(max(feather, 0))), nil)
-            case .image(let image, let fit): (3, .zero, SIMD2(Float(fit.rawValue), 0), .image(image))
+            case .image(let image, let fit): (3, .zero, SIMD2(Float(fit.rawValue), 0), image)
             }
-        return ([.float4(geometry.x, geometry.y, geometry.z, geometry.w), .float4(kind, inverted ? 1 : 0, detail.x, detail.y)], image)
+        return (geometry, SIMD4(kind, inverted ? 1 : 0, detail.x, detail.y), image)
+    }
+
+    internal var binding: (arguments: [Shader.Argument], image: Shader.Argument?) {
+        let (shape, control, image) = layout
+        return ([.float4(shape.x, shape.y, shape.z, shape.w), .float4(control.x, control.y, control.z, control.w)], image.map(Shader.Argument.image))
     }
 }

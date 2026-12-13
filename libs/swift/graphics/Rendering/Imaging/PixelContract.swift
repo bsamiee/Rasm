@@ -1,7 +1,6 @@
 public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
-public import Encoding
 public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -124,8 +123,8 @@ public struct PixelContract: Hashable, Sendable {
         }
     }
 
-    public func colorSpace(for role: ColorRole) throws(DomainError<ImagingReason>) -> CGColorSpace? {
-        try colorSpaceName(for: role).map { name throws(DomainError<ImagingReason>) in
+    public func colorSpace(for role: ColorRole) throws(ImagingError) -> CGColorSpace? {
+        try colorSpaceName(for: role).map { name throws(ImagingError) in
             switch CGColorSpace(name: name) {
             case let space?: space
             case nil: throw .init(subject: String(name), reason: .colorSpaceUnavailable(String(name)))
@@ -154,7 +153,7 @@ public struct PixelContract: Hashable, Sendable {
         return dither.outputImage ?? image
     }
 
-    public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(DomainError<ImagingReason>) {
+    public func configureDestination(_ destination: CIRenderDestination, for role: ColorRole, dithered: Bool = true) throws(ImagingError) {
         destination.isFlipped = true
         destination.alphaMode = alphaMode(for: role)
         destination.colorSpace = try colorSpace(for: role)
@@ -181,7 +180,7 @@ enum ImagingContextCache {
 extension CGRect {
     var hasFinitePixels: Bool { !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite }
 
-    func finitePixelExtent(subject: String) throws(DomainError<ImagingReason>) -> (integral: CGRect, width: Int, height: Int) {
+    func finitePixelExtent(subject: String) throws(ImagingError) -> (integral: CGRect, width: Int, height: Int) {
         switch hasFinitePixels {
         case true: ()
         case false: throw .init(subject: subject, reason: .invalidInput("empty or non-finite pixel extent"))

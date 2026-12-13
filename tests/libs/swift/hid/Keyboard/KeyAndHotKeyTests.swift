@@ -1,6 +1,5 @@
 import CoreGraphics
 import CustomDump
-import Encoding
 import Foundation
 @testable import Keyboard
 import Testing
@@ -75,7 +74,7 @@ import Testing
         let fallback = try KeyChord(.character("é")).strokes { _, _ in nil }
         expectNoDifference(fallback, [Stroke(code: Key.unmappedCode, flags: [], text: .unicode("é"))])
 
-        let thrown = #expect(throws: DomainError<KeyboardReason>.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
+        let thrown = #expect(throws: KeyboardError.self) { _ = try KeyChord(.character("é"), [.command, .shift]).strokes { _, _ in nil } }
         expectNoDifference(thrown?.subject, "command+shift+é")
         expectNoDifference(thrown?.reason, .absent)
 

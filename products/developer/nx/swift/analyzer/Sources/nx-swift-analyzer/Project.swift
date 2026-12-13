@@ -77,14 +77,20 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
     let root = container.removingLastComponent()
     let tree = Tree(decoded.topLevelReferences, root: root)
     let locals = decoded.packages.compactMap { (package: XCSchema.SwiftPackage) -> (identity: String?, path: String)? in
-        if case .local(let local) = package.location { (FilePath(local.path).lastComponent?.string.lowercased(), joined(root, local.path).string) } else { nil }
+        switch package.location {
+        case .local(let local): (FilePath(local.path).lastComponent?.string.lowercased(), joined(root, local.path).string)
+        case .remote: nil
+        }
     }
     let targets = decoded.targets.map(\.commonProperties)
     let linked: [String?: [XCSchema.SwiftPackageProductReference]] = Dictionary(
         grouping: targets.flatMap { (target: XCSchema.CommonTargetProperties) -> [XCSchema.SwiftPackageProductReference] in
             target.packageProductTargetMembers.map(\.packageProduct)
                 + target.dependencies.compactMap { (dependency: XCSchema.TargetDependency) -> XCSchema.SwiftPackageProductReference? in
-                    if case .package(let product, _) = dependency { product } else { nil }
+                    switch dependency {
+                    case .package(let product, _): product
+                    case .localTarget, .remoteTarget: nil
+                    }
                 }
         }
     ) { product in product.package?.packageName.lowercased() }
@@ -102,31 +108,41 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
         ) { first, _ in first }
     }
     let project = try based(decoded.configurations, "project")
+    let projectLayers = project.mapValues { sources in sources.flatMap(\.assignments) }
+    let projectAssignments = assignments(decoded.buildSettings)
     let evaluated = try targets.map { (target: XCSchema.CommonTargetProperties) throws(AnalyzerError) in
-        let specialized = try based(target.specializedConfigurations, "target \(target.name)")
-        let settings = configurations.map { configuration in
-            Settings(
-                layers: [
-                    project[configuration, default: []].flatMap(\.assignments), assignments(decoded.buildSettings), specialized[configuration, default: []].flatMap(\.assignments),
-                    assignments(target.buildSettings)
-                ], container: container, target: target.name, configuration: configuration)
-        }
-        let located = settings.flatMap { held in
-            Resolved.allCases.compactMap { (located: Resolved) -> Reference? in
-                switch held.resolved(located.rawValue) {
+        let owner = "target \(target.name)"
+        let specialized = try based(target.specializedConfigurations, owner)
+        let targetAssignments = assignments(target.buildSettings)
+        let configured = try configurations.map { (configuration: String) throws(AnalyzerError) in
+            let settings = Settings(
+                layers: [projectLayers[configuration, default: []], projectAssignments, specialized[configuration, default: []].flatMap(\.assignments), targetAssignments], container: container,
+                target: target.name, configuration: configuration)
+            let located = Resolved.allCases.compactMap { (kind: Resolved) -> (kind: Resolved, reference: Reference)? in
+                switch settings.resolved(kind.rawValue) {
                 case nil, .some(""): nil
-                case .some(let value): Reference(owner: "target \(target.name)", setting: located.rawValue, path: value.map { at in joined(root, at) })
+                case .some(let value): (kind, Reference(owner: owner, setting: kind.rawValue, path: value.map { at in joined(root, at) }))
                 }
             }
+            let installed: (String, String?)? =
+                target.productTypeID == application && settings.resolved(skipInstall) != enabled
+                ? (configuration, try feedURL(settings, infoPlist: located.first { input in input.kind == .infoPlist }?.reference.path)) : nil
+            return (installed: installed, references: located.map(\.reference))
         }
-        let installed =
-            try target.productTypeID == application
-            ? settings.filter { held in held.resolved(skipInstall) != enabled }.map { (held: Settings) throws(AnalyzerError) in (held.configuration, try feedURL(held, root: root)) } : []
-        return (id: target.objectID.rawValue, installed: Dictionary(installed) { first, _ in first }, references: specialized.values.flatMap(\.self).map(\.reference) + located)
+        return (
+            id: target.objectID.rawValue, installed: Dictionary(configured.compactMap(\.installed)) { first, _ in first },
+            references: specialized.values.joined().map(\.reference) + configured.flatMap(\.references)
+        )
     }
     let remotes =
-        targets.flatMap { target in target.dependencies.compactMap { dependency in if case .remoteTarget(let remote, _) = dependency { tree.node(of: remote.project).flatMap(\.path) } else { nil } } }
-        + decoded.importedProducts.compactMap { product in tree.node(of: product.project).flatMap(\.path) }
+        targets.flatMap { target in
+            target.dependencies.compactMap { (dependency: XCSchema.TargetDependency) -> FilePath? in
+                switch dependency {
+                case .remoteTarget(let remote, _): tree.node(of: remote.project).flatMap(\.path)
+                case .localTarget, .package: nil
+                }
+            }
+        } + decoded.importedProducts.compactMap { product in tree.node(of: product.project).flatMap(\.path) }
     return Analysis(
         container: container, configurations: configurations, projects: Set(remotes.map(\.string) + locals.map(\.path)).sorted(),
         products: Dictionary(locals.map { local in (local.path, Set(linked[local.identity, default: []].map(\.productName)).sorted()) }) { first, second in Set(first + second).sorted() },
@@ -135,20 +151,28 @@ func analysis(_ container: FilePath, _ decoded: XCSchema.Project) throws(Analyze
         references: project.values.joined().map(\.reference) + evaluated.flatMap(\.references))
 }
 
-func feedURL(_ settings: Settings, root: FilePath) throws(AnalyzerError) -> String? {
-    if case .some(.some(let located)) = settings.resolved(Resolved.infoPlist.rawValue), !located.isEmpty, case let file = joined(root, located), exists(file) {
+private func feedURL(_ settings: Settings, infoPlist: FilePath?) throws(AnalyzerError) -> String? {
+    let declared: (FilePath, String)?
+    switch infoPlist {
+    case let file? where exists(file):
         let data = try read(file)
-        let declared: String?
-        do { declared = try PropertyListDecoder().decode(Updates.self, from: data).feed } catch { throw AnalyzerError(subject: file.string, reason: .undecodable(error as NSError)) }
-        if let declared, !declared.isEmpty {
-            guard let expanded = settings.expand(declared), !expanded.isEmpty else { throw AnalyzerError(subject: file.string, reason: .unresolved(feedKey)) }
-            return expanded
+        do { declared = try PropertyListDecoder().decode(Updates.self, from: data).feed.map { feed in (file, feed) } } catch {
+            throw AnalyzerError(subject: file.string, reason: .undecodable(error as NSError))
         }
+    case .some, nil: declared = nil
     }
-    switch settings.resolved(infoPlistFeedSetting) {
-    case nil, .some(.some("")): return nil
-    case .some(.some(let resolved)): return resolved
-    case .some(nil): throw AnalyzerError(subject: infoPlistFeedSetting, reason: .unresolved(feedKey))
+    return switch declared {
+    case let (file, feed)? where !feed.isEmpty:
+        switch settings.expand(feed) {
+        case let expanded? where !expanded.isEmpty: expanded
+        case .some, nil: throw AnalyzerError(subject: file.string, reason: .unresolved(feedKey))
+        }
+    case .some, nil:
+        switch settings.resolved(infoPlistFeedSetting) {
+        case nil, .some(.some("")): nil
+        case .some(.some(let resolved)): resolved
+        case .some(nil): throw AnalyzerError(subject: infoPlistFeedSetting, reason: .unresolved(feedKey))
+        }
     }
 }
 
@@ -167,15 +191,18 @@ func decoded(_ container: FilePath) throws(AnalyzerError) -> XCSchema.Project {
 }
 
 func versioned(_ data: Data, to version: String?) throws(AnalyzerError) -> XCSchema.Project {
-    let (held, written): (XCSchema.Project, Data)
-    do {
-        held = try XCSchema.Project(jsonRepresentation: data)
-        written = try held.jsonRepresentation()
-    } catch { throw AnalyzerError(subject: "standard input", reason: .undecodable(error as NSError)) }
-    guard version == nil || written == data else { throw AnalyzerError(subject: "standard input", reason: .rewritten) }
-    var next = held
-    next.buildSettings[marketingSetting] = version.map(XCSchema.BuildSetting.string) ?? held.buildSettings[marketingSetting]
-    return next
+    let (project, written) = try Result {
+        let project = try XCSchema.Project(jsonRepresentation: data)
+        return (project, try project.jsonRepresentation())
+    }.mapError { AnalyzerError(subject: "standard input", reason: .undecodable($0 as NSError)) }.get()
+    switch version {
+    case nil: return project
+    case let version? where written == data:
+        var held = project
+        held.buildSettings[marketingSetting] = .string(version)
+        return held
+    case .some: throw AnalyzerError(subject: "standard input", reason: .rewritten)
+    }
 }
 
 extension XCSchema.BuildSetting {

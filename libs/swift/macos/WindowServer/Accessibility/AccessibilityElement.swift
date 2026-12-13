@@ -1,9 +1,9 @@
-package import Encoding
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
 internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 package import CoreGraphics
+internal import Encoding
 internal import Foundation
 internal import PrivateSPI
 public import Tagged
@@ -367,13 +367,13 @@ extension AXUIElement {
 
     private static let maxAncestorDepth = 256
 
-    package var parentChain: some Sequence<Result<AXUIElement, DomainError<WindowServerReason>>> {
-        sequence(first: (link: Result<AXUIElement, DomainError<WindowServerReason>>.success(self), seen: Set([self]))) { prior in
+    package var parentChain: some Sequence<Result<AXUIElement, WindowServerError>> {
+        sequence(first: (link: Result<AXUIElement, WindowServerError>.success(self), seen: Set([self]))) { prior in
             let read = prior.link[case: \.success].map { element in element.rawAttribute(.parent) }
             return switch (read?.answer, read?.value.flatMap(Self.decode)) {
             case let (.success?, parent?) where !prior.seen.contains(parent): (.success(parent), prior.seen.union([parent]))
             case (.success, _), (.attributeUnsupported, _), (.noValue, _), (nil, _): nil
-            case let (refused?, _): (.failure(DomainError(refused, subject: NSAccessibility.Attribute.parent.rawValue)), prior.seen)
+            case let (refused?, _): (.failure(WindowServerError(refused, subject: NSAccessibility.Attribute.parent.rawValue)), prior.seen)
             }
         }.prefix(Self.maxAncestorDepth + 1).lazy.map(\.link)
     }

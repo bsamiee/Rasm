@@ -9,6 +9,23 @@ internal import TestSupport
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+private func collectLines(
+    from batches: inout some AsyncIteratorProtocol<(lines: [LogLine], failures: [DiagnosticError]), Never>, until required: Set<String>, collected: consuming [LogLine] = [],
+    isolation: isolated (any Actor)? = #isolation
+) async -> [LogLine] {
+    switch await batches.next(isolation: isolation) {
+    case nil: return collected
+    case let batch?:
+        var lines = consume collected
+        lines.append(contentsOf: batch.lines)
+        let missing = required.subtracting(batch.lines.lazy.map(\.text))
+        switch missing.first {
+        case nil: return lines
+        case .some: return await collectLines(from: &batches, until: missing, collected: consume lines, isolation: isolation)
+        }
+    }
+}
+
 @Suite(.temporaryDirectory, .timeLimit(.minutes(1))) struct LogLineTests {
     let folder: URL
 
@@ -25,9 +42,8 @@ internal import TestSupport
         _ = try appended.writeAll(Data("written after the rename\n".utf8))
         try appended.close()
         try Data("written to the new file\n".utf8).write(to: current)
-        var read: [String] = []
-        while !Set(read).isSuperset(of: ["written after the rename", "written to the new file"]), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
-        expectNoDifference(read.sorted(), ["written after the rename", "written before the rename", "written to the new file"])
+        let read = await collectLines(from: &batches, until: ["written after the rename", "written to the new file"])
+        expectNoDifference(read.map(\.text).sorted(), ["written after the rename", "written before the rename", "written to the new file"])
     }
 
     @Test func followReadsWhatAHeldDescriptorWrites() async throws {
@@ -36,17 +52,13 @@ internal import TestSupport
         var batches = LogLine.follow(in: LogLine.Folder(url: folder, glob: "*.log")).makeAsyncIterator()
         _ = await batches.next(isolation: #isolation)
         let held = try FileDescriptor.open(current.filePath, .writeOnly, options: [.append, .closeOnExec])
-        var read: [String] = []
-        do {
-            _ = try held.writeAll(Data("first while held\n".utf8))
-            _ = try held.writeAll(Data("second while held\n".utf8))
-            while !read.contains("second while held"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
-            try held.close()
-        } catch {
-            do { try held.close() } catch { Issue.record(error) }
-            throw error
-        }
-        expectNoDifference(read, ["first while held", "second while held"])
+        let read = try await AggregateError<any Error>.withCleanup(
+            {
+                _ = try held.writeAll(Data("first while held\n".utf8))
+                _ = try held.writeAll(Data("second while held\n".utf8))
+                return await collectLines(from: &batches, until: ["second while held"])
+            }, cleanup: { try held.close() })
+        expectNoDifference(read.map(\.text), ["first while held", "second while held"])
     }
 
     @Test func followReadsLinesWrittenBeforeTheFirstPull() async throws {
@@ -58,9 +70,8 @@ internal import TestSupport
         _ = await batches.next(isolation: #isolation)
         _ = try appended.writeAll(Data("after the first pull\n".utf8))
         try appended.close()
-        var read: [String] = []
-        while !read.contains("after the first pull"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
-        expectNoDifference(read, ["before the first pull", "after the first pull"])
+        let read = await collectLines(from: &batches, until: ["after the first pull"])
+        expectNoDifference(read.map(\.text), ["before the first pull", "after the first pull"])
     }
 
     @Test func followKeepsLinesWholeAndReadsNestedFolders() async throws {
@@ -73,8 +84,7 @@ internal import TestSupport
         var written = Data("separated\u{2028}within\n".utf8)
         written.append(try #require("café\nlast\n".data(using: .isoLatin1)))
         try written.write(to: current)
-        var read: [LogLine] = []
-        while !["last", "in a nested folder"].allSatisfy({ text in read.contains { line in line.text == text } }), let batch = await batches.next(isolation: #isolation) { read += batch.lines }
+        let read = await collectLines(from: &batches, until: ["last", "in a nested folder"])
         let files: [URL: [String]] = Dictionary(grouping: read) { line in line.file.resolvingSymlinksInPath() }.mapValues { lines in lines.map(\.text) }
         expectNoDifference(files, [current: ["separated\u{2028}within", "caf\u{FFFD}", "last"], nested: ["in a nested folder"]])
     }
@@ -128,31 +138,16 @@ internal import TestSupport
             do { try writer.close() } catch { Issue.record(error) }
             throw error
         }
-        var read: [String] = []
-        while !read.contains("prefix 😀"), let batch = await batches.next(isolation: #isolation) { read += batch.lines.map(\.text) }
-        expectNoDifference(read, ["prefix 😀"])
+        let read = await collectLines(from: &batches, until: ["prefix 😀"])
+        expectNoDifference(read.map(\.text), ["prefix 😀"])
     }
 
-    @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() throws {
-        let file = folder.appending(component: "closing.log")
-        try Data("line\n".utf8).write(to: file)
-
-        let closeOnly = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
-        let closeFailure = #expect(throws: Errno.self) {
-            try closeOnly.closing {
-                try closeOnly.close()
-                return 42
-            }
-        }
+    @Test func closingPropagatesCloseErrorsAndCombinesOperationAndCloseErrors() {
+        let invalid = FileDescriptor(rawValue: -1)
+        let closeFailure = #expect(throws: Errno.self) { try invalid.closing { 42 } }
         expectNoDifference(closeFailure, .badFileDescriptor)
 
-        let both = try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec)
-        let combined = #expect(throws: AggregateError<any Error>.self) {
-            try both.closing { () throws -> Void in
-                try both.close()
-                throw Errno.ioError
-            }
-        }
+        let combined = #expect(throws: AggregateError<any Error>.self) { try invalid.closing { () throws(Errno) in throw .ioError } }
         expectNoDifference(combined?.first as? Errno, .ioError)
         expectNoDifference(combined?.remaining.compactMap { error in error as? Errno }, [.badFileDescriptor])
     }

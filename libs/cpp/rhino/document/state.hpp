@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -31,7 +32,10 @@ struct State {
 
     auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, Refusal>;
 
+    auto close() noexcept -> void;
+
 private:
+    std::shared_ptr<std::atomic<bool>> filters_open_;
     data::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, Refusal> pick_filters_;
     data::Pool<std::shared_ptr<Snapshot_hold>, rasm_rhino_handle, Refusal> snapshot_holds_;
     data::Pool<std::shared_ptr<History_pause>, rasm_rhino_handle, Refusal> history_pauses_;

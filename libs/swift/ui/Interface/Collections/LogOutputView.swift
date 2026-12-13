@@ -69,7 +69,7 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
         let expansion = isExpanded ?? $localExpanded
         let timeFormat = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute().second()
         let axes: Axis.Set = wrapsLines ? .vertical : [.vertical, .horizontal]
-        let shape = theme.radii.concentricShape(tier: .control)
+        let shape = theme.surfaceShape(.control)
         let search = SearchMatcher(query ?? "", locale: locale)
         let matches = search.isEmpty ? nil : lines.filter { line in search.score(title: line.text) != nil }
         let visible = matches ?? lines

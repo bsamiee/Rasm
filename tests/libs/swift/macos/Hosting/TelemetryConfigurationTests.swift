@@ -38,54 +38,55 @@ internal import struct os.OSSignposter
         ])
         let rules = Telemetry.rules(from: ConfigReader(provider: provider)) { variable, value, accepted in reported.withLock { held in held.append((variable, value, accepted)) } }
         let filter = LogFilter(roots: [Self.self], rules: rules)
-        expectNoDifference(filter.level(for: "TelemetryTests.Sub"), .debug)
+        expectNoDifference(filter.level(for: "\(String(reflecting: Self.self)).Sub"), .debug)
         expectNoDifference(filter.level(for: "Net.Socket"), .trace)
         let failures = reported.withLock { held in held }
         expectNoDifference(failures.map(\.variable), ["log.filter"])
         expectNoDifference(failures.map(\.value), ["Bad=bogus"])
     }
 
-    @Test(.temporaryDirectory) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
+    @Test(.temporaryDirectory, .timeLimit(.minutes(1))) func reloadSettingsUpdatesFilterRulesAndReportsUnrecognizedOnFileChange() async throws {
         let folder = try #require(TemporaryDirectory.current)
         let file = folder.appending(component: "preferences.plist")
         try Data("initial\n".utf8).write(to: file)
 
         let provider = MutableInMemoryProvider(initialValues: [:])
-        let (synced, syncSignal) = AsyncStream<Void>.makeStream()
-        let syncCount = Mutex(0)
-        let unrecognizedCount = Mutex(0)
+        let (reloaded, reloadSignal) = AsyncStream<[(key: String, value: String, accepted: [String])]>.makeStream()
+        let reported = Mutex<[(key: String, value: String, accepted: [String])]>([])
+        let reloadCount = Mutex(0)
         let filter = LogFilter(roots: [Self.self])
-        expectNoDifference(filter.level(for: "TelemetryTests.Sub"), .info)
+        let scope = "\(String(reflecting: Self.self)).Sub"
 
         let sink = InMemoryLogHandler()
         let logger = Logger(label: String(reflecting: Self.self)) { _ in sink }
         let service = Telemetry.reloadSettings(
             watching: file, filter: filter, reporting: logger,
             didReload: {
-                unrecognizedCount.withLock { count in count += 1 }
-                syncSignal.yield()
+                reloadCount.withLock { count in count += 1 }
+                reloadSignal.yield(reported.withLock { failures in exchange(&failures, with: []) })
             }
-        ) {
-            let next = syncCount.withLock { count in
-                count += 1
-                return count
-            }
-            if next >= 2 { provider.setValue(ConfigValue(.string("trace"), isSecret: false), forKey: AbsoluteConfigKey(["log", "level"])) }
-            return Telemetry.rules(from: ConfigReader(provider: provider)) { _, _, _ in }
-        }
+        ) { Telemetry.rules(from: ConfigReader(provider: provider)) { key, value, accepted in reported.withLock { failures in failures.append((key, value, accepted)) } } }
         let group = ServiceGroup(services: [service], logger: logger)
         let runner = Task { try await group.run() }
+        defer { runner.cancel() }
 
-        var events = synced.makeAsyncIterator()
-        _ = await events.next()
+        var events = reloaded.makeAsyncIterator()
+        let initial = try #require(await events.next())
+        #expect(initial.isEmpty)
+        expectNoDifference(filter.level(for: scope), .info)
+        provider.setValues([
+            AbsoluteConfigKey(["log", "level"]): ConfigValue(.string("trace"), isSecret: false), AbsoluteConfigKey(["log", "filter"]): ConfigValue(.stringArray(["Bad=bogus"]), isSecret: false)
+        ])
         try Data("updated\n".utf8).write(to: file)
-        _ = await events.next()
+        let changed = try #require(await events.next())
         await group.triggerGracefulShutdown()
         try await runner.value
 
-        expectNoDifference(filter.level(for: "TelemetryTests.Sub"), .trace)
-        let unrecognizedCalls = unrecognizedCount.withLock { count in count }
-        #expect(unrecognizedCalls >= 2)
+        expectNoDifference(filter.level(for: scope), .trace)
+        expectNoDifference(changed.map(\.key), ["log.filter"])
+        expectNoDifference(changed.map(\.value), ["Bad=bogus"])
+        expectNoDifference(changed.map(\.accepted), [["trace", "debug", "info", "notice", "warning", "error", "critical", "warn", "fatal"]])
+        #expect(reloadCount.withLock { count in count } >= 2)
     }
 
     @Test func signpostTracerForwardsSpansAttributesAndErrorsToInnerTracer() {

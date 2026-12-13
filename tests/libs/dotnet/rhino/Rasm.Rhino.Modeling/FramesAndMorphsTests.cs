@@ -116,7 +116,8 @@ public sealed class FramesAndMorphsTests {
 
     [Fact]
     public void FreeformClosedRailDistributesTheUncorrectedSeamTwistAcrossItsStations() {
-        using Curve path = Curve.CreateInterpolatedCurve([new(8, 0, 0), new(5, 5, 6), new(-3, 7, 1), new(-8, 2, -4), new(-5, -4, 3), new(2, -8, 7), new(7, -4, -2)], 3, CurveKnotStyle.ChordPeriodic);
+        Point3d seam = new(8, 0, 0);
+        using Curve path = Curve.CreateInterpolatedCurve([seam, new(5, 5, 6), new(-3, 7, 1), new(-8, 2, -4), new(-5, -4, 3), new(2, -8, 7), new(7, -4, -2), seam], 3, CurveKnotStyle.ChordPeriodic);
         Assert.True(path.IsClosed && path.IsPeriodic);
         double[] parameters = [.. Enumerable.Range(0, 33).Select(step => path.Domain.ParameterAt(step / 32d))];
         Plane[] uncorrected = path.GetPerpendicularFrames(parameters);

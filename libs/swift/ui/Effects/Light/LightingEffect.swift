@@ -1,6 +1,5 @@
 internal import Interface
 public import CoreGraphics
-public import Encoding
 public import Rendering
 @unsafe @preconcurrency public import Metal
 internal import ShaderLayout
@@ -196,18 +195,16 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         }
     }
 
-    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(DomainError<MetalPipelineReason>) {
+    public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(MetalPipelineError) {
         let label = "Effects.LayerStylesSDF"
         let styles =
             switch self {
             case .layerStylesSDF(let styles): styles
-            default: throw DomainError<MetalPipelineReason>(subject: label, reason: .invalidPassUsage("Effect case has no compute path"))
+            default: throw MetalPipelineError(subject: label, reason: .invalidPassUsage("Effect case has no compute path"))
             }
-        let _: Void =
-            switch source.width == destination.width && source.height == destination.height && source !== destination && source.device === destination.device {
-            case true: ()
-            case false: throw .init(subject: label, reason: .invalidPassUsage("EDT requires distinct, equal-sized textures on one Metal device"))
-            }
+        try PassGraph.require(
+            source.width == destination.width && source.height == destination.height && source !== destination && source.device === destination.device, subject: label,
+            message: "EDT requires distinct, equal-sized textures on one Metal device")
         let width = source.width
         let height = source.height
         let device = destination.device
@@ -221,15 +218,15 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
         let (rowOverflow, columnOverflow) = (max(0, width - localSites) * height, max(0, height - localSites) * width)
         let overflowBytes = max(16, 2 * max(rowOverflow, columnOverflow) * siteBytes)
         let overflow = try session.makeBuffer(length: overflowBytes, options: .storageModePrivate, label: "\(label).Overflow")
-        let edtAddress = try graph.scratch.allocate(edtUniforms).gpuAddress
-        let layerAddress = try graph.scratch.allocate(uniforms).gpuAddress
+        let edtBinding = try graph.scratch.allocate(edtUniforms).binding
+        let layerBinding = try graph.scratch.allocate(uniforms).binding
         let rowPipeline = try EffectLibrary.computePipeline("edt_row_pass", device: device)
         let colPipeline = try EffectLibrary.computePipeline("edt_col_pass", device: device)
         let composite = try EffectLibrary.computePipeline("layer_effects_composite", device: device)
-        let lineBuffers: [BufferBinding] = [.address(edtAddress), .buffer(overflow)]
+        let lineBuffers: [BufferBinding] = [edtBinding, .buffer(overflow)]
         let rows = try graph.argumentTable(buffers: lineBuffers, textures: [horizontal, source])
         let columns = try graph.argumentTable(buffers: lineBuffers, textures: [field, horizontal])
-        let finalTable = try graph.argumentTable(buffers: [.address(layerAddress)], textures: [destination, source, field])
+        let finalTable = try graph.argumentTable(buffers: [layerBinding], textures: [destination, source, field])
         let usages = [PassResourceUsage(resource: source, access: .read(stages: .dispatch)), PassResourceUsage(resource: destination, access: .write(stages: .dispatch))]
         let threads = MTLSize(width: width, height: height, depth: 1)
         let threadgroup = MTLSize(width: 8, height: 8, depth: 1)

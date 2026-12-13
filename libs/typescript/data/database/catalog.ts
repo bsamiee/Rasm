@@ -40,7 +40,7 @@ class Catalog extends Data.Class<{
                                 ),
                             indexes: (indexes) => Array.sort(indexes.map(Struct.evolve({ where: canonicalWhere })), canonicalOrder),
                             references: Array.sort(canonicalOrder),
-                            search: Option.map(Struct.evolve({ columns: Array.map(Struct.get('name')) })),
+                            search: Option.map(Struct.evolve({ columns: Array.map(Struct.get('name')), tokenizer: (tokenizer: Record.ReadonlyRecord<string, unknown>) => Array.sort(Record.toEntries(tokenizer), canonicalOrder) })),
                             tenant: Option.map(Struct.evolve({ column: Struct.get('name') })),
                             mergeTree: Struct.evolve({ expires: Option.map(Struct.evolve({ after: Duration.format })), codecs: (codecs) => Array.sort(Record.toEntries(codecs), canonicalOrder) }),
                             retired: Struct.evolve({ columns: Array.sort(Order.String), indexes: Array.sort(canonicalOrder) }),

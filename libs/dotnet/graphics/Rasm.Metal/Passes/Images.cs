@@ -60,6 +60,22 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
 
 internal static class Images {
     extension(IMTLTexture texture) {
+        internal bool Supports(IMTLDevice device, MTLTextureUsage required, MTLTextureType type = MTLTextureType.k2D) =>
+            texture.Device.Handle == device.Handle && texture.TextureType == type && !texture.FramebufferOnly
+            && texture.StorageMode is MTLStorageMode.Shared or MTLStorageMode.Managed or MTLStorageMode.Private
+            && (texture.Usage is MTLTextureUsage.Unknown || texture.Usage.HasFlag(required));
+
+        private IMTLTexture Allocation => texture.ParentTexture?.Allocation ?? texture;
+
+        internal bool SharesStorage(IMTLTexture other) {
+            IMTLTexture read = texture.Allocation;
+            IMTLTexture write = other.Allocation;
+            return read.Handle == write.Handle
+                || (read.Buffer is { } buffer && write.Buffer?.Handle == buffer.Handle)
+                || (read.IOSurface is { } surface && write.IOSurface?.SurfaceId == surface.SurfaceId && read.IOSurfacePlane == write.IOSurfacePlane)
+                || (read.Heap is { } heap && write.Heap?.Handle == heap.Handle && (heap.Type is MTLHeapType.Placement || read.IsAliasable || write.IsAliasable));
+        }
+
         internal IO<MPSImage> Wrap() =>
             IO.lift(() => new MPSImage(texture, texture.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.R16Float ? 1u : 4 * texture.ArrayLength)).Owned(static image => image.Dispose());
     }

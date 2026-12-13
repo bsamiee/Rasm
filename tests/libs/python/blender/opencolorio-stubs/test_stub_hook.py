@@ -9,7 +9,7 @@ import types
 from pybind11_stubgen.parser.mixins.error_handlers import LocalErrors, LoggerData
 from pybind11_stubgen.parser.mixins.fix import RewritePybind11EnumValueRepr
 from pybind11_stubgen.printer import Printer
-from pybind11_stubgen.structs import InvalidExpression, QualifiedName
+from pybind11_stubgen.structs import Function, Identifier, InvalidExpression, QualifiedName
 import pytest
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -86,37 +86,22 @@ def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builti
 
 
 @pytest.mark.parametrize(
-    "source, expected",
+    "arguments, expected",
     [
-        ("from __future__ import annotations\ndef f(a: int = 1, b: str) -> None: ...\n", "def f(a: int, b: str) -> None: ...\n"),
-        ("def g(m: dict[str, int] = ..., n: list[tuple[int, str]] = [], req: float) -> int: ...\n", "def g(m: dict[str, int], n: list[tuple[int, str]], req: float) -> int: ...\n"),
-        ("def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n", "def h(a: int, /, b: int = 1, *, c: int = 2) -> None: ...\n"),
-        ("class Box:\n    def method(self, x: int = 0, y: int) -> None: ...\n", "class Box:\n    def method(self, x: int, y: int) -> None: ...\n"),
-        ("VALUE: int = 1\n", "VALUE: int = 1\n"),
+        ("a: int = 1, b: str", "a: int, b: str"),
+        ("m: dict[str, int] = ..., n: list[tuple[int, str]] = [], req: float", "m: dict[str, int], n: list[tuple[int, str]], req: float"),
+        ("self, x: int = 0, y: int", "self, x: int, y: int"),
+        ("a: int, /, b: int = 1, *, c: int = 2, d: int", "a: int, /, b: int=1, *, c: int=2, d: int"),
+        ("a: int = 1, *values: int, b: int", "a: int=1, *values: int, b: int"),
     ],
 )
-def test_stubs_hook_reorders_defaults_and_strips_future_annotations(hook_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, source: str, expected: str) -> None:
-    """`StubsHook.initialize` drops `from __future__ import annotations` and strips defaults before required parameters while respecting nested brackets."""
-
-    def fake_run(_parser: object, _printer: object, _modules: object, out_dir: str, **_kwargs: object) -> None:
-        stub_dir = Path(out_dir, "PyOpenColorIO-stubs")
-        stub_dir.mkdir(parents=True, exist_ok=True)
-        (stub_dir / "__init__.pyi").write_text(source, encoding="utf-8")
-
-    monkeypatch.setattr(hook_module, "run", fake_run)
-    hook = hook_module.StubsHook(".", {}, {}, None, "", "")
-    build_data: dict[str, object] = {}
-    hook.initialize("standard", build_data)
-    try:
-        placed = build_data["force_include"]
-        assert isinstance(placed, dict)
-        root = Path(next(iter(placed)))
-        written = (root / "__init__.pyi").read_text(encoding="utf-8")
-        assert written == expected
-        ast.parse(written)
-    finally:
-        hook.finalize("standard", build_data, "")
-    assert not root.exists()
+def test_printer_repairs_positional_defaults(hook_module: types.ModuleType, arguments: str, expected: str) -> None:
+    """Required positional arguments remove preceding defaults while keyword-only arguments preserve them."""
+    printer = vars(hook_module)["_Printer"](invalid_expr_as_ellipses=True)
+    function = Function(name=Identifier("probe"), args=_parser(hook_module).parse_args_str(arguments))
+    (printed,) = ast.parse("\n".join(printer.print_function(function))).body
+    assert isinstance(printed, ast.FunctionDef)
+    assert ast.unparse(printed.args) == expected
 
 
 def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: types.ModuleType) -> None:

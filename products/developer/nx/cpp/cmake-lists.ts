@@ -9,7 +9,7 @@ const TOKEN = /#\[(?<comment>=*)\[[\s\S]*?\]\k<comment>\]|#[^\n]*|\[(?<bracket>=
 class CMakeLists extends Data.Class<{ readonly text: string; readonly file: string }> {
     static readonly filename = 'CMakeLists.txt';
 
-    get project() {
+    private get tokens() {
         const [, tokens] = Array.mapAccum(
             this.text.matchAll(TOKEN).filter(([token]) => !token.startsWith('#')),
             0,
@@ -19,7 +19,15 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
                 return [depth, { depth, start, end, value: this.text.slice(start, end) }] as const;
             },
         );
-        return Array.takeWhile(Array.dropWhile(tokens, ({ depth, value }) => depth > 0 || value.toLowerCase() !== 'project').slice(2), ({ depth }) => depth > 0);
+        return tokens;
+    }
+
+    get registersTests() {
+        return this.tokens.some(({ depth, value }) => depth === 0 && (value === 'add_test' || value === 'include'));
+    }
+
+    get project() {
+        return Array.takeWhile(Array.dropWhile(this.tokens, ({ depth, value }) => depth > 0 || value.toLowerCase() !== 'project').slice(2), ({ depth }) => depth > 0);
     }
 
     get version() {

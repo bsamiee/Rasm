@@ -21,10 +21,7 @@ internal import WindowServer
     @Test func encodesWindowMovedEventByTagAndChangeName() throws {
         let row = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 10, y: 30, width: 800, height: 600), layer: 0, onScreen: true, presented: true)
         let data = try JSONEncoder().encode(InstanceEvent.Change.window(change: .moved, window: row))
-        guard case .object(let fields) = try JSONDecoder().decode(JSONValue.self, from: data) else {
-            Issue.record("Expected JSON object")
-            return
-        }
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: data)
         expectNoDifference(fields["_tag"], .string("window"))
         expectNoDifference(fields["change"], .string("moved"))
     }
@@ -37,17 +34,16 @@ internal import WindowServer
             InstanceState.Termination(exit: .exited(.exited(42), detail: []), report: nil), InstanceState.Termination(exit: .exited(.signaled(15), detail: []), report: nil),
             InstanceState.Termination(exit: .unobserved(.exited(7)), report: nil), InstanceState.Termination(exit: .unobserved(.signaled(9)), report: nil)
         ]
-        let decoded: [[String: JSONValue]] = try terminations.compactMap { termination in
-            guard case .object(let fields) = try decoder.decode(JSONValue.self, from: encoder.encode(termination)) else { return nil }
-            return fields
-        }
+        let decoded = try terminations.map { termination in try decoder.decode([String: JSONValue].self, from: encoder.encode(termination)) }
         expectNoDifference(decoded.count, 6)
         expectNoDifference(decoded.map { fields in fields["_tag"] }, [.string("unread"), .string("unread"), .string("status"), .string("signal"), .string("status"), .string("signal")])
         expectNoDifference(decoded[0]["detail"], .array([.string("memory")]))
         expectNoDifference(decoded[1]["detail"], nil)
         let reasons: [JSONValue?] = decoded.map { fields in
-            guard case .object(let failure)? = fields["failure"] else { return nil }
-            return failure["reason"]
+            switch fields["failure"] {
+            case .object(let failure): failure["reason"]
+            default: nil
+            }
         }
         expectNoDifference(reasons, [.string("refused"), .string("absent"), nil, nil, nil, nil])
         expectNoDifference(decoded.map { fields in fields["status"] }, [nil, nil, .integer(42), nil, .integer(7), nil])
@@ -63,22 +59,21 @@ internal import WindowServer
         let screenshot = Capture(image: image, frame: CGRect(x: 0, y: 0, width: 256, height: 256), windows: [101], backingStore: false, document: nil, activation: .foreground, recognized: nil)
         let event = InstanceEvent(instance: process, sequence: 1, at: .testEpoch, change: .announced(text: "Saved", priority: .high))
         let keyFrame = Recording.KeyFrame(at: .testEpoch, changed: CGRect(x: 1, y: 1, width: 4, height: 4), screenshot: screenshot, markers: [.step(index: 0, at: .testEpoch), .event(event)])
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(keyFrame))
-        guard case .object(let fields) = encoded else {
-            Issue.record("Expected JSON object for key frame")
-            return
-        }
+        let fields = try JSONDecoder().decode([String: JSONValue].self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(keyFrame))
         expectNoDifference(fields["width"], .integer(256))
         expectNoDifference(fields["height"], .integer(256))
         expectNoDifference(fields["backingStore"], .bool(false))
         expectNoDifference(fields["cropped"], nil)
-        guard case .array(let markers)? = fields["markers"] else {
-            Issue.record("Expected markers array")
-            return
-        }
-        let markerTags: [JSONValue?] = markers.map { marker in
-            guard case .object(let map) = marker else { return nil }
-            return map["_tag"]
+        let markers: [JSONValue]? =
+            switch fields["markers"] {
+            case .array(let markers): markers
+            default: nil
+            }
+        let markerTags: [JSONValue?] = try #require(markers, "Expected markers array").map { marker in
+            switch marker {
+            case .object(let fields): fields["_tag"]
+            default: nil
+            }
         }
         expectNoDifference(markerTags, [.string("step"), .string("event")])
     }
