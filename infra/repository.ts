@@ -157,7 +157,6 @@ class Repository extends Data.Class<{
                 deployments: {
                     release: mainBranch,
                     deploy: mainBranch,
-                    pins: mainBranch,
                 },
             });
             const synced = { integration: '51df65fc-7097-4d4d-a4ca-308ce2a5918a', project: doppler, syncTarget: 'repo', repoName: repository, deleteBehavior: 'delete_from_target' };
@@ -298,7 +297,6 @@ class Repository extends Data.Class<{
                 },
                 configs: {
                     ci: new secretssync.GithubActions(`${project}-ci`, { ...synced, config: held.ci }).config,
-                    pins: syncPins(repository, environments.pins.environment, project),
                     release: new secretssync.GithubActions(`${project}-release`, { ...synced, config: held.release, environmentName: environments.release.environment }).config,
                     dispatch: new Webhook(`${project}-deploy`, { project: doppler, url: interpolate`https://api.github.com/repos/${fullName}/dispatches`, authentication: { type: 'Bearer', token: secret(token) }, payload: '{"event_type":"deploy"}', enabledConfigs: [held.deploy] }).slug,
                 },

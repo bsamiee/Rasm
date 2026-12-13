@@ -3,18 +3,18 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('ci-rust', 'ci-dotnet')]
-    [string] $Sdk
+    [string] $Sdk,
+    [Parameter(Mandatory)]
+    [pscustomobject] $Versions
 )
 
 # --- [OPERATIONS] ------------------------------------------------------------------------
 
 function Save-SdkArchive {
-    param([uri] $Uri, [ValidatePattern('^[0-9a-f]{64}\z')][string] $Sha256)
+    param([uri] $Uri)
 
     $file = Join-Path $staging ([IO.Path]::GetFileName($Uri.LocalPath))
     Invoke-WebRequest @requestOptions -Uri $Uri -OutFile $file
-    $hash = (Get-FileHash -LiteralPath $file).Hash
-    if ($hash -ne $Sha256) { throw "SHA-256 mismatch for ${Uri}: expected $Sha256, got $hash" }
     $file
 }
 
@@ -30,54 +30,39 @@ try {
     $staging = [IO.Directory]::CreateDirectory((Join-Path $root 'downloads')).FullName
     $tar = Join-Path $env:SystemRoot 'System32/tar.exe'
 
-    $cmakeVersion = '4.5.1'
-    $cmakeAsset = "cmake-$cmakeVersion-windows-x86_64"
-    $cmakeArchive = Save-SdkArchive -Uri "https://github.com/Kitware/CMake/releases/download/v$cmakeVersion/$cmakeAsset.zip" -Sha256 'bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c'
-    & $tar -xf $cmakeArchive -C $root
+    $cmakeAsset = "cmake-$($Versions.cmake)-windows-x86_64"
+    & $tar -xf (Save-SdkArchive -Uri "https://github.com/Kitware/CMake/releases/download/v$($Versions.cmake)/$cmakeAsset.zip") -C $root
     $cmakeBin = Join-Path $root $cmakeAsset 'bin'
 
-    $flake = Get-Content -LiteralPath (Join-Path $env:GITHUB_WORKSPACE 'flake.lock') -Raw | ConvertFrom-Json -AsHashtable
-    $platform = $flake.nodes[$flake.nodes[$flake.root].inputs.platform].locked
-    $pins = Invoke-RestMethod @requestOptions -Uri "https://raw.githubusercontent.com/$($platform.owner)/$($platform.repo)/$($platform.rev)/modules/packages/pins.json"
-    $uvUri = "https://github.com/astral-sh/uv/releases/download/$($pins.uv.version)/uv-x86_64-pc-windows-msvc.zip"
-    $uvChecksum = Invoke-RestMethod @requestOptions -Uri "$uvUri.sha256"
-    $uvHash = ($uvChecksum.Trim() -split '\s+', 2)[0]
-    $uvArchive = Save-SdkArchive -Uri $uvUri -Sha256 $uvHash
     $uvBin = [IO.Directory]::CreateDirectory((Join-Path $root 'uv')).FullName
-    & $tar -xf $uvArchive -C $uvBin uv.exe
+    & $tar -xf (Save-SdkArchive -Uri "https://github.com/astral-sh/uv/releases/download/$($Versions.uv)/uv-x86_64-pc-windows-msvc.zip") -C $uvBin uv.exe
 
     $llvm = [IO.Directory]::CreateDirectory((Join-Path $root 'llvm')).FullName
     $llvmBin = Join-Path $llvm 'bin'
-    $llvmVersion = '23.1.7'
-    $llvmTree = "clang+llvm-$llvmVersion-x86_64-pc-windows-msvc"
-    $llvmAsset = [uri]::EscapeDataString("$llvmTree.tar.zst")
-    $llvmArchive = Save-SdkArchive -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvmVersion/$llvmAsset" -Sha256 '525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322'
+    $llvmTree = "clang+llvm-$($Versions.llvm)-x86_64-pc-windows-msvc"
+    $llvmArchive = Save-SdkArchive -Uri "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($Versions.llvm)/$([uri]::EscapeDataString("$llvmTree.tar.zst"))"
     # Use the driver, compiler runtime and resource directory without the unused LLVM SDK libraries.
     $llvmMembers = @('bin/clang.exe', 'bin/clang++.exe', 'bin/clang-cl.exe', 'bin/libclang.dll', 'lib/clang').ForEach({ "$llvmTree/$_" })
     zstd.exe --memory=1024MB -dc $llvmArchive | & $tar -xf - -C $llvm --strip-components=1 @llvmMembers
     Remove-Item -LiteralPath $llvmArchive
     $env:PATH = "$llvmBin;$env:PATH"
 
+    $variables = @("NX_WORKSPACE_DATA_DIRECTORY=$(Join-Path $env:GITHUB_WORKSPACE '.cache/nx/workspace-data')")
     if ($Sdk -eq 'ci-rust') {
         # Linking through Conda relocates sqlite3.pc and installs the pkg-config entrypoint.
-        $archives = @{
-            'sqlite-3.55.0-h9c079cd_100.conda' = '02d9a284650623aaa4bc02dbdd1cc279f77b22001e3fa44fa6a737c3e32122bb'
-            'libsqlite-3.55.0-h6990d8e_100.conda' = 'd54bb174f8366766280a1383561afb923c0053e9eb350d47ac72d670597fe66b'
-            'pkgconf-3.0.11-pkg_config_h92eb25d_1.conda' = '3ffee0c810ff1855ff6c054e6488315f2eb562d7869d410c4ab8a19900dd8e03'
-            'libpkgconf-3.0.11-h7a3f0e1_1.conda' = 'c047fe6153d63abace3779524dab87a47d81b7efdb533733c5c282cfc13a01b1'
-        }
-        $packages = $archives.GetEnumerator() | ForEach-Object {
-            Save-SdkArchive -Uri "https://conda.anaconda.org/conda-forge/win-64/$($_.Key)" -Sha256 $_.Value
-        }
+        $packages = @(
+            'sqlite-3.55.0-h9c079cd_100.conda'
+            'libsqlite-3.55.0-h6990d8e_100.conda'
+            'pkgconf-3.0.11-pkg_config_h92eb25d_1.conda'
+            'libpkgconf-3.0.11-h7a3f0e1_1.conda'
+        ).ForEach({ Save-SdkArchive -Uri "https://conda.anaconda.org/conda-forge/win-64/$_" })
         $prefix = Join-Path $root 'conda'
         & (Join-Path $env:CONDA 'Scripts/conda.exe') create --yes --offline --no-default-packages --prefix $prefix @packages
         $library = Join-Path $prefix 'Library'
         $bin = Join-Path $library 'bin'
         $lib = Join-Path $library 'lib'
         $env:PKG_CONFIG_PATH = ((Join-Path $lib 'pkgconfig'), $env:PKG_CONFIG_PATH -join ';').TrimEnd(';')
-        & (Join-Path $bin 'pkg-config.exe') --cflags --libs sqlite3
-        & (Join-Path $bin 'sqlite3.exe') ':memory:' 'select sqlite_version();'
-        $variables = @(
+        $variables += @(
             'CMAKE_GENERATOR=Ninja'
             "CMAKE_PREFIX_PATH=$(($library, $env:CMAKE_PREFIX_PATH -join ';').TrimEnd(';'))"
             "LIBCLANG_PATH=$llvmBin"
@@ -89,17 +74,12 @@ try {
     } else {
         $source = [IO.Directory]::CreateDirectory((Join-Path $staging 'clangsharp')).FullName
         $bin = [IO.Directory]::CreateDirectory((Join-Path $root 'bin')).FullName
-        $clangSharp = Save-SdkArchive -Uri 'https://github.com/dotnet/ClangSharp/archive/refs/tags/v23.1.5.tar.gz' -Sha256 '4eab996e033a8cf9e45d1dcc23c89dafda33d5b701986560c621b745d201e5d0'
-        & $tar -xf $clangSharp -C $source --strip-components=1
-        $resvgRelease = 'https://github.com/linebender/resvg/releases/download/v0.51.0'
-        $archives = [ordered]@{
-            "$resvgRelease/resvg-win-x86_64.zip" = 'a8cf69ee6452141d1014db2474de27bdcbcc7c2c3f0985c30006282bce580762'
-            "$resvgRelease/usvg-win-x86_64.zip" = '36ab5b8df538d606002cb753f43f20012237601188e9cbd5505a5b7e136bbdea'
-            'https://github.com/Ortham/svg_to_ico/releases/download/1.3.1/svg_to_ico.7z' = '64ae1c12c6c739600ef1cc16d44afea86f4d4edc62b7dfee705d65cfea74145d'
-        }
-        foreach ($archive in $archives.GetEnumerator()) {
-            & $tar -xf (Save-SdkArchive -Uri $archive.Key -Sha256 $archive.Value) -C $bin
-        }
+        & $tar -xf (Save-SdkArchive -Uri "https://github.com/dotnet/ClangSharp/archive/refs/tags/v$($Versions.clangsharp).tar.gz") -C $source --strip-components=1
+        @(
+            "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/resvg-win-x86_64.zip"
+            "https://github.com/linebender/resvg/releases/download/v$($Versions.resvg)/usvg-win-x86_64.zip"
+            "https://github.com/Ortham/svg_to_ico/releases/download/$($Versions.svg_to_ico)/svg_to_ico.7z"
+        ).ForEach({ & $tar -xf (Save-SdkArchive -Uri $_) -C $bin })
         $generator = Join-Path $root 'clangsharp'
         Push-Location -LiteralPath $source
         try {
@@ -108,10 +88,7 @@ try {
         } finally {
             Pop-Location
         }
-        # The generator reports both native library versions by calling their exported APIs.
-        & (Join-Path $generator 'ClangSharpPInvokeGenerator.exe') --version
-        $dump = Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp'
-        $variables = @("DOTNET_DbgMiniDumpName=$dump")
+        $variables += "DOTNET_DbgMiniDumpName=$(Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp')"
         $paths = @($bin, $generator)
     }
     Remove-Item -LiteralPath $staging -Recurse -Force

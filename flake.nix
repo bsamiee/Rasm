@@ -108,7 +108,6 @@
           # --- [TOOLS] ----------------------------------------------------------------------
 
           dotnetSdk = pkgs.local.dotnet-sdk;
-          # Keep configuration and dependency selection identical on every runner.
           hk = pkgs.hk.overrideAttrs (previous: {
             inherit (pkgs.local.hk) version;
             src = previous.src.override {
@@ -260,7 +259,6 @@
           };
         in
         {
-          # hk formats the rest of the workspace.
           treefmtConfig.checkSrc = lib.fileset.toSource {
             root = ./.;
             fileset = ./flake.nix;
@@ -623,15 +621,6 @@
                 '';
               };
 
-              actions.packages = [
-                pkgs.jactionlint
-                pkgs.jq
-                pkgs.shellcheck
-                pkgs.gh-actions-lock
-              ];
-
-              advisories.packages = [ pkgs.cargo-deny ];
-
               unreal.packages = [
                 pkgs.cmake
                 pkgs.ninja
@@ -673,11 +662,6 @@
 
               # --- [CI]
 
-              ci-actions = workspace ++ [ "actions" ];
-              ci-advisories = workspace ++ [
-                "rust-min"
-                "advisories"
-              ];
               ci-java = workspace ++ [ "java" ];
               ci-lint = runtime ++ [ "lint" ];
               ci-deploy = runtime ++ [
@@ -726,6 +710,25 @@
           };
 
           # --- [OUTPUTS] ------------------------------------------------------------------
+
+          legacyPackages.windows-toolchain =
+            lib.mapAttrs (_: package: package.version) {
+              node = pkgs.nodejs_27;
+              pnpm = pkgs.local.pnpm_12;
+              uv = pkgs.local.uv;
+              cmake = pkgs.cmake;
+              llvm = llvm.llvm;
+              cargo-nextest = pkgs.local.cargo-nextest;
+              clangsharp = pkgs.local.clangsharp;
+              resvg = pkgs.resvg;
+              svg_to_ico = pkgs.local.svg_to_ico;
+            }
+            // {
+              dotnet = map (sdk: sdk.version) [
+                pkgs.dotnetCorePackages.sdk_11_0-bin
+                pkgs.dotnetCorePackages.sdk_10_0-bin
+              ];
+            };
 
           packages.rustc-source = platform.lib.envs.fetchRustcSource pkgs {
             date = lib.removePrefix "nightly-" minimalRust.channel;

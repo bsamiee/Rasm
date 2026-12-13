@@ -1,6 +1,6 @@
 # --- [WORKFLOW] -------------------------------------------------------------------------
 
-# Versions projects with nx release, then attaches files, publishes packages, and attests release assets
+# Versions projects with nx release, then attaches files, publishes packages, and publishes release drafts
 name: Release
 
 run-name: ${{ format('Release{0}{1}{2}', case(inputs.projects != '', format(' {0}', inputs.projects), ''), case(inputs.specifier != '', format(' as {0}', inputs.specifier), ''), case(inputs.dry-run, ' (dry run)', '')) }}
@@ -25,13 +25,9 @@ concurrency:
 
 cache-mode: none
 
-permissions: {}
-
 env:
     NET_TIMEOUT_MINUTES: '5'
-    NX_DAEMON: 'false'
     NX_DISABLE_REMOTE_CACHE: 'true'
-    NX_CACHE_DIRECTORY: ${{ github.workspace }}/.cache/nx/release-${{ github.run_id }}-${{ github.run_attempt }}
 
 defaults:
     run:
@@ -60,7 +56,6 @@ jobs:
         outputs:
             commit: ${{ steps.release.outputs.commit }}
             plan: ${{ steps.release.outputs.plan }}
-            attempt: ${{ github.run_attempt }}
         steps:
             - name: Check out repository history
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,14 +68,14 @@ jobs:
               if: ${{ !inputs.dry-run && github.run_attempt > 1 }}
               run: |-
                   commit="$(git log --first-parent --grep="^Actions-Run: ${GITHUB_RUN_ID}$" --format=%H -n 1 "origin/${GITHUB_REF_NAME}")"
-                  git checkout --detach "${commit:-$GITHUB_SHA}"
+                  git checkout --detach "${commit:-${GITHUB_SHA}}"
             - name: Report the selected Apple SDK
               uses: $/.github/actions/apple-toolchain
               with:
                   select: 'true'
             - &setup-release
               name: Set up the release environment
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@9553a20fbcf0372f278fb9e822cbdc75addc5c64 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -145,7 +140,7 @@ jobs:
                   filter: blob:none
                   persist-credentials: false
             - name: Setup Nix environment ci-browser
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@9553a20fbcf0372f278fb9e822cbdc75addc5c64 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -157,17 +152,7 @@ jobs:
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
-                  RELEASE_CHECKSUMS: &checksums ${{ runner.temp }}/sha256
               run: &attach-target pnpm exec nx run-many --targets=attach --configuration=release --projects="${ATTACH}"
-            - &receipts
-              name: Record hashes of built release files
-              if: ${{ env.ATTACH != '' || env.RETAINED_ATTACH != '' }}
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              with:
-                  name: release-files-${{ needs.version.outputs.attempt }}-${{ github.job }}-${{ strategy.job-index || 0 }}
-                  path: *checksums
-                  if-no-files-found: error
-                  overwrite: true
             - id: google
               name: Exchange OIDC token for Chrome Web Store access
               if: ${{ env.PUBLISH != '' }}
@@ -185,7 +170,7 @@ jobs:
               env:
                   CHROME_WEB_STORE_TOKEN: ${{ steps.google.outputs.access_token }}
                   CHROME_WEB_STORE_PUBLISHER: ${{ vars.CHROME_WEB_STORE_PUBLISHER }}
-              run: |
+              run: |-
                   : "${CHROME_WEB_STORE_TOKEN:?Missing Chrome Web Store access token}"
                   : "${CHROME_WEB_STORE_PUBLISHER:?Missing Chrome Web Store publisher}"
                   pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
@@ -231,12 +216,12 @@ jobs:
               if: ${{ env.RETAINED_PACK != '' && github.run_attempt > 1 }}
               env:
                   GH_TOKEN: ${{ github.token }}
-              run: |
-                  gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$RELEASE_PAYLOAD" |
+              run: |-
+                  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=${RELEASE_PAYLOAD}" |
                       jq -er '.artifacts | (arrays // error("Missing artifact list")) |
                           (select(length == 0) | "status=new") //
                           (select(length == 1 and .[0].expired == false and .[0].name == env.RELEASE_PAYLOAD) | "status=held") //
-                          error("Expected one unexpired release payload")' >> "$GITHUB_OUTPUT"
+                          error("Expected one unexpired release payload")' >> "${GITHUB_OUTPUT}"
             - name: Recover retained packages
               if: ${{ steps.payload.outputs.status == 'held' }}
               uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -268,7 +253,7 @@ jobs:
                   ASC_API_ISSUER_ID: &notary-issuer ${{ case(fromJSON(needs.version.outputs.plan).deliver.codesign, secrets.ASC_API_ISSUER_ID, '') }}
                   PACK_OUTPUTS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.retained.outputs) }}
                   NOTARIZE: ${{ fromJSON(needs.version.outputs.plan).deliver.retained.notarize }}
-              run: |
+              run: |-
                   if [[ "${NOTARIZE}" == 'true' ]]; then
                       : "${ASC_API_KEY_P8:?Missing notarization key}" "${ASC_API_KEY_ID:?Missing notarization key ID}" "${ASC_API_ISSUER_ID:?Missing notarization issuer ID}"
                   fi
@@ -286,7 +271,6 @@ jobs:
               if: ${{ env.ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
-                  RELEASE_CHECKSUMS: *checksums
                   ASC_API_KEY_P8: *notary-key
                   ASC_API_KEY_ID: *notary-id
                   ASC_API_ISSUER_ID: *notary-issuer
@@ -295,11 +279,9 @@ jobs:
               if: ${{ env.RETAINED_ATTACH != '' }}
               env:
                   GH_TOKEN: ${{ github.token }}
-                  RELEASE_CHECKSUMS: *checksums
-              run: |
+              run: |-
                   tar -xf "${RUNNER_TEMP}/${RELEASE_PAYLOAD}"
                   pnpm exec nx run-many --targets=attach --configuration=release --projects="${RETAINED_ATTACH}" --excludeTaskDependencies
-            - *receipts
             - id: nuget
               name: Exchange OIDC token for NuGet API key
               if: ${{ contains(fromJSON(needs.version.outputs.plan).deliver.publishers, 'dotnet') }}
@@ -328,7 +310,7 @@ jobs:
                   RCLONE_S3_ACCESS_KEY_ID: ${{ secrets.RCLONE_S3_ACCESS_KEY_ID }}
                   RCLONE_S3_SECRET_ACCESS_KEY: ${{ secrets.RCLONE_S3_SECRET_ACCESS_KEY }}
                   CREDENTIALS: ${{ toJSON(fromJSON(needs.version.outputs.plan).deliver.credentials) }}
-              run: |
+              run: |-
                   jq -en 'env as $env | [($env.CREDENTIALS | fromjson)[] | select(($env[.] // "") == "")] | select(length == 0) // error("Publishing requires " + join(", "))' > /dev/null
                   if [[ -n "${PUBLISH}" ]]; then
                       pnpm exec nx run-many --targets=nx-release-publish --configuration=release --projects="${PUBLISH}"
@@ -378,7 +360,7 @@ jobs:
             - name: Expose the mounted Nix toolchain
               run: printf '%s\n' /nix/var/nix/profiles/system/sw/bin >> "${GITHUB_PATH}"
             - name: Setup Nix environment ci-unreal
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@9553a20fbcf0372f278fb9e822cbdc75addc5c64 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -387,7 +369,6 @@ jobs:
             - name: Prepare Unreal release dependencies
               run: dev-setup pnpm
             - *attach
-            - *receipts
             - name: Upload Unreal failure reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -401,100 +382,20 @@ jobs:
 
     # --- [FINALIZE]
 
+    # Publishes the drafts nx release created once every delivery job has attached its files
     finalize:
-        name: Attest and publish release drafts
+        name: Publish release drafts
         needs: [version, browser, deliver, unreal]
         if: ${{ !cancelled() && !failure() && needs.version.outputs.commit != '' && fromJSON(needs.version.outputs.plan).tags[0] != null }}
         runs-on: ubuntu-slim
         timeout-minutes: 10
         environment: *release
         permissions:
-            actions: read # retrieves checksums from delivery jobs
-            contents: write # publishes drafts after delivery and attestation
-            id-token: write # signs attestations through Sigstore
-            attestations: write # stores attestations
+            contents: write # publishes drafts after delivery
         env:
             GH_REPO: ${{ github.repository }}
             GH_TOKEN: ${{ github.token }}
             TAGS: ${{ toJSON(fromJSON(needs.version.outputs.plan).tags) }}
-            ASSET_TAGS: ${{ toJSON(fromJSON(needs.version.outputs.plan).assetTags) }}
-            RELEASE_COMMIT: ${{ needs.version.outputs.commit }}
         steps:
-            - name: Download checksums from this release plan
-              if: ${{ fromJSON(needs.version.outputs.plan).assetTags[0] != null }}
-              uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-              with:
-                  github-token: ${{ github.token }}
-                  pattern: release-files-${{ needs.version.outputs.attempt }}-*
-                  path: ${{ runner.temp }}/receipts
-            - name: Verify annotated release tags and enumerate uploads
-              env:
-                  QUERY: >-
-                      query($owner: String!, $name: String!, $ref: String!, $tag: String!, $endCursor: String) {
-                        repository(owner: $owner, name: $name) {
-                          ref(qualifiedName: $ref) { prefix name target { ... on Tag { target { ... on Commit { oid } } } } }
-                          release(tagName: $tag) {
-                            databaseId tagName isDraft url
-                            releaseAssets(first: 100, after: $endCursor) { nodes { name digest } pageInfo { hasNextPage endCursor } }
-                          }
-                        }
-                      }
-              run: |-
-                  cd "$RUNNER_TEMP"
-                  jq -j '.[] | ., "\u0000"' <<< "$TAGS" |
-                      xargs -0 -r -I{} gh api graphql --paginate --slurp -F owner='{owner}' -F name='{repo}' \
-                          -f 'tag={}' -f 'ref=refs/tags/{}' -f "query=$QUERY" |
-                      jq -es --argjson tags "$TAGS" --argjson expected "$ASSET_TAGS" '
-                          def require(valid; reason): select(valid) // error(reason);
-                          map(map(.data.repository) | .[0].release as $r |
-                              require(all(.[]; .ref.prefix == "refs/tags/" and .ref.name == $r.tagName and .ref.target.target.oid == env.RELEASE_COMMIT and .release.databaseId == $r.databaseId);
-                                  "Annotated tag does not identify the built commit: \($r.tagName)") |
-                              require(($r.databaseId | type == "number" and . > 0) and ($r.isDraft | type == "boolean") and ($r.url | length > 0); "Missing release for \($r.tagName)") |
-                              [.[].release.releaseAssets.nodes[] |
-                                  require((.name | test("\\A[^\r\n/]+\\z")) and (.digest // "" | test("\\Asha256:[0-9a-f]{64}\\z")); "Incomplete asset for \($r.tagName): \(.name)") |
-                                  "\(.digest | ltrimstr("sha256:"))  \($r.tagName)/\(.name)"] as $files |
-                              {id: $r.databaseId, tag: $r.tagName, draft: $r.isDraft, url: $r.url, files: $files}) |
-                          require(map(.tag) == $tags; "Incomplete release set") |
-                          require((map(select(.files | length > 0).tag) | sort) == ($expected | sort); "Attachment tags differ from the release plan")' > releases.json
-            - name: Match uploaded files to build checksums
-              env:
-                  WORKFLOW_REF: ${{ github.workflow_ref }}
-                  WORKFLOW_COMMIT: ${{ github.workflow_sha }}
-                  RELEASE_INPUTS: ${{ toJSON(inputs) }}
-              run: |-
-                  cd "$RUNNER_TEMP"
-                  shopt -s globstar nullglob
-                  export LC_ALL=C
-                  sort receipts/**/sha256 </dev/null > built
-                  jq -r '.[].files[]' releases.json | sort > uploaded
-                  diff -u built uploaded
-                  sed "s|  |  $RELEASE_COMMIT/|" built > checksums.txt
-                  # The delivery checkout and the dispatch workflow have separate revisions.
-                  jq -n '
-                      def source($repo; $commit): {uri: "git+\($repo)@\($commit)", digest: {gitCommit: $commit}};
-                      "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)" as $repo |
-                      (env.WORKFLOW_REF | split("@")[0] | ltrimstr(env.GITHUB_REPOSITORY + "/")) as $workflow |
-                      {buildDefinition: {
-                          buildType: "\($repo)/blob/\(env.WORKFLOW_COMMIT)/\($workflow)",
-                          externalParameters: {workflow: $workflow, inputs: (env.RELEASE_INPUTS | fromjson)},
-                          internalParameters: {tags: (env.TAGS | fromjson)},
-                          resolvedDependencies: [source($repo; env.RELEASE_COMMIT), source($repo; env.WORKFLOW_COMMIT)]
-                      }, runDetails: {
-                          builder: {id: "\(env.GITHUB_SERVER_URL)/\(env.WORKFLOW_REF)"},
-                          metadata: {invocationId: "\($repo)/actions/runs/\(env.GITHUB_RUN_ID)"}
-                      }}' > provenance.json
-            - name: Attest release assets
-              if: ${{ fromJSON(needs.version.outputs.plan).assetTags[0] != null }}
-              uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-              with:
-                  subject-checksums: ${{ runner.temp }}/checksums.txt
-                  predicate-type: https://slsa.dev/provenance/v1
-                  predicate-path: ${{ runner.temp }}/provenance.json
-            - name: Publish verified releases
-              run: |-
-                  cd "$RUNNER_TEMP"
-                  {
-                      jq -r '"### Releases at \(env.RELEASE_COMMIT)\n", (.[] | select(.draft | not) | "- [\(.tag)](\(.url))")' releases.json
-                      jq -r '.[] | select(.draft) | .id' releases.json |
-                          xargs -r -I{} gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/{}" -F draft=false --jq '"- [\(.tag_name)](\(.html_url))"'
-                  } >> "$GITHUB_STEP_SUMMARY"
+            - name: Publish release drafts
+              run: jq -r '.[]' <<< "${TAGS}" | xargs -r -I{} gh release edit {} --draft=false

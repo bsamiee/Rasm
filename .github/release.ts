@@ -116,7 +116,7 @@ const stageReleasePayload = Effect.gen(function* () {
 });
 
 const route = (graph: ProjectGraph, notes: readonly Note[]) => {
-    const rows = notes.map(({ project, tag }) => {
+    const rows = notes.map(({ project }) => {
         const node = graph.nodes[project];
         assert.ok(node, `Release project ${project} is missing from the Nx graph`);
         const { metadata, targets = {} } = node.data;
@@ -130,7 +130,7 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         assert.ok(lane !== 'unreal' || (attach && !publish), `No Unreal attachment plan for ${project}`);
         const pack = targets['pack']?.metadata?.technologies ?? [];
         const notarize = pack.some(signs);
-        return { project, tag, attach, publish, metadata, lane, notarize, retain: notarize || pack.includes('blender') };
+        return { project, attach, publish, metadata, lane, notarize, retain: notarize || pack.includes('blender') };
     });
     const { browser = [], deliver = [], unreal = [] } = Object.groupBy(rows, ({ lane }) => lane);
     const scheduled = deliver.filter(({ attach, publish }) => attach || publish);
@@ -147,7 +147,13 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
         assert.ok(outputs?.length && outputs.every((path) => path.startsWith('.artifacts/')), `Missing or invalid retained package outputs for ${project}`);
         return outputs;
     });
-    const destinations = (members: typeof rows) => Record.map(deliveryTargets, (_, target) => members.filter((row) => row[target]).map(Struct.get('project')).join(','));
+    const destinations = (members: typeof rows) =>
+        Record.map(deliveryTargets, (_, target) =>
+            members
+                .filter((row) => row[target])
+                .map(Struct.get('project'))
+                .join(','),
+        );
     const native = new Set(
         planned.flatMap(({ target, id }) => {
             const { dependsOn = [], metadata } = graph.nodes[target.project]?.data.targets?.[target.target] ?? {};
@@ -186,7 +192,6 @@ const route = (graph: ProjectGraph, notes: readonly Note[]) => {
             credentials,
         },
         unreal: Record.toEntries(engines).map(([engine, members = []]) => ({ engine, projects: members.map(Struct.get('project')).join(',') })),
-        assetTags: rows.filter(({ attach }) => attach).map(({ tag }) => tag),
     };
 };
 
@@ -202,10 +207,10 @@ const deliver = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<
     const commit = yield* Option.match(resumed, { onSome: Effect.succeed, onNone: () => seal(notes, dispatch) });
     const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
     const delivery = pending.length === notes.length && plan ? plan : route(graph, pending);
-    yield* Effect.all([
-        append(dispatch.GITHUB_OUTPUT, `commit=${commit}\nplan=${JSON.stringify({ ...delivery, tags: pending.map(({ tag }) => tag) })}\n`),
-        append(dispatch.GITHUB_STEP_SUMMARY, [`### Release ${commit}`, '', ...notes.map(({ tag }) => `- \`${tag}\``), ''].join('\n')),
-    ], { concurrency: 'unbounded', discard: true });
+    yield* Effect.all([append(dispatch.GITHUB_OUTPUT, `commit=${commit}\nplan=${JSON.stringify({ ...delivery, tags: pending.map(({ tag }) => tag) })}\n`), append(dispatch.GITHUB_STEP_SUMMARY, [`### Release ${commit}`, '', ...notes.map(({ tag }) => `- \`${tag}\``), ''].join('\n'))], {
+        concurrency: 'unbounded',
+        discard: true,
+    });
 });
 
 const dispatch = Effect.gen(function* () {

@@ -9,6 +9,7 @@ import { Array, Config, Console, Effect, Option, Predicate, Record, Schema } fro
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ACTIONS = ['.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
+const FLAKE = 'flake.nix';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -21,6 +22,7 @@ const plugin = Plugin({
         const rootManifest = manifests.has('project.json') ? 'project.json' : 'package.json';
         const scanRoot = missed.includes(rootManifest);
         const actions = scanRoot && (yield* glob(ACTIONS)).some(Array.isReadonlyArrayNonEmpty);
+        const flake = scanRoot && (yield* glob([FLAKE])).some(Array.isReadonlyArrayNonEmpty);
         const rules = scanRoot ? (nxJsonConfiguration.conformance?.rules ?? []) : [];
         const ruleFolders = rules
             .map(({ rule }) => NxWorkspace.normalizeRoot(rule))
@@ -51,6 +53,17 @@ const plugin = Plugin({
                           inputs: ['{workspaceRoot}/.github/jactionlint.yaml', ...ACTIONS.map((pattern) => `{workspaceRoot}/${pattern}`)],
                           description: 'Updates external actions and reusable workflows under the repository release policy',
                           help: 'jactionlint update --help',
+                      }),
+                  ]
+                : []),
+            ...(flake
+                ? [
+                      upgrade('nix', {
+                          technology: 'nix',
+                          options: { commands: [{ apply: ['nix', 'flake', 'update'], preview: ['nix', 'flake', 'update', '--output-lock-file', '/dev/stdout'] }] },
+                          inputs: [`{workspaceRoot}/${FLAKE}`, '{workspaceRoot}/flake.lock'],
+                          description: 'Updates every flake input, the Forge platform included, to its newest revision',
+                          help: 'nix flake update --help',
                       }),
                   ]
                 : []),
@@ -104,7 +117,6 @@ const plugin = Plugin({
                 return;
             }
 
-            // Nx persists task output before this hook, so the cache stays empty after reset.
             const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
             yield* run([execPath, fileURLToPath(import.meta.resolve('nx/bin/nx')), 'reset'], { cwd: workspaceRoot, stdout: 'inherit', stderr: 'inherit' });
         }),

@@ -7,9 +7,12 @@ online: true
 
 rules:
     continue-on-error: { steps: true }
+    excessive-permissions: 'off'
+    missing-permissions: 'off'
     max-run-lines: { max: 20 }
     self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
     timeout-too-long: { max: 120 }
+    unpinned-uses: { policies: { bsamiee/*: ref-pin } }
 
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 

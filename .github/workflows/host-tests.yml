@@ -28,15 +28,11 @@ concurrency:
 
 cache-mode: none
 
-permissions: {}
-
 env:
     GIT_CONFIG_COUNT: '1'
     GIT_CONFIG_KEY_0: advice.defaultBranchName
     GIT_CONFIG_VALUE_0: 'false'
     NX_SKIP_NX_CACHE: 'true'
-    NX_DAEMON: 'false'
-    NX_WORKSPACE_DATA_DIRECTORY: ${{ github.workspace }}/.cache/nx/workspace-data
     NET_TIMEOUT_MINUTES: '5'
     TEST_HOST: ${{ case(startsWith(inputs.suite, 'blender'), 'blender', inputs.suite == 'metal', 'metal', 'rhino') }}
     CONFIGURATION: ${{ case(inputs.suite == 'rhino-windows', 'headless', inputs.suite == 'blender-ui', 'ui', '') }}
@@ -48,12 +44,20 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    # --- [WINDOWS]
+
+    toolchain:
+        name: Windows toolchain
+        if: ${{ github.ref == 'refs/heads/main' && inputs.suite == 'rhino-windows' }}
+        uses: $/.github/workflows/windows-toolchain.yml
+
     # --- [DOTNET_HOST]
 
     # Runs .NET host suites for Rhino for Windows, Rhino for macOS, and Metal
     dotnet-host:
         name: .NET host tests
-        if: ${{ github.ref == 'refs/heads/main' && !startsWith(inputs.suite, 'blender') }}
+        needs: toolchain
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && !startsWith(inputs.suite, 'blender') && (inputs.suite != 'rhino-windows' || needs.toolchain.result == 'success') }}
         runs-on: ${{ fromJSON(case(inputs.suite == 'rhino-windows', '["windows-2025"]', inputs.suite == 'rhino-macos', '["self-hosted","macOS","ARM64","rhino-licensed"]', '["self-hosted","macOS","ARM64","metal"]')) }}
         timeout-minutes: 120
         permissions:
@@ -82,7 +86,7 @@ jobs:
                   metal: true
             - name: Setup Nix environment ci-dotnet
               if: ${{ inputs.suite != 'rhino-windows' }}
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -111,6 +115,7 @@ jobs:
               uses: $/.github/actions/windows-toolchain
               with:
                   env: ci-dotnet
+                  versions: ${{ needs.toolchain.outputs.versions }}
             - id: rhino
               name: Read Rhino for Windows major version
               if: ${{ inputs.suite == 'rhino-windows' }}
@@ -135,13 +140,12 @@ jobs:
               if: ${{ inputs.suite == 'rhino-windows' }}
               shell: pwsh
               env:
-                  RHINO_MAJOR: ${{ steps.rhino.outputs.major }}
                   RHINO_SDK: ${{ steps.rhino.outputs.sdk }}
               run: |-
-                  $key = "HKLM:\SOFTWARE\McNeel\Rhinoceros\$env:RHINO_MAJOR.0\Install"
+                  $sdk = [version]$env:RHINO_SDK
+                  $key = "HKLM:\SOFTWARE\McNeel\Rhinoceros\$($sdk.Major).0\Install"
                   $core = Get-ItemPropertyValue -Path $key -Name CoreDllPath
                   $runtime = (Get-Item $core).VersionInfo.FileVersionRaw
-                  $sdk = [version]$env:RHINO_SDK
                   if ($runtime -lt $sdk -or $runtime.Major -ne $sdk.Major) {
                       throw "Rhino runtime $runtime must match major $($sdk.Major) and meet SDK $sdk"
                   }
@@ -178,7 +182,7 @@ jobs:
             - name: Run .NET host tests
               env:
                   RHINO_TOKEN: ${{ case(inputs.suite == 'rhino-windows', secrets.RHINO_TOKEN, '') }}
-              run: pnpm exec nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+              run: &run-host-tests pnpm exec nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
             - name: Upload .NET host test reports
               if: ${{ failure() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,7 +221,7 @@ jobs:
                   [[ -x "${binary}" ]] || { echo '::error::No Blender executable on the UI runner'; exit 1; }
                   printf 'BLENDER_BIN=%s\n' "${binary}" >> "${GITHUB_ENV}"
             - name: Setup Nix environment blender
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@0ed288fad2fb540af4264618efa6b9bc9ff51393 # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@main
               timeout-minutes: ${{ fromJSON(env.NET_TIMEOUT_MINUTES) }}
               with:
                   server-url: ${{ vars.NIKS3_SERVER_URL }}
@@ -229,7 +233,7 @@ jobs:
               run: '"${BLENDER_BIN:-blender}" --version'
             - *suites
             - name: Run Blender host tests
-              run: pnpm exec nx run-many --projects="${PROJECTS}" --targets=test-host ${CONFIGURATION:+--configuration="${CONFIGURATION}"} --parallel=1
+              run: *run-host-tests
             - name: Upload Blender host test reports
               if: ${{ !cancelled() }}
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
