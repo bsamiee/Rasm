@@ -37,6 +37,7 @@ const Locked = Schema.Struct({
 });
 
 const WheelTag = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Tag: ', Schema.String]));
+const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String, imports: Schema.Array(Schema.String), namespaces: Schema.Array(Schema.String), wheel: Schema.String }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,7 +77,7 @@ const pack = executor(
         const text = yield* fs.readFileString(path.join(root, manifest));
         const declared = yield* Manifest.parse(text, manifest);
         const pyproject = yield* NxWorkspace.read(path.join(member, Pyproject.file));
-        if (platform !== undefined && (Option.isNone(pyproject) || !declared.platforms?.includes(platform))) {
+        if (platform !== undefined && (Option.isNone(pyproject) || declared.platforms?.includes(platform) !== true)) {
             return yield* NxError.of({ _tag: 'Unsupported', expected: 'a platform declared by a Python-backed extension', actual: platform }, manifest);
         }
         const split = Option.fromUndefinedOr(platform === undefined ? declared.platforms : [platform]);
@@ -110,9 +111,7 @@ const pack = executor(
                 const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pins.has(name));
                 const [source, work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                 const registry = path.join(work, 'pylock.toml');
-                if (registryPackages.length > 0) {
-                    yield* uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...omitted.flatMap((name) => ['--no-emit-package', name])]);
-                }
+                yield* registryPackages.length > 0 ? uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...omitted.flatMap((name) => ['--no-emit-package', name])]) : Effect.void;
                 const index = Map.groupBy(
                     registryPackages.flatMap(({ wheels = [] }) => wheels.map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))),
                     ({ file }) => {
@@ -142,49 +141,49 @@ const pack = executor(
                             return found !== undefined && distributionName(found) === name && release === version && wheel.endsWith('-py3-none-any.whl');
                         });
                         const folder = path.join(vendor, name);
-                        const candidates =
+                        const [wheel] = yield* Effect.filterOrFail(
                             matches.length > 0
-                                ? matches
-                                : yield* uv(['build', local, '--no-sources', '--wheel', '--python', whole['requires-python'], '--out-dir', folder]).pipe(
+                                ? Effect.succeed(matches)
+                                : uv(['build', local, '--no-sources', '--wheel', '--python', whole['requires-python'], '--out-dir', folder]).pipe(
                                       Effect.andThen(fs.glob('*.whl', { root: folder })),
-                                      Effect.map((wheels) => wheels.map((wheel) => path.join(folder, wheel))),
-                                  );
-                        const [wheel] = yield* Effect.filterOrFail(Effect.succeed(candidates), Predicate.isTupleOf(1), (found) => NxError.of(Array.isReadonlyArrayNonEmpty(found) ? { _tag: 'Ambiguous', candidates: found } : { _tag: 'Missing', expected: `wheel for ${name}==${version}` }, memberFile));
+                                      Effect.map((wheels) => wheels.map((file) => path.join(folder, file))),
+                                  ),
+                            Predicate.isTupleOf(1),
+                            (found) => NxError.of(Array.isReadonlyArrayNonEmpty(found) ? { _tag: 'Ambiguous', candidates: found } : { _tag: 'Missing', expected: `wheel for ${name}==${version}` }, memberFile),
+                        );
                         return { name, version, imports, namespaces, wheel };
                     }),
                     { concurrency: 'unbounded' },
                 );
-                if (Array.isReadonlyArrayNonEmpty(vendored)) {
-                    const repositoryLicense = path.join(root, 'LICENSE');
-                    if (yield* fs.exists(repositoryLicense)) {
-                        yield* fs.copy(repositoryLicense, path.join(source, 'licenses', 'LICENSE'));
-                    }
-                    yield* run(['uv', '--color', 'never', 'run', '--locked', '--python', whole['requires-python'], '--script', Manifest.vendorScript, source], {
-                        cwd: owner,
-                        stdin: Stream.make(JSON.stringify(vendored)).pipe(Stream.encodeText),
-                    });
-                }
+                const repositoryLicense = path.join(root, 'LICENSE');
+                yield* Array.isReadonlyArrayNonEmpty(vendored)
+                    ? Effect.all(
+                          [
+                              Effect.when(fs.copy(repositoryLicense, path.join(source, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)),
+                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--python', whole['requires-python'], '--script', Manifest.vendorScript, source], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
+                          ],
+                          { discard: true },
+                      )
+                    : Effect.void;
                 const records = yield* Effect.forEach(
                     registryPackages.length === 0 ? [] : split.pipe(Option.getOrElse(() => Record.keys(PYTHON_PLATFORMS))),
-                    Effect.fnUntraced(function* (platform) {
-                        const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[platform]).pipe(Effect.mapError(NxError.from({ _tag: 'Unsupported', expected: Record.keys(PYTHON_PLATFORMS).join(', '), actual: platform }, manifest)));
-                        const folder = path.join(work, platform);
+                    Effect.fnUntraced(function* (each) {
+                        const target = yield* Effect.fromNullishOr(PYTHON_PLATFORMS[each]).pipe(Effect.mapError(NxError.from({ _tag: 'Unsupported', expected: Record.keys(PYTHON_PLATFORMS).join(', '), actual: each }, manifest)));
+                        const folder = path.join(work, each);
                         const compatible = glibc === undefined ? target : target.replace('-unknown-linux-gnu', `-manylinux_${glibc.replace('.', '_')}`);
                         yield* uv(['pip', 'sync', registry, '--preview-features', 'pylock', '--require-hashes', '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', compatible, '--target', folder]);
-                        return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform, record: path.join(folder, record) }));
+                        return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform: each, record: path.join(folder, record) }));
                     }),
                     { concurrency: 'unbounded' },
                 );
                 const selections = yield* Effect.validate(
                     records.flat(),
-                    Effect.fnUntraced(function* ({ platform, record }) {
+                    Effect.fnUntraced(function* ({ platform: each, record }) {
                         const dist = path.basename(path.dirname(record), '.dist-info');
                         const tags = Array.getSomes(Iterable.map(String.linesIterator(yield* fs.readFileString(record)), (line) => WheelTag(line))).map(([, tag]) => tag);
                         const matches = Array.dedupeWith(index.get(identifyWheel(dist, tags)) ?? [], (left, right) => left.file === right.file && left.sha256 === right.sha256);
-                        const [wheel] = yield* Effect.filterOrFail(Effect.succeed(matches), Predicate.isTupleOf(1), (candidates) =>
-                            NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates: Array.map(candidates, ({ url }) => url) } : { _tag: 'Missing', expected: `locked wheel for ${platform}` }, dist),
-                        );
-                        return { platform, wheel };
+                        const wheel = yield* Predicate.isTupleOf(matches, 1) ? Effect.succeed(matches[0]) : NxError.of(Array.isReadonlyArrayNonEmpty(matches) ? { _tag: 'Ambiguous', candidates: Array.map(matches, ({ url }) => url) } : { _tag: 'Missing', expected: `locked wheel for ${each}` }, dist);
+                        return { platform: each, wheel };
                     }),
                 );
                 const store = Option.fromUndefinedOr(wheelStore).pipe(
@@ -197,41 +196,44 @@ const pack = executor(
                     Array.dedupeWith(selections.map(Struct.get('wheel')), (left, right) => left.sha256 === right.sha256),
                     Effect.fnUntraced(function* ({ url, sha256 }) {
                         const cached = path.join(store, `${sha256}.whl`);
-                        if (yield* fs.exists(cached)) {
-                            const hash = yield* fs.stream(cached).pipe(
+                        const intact =
+                            (yield* fs.exists(cached)) &&
+                            (yield* fs.stream(cached).pipe(
                                 Stream.runFold(
                                     () => createHash('sha256'),
                                     (hash, bytes) => hash.update(bytes),
                                 ),
-                            );
-                            if (hash.digest('hex') === sha256) {
-                                return;
-                            }
-                        }
-                        const part = path.join(yield* fs.makeTempDirectoryScoped({ directory: store }), sha256);
-                        yield* HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity: `sha256-${Uint8Array.fromHex(sha256).toBase64()}` }), Stream.run(fs.sink(part)));
-                        yield* fs.rename(part, cached);
+                            )).digest('hex') === sha256;
+                        yield* intact
+                            ? Effect.void
+                            : fs.makeTempDirectoryScoped({ directory: store }).pipe(
+                                  Effect.map((folder) => path.join(folder, sha256)),
+                                  Effect.tap((part) => HttpClient.get(url).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), HttpClientResponse.stream, Stream.provideService(FetchHttpClient.RequestInit, { integrity: `sha256-${Uint8Array.fromHex(sha256).toBase64()}` }), Stream.run(fs.sink(part)))),
+                                  Effect.flatMap((part) => fs.rename(part, cached)),
+                              );
                     }, Effect.scoped),
                     { concurrency: 16, discard: true },
                 );
-                const sources = yield* Effect.forEach(
-                    split.pipe(
-                        Option.match({
-                            onNone: () => [{ fields: declared.document, bundle: selections }],
-                            onSome: (platforms) => platforms.map((platform) => ({ fields: { ...declared.document, platforms: [platform] }, bundle: selections.filter((each) => each.platform === platform) })),
+                return {
+                    sources: yield* Effect.forEach(
+                        split.pipe(
+                            Option.match({
+                                onNone: () => [{ fields: declared.document, bundle: selections }],
+                                onSome: (platforms) => platforms.map((each) => ({ fields: { ...declared.document, platforms: [each] }, bundle: selections.filter((selection) => selection.platform === each) })),
+                            }),
+                        ),
+                        Effect.fnUntraced(function* ({ fields, bundle }) {
+                            const stage = yield* fs.makeTempDirectoryScoped();
+                            const copies = Array.dedupeWith(bundle.map(Struct.get('wheel')), (left, right) => left.file === right.file && left.sha256 === right.sha256).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
+                            yield* fs.copy(source, stage);
+                            yield* Effect.forEach(copies, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
+                            yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...fields, wheels: copies.map(Struct.get('to')).toSorted() }));
+                            return stage;
                         }),
+                        { concurrency: 'unbounded' },
                     ),
-                    Effect.fnUntraced(function* ({ fields, bundle }) {
-                        const stage = yield* fs.makeTempDirectoryScoped();
-                        const copies = Array.dedupeWith(bundle.map(Struct.get('wheel')), (left, right) => left.file === right.file && left.sha256 === right.sha256).map(({ sha256, file }) => ({ from: path.join(store, `${sha256}.whl`), to: `./wheels/${file}` }));
-                        yield* fs.copy(source, stage);
-                        yield* Effect.forEach(copies, ({ from, to }) => fs.copy(from, path.join(stage, to)), { concurrency: 'unbounded', discard: true });
-                        yield* fs.writeFileString(path.join(stage, Manifest.file), patch(text, { ...fields, wheels: copies.map(Struct.get('to')).toSorted() }));
-                        return stage;
-                    }),
-                    { concurrency: 'unbounded' },
-                );
-                return { sources, python: whole['requires-python'] };
+                    python: whole['requires-python'],
+                };
             }),
         });
         yield* Effect.forEach(

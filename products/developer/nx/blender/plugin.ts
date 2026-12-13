@@ -39,7 +39,7 @@ class Options extends Schema.Opaque<Options>()(
         ...Struct.Record(['wheelStore', 'testSupport', 'artifactsPath', 'baselinesPath', 'ledgerPath'], Schema.optionalKey(Schema.NonEmptyString)),
         ...Record.map({ outputPath: '{projectRoot}', credential: 'BLENDER_EXTENSIONS_TOKEN', testsRoot: 'tests' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
         storeUrl: Manifest.store,
-        suites: Schema.Record(Schema.NonEmptyString, Schema.Struct({ manifest: Schema.NonEmptyString, ui: Schema.optionalKey(Schema.Literal(true)) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        suites: Schema.Record(Schema.NonEmptyString, Schema.Struct({ manifest: Schema.NonEmptyString, ui: Schema.optionalKey(Schema.Boolean) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }),
 ) {}
 

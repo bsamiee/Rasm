@@ -11,6 +11,7 @@ import { Toml } from 'effect/encoding';
 class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
     id: Schema.NonEmptyString,
     version: Schema.NonEmptyString,
+    type: Schema.optionalKey(Schema.Literals(['add-on', 'theme'])),
     platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey),
     build: Schema.optionalKey(Schema.Struct({ generated: Schema.optionalKey(Schema.Struct({ platforms: Schema.String.pipe(Schema.Array, Schema.optionalKey) })) })),
     document: Schema.Record(Schema.String, Schema.Unknown),
