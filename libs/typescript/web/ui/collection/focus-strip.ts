@@ -4,6 +4,10 @@ import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const DIGITS = { minimum: 1, maximum: 9 } as const;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Gap = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
@@ -49,7 +53,7 @@ class State extends Schema.Opaque<State>()(Schema.Struct({ activeId: Schema.Opti
 const Action = UiSchema.TaggedEnum({
     Stepped: { delta: Schema.Int },
     Paged: { direction: Schema.Literals([-1, 1]) },
-    Jumped: { ordinal: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) },
+    Jumped: { ordinal: Schema.Int.check(Schema.isBetween(DIGITS)) },
     JumpedEdge: { edge: Schema.Literals(Struct.keys(Edges)) },
     Selected: { id: Schema.String, source: Schema.Literals(Struct.keys(Sources)) },
     PointerMoved: Point,
@@ -57,6 +61,8 @@ const Action = UiSchema.TaggedEnum({
     ActivatedCurrent: {},
     Synced: { activeId: Schema.optional(Schema.String) },
 });
+
+const Selection = Schema.Struct({ id: Schema.String, index: Schema.Int });
 
 const ItemRef = Html.ref('FocusStripItem', 'div');
 
@@ -88,7 +94,7 @@ const Axes = Record.map(
                         },
                         (key, message) => ({ key, message }),
                     ),
-                    ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, message: Action.Jumped({ ordinal }) })),
+                    ...Array.range(DIGITS.minimum, DIGITS.maximum).map((ordinal) => ({ key: `${ordinal}`, mod: true, message: Action.Jumped({ ordinal }) })),
                 ]),
             };
         }),
@@ -215,7 +221,7 @@ const FocusStrip = {
     of: <A, I>(itemCodec: Schema.Codec<A, I>) => {
         const Events = UiSchema.TaggedEnum({
             Activated: { id: Schema.String, value: itemCodec, index: Schema.Int },
-            SelectionChanged: { selection: Schema.Option(Schema.Struct({ id: Schema.String, index: Schema.Int })) },
+            SelectionChanged: { selection: Schema.Option(Selection) },
             WindowChanged: WindowRange.fields,
         });
         const props = Schema.Struct({
