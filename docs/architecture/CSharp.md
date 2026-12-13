@@ -34,7 +34,7 @@ Projects compile SDK default items:
 
 ## [04]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]        | [REFUSES]                                           | [SOURCE]                         |
-| :-----: | :------------- | :-------------------------------------------------- | :------------------------------- |
-|  [01]   | `IDE0130`      | Namespace departing from its folder                 | `.config/.globalconfig` severity |
-|  [02]   | `tests-layout` | BenchmarkDotNet outside benchmark and support roots | `nx.json` `conformance.rules`    |
+| [INDEX] | [CHECK]        | [REFUSES]                                           | [SOURCE]                                |
+| :-----: | :------------- | :-------------------------------------------------- | :-------------------------------------- |
+|  [01]   | `IDE0130`      | Namespace departing from its folder                 | `.config/dotnet/.globalconfig` severity |
+|  [02]   | `tests-layout` | BenchmarkDotNet outside benchmark and support roots | `nx.json` `conformance.rules`           |

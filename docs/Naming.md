@@ -15,15 +15,15 @@ Names follow these rules in every language:
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
 - Names another system declares keep that system's spelling: SDK types, generated bindings, and overrides of an SDK member
 
-| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                                             |
-| :-----: | :---------- | :----------------------------- | :------------------ | :-------------------------------------------------- |
-|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`                      |
-|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
-|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming` |
-|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint` | `AlwaysUseLowerCamelCase`                           |
-|  [05]   | Python      | PEP 8                          | `ruff check`        | `N`                                                 |
-|  [06]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`                                 |
-|  [07]   | TypeScript  | TypeScript coding guidelines   | `oxlint`            | `unicorn/filename-case`, `rasm/error-class-name`    |
+| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]             | [RULES]                                             |
+| :-----: | :---------- | :----------------------------- | :-------------------- | :-------------------------------------------------- |
+|  [01]   | C#          | Microsoft C# identifier naming | `dotnet format style` | `IDE1006` from `.editorconfig`                      |
+|  [02]   | C, C++, MSL | C++ Core Guidelines NL.10      | `clang-tidy`          | `custom-type-name`, `readability-identifier-naming` |
+|  [03]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`          | `custom-type-name`, `readability-identifier-naming` |
+|  [04]   | Swift       | Swift API Design Guidelines    | `swift-format lint`   | `AlwaysUseLowerCamelCase`                           |
+|  [05]   | Python      | PEP 8                          | `ruff check`          | `N`                                                 |
+|  [06]   | Rust        | RFC 430                        | `cargo check`         | `nonstandard_style`                                 |
+|  [07]   | TypeScript  | TypeScript coding guidelines   | `oxlint`              | `unicorn/filename-case`, `rasm/error-class-name`    |
 
 ## [02]-[CSHARP]
 
@@ -35,6 +35,7 @@ C# code, RhinoCommon and Grasshopper plug-ins included, takes these forms:
 - `I` prefix for interfaces and `T` prefix for type parameters (`IRenderer`, `TValue`)
 - Acronyms of 2 letters stay capitals and longer ones take word casing (`IOStream`, `HtmlNode`)
 - Files take the name of the type they hold (`RenderQueue.cs`)
+- `tests/` projects named `*.Tests` build as test applications and `*.Benchmarks` as executables, from `tests/Directory.Build.props`
 - ClangSharp bindings and `LibraryImport` declarations keep the native name, enum members losing the enum's prefix (`rasm_rhino_status.done`)
 - `.config/patches/dotnet/ClangSharp.patch` prefixes `@` to C# keyword enum members as to fields (`rasm_rhino_primitive_kind.@object`)
 

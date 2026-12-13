@@ -112,14 +112,14 @@ nix develop
 
 Projects inherit versions and settings from their ecosystem root:
 
-| [INDEX] | [ECOSYSTEM] | [VERSIONS]                                                 | [SETTINGS]                                                |
-| :-----: | :---------- | :--------------------------------------------------------- | :-------------------------------------------------------- |
-|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`           |
-|  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root  |
-|  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, folder sets kind |
-|  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`        |
-|  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                           |
-|  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families       |
+| [INDEX] | [ECOSYSTEM] | [VERSIONS]                                                 | [SETTINGS]                                               |
+| :-----: | :---------- | :--------------------------------------------------------- | :------------------------------------------------------- |
+|  [01]   | TypeScript  | `pnpm-workspace.yaml` `catalog`, manifests name `catalog:` | `tsconfig.base.json`, project `types` and `lib`          |
+|  [02]   | Python      | `requires-python`, root group catalog, member lower bounds | Root `[tool.*]`, `[tool.uv]` and `[tool.ty]` per uv root |
+|  [03]   | .NET        | Forge SDK, root `Directory.*.props`                        | Root and folder `Directory.Build.props`, name sets kind  |
+|  [04]   | Rust        | `rust-toolchain.toml`, `[workspace.dependencies]`          | `Cargo.toml` `[workspace.*]`, `.cargo/config.toml`       |
+|  [05]   | Swift       | `xcode-select`, root `Package.swift` `dependencies`        | `Package.swift` `swiftSettings`                          |
+|  [06]   | C++         | Forge LLVM and Rhino SDK, vcpkg `builtin-baseline`         | Root `CMakeLists.txt`, `CMakePresets.json` families      |
 
 Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
@@ -130,7 +130,7 @@ Ecosystem details where a host or tool decides:
 - Swift modules live in root `Package.swift` and build through scheme `Rasm-Package` of `.config/xcode/Rasm.xcworkspace`
 - `.config/xcode/xcode.xcconfig` sets `COMPILATION_CACHE_ENABLE_CACHING`, and apps include `.config/xcode/app.xcconfig`
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
+- `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - Forge ClangSharp and the Windows SDK action build the generator with `.config/patches/dotnet/ClangSharp.patch`, which binds `flag_enum` as `[Flags]`
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 
@@ -172,7 +172,7 @@ Host prerequisites:
 - Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
 - Close interactive Rhino before licensed suites (`RhinoCore` owns main thread); pass `-c headless` for windowless Rhino cases
 - Match Rhino major and build to the `RhinoSdkLine` lower bound in [Directory.Build.props](Directory.Build.props), which `nx upgrade` moves
-- `Rasm.Metal.Tests` gains `test-host` on Apple silicon with the .NET `macos` workload installed
+- Metal tests and benchmarks build as `net10.0-macos` apps on Apple silicon alone, after `dotnet workload restore` installs the `macos` workload
 - Set `CYCLES_METAL_PROFILING=1` on `rasm-darkroom-tests:test-host` to assert Metal path-tracing dispatches, never in timing runs
 - Use `docs/Python.md` for locked pytest environments, Blender profiles, and Python benchmarks
 

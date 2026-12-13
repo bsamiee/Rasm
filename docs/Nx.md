@@ -15,6 +15,8 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Changed files matching a `createNodes` glob reconfigure their owner (`rasm` if unowned); deleted or renamed matches select every task
 - `NxWorkspace.readTsconfigEmit` of `@rasm/nx/workspace` walks `extends` and local `references` for every plugin reading TypeScript emit
 - `@rasm/nx-typescript` infers Worker binding types from `cloudflare.config.*` through the Cloudflare SDK
+- `@rasm/nx-dotnet` reads paths, configurations, and project kinds from MSBuild evaluation, and settings every build needs stay in MSBuild files
+- .NET builds pass only switches with no property form (`-check`, `-mt`, `-bl`), a failed task keeps `<ArtifactsPath>/logs/<task>.binlog`
 - C++ projects join graph creation after `configure`; `check--cpp` fails when a project joins late so the next run selects its tasks
 - Stale CMake trees (an input vanished, changed, or newly globbed) warn with those paths and `nx run rasm:configure`, as an error stops it too
 - Plugin `include` and `exclude` rows in `nx.json` filter graph creation, and root `.gitignore` filters `nx affected`

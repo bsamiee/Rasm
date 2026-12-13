@@ -29,25 +29,27 @@ One defect has one owner, and rows of every other checker reporting it are off.
 
 Owners per language:
 
-| [INDEX] | [LANGUAGE] | [COMPILER]               | [LINTER]                                 | [CUSTOM_RULES]         | [FORMATTER]                 |
-| :-----: | :--------- | :----------------------- | :--------------------------------------- | :--------------------- | :-------------------------- |
-|  [01]   | TypeScript | `tsconfig.base.json`     | `.config/oxlint.config.ts`               | Oxlint JS plugin       | `.oxfmtrc.json`             |
-|  [02]   | CSS        | None                     | `.config/stylelint.config.ts`            | Stylelint plugin       | `.oxfmtrc.json`             |
-|  [03]   | Python     | `[tool.ty]`              | `[tool.ruff.lint]`                       | `refurb`, `ast-grep`   | `[tool.ruff]`               |
-|  [04]   | Rust       | `[workspace.lints.rust]` | `[workspace.lints.clippy]`               | Dylint library         | `.config/rustfmt.toml`      |
-|  [05]   | C#         | `Directory.Build.props`  | `.editorconfig`, `.config/.globalconfig` | Analyzers, `ast-grep`  | `.editorconfig`             |
-|  [06]   | Swift      | `swiftSettings`          | `.config/swiftlint.yml`                  | `ast-grep`             | `.config/swift-format.json` |
-|  [07]   | C++        | `CMakePresets.json`      | `.clang-tidy`                            | `CustomChecks` queries | `.clang-format`             |
-|  [08]   | Java       | `javac` arguments        | `.config/pmd.xml`                        | `ast-grep`             | `google-java-format`        |
-|  [09]   | Shell      | None                     | `shellcheck`                             | `ast-grep`             | `.editorconfig`             |
-|  [10]   | PowerShell | None                     | `.config/PSScriptAnalyzerSettings.psd1`  | None                   | `Invoke-Formatter`          |
-|  [11]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`              | `ast-grep` for YAML    | `oxfmt`, `tombi`            |
+| [INDEX] | [LANGUAGE] | [COMPILER]               | [LINTER]                                | [CUSTOM_RULES]         | [FORMATTER]                 |
+| :-----: | :--------- | :----------------------- | :-------------------------------------- | :--------------------- | :-------------------------- |
+|  [01]   | TypeScript | `tsconfig.base.json`     | `.config/oxlint.config.ts`              | Oxlint JS plugin       | `.oxfmtrc.json`             |
+|  [02]   | CSS        | None                     | `.config/stylelint.config.ts`           | Stylelint plugin       | `.oxfmtrc.json`             |
+|  [03]   | Python     | `[tool.ty]`              | `[tool.ruff.lint]`                      | `refurb`, `ast-grep`   | `[tool.ruff]`               |
+|  [04]   | Rust       | `[workspace.lints.rust]` | `[workspace.lints.clippy]`              | Dylint library         | `.config/rustfmt.toml`      |
+|  [05]   | C#         | `Directory.Build.props`  | `.config/dotnet/.globalconfig`          | Analyzers, `ast-grep`  | `.editorconfig`             |
+|  [06]   | Swift      | `swiftSettings`          | `.config/swiftlint.yml`                 | `ast-grep`             | `.config/swift-format.json` |
+|  [07]   | C++        | `CMakePresets.json`      | `.clang-tidy`                           | `CustomChecks` queries | `.clang-format`             |
+|  [08]   | Java       | `javac` arguments        | `.config/pmd.xml`                       | `ast-grep`             | `google-java-format`        |
+|  [09]   | Shell      | None                     | `shellcheck`                            | `ast-grep`             | `.editorconfig`             |
+|  [10]   | PowerShell | None                     | `.config/PSScriptAnalyzerSettings.psd1` | None                   | `Invoke-Formatter`          |
+|  [11]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`             | `ast-grep` for YAML    | `oxfmt`, `tombi`            |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation once, and `oxfmt`, `shfmt`, `dotnet format`, and editors read them
 - Package manifests hold lint tables where their tool reads one (`Cargo.toml`, `pyproject.toml`), and a separate file holds lists a table cannot
 - Restrictions by name: `no-restricted-imports`, Ruff `banned-api`, and Clippy `disallowed-methods`, `disallowed-types`, `disallowed-macros`
 - Rule groups are on as errors, and each row turning one rule off sits beside the group it leaves
+- C# path-scoped severity and `build_check.*` rows sit in `.editorconfig`, beside naming and code style rules
+- C# builds report compiler, analyzer package, and BuildCheck diagnostics, and `check` reports `IDE*` rules through `dotnet format style`
 
 ## [03]-[RUNNERS]
 
