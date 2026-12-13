@@ -186,7 +186,7 @@ public sealed class SceneView : Drawable {
     // --- [POPUPS]
 
     private HashMap<Seq<Key>, Popped> Reopened(Mount mount) {
-        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch<Option<Hosted.Popup>>(slot: static _ => None, backdrop: static _ => None, popup: static popup => Some(popup))).Map(static popup => (popup.Path, popup)));
+        HashMap<Seq<Key>, Hosted.Popup> wanted = toHashMap(mount.Hosted.Choose(static hosted => hosted.Switch(slot: static _ => None, backdrop: static _ => None, popup: static popup => Some(popup))).Map(static popup => (popup.Path, popup)));
         _popups.Filter((path, _) => !wanted.ContainsKey(path)).Iter(static (_, held) => held.Dispose());
         return wanted.Map((path, popup) => Framed(_popups.Find(path).Map(held => held with { Popup = popup }).IfNone(() => Opened(popup))));
     }
