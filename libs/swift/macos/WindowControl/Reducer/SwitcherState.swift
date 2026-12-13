@@ -262,7 +262,7 @@ struct SwitcherState: Equatable, Sendable {
             case (.tab, nil), (.window, _): .individual(item.target)
             }
         }
-        let sizes = Dictionary<GroupKey, Int>(admitted.lazy.map { (key($0), 1) }, uniquingKeysWith: +)
+        let sizes = [GroupKey: Int](admitted.lazy.map { (key($0), 1) }, uniquingKeysWith: +)
         let pinned = previous.flatMap { old in old.choice == .deliberate || old.query == query ? old.selectedCandidate?.target : nil }
         let groups = OrderedDictionary(grouping: ranked, by: key).compactMap { group, members in
             let selected = pinned.flatMap { target in members.first { $0.target == target } } ?? members.first

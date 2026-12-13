@@ -58,9 +58,7 @@ package enum RunLoopPool {
 
         package let accessibilityWorkerLanes: Int
 
-        package init(accessibilityWorkerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)) {
-            self.accessibilityWorkerLanes = max(1, accessibilityWorkerLanes)
-        }
+        package init(accessibilityWorkerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)) { self.accessibilityWorkerLanes = max(1, accessibilityWorkerLanes) }
     }
 
     // --- [SHARED_LANES]
@@ -98,9 +96,7 @@ extension CFRunLoop {
 
     package func run<Value: Sendable, Failure: Error>(_ work: @escaping @Sendable () throws(Failure) -> Value) throws(Failure) -> Value {
         let outcome: Result<Value, Failure> =
-            CFRunLoopGetCurrent() === self
-            ? Result(catching: work)
-            : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
+            CFRunLoopGetCurrent() === self ? Result(catching: work) : BlockingSlot<Result<Value, Failure>>.wait { deliver in perform { deliver(Result(catching: work)) } }
         return try outcome.get()
     }
 }

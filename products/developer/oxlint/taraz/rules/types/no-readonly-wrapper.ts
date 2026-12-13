@@ -1,3 +1,4 @@
+import type { Fixer } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
@@ -18,9 +19,9 @@ const noReadonlyWrapper = Rule.make(import.meta.url, {
                       {
                           node,
                           messageId: 'wrapped',
-                          fix: sourceCode.getCommentsInside(node).every((comment) => comment.range[0] >= literal.range[0] && comment.range[1] <= literal.range[1])
-                              ? (fixer) => [fixer.removeRange([node.range[0], literal.range[0]]), ...members.filter(({ readonly }) => !readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')), fixer.removeRange([literal.range[1], node.range[1]])]
-                              : undefined,
+                          ...(sourceCode.getCommentsInside(node).every((comment) => comment.range[0] >= literal.range[0] && comment.range[1] <= literal.range[1])
+                              ? { fix: (fixer: Fixer) => [fixer.removeRange([node.range[0], literal.range[0]]), ...members.filter(({ readonly }) => !readonly).map((member) => fixer.insertTextBefore(member, 'readonly ')), fixer.removeRange([literal.range[1], node.range[1]])] }
+                              : {}),
                       },
                   ]
                 : [];

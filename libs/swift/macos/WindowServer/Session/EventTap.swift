@@ -37,26 +37,18 @@ package final class EventTap: Sendable {
     // --- [INITIALIZATION]
 
     package init(
-        location: CGEventTapLocation,
-        eventsOfInterest: CGEventMask,
-        placement: CGEventTapPlacement = .headInsertEventTap,
-        options: CGEventTapOptions = .defaultTap,
-        thread: DedicatedRunLoopThread = RunLoopPool.eventTap,
-        handler: @escaping @Sendable (CGEventType, CGEvent) -> CGEvent?
+        location: CGEventTapLocation, eventsOfInterest: CGEventMask, placement: CGEventTapPlacement = .headInsertEventTap, options: CGEventTapOptions = .defaultTap,
+        thread: DedicatedRunLoopThread = RunLoopPool.eventTap, handler: @escaping @Sendable (CGEventType, CGEvent) -> CGEvent?
     ) throws(WindowServerError) {
         let registration = tapHandlers.register(handler)
         let port: CFMachPort =
             switch unsafe CGEvent.tapCreate(
-                tap: location,
-                place: placement,
-                options: options,
-                eventsOfInterest: eventsOfInterest,
+                tap: location, place: placement, options: options, eventsOfInterest: eventsOfInterest,
                 callback: { _, type, event, context in
                     let next = unsafe tapHandlers[context].map { handler in handler(type, event) } ?? event
                     return unsafe next.map { next in unsafe next === event ? Unmanaged.passUnretained(next) : Unmanaged.passRetained(next) }
-                },
-                userInfo: registration.context
-            ) {
+                }, userInfo: registration.context)
+            {
             case let port?: port
             case nil: throw WindowServerError(.refused)
             }

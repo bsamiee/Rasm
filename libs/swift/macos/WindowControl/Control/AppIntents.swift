@@ -40,9 +40,7 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
 public struct WindowCommandEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
 
-    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] {
-        WindowCommandEntity.catalog.filter { [wanted = Set(identifiers)] entity in wanted.contains(entity.id) }
-    }
+    public func entities(for identifiers: [WindowCommandEntity.ID]) -> [WindowCommandEntity] { WindowCommandEntity.catalog.filter { [wanted = Set(identifiers)] entity in wanted.contains(entity.id) } }
 
     public func entities(matching string: String) -> [WindowCommandEntity] {
         WindowCommandEntity.catalog.filter { [needle = string.trimmingCharacters(in: .whitespacesAndNewlines)] entity in

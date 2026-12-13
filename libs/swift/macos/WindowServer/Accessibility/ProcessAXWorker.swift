@@ -385,9 +385,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         return element
     }
 
-    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError {
-        AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1)))
-    }
+    package func bounded(_ element: AXUIElement, within allowance: Duration) -> AXError { AXUIElementSetMessagingTimeout(element, Float(min(allowance, policy.messagingTimeout) / .seconds(1))) }
 
     fileprivate func attributes(
         _ requested: [NSAccessibility.Attribute], of element: AXUIElement
@@ -481,9 +479,7 @@ package final class ProcessAXWorker<ClockType: Clock<Duration>>: Sendable {
         let bar = application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode)
         let item = bar.flatMap { (bar: AXUIElement) -> AXUIElement? in
             let levels = sequence(first: (frontier: [bar], seen: Set([bar]))) { level in
-                let next = level.frontier.flatMap { parent in parent.elements(.children).elements ?? [] }.filter { child in
-                    !level.seen.contains(child)
-                }
+                let next = level.frontier.flatMap { parent in parent.elements(.children).elements ?? [] }.filter { child in !level.seen.contains(child) }
                 return next.isEmpty ? nil : (frontier: next, seen: level.seen.union(next))
             }
             return levels.prefix(policy.menuSearchMaxDepth + 1).lazy.flatMap(\.frontier).first { candidate in candidate.value(.identifier).value?.text == identifier }
@@ -697,9 +693,7 @@ package struct AXWindowAccess: Sendable {
                 }
             },
             performRaise: { id, pid throws(WindowServerError) in
-                try run(pid, .high) { worker throws(WindowServerError) -> Void in
-                    try worker.check(existing(id, of: worker).performAction(.raise), window: id, call: .action)
-                }
+                try run(pid, .high) { worker throws(WindowServerError) -> Void in try worker.check(existing(id, of: worker).performAction(.raise), window: id, call: .action) }
             },
             performSystemMenuAction: { action, id, pid throws(WindowServerError) in
                 try run(pid, .medium) { worker throws(WindowServerError) -> Void in

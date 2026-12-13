@@ -537,7 +537,7 @@ public actor WindowController: Service {
                         do throws(WindowServerError) {
                             let changes = try await session.workers.worker(for: pid).notifications(for: [.focusedWindowChanged])
                             await changes.forEach { _ in await self?.refreshObservations(in: session, focusOnlyFor: pid) }
-                        } catch where Task.isCancelled {} catch { logger.debug("\(error)") }
+                        } catch  where Task.isCancelled {} catch { logger.debug("\(error)") }
                         await self?.finishFocusObservation(of: pid)
                     }
                 )
@@ -569,7 +569,7 @@ public actor WindowController: Service {
                 case .some: ()
                 }
             }
-        } catch where error.reason.is(\.cancelled) {} catch { logger.error("\(error)") }
+        } catch  where error.reason.is(\.cancelled) {} catch { logger.error("\(error)") }
     }
 
     private func observations(in session: WindowServerSession, frontmost pid: pid_t?, pending: WorkspacePlacementPlan? = nil) async -> [DesktopEvent] {
@@ -651,7 +651,7 @@ public actor WindowController: Service {
     @discardableResult func dispatch(_ event: DesktopEvent) async -> [DesktopEffect] {
         do throws(WindowControlError) {
             return try await turns.perform(for: 0, cancelled: WindowControlError(.cancelled)) { () async throws(WindowControlError) in try await apply(event).effects }
-        } catch where error.reason.is(\.cancelled) { return [] } catch {
+        } catch  where error.reason.is(\.cancelled) { return [] } catch {
             logger.error("\(error)")
             return []
         }
@@ -1147,8 +1147,9 @@ public actor WindowController: Service {
         }
     }
 
-    private func write(_ requests: [FrameWriteRequest], motion: WindowMotion, from previous: DesktopState, into next: inout DesktopState) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome]
-    {
+    private func write(
+        _ requests: [FrameWriteRequest], motion: WindowMotion, from previous: DesktopState, into next: inout DesktopState
+    ) async throws(WindowControlError) -> [CGWindowID: FrameWriteOutcome] {
         let active = requests.filter { !next.layoutParkedWindows.contains(.init(rawValue: $0.windowID)) }
         let receipt: (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
         switch (effects, active) {
@@ -1195,7 +1196,7 @@ public actor WindowController: Service {
         case let open?: return open
         case nil:
             let live = try WindowControlError.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
-            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch where error.reason.is(\.attempts) {
+            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch  where error.reason.is(\.attempts) {
                 logger.warning("Parked windows remain pending recovery", error: error)
             } catch { throw WindowControlError(.windowServer(error)) }
             session = live

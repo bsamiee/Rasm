@@ -98,8 +98,7 @@ package struct ParkedWindowEntry: Codable, Hashable, Identifiable, Sendable {
             }
         self.init(
             id: id, placement: placement, originalFrame: try row.decodeField(forKey: .originalFrame), parkedAt: try row.decodeField(forKey: .parkedAt),
-            identity: try row.decodeField(forKey: .identity), parkingSpace: try row.decodeField(forKey: .parkingSpace),
-            phase: try row.decodeField(forKey: .phase, as: Phase?.self) ?? .prepared)
+            identity: try row.decodeField(forKey: .identity), parkingSpace: try row.decodeField(forKey: .parkingSpace), phase: try row.decodeField(forKey: .phase, as: Phase?.self) ?? .prepared)
     }
 }
 
@@ -129,9 +128,7 @@ package struct UnmanagedSpaceClient: Sendable {
 
     package static func live(_ connection: ServerConnection, accessor: AXWindowAccess) -> Self {
         let writer = FrameWriter(accessor: accessor, policy: frameWritePolicy)
-        let session = Result { () throws(WindowServerError) -> Int32 in
-            try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) }
-        }
+        let session = Result { () throws(WindowServerError) -> Int32 in try WindowServerError.catching { try audit_token_to_asid(ProcessInstance.current().auditToken()) } }
         return Self(
             session: { () throws(WindowServerError) in try session.get() },
             window: { windowID throws(WindowServerError) in
@@ -276,7 +273,9 @@ package final class UnmanagedSpaceRegistry: Sendable {
         return entry
     }
 
-    private func nativePlacement(of id: CGWindowID, frame: CGRect, level: Int32, in state: inout State) throws(WindowServerError) -> (ParkedWindowEntry.Placement, ParkedWindowEntry.ParkingSpace, CGRect) {
+    private func nativePlacement(
+        of id: CGWindowID, frame: CGRect, level: Int32, in state: inout State
+    ) throws(WindowServerError) -> (ParkedWindowEntry.Placement, ParkedWindowEntry.ParkingSpace, CGRect) {
         let owner =
             switch state.space {
             case .owned(let owned)?: owned
@@ -291,9 +290,8 @@ package final class UnmanagedSpaceRegistry: Sendable {
     }
 
     private func offscreen(_ frame: CGRect, display: CGRect, peek: Double) throws(WindowServerError) -> ParkedWindowEntry.Placement {
-        let inset = try
-            (frame.isFiniteNonEmpty && display.isFiniteNonEmpty && peek.isFinite
-            ? .success(max(0, peek)) : Result<Double, WindowServerError>.failure(.init(.invalidValue(.rect(frame))))).get()
+        let inset = try (frame.isFiniteNonEmpty && display.isFiniteNonEmpty && peek.isFinite ? .success(max(0, peek)) : Result<Double, WindowServerError>.failure(.init(.invalidValue(.rect(frame)))))
+            .get()
         let others = try client.displays().filter { bounds in bounds != display }
         let corner = CGRect(origin: CGPoint(x: display.maxX - inset, y: display.maxY - inset), size: frame.size)
         let centered = CGRect(origin: CGPoint(x: display.midX - frame.width / 2, y: display.midY - frame.height / 2), size: frame.size)

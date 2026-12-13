@@ -94,8 +94,8 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
             case .trackpad(let error): error.recoverySuggestion
             case .application(let error): error.recoverySuggestion
             case .keyLayout(let error): error.recoverySuggestion
-            case .desktop, .rendering, .graphics, .rpc, .foundation, .unsupportedScheme, .invalidURL, .unknownCommand, .unknownTarget, .invalidQueryParameter, .missingQueryParameter,
-                .layoutNotFound, .reservedShortcut, .duplicateBinding, .keyMappingFailed, .requestTimedOut, .cancelled, .alreadyRunning, .statePersistenceFailed, .windowNotFound, .failures:
+            case .desktop, .rendering, .graphics, .rpc, .foundation, .unsupportedScheme, .invalidURL, .unknownCommand, .unknownTarget, .invalidQueryParameter, .missingQueryParameter, .layoutNotFound,
+                .reservedShortcut, .duplicateBinding, .keyMappingFailed, .requestTimedOut, .cancelled, .alreadyRunning, .statePersistenceFailed, .windowNotFound, .failures:
                 nil
             }
         }

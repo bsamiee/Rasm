@@ -41,9 +41,7 @@ package struct DisplayTopology: Equatable, Sendable {
             read: {
                 let (areas, focus, layout) = await MainActor.run { (Display.workAreas(), NSScreen.main?.cgDirectDisplayID, connection.spaceLayout) }
                 let activeIDs = Set(areas.map(\.id))
-                let selected =
-                    focus.flatMap { id in activeIDs.contains(id) ? id : nil }
-                    ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
+                let selected = focus.flatMap { id in activeIDs.contains(id) ? id : nil } ?? CGEvent(source: nil).flatMap { event in areas.first { area in area.bounds.contains(event.location) }?.id }
                 let observed = Dictionary(connection.managedDisplays().map { ($0.displayUUID, $0) }, uniquingKeysWith: { first, _ in first })
                 let surfaces = Dictionary(
                     areas.compactMap { area -> (UUID, ManagedDisplayRecord)? in
@@ -53,23 +51,14 @@ package struct DisplayTopology: Equatable, Sendable {
                             case .shared(let primary): primary.flatMap { observed[$0] } ?? (observed.count == 1 ? observed.values.first : nil)
                             }
                         return record.map { (area.uuid, $0) }
-                    },
-                    uniquingKeysWith: { first, _ in first }
-                )
+                    }, uniquingKeysWith: { first, _ in first })
                 return Self(
-                    workAreas: areas,
-                    spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID),
-                    activeDisplayID: selected,
-                    managedSpaces: surfaces.mapValues { display in display.spaces.filter(\.isManaged).map(\.id) }
-                )
-            }
-        )
+                    workAreas: areas, spacesByDisplay: surfaces.compactMapValues(\.currentSpaceID), activeDisplayID: selected,
+                    managedSpaces: surfaces.mapValues { display in display.spaces.filter(\.isManaged).map(\.id) })
+            })
     }
 
     static func changes<Triggers: AsyncSequence & Sendable>(
-        _ triggers: @escaping @Sendable () async -> Triggers,
-        read: @escaping @Sendable () async -> Self
-    ) -> some AsyncSequence<Self, any Error> & Sendable where Triggers.Element == Void {
-        [()].async.flatMap { _ in chain([()].async, await triggers()) }.map { _ in await read() }.removeDuplicates()
-    }
+        _ triggers: @escaping @Sendable () async -> Triggers, read: @escaping @Sendable () async -> Self
+    ) -> some AsyncSequence<Self, any Error> & Sendable where Triggers.Element == Void { [()].async.flatMap { _ in chain([()].async, await triggers()) }.map { _ in await read() }.removeDuplicates() }
 }

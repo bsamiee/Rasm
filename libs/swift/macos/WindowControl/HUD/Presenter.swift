@@ -187,8 +187,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
         switch previous.focusBorder {
         case let prior where prior == next.focusBorder: ()
-        default:
-            do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
+        default: do throws(WindowServerError) { try focusBorder.configure(next.focusBorder) } catch { logger.error("\(String(describing: error), privacy: .public)") }
         }
     }
 

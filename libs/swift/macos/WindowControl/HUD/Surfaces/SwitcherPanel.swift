@@ -536,8 +536,8 @@ struct SwitcherPanelView: View {
                     }
                 }
             }.padding(theme.spacing.sm).frame(width: layout.width).background(isSelected ? theme.colors[.selected] : (isHovered ? theme.colors[.hover] : theme.colors.surface), in: shape)
-                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? configuration.selectedBorderWidthMultiplier : 1)
-                .contentShape(shape)
+                .hairlineBorder(isSelected ? theme.colors.accent : theme.colors.borderSubtle, in: shape, widthMultiplier: isSelected ? configuration.selectedBorderWidthMultiplier : 1).contentShape(
+                    shape)
         }.buttonStyle(.plain).help(candidate.label).accessibilityLabel(Text(verbatim: candidate.label)).accessibilityValue(accessibilityValue).accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityActions { actions(on: candidate) }.contextMenu { actions(on: candidate) }.onHoverIntent(dwell: .asymmetric) { entered in
                 hovered = entered ? candidate.target : hovered.flatMap { target in target == candidate.target ? nil : target }

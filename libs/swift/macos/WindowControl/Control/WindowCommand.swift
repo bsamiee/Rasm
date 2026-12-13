@@ -284,9 +284,7 @@ public struct GridCell: Hashable, Codable, Sendable {
     // --- [CATALOG]
 
     public static let catalog: [CatalogEntry] = {
-        func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry {
-            CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset)
-        }
+        func entry(_ id: String, _ preset: Self, title: String? = nil) -> CatalogEntry { CatalogEntry(id: id, title: title ?? id.replacingOccurrences(of: "-", with: " ").capitalized, preset: preset) }
         func matrix(rows: [String], columns: [String], suffix: String, columnSpan: Int = 1) -> [CatalogEntry] {
             let totalColumns = columns.count + columnSpan - 1
             return product(rows.indexed(), columns.indexed()).map { row, column in
@@ -307,10 +305,9 @@ public struct GridCell: Hashable, Codable, Sendable {
             entry("vertical-center-half", .verticalCenterHalf), entry("top-left", .topLeft, title: "Top Left Quarter"), entry("top-right", .topRight, title: "Top Right Quarter"),
             entry("bottom-left", .bottomLeft, title: "Bottom Left Quarter"), entry("bottom-right", .bottomRight, title: "Bottom Right Quarter"), entry("left-third", .leftThird),
             entry("center-third", .centerThird), entry("right-third", .rightThird), entry("left-two-thirds", .leftTwoThirds), entry("center-two-thirds", .centerTwoThirds),
-            entry("right-two-thirds", .rightTwoThirds), entry("top-third", .topThird), entry("middle-third", .middleThird), entry("bottom-third", .bottomThird),
-            entry("top-two-thirds", .topTwoThirds), entry("bottom-two-thirds", .bottomTwoThirds), entry("first-fourth", .firstFourth), entry("second-fourth", .secondFourth),
-            entry("third-fourth", .thirdFourth), entry("last-fourth", .lastFourth), entry("left-three-fourths", .leftThreeFourths), entry("center-three-fourths", .centerThreeFourths),
-            entry("right-three-fourths", .rightThreeFourths)
+            entry("right-two-thirds", .rightTwoThirds), entry("top-third", .topThird), entry("middle-third", .middleThird), entry("bottom-third", .bottomThird), entry("top-two-thirds", .topTwoThirds),
+            entry("bottom-two-thirds", .bottomTwoThirds), entry("first-fourth", .firstFourth), entry("second-fourth", .secondFourth), entry("third-fourth", .thirdFourth),
+            entry("last-fourth", .lastFourth), entry("left-three-fourths", .leftThreeFourths), entry("center-three-fourths", .centerThreeFourths), entry("right-three-fourths", .rightThreeFourths)
         ] + matrix(rows: twoRows, columns: twoCols, suffix: "third", columnSpan: 2) + matrix(rows: twoRows, columns: threeCols, suffix: "sixth")
             + matrix(rows: twoRows, columns: fourCols, suffix: "eighth") + matrix(rows: threeRows, columns: threeCols, suffix: "ninth") + matrix(rows: threeRows, columns: fourCols, suffix: "twelfth")
             + matrix(rows: fourRows, columns: fourCols, suffix: "sixteenth") + strips(["first", "second", "third", "fourth", "fifth", "last"], suffix: "vertical-sixth")
@@ -384,8 +381,8 @@ public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable,
     public init(from decoder: any Decoder) throws(DecodingError) {
         let fields = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: CodingKeys.self) }
         try self.init(
-            trigger: fields.decodeField(forKey: .trigger), command: fields.decodeField(forKey: .command), id: fields.decodeField(forKey: .id), sequenceOriginID: fields.decodeField(forKey: .sequenceOriginID),
-            allowsReservedShortcut: fields.decodeField(forKey: .allowsReservedShortcut, as: Bool?.self) ?? false)
+            trigger: fields.decodeField(forKey: .trigger), command: fields.decodeField(forKey: .command), id: fields.decodeField(forKey: .id),
+            sequenceOriginID: fields.decodeField(forKey: .sequenceOriginID), allowsReservedShortcut: fields.decodeField(forKey: .allowsReservedShortcut, as: Bool?.self) ?? false)
     }
 }
 

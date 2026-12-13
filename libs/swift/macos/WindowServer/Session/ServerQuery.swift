@@ -81,9 +81,7 @@ public enum NativeSpaceTarget: Hashable, Sendable {
 package enum SymbolicHotKeys {
     package static func isEnabled(_ hotKeyID: UInt32) -> Bool? { CGSIsSymbolicHotKeyEnabled?(hotKeyID) }
 
-    package static func setEnabled(_ hotKeyID: UInt32, enabled: Bool) throws(WindowServerError) {
-        try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(hotKeyID, enabled) ?? .notImplemented)
-    }
+    package static func setEnabled(_ hotKeyID: UInt32, enabled: Bool) throws(WindowServerError) { try WindowServerError.check(CGSSetSymbolicHotKeyEnabled?(hotKeyID, enabled) ?? .notImplemented) }
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -357,8 +355,7 @@ extension ServerConnection {
     }
 
     package func submitSpaceVisibility(_ visible: Bool, spaceIDs: [UInt64]) throws(WindowServerError) {
-        try WindowServerError.check(
-            spaceIDs.isEmpty || transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete)
+        try WindowServerError.check(spaceIDs.isEmpty || transport.setSpacesVisible(sharedConnectionID, spaceIDs, visible) ? .success : .cannotComplete)
     }
 }
 

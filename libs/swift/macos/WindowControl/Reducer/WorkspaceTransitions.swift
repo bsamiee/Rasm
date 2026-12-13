@@ -191,8 +191,9 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
         let (fields, legacy) = try DecodingError.converting(at: decoder.codingPath) { try (decoder.container(keyedBy: CodingKeys.self), decoder.container(keyedBy: LegacyCodingKeys.self)) }
         self.init(
             bundleID: try fields.decodeField(forKey: .bundleID), displayUUID: try fields.decodeField(forKey: .displayUUID), normalizedFrame: try fields.decodeField(forKey: .normalizedFrame),
-            zoneIndices: try DecodingError.converting(at: decoder.codingPath) { try fields.decodeField(forKey: .zoneIndices, as: [Int]?.self) ?? legacy.decodeField(forKey: .zoneIndex, as: Int?.self).map { [$0] } ?? [] },
-            launchTarget: try fields.decodeField(forKey: .launchTarget), windowTitle: try fields.decodeField(forKey: .windowTitle), documentURL: try fields.decodeField(forKey: .documentURL))
+            zoneIndices: try DecodingError.converting(at: decoder.codingPath) {
+                try fields.decodeField(forKey: .zoneIndices, as: [Int]?.self) ?? legacy.decodeField(forKey: .zoneIndex, as: Int?.self).map { [$0] } ?? []
+            }, launchTarget: try fields.decodeField(forKey: .launchTarget), windowTitle: try fields.decodeField(forKey: .windowTitle), documentURL: try fields.decodeField(forKey: .documentURL))
     }
 
     fileprivate func evidence(for window: WindowSnapshot) -> Evidence? {
@@ -637,7 +638,8 @@ extension DesktopState {
                 default: ()
                 }
                 let focusID =
-                    preferred ?? layoutWorkspaces[destination]?.focused.flatMap { id in windows[id].map({ isProjectedVisible($0) }) == true ? id : nil } ?? arrivals.first { isProjectedVisible($0) }?.id
+                    preferred ?? layoutWorkspaces[destination]?.focused.flatMap { id in windows[id].map({ isProjectedVisible($0) }) == true ? id : nil }
+                    ?? arrivals.first { isProjectedVisible($0) }?.id
                 let toast = DesktopEffect.flashToast(title: String(localized: "Workspace \(destination.slot.rawValue)"), subtitle: nil, displayID: display.id)
                 return cancelled + reconcile(destination, focusing: focusID, explicitly: preferred != nil) + (leavesFocus && focusID == nil ? observeFocus(nil) : []) + (switching ? [toast] : [])
             } ?? []

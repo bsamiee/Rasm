@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePaths
 internal import CasePathsCore
@@ -30,8 +30,7 @@ struct WindowIdentity: Sendable {
     let documentURL: URL?
 }
 
-@CasePathable @dynamicMemberLookup
-private enum TabMembership: Sendable {
+@CasePathable @dynamicMemberLookup private enum TabMembership: Sendable {
     case separate
     case complete(Set<CGWindowID>)
     case linked(Set<CGWindowID>)
@@ -189,9 +188,9 @@ struct WindowServerSession: Sendable {
                 try await Task.withDeadline(deadline, clock: clock) { () async throws(WindowServerError) -> Bool in
                     try await confirmed(remaining)
                         ? remaining() > .zero
-                        : try await AsyncTimerSequence(interval: policy.focusVerificationInterval, clock: clock)
-                            .map { _ in await Result { () async throws(WindowServerError) -> Bool in try await confirmed(remaining) && remaining() > .zero } }
-                            .first { (outcome: Result<Bool, WindowServerError>) in outcome[case: \.success] != false }?.get() ?? false
+                        : try await AsyncTimerSequence(interval: policy.focusVerificationInterval, clock: clock).map { _ in
+                            await Result { () async throws(WindowServerError) -> Bool in try await confirmed(remaining) && remaining() > .zero }
+                        }.first { (outcome: Result<Bool, WindowServerError>) in outcome[case: \.success] != false }?.get() ?? false
                 } ?? false
         default: settled = try await confirmed(nil)
         }
@@ -259,13 +258,14 @@ struct WindowServerSession: Sendable {
             let document: URL? =
                 switch attributes?.slots.first(where: { slot in slot.attribute == .document })?.observation {
                 case .value(.url(value: let url)): url
-                case .value(let value): value.text.flatMap { (text: String) -> URL? in
-                    switch (text.hasPrefix("/"), URL(string: text)) {
-                    case (true, _): URL(filePath: text)
-                    case (false, let url?) where url.scheme != nil: url
-                    case (false, _): nil
+                case .value(let value):
+                    value.text.flatMap { (text: String) -> URL? in
+                        switch (text.hasPrefix("/"), URL(string: text)) {
+                        case (true, _): URL(filePath: text)
+                        case (false, let url?) where url.scheme != nil: url
+                        case (false, _): nil
+                        }
                     }
-                }
                 case .refused(.noValue), .refused(.attributeUnsupported): nil
                 default: prior[id]?.documentURL
                 }
@@ -304,8 +304,8 @@ struct WindowServerSession: Sendable {
         let exact: Set<Set<CGWindowID>> = maximal.filter { members in !maximal.contains { other in members != other && !members.isDisjoint(with: other) } }
         let linked: [Set<CGWindowID>] = observations.values.compactMap(\.linked).map(scoped).filter { members in !members.isEmpty }.connectedComponents()
         let anchors: [Set<CGWindowID>] = exact.map { (members: Set<CGWindowID>) -> Set<CGWindowID> in
-            linked.filter { related in !related.isDisjoint(with: members) && exact.count { other in !related.isDisjoint(with: other) } == 1 }
-                .reduce(members) { joined, related in joined.union(related) }
+            linked.filter { related in !related.isDisjoint(with: members) && exact.count { other in !related.isDisjoint(with: other) } == 1 }.reduce(members) { joined, related in joined.union(related)
+            }
         }
         let covered: Set<CGWindowID> = anchors.reduce(separate) { known, members in known.union(members) }
         let identified: [Set<CGWindowID>] = Dictionary(grouping: observations.compactMapValues(\.identified), by: \.value).values.map { entries in Set(entries.map(\.key)) }
@@ -319,8 +319,7 @@ struct WindowServerSession: Sendable {
             let counts: [String: Int] = Dictionary(grouping: claimable, by: \.self).mapValues(\.count)
             let fresh: String = members.map { window in "\(window)" }.joined(separator: "-")
             let key: String =
-                counts.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key
-                ?? sequence(first: fresh) { key in key + "'" }.first { key in !settled.used.contains(key) } ?? fresh
+                counts.min { lhs, rhs in (rhs.value, lhs.key) < (lhs.value, rhs.key) }?.key ?? sequence(first: fresh) { key in key + "'" }.first { key in !settled.used.contains(key) } ?? fresh
             settled.used.insert(key)
             settled.keys.merge(members.map { window in (window, key) }) { _, assigned in assigned }
         }.keys
@@ -347,7 +346,9 @@ struct WindowServerSession: Sendable {
         }
     }
 
-    func write(_ requests: [FrameWriteRequest], motion: WindowMotion, proxyStyle: WindowProxyStyle = WindowProxyStyle()) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
+    func write(
+        _ requests: [FrameWriteRequest], motion: WindowMotion, proxyStyle: WindowProxyStyle = WindowProxyStyle()
+    ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         @Sendable func apply(_ requests: [FrameWriteRequest]) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
             frames.enqueue(requests.span)
             let report = await frames.flush()
@@ -419,9 +420,7 @@ extension WorkspaceLaunchTarget {
             case .executable(let url, let arguments): (url, [], arguments)
             }
         let application = named ?? documents.first.flatMap(workspace.urlForApplication(toOpen:))
-        let kind = try ApplicationError.catching {
-            try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType
-        }
+        let kind = try ApplicationError.catching { try application?.resolvingSymlinksInPath().resourceValues(forKeys: [.contentTypeKey]).contentType }
         switch (application, kind) {
         case (let bundle?, .applicationBundle):
             return try await Installation(at: bundle).open(documents: documents, stateRestoration: .restore) { configuration in

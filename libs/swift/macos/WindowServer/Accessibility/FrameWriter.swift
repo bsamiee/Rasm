@@ -208,8 +208,7 @@ package final class FrameWriter: Sendable {
                     return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
                         let coordinates = CGAffineTransform.quartzToAppKit
                         window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
-                        return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: policy.verifyReadBack)
-                        { frame in
+                        return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: policy.verifyReadBack) { frame in
                             window.setFrameOrigin(frame.applying(coordinates).origin)
                             return (window.frame.applying(coordinates), false)
                         }
@@ -238,8 +237,7 @@ package final class FrameWriter: Sendable {
     private func write(_ batch: [Pending], of pid: pid_t, in workAreas: [DisplayFrame], held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let suspending = policy.suspendEnhancedUserInterface ? !(await isAssistiveTechnologyActive()) : false
         let written = await Result { () async throws(WindowServerError) -> FrameWriteReport in
-            try await Self.turns.perform(for: pid, cancelled: WindowServerError(.cancelled)) {
-                [self] () async throws(WindowServerError) -> FrameWriteReport in
+            try await Self.turns.perform(for: pid, cancelled: WindowServerError(.cancelled)) { [self] () async throws(WindowServerError) -> FrameWriteReport in
                 try await accessor.perform(pid: pid, priority: .high) { [self] () throws(WindowServerError) -> FrameWriteReport in
                     let body = { [self] in
                         settle(batch, held: held) { request throws(WindowServerError) in
@@ -300,8 +298,7 @@ package final class FrameWriter: Sendable {
     }
 
     private func settle(
-        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool,
-        move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
+        _ observed: CGRect?, against target: CGRect, placement: WindowPlacement?, verifying: Bool, move: (CGRect) throws(WindowServerError) -> (observed: CGRect?, uncertain: Bool)
     ) throws(WindowServerError) -> CGRect {
         let differs = { (lhs: CGPoint, rhs: CGPoint) in abs(lhs.x - rhs.x) > self.policy.readBackTolerance || abs(lhs.y - rhs.y) > self.policy.readBackTolerance }
         switch (observed, placement) {
@@ -314,8 +311,7 @@ package final class FrameWriter: Sendable {
             case let aligned? where differs(frame.origin, aligned.origin):
                 let repaired = try move(CGRect(origin: aligned.origin, size: frame.size))
                 return switch repaired.observed {
-                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin):
-                    throw .init(.readBack(.rect(observed)))
+                case let observed? where (verifying || repaired.uncertain) && differs(observed.origin, aligned.origin): throw .init(.readBack(.rect(observed)))
                 case let observed?: observed
                 case nil: throw .init(.unanswered)
                 }

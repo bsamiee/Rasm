@@ -198,13 +198,9 @@ package struct ProcessSerial: Hashable, Sendable {
 
     // --- [MUTATIONS]
 
-    package func addToPermittedFront() throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) })
-    }
+    package func addToPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSAddToPermittedFrontPSNList?(psn) }) }
 
-    package func removeFromPermittedFront() throws(WindowServerError) {
-        try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) })
-    }
+    package func removeFromPermittedFront() throws(WindowServerError) { try WindowServerError.check(unsafe call { psn in unsafe SLPSRemoveFromPermittedFrontPSNList?(psn) }) }
 
     package func setFront(windowID: CGWindowID = kCGNullWindowID, options: UInt32 = 0x2) throws(WindowServerError) {
         try WindowServerError.check(unsafe call { psn in unsafe _SLPSSetFrontProcessWithOptions?(psn, windowID, options) })
@@ -472,9 +468,7 @@ private final class ServerTransaction: Sendable {
         }
     }
 
-    func snapshot() -> (operations: [WindowTransactionOperation], synchronous: Bool) {
-        state.withLock { held in (held.operations, held.synchronous) }
-    }
+    func snapshot() -> (operations: [WindowTransactionOperation], synchronous: Bool) { state.withLock { held in (held.operations, held.synchronous) } }
 }
 
 public final class ServerConnection: Sendable {
@@ -517,9 +511,7 @@ public final class ServerConnection: Sendable {
         frameWriter = FrameWriter(accessor: access, policy: FrameWritePolicy(verifyReadBack: true))
         queryConnection = Mutex(OwnedConnection(id: try transport.openConnection(), release: transport.releaseConnection))
         eventConnection = OwnedConnection(
-            id: try eventThread.runLoop.run(transport.openConnection),
-            release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } }
-        )
+            id: try eventThread.runLoop.run(transport.openConnection), release: { [eventThread] connection in eventThread.runLoop.run { transport.releaseConnection(connection) } })
     }
 
     deinit {
