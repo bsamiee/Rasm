@@ -48,13 +48,16 @@ const installYak = executor(
                   );
                   yield* fs.makeDirectory(support, { recursive: true });
                   yield* run(command, { cwd, env: { HOME: home, CFFIXED_USER_HOME: home } });
-                  const [marker] = yield* fs.glob(PathFilter.select(`**/${packageName}/manifest.txt`), { root: support }).pipe(
-                      Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)),
-                  );
+                  const [marker] = yield* fs
+                      .glob(PathFilter.select(`**/${packageName}/manifest.txt`), { root: support })
+                      .pipe(Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: 'installed Rhino package' }, packageName)));
                   const folder = dirname(marker);
                   const version = yield* fs.readFileString(join(support, marker)).pipe(
                       Effect.map(String.trim),
-                      Effect.filterOrFail((value) => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/u.test(value), () => new Cause.IllegalArgumentError(`Invalid active version in ${marker}`)),
+                      Effect.filterOrFail(
+                          (value) => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/u.test(value),
+                          () => new Cause.IllegalArgumentError(`Invalid active version in ${marker}`),
+                      ),
                   );
                   yield* fs.stat(join(support, folder, version, MANIFEST));
                   const fixedHome = env['CFFIXED_USER_HOME'];
