@@ -222,7 +222,7 @@ const NxWorkspace = {
 
     // --- [INPUTS]
 
-    configInputs: Effect.fnUntraced(function* ({
+    configInputs: ({
         workspaceRoot,
         root,
         input,
@@ -239,8 +239,9 @@ const NxWorkspace = {
         readonly packages: readonly string[];
         readonly folders?: readonly string[];
         readonly codegen?: string;
+        declared = {},
         readonly jsonCache?: RawTsconfigJsonCache;
-    }) {
+    }) => {
         const probes = folders.filter(isWorkspacePath).map((folder) =>
             Array.span(
                 ancestorsOrSelf(folder).map((at) => posix.join(at, 'tsconfig.json')),
@@ -248,9 +249,10 @@ const NxWorkspace = {
             ),
         );
         const extended = Array.dedupe(probes.flatMap(([, present]) => Array.take(present, 1))).flatMap((tsconfig) => extendsChain(join(workspaceRoot, tsconfig), jsonCache).map(([at]) => relativize(workspaceRoot, at)));
+        readonly declared?: Record.ReadonlyRecord<string, unknown>;
         const outside = (at: string) => isWorkspacePath(at) && posix.dirname(at) !== root;
         return {
-            dependsOn: codegen === undefined ? [] : [codegen, `^${codegen}`],
+            dependsOn: codegen === undefined ? [] : [...(codegen in declared ? [codegen] : []), `^${codegen}`],
             inputs: [
                 `^${input}`,
                 ...loaded.filter(outside).map((at) => fileset(at)),
@@ -262,7 +264,7 @@ const NxWorkspace = {
             ],
             tsconfigs: Array.dedupe([...probes.flatMap(([missing]) => missing), ...extended]).filter(isWorkspacePath),
         };
-    }),
+    },
     imports: ({ workspaceRoot, file, specifiers = [] }: { readonly workspaceRoot: string; readonly file: string; readonly specifiers?: readonly string[] }) => {
         const at = join(workspaceRoot, file);
         const [found] = findImports({ [library.name]: [at] });
