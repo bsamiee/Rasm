@@ -94,10 +94,7 @@ const select = (group: CompilerGroup, { changes, config, triggers }: { readonly 
     return { group, options, changed, headers, direct, indirect };
 };
 
-const plan = (
-    { group, options, changed, headers, direct, indirect }: ReturnType<typeof select>,
-    { config, environment, cacheDirectory }: { readonly config: string; readonly environment: CompilerEnvironment; readonly cacheDirectory: string | undefined },
-) => {
+const plan = ({ group, options, changed, headers, direct, indirect }: ReturnType<typeof select>, { config, environment, cacheDirectory }: { readonly config: string; readonly environment: CompilerEnvironment; readonly cacheDirectory: string | undefined }) => {
     const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
     const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
         Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),

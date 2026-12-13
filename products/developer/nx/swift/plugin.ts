@@ -47,7 +47,7 @@ const APPLE_TOOLCHAIN = [SWIFT_RUNTIME, { env: 'DEVELOPER_DIR' }, { env: 'TOOLCH
 const APPLE_CLANG_RUNTIME = { runtime: 'xcrun --sdk macosx clang --version | head -n 1' } as const;
 const SANITIZERS = { asan: ['-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES'], tsan: ['-enableThreadSanitizer', 'YES'] } as const;
 const SPARKLE_CREDENTIALS = ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_FEED_BUCKET', 'RCLONE_S3_ENDPOINT', 'RCLONE_S3_ACCESS_KEY_ID', 'RCLONE_S3_SECRET_ACCESS_KEY'] as const;
-const GRAPH_ENVIRONMENT = [...Metal.environment.map(Struct.get('env')), 'XCODE_XCCONFIG_FILE'];
+const GRAPH_ENVIRONMENT = [...Metal.environment.map(Struct.get('env')), 'XCODE_XCCONFIG_FILE', 'CACHE_DIR'];
 const STANDARD_FLAG = /^--?std=/u;
 const C_FAMILY_SOURCES = [
     { extensions: ['.c'], language: 'c', flags: [] },
@@ -782,16 +782,7 @@ const plugin = Plugin({
                                   return {
                                       cacheable: Metal.cacheable(workspaceRoot, { config, group, environment }),
                                       inputs: shaderInputs(group, config),
-                                      command: [
-                                          'node',
-                                          runner,
-                                          `--config=${config}`,
-                                          ...triggers.map((at) => `--trigger=${at}`),
-                                          ...includes.map((at) => `--include=${at}`),
-                                          ...headers.map((pattern) => `--header=${pattern}`),
-                                          '--',
-                                          ...units,
-                                      ],
+                                      command: ['node', runner, `--config=${config}`, ...triggers.map((at) => `--trigger=${at}`), ...includes.map((at) => `--include=${at}`), ...headers.map((pattern) => `--header=${pattern}`), '--', ...units],
                                   };
                               }),
                           );

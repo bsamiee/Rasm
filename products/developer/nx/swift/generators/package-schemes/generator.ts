@@ -173,9 +173,22 @@ const generate = (tree: Tree) =>
             const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(found, extname);
             const packages = yield* SwiftPackage.open(tree.root, manifests);
             const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => Effect.flatMap(packages.dump(join(folder, 'Package.swift')), Schema.decodeEffect(PackageDumpJson)) });
-            const synced = yield* Effect.forEach(files.toSorted(), (file) => Effect.map(sync(tree, (folder) => Cache.get(cache, folder), file), (result) => ({ ...result, workspace: join(file, '..', '..', '..') })));
+            const synced = yield* Effect.forEach(files.toSorted(), (file) =>
+                Effect.map(
+                    sync(tree, (folder) => Cache.get(cache, folder), file),
+                    (result) => ({ ...result, workspace: join(file, '..', '..', '..') }),
+                ),
+            );
             const projects = yield* Effect.forEach(projectFiles.toSorted(), (at) => Effect.map(Schema.decodeUnknownEffect(Project)(readJson<object>(tree, at)), ({ packages }) => ({ at: dirname(at), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((held) => join(dirname(dirname(at)), held))) })));
-            const linked = yield* Effect.forEach(Record.toEntries(Array.groupBy(synced.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0), Struct.get('workspace'))), ([workspace, rows]) => link(tree, workspace, new Set(rows.flatMap(Struct.get('folders'))), projects));
+            const linked = yield* Effect.forEach(
+                Record.toEntries(
+                    Array.groupBy(
+                        synced.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0),
+                        Struct.get('workspace'),
+                    ),
+                ),
+                ([workspace, rows]) => link(tree, workspace, new Set(rows.flatMap(Struct.get('folders'))), projects),
+            );
             return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...synced.flatMap(Struct.get('written')), ...linked.flat()] } satisfies SyncGeneratorResult;
         }),
     );
