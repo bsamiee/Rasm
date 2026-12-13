@@ -398,11 +398,11 @@ describe('focus strip math', () => {
         assert.strictEqual(FocusStrip.slotsFor({ availableWidth: 1040, heroWidth: 224, neighborScale: 0.825, padding: 24, gap: 12, bounds: { minimum: 1, maximum: 5 } }), 5);
     });
 
-    it('selects deterministic heirs on removal, steps in RTL, and page-jumps via step', () => {
+    it('selects deterministic heirs on removal, steps back, and page-jumps via step', () => {
         const previous = ['a', 'b', 'c', 'd'];
         assert.deepStrictEqual(FocusStrip.reconcile(['a', 'c', 'd'], Option.some('b'), previous), Option.some('c'));
         assert.deepStrictEqual(FocusStrip.reconcile(['a', 'b', 'c'], Option.some('d'), previous), Option.some('c'));
-        assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('b'), delta: 1, rtl: true }), Option.some('a'));
+        assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('b'), delta: -1 }), Option.some('a'));
         assert.deepStrictEqual(FocusStrip.step(previous, { activeId: Option.some('a'), delta: 2, wrap: false }), Option.some('c'));
     });
 

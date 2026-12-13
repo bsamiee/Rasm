@@ -113,7 +113,7 @@ const initSession = Match.type<typeof Message.Phase.Type>().pipe(
     }),
 );
 
-const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ entry }) => Rank.entryKey(entry)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', rtl: false, wrap });
+const reduceStrip = (m: (typeof Model)['Type'], action: typeof FocusStrip.Action.Type, wrap = true) => FocusStrip.reduce(m.strip, action, { ids: searchModel(m).map(({ entry }) => Rank.entryKey(entry)), slots: slotsFor(m.mode, m.stripWidth), mode: 'spatial-anchor', wrap });
 
 const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<string>) => (mode === 'popup' ? Option.match(activeId, { onNone: () => [], onSome: (key) => [HtmlCommand.ScrollIntoView.make({ ref: CardRef.at(key), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop)] }) : []);
 
@@ -173,7 +173,7 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
         pool: { open: [], closed: [], hostWindowId: -1 },
         session: $.props.mode === 'popup' ? initSession('Latched') : KeyboardSession.initial,
         query: '',
-        strip: FocusStrip.State.make({ activeId: Option.none(), previousIds: [], window: FocusStrip.window({ count: 0, active: 0, slots: 5, mode: 'spatial-anchor' }), pointer: FocusStrip.Pointer.cases.Idle.make({}) }),
+        strip: FocusStrip.empty,
         stripWidth: STRIP.defaultWidth,
         actions: Option.none(),
         thumbs: {},

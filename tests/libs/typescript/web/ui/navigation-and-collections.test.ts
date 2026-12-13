@@ -145,9 +145,9 @@ describe('listbox, focus strip, and action menu', () => {
         scene.expect(Locator.attr('data-focus-strip-overflow', 'end')).toBeDisabled(false);
         assert.lengthOf(scene.current.all(HtmlLocator.role('option')), 3);
         const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
-        scene.keydown(listbox, 'ArrowRight').emitted({ _tag: 'SelectionChanged', id: Option.some('B'), index: 1 });
-        scene.keydown(listbox, 'End').emitted({ _tag: 'SelectionChanged', id: Option.some('E'), index: 4 }, { _tag: 'WindowChanged', start: 2, end: 5, beforeCount: 2, afterCount: 0 });
-        scene.keydown(listbox, 'Home').emitted({ _tag: 'SelectionChanged', id: Option.some('A'), index: 0 }, { _tag: 'WindowChanged', start: 0, end: 3, beforeCount: 0, afterCount: 2 });
+        scene.keydown(listbox, 'ArrowRight').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'B', index: 1 }) });
+        scene.keydown(listbox, 'End').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'E', index: 4 }) }, { _tag: 'WindowChanged', start: 2, end: 5, beforeCount: 2, afterCount: 0 });
+        scene.keydown(listbox, 'Home').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'A', index: 0 }) }, { _tag: 'WindowChanged', start: 0, end: 3, beforeCount: 0, afterCount: 2 });
         scene.keydown(listbox, 'Enter').emitted({ _tag: 'Activated', id: 'A', value: 'A', index: 0 });
     });
 
@@ -171,8 +171,8 @@ describe('listbox, focus strip, and action menu', () => {
         scene.fire(tabB, 'pointerenter');
         assert.deepStrictEqual(scene.current.emitted, []);
         scene.fire(listbox, 'pointermove', { x: 18, y: 20 });
-        scene.fire(tabB, 'pointerenter').emitted({ _tag: 'SelectionChanged', id: Option.some('B'), index: 1 });
-        scene.keydown(listbox, 'ArrowLeft').emitted({ _tag: 'SelectionChanged', id: Option.some('A'), index: 0 });
+        scene.fire(tabB, 'pointerenter').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'B', index: 1 }) });
+        scene.keydown(listbox, 'ArrowLeft').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'A', index: 0 }) });
         scene.fire(tabC, 'pointerenter');
         assert.deepStrictEqual(scene.current.emitted, []);
     });
