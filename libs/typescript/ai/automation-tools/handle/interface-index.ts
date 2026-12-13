@@ -377,9 +377,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
                 (learned) => InterfaceDescription.compose(accessible, learned, (locators) => server.intern({ instance: live.instance, locators })),
             ),
     });
-    if (whole) {
-        yield* maps.use(live, ({ observePointer }) => observePointer(model.pointer));
-    }
+    yield* maps.use(live, ({ observePointer }) => observePointer(model.pointer));
     const stated = { ...model, elements: Array.unionWith(model.elements, Array.drop(trees, 1).flatMap(Struct.get('elements')), (left, right) => left.ref === right.ref) };
     return {
         stated,

@@ -141,14 +141,16 @@ const View = {
             Match.when(
                 'all',
                 Effect.fnUntraced(function* () {
-                    const { held } = yield* Server.Handle.use((handle) => handle.get(Target));
+                    const { held } = yield* Server.Handle.use((handle) => handle.get(Target)).pipe(
+                        Effect.filterOrFail(
+                            (found) => Option.isSome(found.held) || (duration === undefined && text !== true),
+                            () => McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' }),
+                        ),
+                    );
                     return yield* Option.match(held, {
                         onSome: () => show((state) => windows(state).flatMap(({ presented, number }) => (presented ? [number] : []))),
                         onNone: Effect.fnUntraced(function* () {
                             const [server, side, { add }] = yield* Effect.all([AutomationClient, Side, ToolCall]);
-                            if (duration !== undefined || text === true) {
-                                return yield* McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' });
-                            }
                             const { frames: taken } = yield* server.screen({ longestSide: Option.some(side) });
                             yield* Effect.forEach(Array.getSuccesses(taken), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
                             return { captures: [{ frames: taken.map(Result.map(Struct.omit(['png']))) }] };
@@ -164,11 +166,9 @@ const View = {
                         const listed = windows(each.state).flatMap(({ document, number }) => (document === held ? [number] : []));
                         return Array.match(listed, { onEmpty: Array.empty, onNonEmpty: (numbers) => [{ each, numbers }] });
                     });
-                    if (Array.isReadonlyArrayEmpty(showing)) {
-                        return yield* AutomationError.of({ _tag: 'NotOpen' }, held);
-                    }
-                    yield* Target.hold(showing.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
-                    return { captures: yield* Effect.forEach(showing, ({ each, numbers }) => take(each, { _tag: 'windows', numbers }), { concurrency: 'unbounded' }) };
+                    const open = yield* Effect.fromOption(Option.liftPredicate(showing, Array.isReadonlyArrayNonEmpty), () => AutomationError.of({ _tag: 'NotOpen' }, held));
+                    yield* Target.hold(open.map(({ each }) => Target.Hold.Using({ instance: each.instance })));
+                    return { captures: yield* Effect.forEach(open, ({ each, numbers }) => take(each, { _tag: 'windows', numbers }), { concurrency: 'unbounded' }) };
                 }),
             ),
             Match.when(

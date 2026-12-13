@@ -150,14 +150,14 @@ const Applications = {
                         const entries = Record.values(bundles);
                         const runs = target.matching(instances);
                         const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document })));
-                        const scope = Array.match(documents, {
-                            onEmpty: () => entries.map((row) => ({ row, opens: Array.empty<URL>() })),
-                            onNonEmpty: () => Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: found.map(Struct.get('document')) }))),
+                        const scope = yield* Array.match(documents, {
+                            onEmpty: () => Effect.succeed(entries.map((row) => ({ row, opens: Array.empty<URL>() }))),
+                            onNonEmpty: (named) =>
+                                Effect.fromOption(Option.liftPredicate(Record.values(Record.intersection(Array.groupBy(openers, Struct.get('bundle')), bundles, (found, row) => ({ row, opens: found.map(Struct.get('document')) }))), Array.isReadonlyArrayNonEmpty), () =>
+                                    SearchError.of({ subject: `application opening ${NAMES.format(named.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) }),
+                                ),
                         });
                         const shown = scope.map(({ row, opens }) => ({ row, opens, matched: runs(row).matched })).filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched));
-                        if (Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(shown)) {
-                            return yield* SearchError.of({ subject: `application opening ${NAMES.format(documents.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) });
-                        }
                         const listed = new Set(shown.map(({ row }) => row.url.href));
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {
