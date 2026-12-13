@@ -322,6 +322,36 @@ steps {
   ["ruff"] = (Builtins.ruff)
   ["ruff-format"] = (Builtins.ruff_format) { depends = "ruff" }
   ["rustfmt"] = (Builtins.rustfmt) {
+  ["psscriptanalyzer"] = new RecheckStep {
+    local settings = ".config/PSScriptAnalyzerSettings.psd1"
+    glob = "**/*.{ps1,psm1,psd1}"
+    recheck_on = List(settings)
+    local analyze = #"$args | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Settings '\#(settings)'"#
+    local pwsh = List("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-CommandWithArgs")
+    check = new CommandSpec {
+      command = new Command {
+        argv =
+          pwsh
+            + List(
+              #"\#(analyze) } | Tee-Object -Variable found | ForEach-Object { '{0}:{1}:{2}: error: {3} [{4}]' -f [IO.Path]::GetRelativePath($PWD, $_.ScriptPath), $_.Line, $_.Column, $_.Message, $_.RuleName }; exit [int][bool]$found"#,
+              "{{files}}",
+            )
+      }
+      effect = "read"
+    }
+    fix = new CommandSpec {
+      command = new Command {
+        argv =
+          pwsh
+            + List(
+              #"$args | ForEach-Object { Set-Content -LiteralPath $_ -NoNewline -Value (Invoke-Formatter -ScriptDefinition (Get-Content -LiteralPath $_ -Raw) -Settings '\#(settings)') }"#,
+              "{{files}}",
+            )
+      }
+      effect = "write"
+    }
+    diagnostic_format = "gcc"
+  }
     local rustfmt =
       List("rustfmt", "--config-path", ".config/rustfmt.toml", "--config", "skip_children=true")
     batch = true

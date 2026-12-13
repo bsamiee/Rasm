@@ -40,7 +40,8 @@ Owners per language:
 |  [07]   | C++        | `CMakePresets.json`      | `.clang-tidy`                            | `CustomChecks` queries | `.clang-format`             |
 |  [08]   | Java       | `javac` arguments        | `.config/pmd.xml`                        | `ast-grep`             | `google-java-format`        |
 |  [09]   | Shell      | None                     | `shellcheck`                             | `ast-grep`             | `.editorconfig`             |
-|  [10]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`              | `ast-grep` for YAML    | `oxfmt`, `tombi`            |
+|  [10]   | PowerShell | None                     | `.config/PSScriptAnalyzerSettings.psd1`  | None                   | `Invoke-Formatter`          |
+|  [11]   | YAML, TOML | None                     | `.config/ryl.toml`, `tombi`              | `ast-grep` for YAML    | `oxfmt`, `tombi`            |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation once, and `oxfmt`, `shfmt`, `dotnet format`, and editors read them

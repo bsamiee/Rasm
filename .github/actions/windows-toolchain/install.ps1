@@ -46,9 +46,6 @@ try {
     $cmakeAsset = "cmake-$($Versions.cmake)-windows-x86_64"
     & $tar -xf ("https://github.com/Kitware/CMake/releases/download/v$($Versions.cmake)/$cmakeAsset.zip" | Save-SdkArchive -Into $staging) -C $root
 
-    $uvBin = [IO.Directory]::CreateDirectory((Join-Path $root 'uv')).FullName
-    & $tar -xf ("https://github.com/astral-sh/uv/releases/download/$($Versions.uv)/uv-x86_64-pc-windows-msvc.zip" | Save-SdkArchive -Into $staging) -C $uvBin uv.exe
-
     # Use the driver, compiler runtime and resource directory without the unused LLVM SDK libraries.
     $llvm = [IO.Directory]::CreateDirectory((Join-Path $root 'llvm')).FullName
     $llvmTree = "clang+llvm-$($Versions.llvm)-x86_64-pc-windows-msvc"
@@ -75,7 +72,7 @@ try {
                     "SQLITE3_INCLUDE_DIR=$(Join-Path $library 'include')"
                     "SQLITE3_LIB_DIR=$(Join-Path $library 'lib')"
                 )
-                Paths = @(Join-Path $library 'bin')
+                Paths     = @(Join-Path $library 'bin')
             }
         }
         'ci-dotnet' {
@@ -98,13 +95,13 @@ try {
             }
             @{
                 Variables = @("DOTNET_DbgMiniDumpName=$(Join-Path $env:GITHUB_WORKSPACE '.artifacts/dotnet/%e-%p.dmp')")
-                Paths = @($bin, $generator)
+                Paths     = @($bin, $generator)
             }
         }
     }
     Remove-Item -LiteralPath $staging -Recurse -Force
     Add-Content -LiteralPath $env:GITHUB_ENV -Value (@("NX_WORKSPACE_DATA_DIRECTORY=$(Join-Path $env:GITHUB_WORKSPACE '.cache/nx/workspace-data')") + $slice.Variables)
-    Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmakeAsset/bin") + $uvBin)
+    Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmakeAsset/bin"))
 } catch {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Continue
     throw
