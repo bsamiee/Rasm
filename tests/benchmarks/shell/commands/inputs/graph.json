@@ -3215,10 +3215,10 @@
           }
         }
       },
-      "rasm-darkroom-bench": {
-        "name": "rasm-darkroom-bench",
+      "rasm-bench-darkroom": {
+        "name": "rasm-bench-darkroom",
         "data": {
-          "name": "rasm-darkroom-bench",
+          "name": "rasm-bench-darkroom",
           "root": "tests/benchmarks/python/blender/darkroom",
           "tags": [
             "bench:host"
