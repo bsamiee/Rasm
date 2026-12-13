@@ -60,8 +60,11 @@
         <Compile Remove="Darwin.cs" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino">
+    <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper;Grasshopper2;RhinoCommon" ExcludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Host">
         <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
 

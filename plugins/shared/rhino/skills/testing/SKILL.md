@@ -237,7 +237,7 @@ Template project holds every other setting:
 
 Rhino-bound projects in one repository share the template's settings as one harness `.props` and `.targets` pair:
 - Each project folder's `Directory.Build.props` imports its parent, then the harness `.props`, as the SDK reads `Configuration` before the body
-- Harness `.props` holds configurations, `RhinoMode`, `Optimize`, `RhinoApplication`, and `CustomBeforeMicrosoftCSharpTargets` naming its `.targets`
+- Harness `.props` holds both target frameworks, configurations, `RhinoMode`, `Optimize`, `RhinoApplication`, and `CustomBeforeMicrosoftCSharpTargets` naming its `.targets`, and a project loading into one OS alone narrows `TargetFrameworks`
 - Harness `.targets` holds references, host sources, the targets above, and checker insertion, keyed on the kind
 - Kinds come from the project: `.Tests` names a test host, other names a `Headless` benchmark host, `RhinoInProcess=false` an installed-app driver
 - Installed-app projects keep app resolution and the file lease alone, with no Rhino.Inside boot and no RhinoCommon reference

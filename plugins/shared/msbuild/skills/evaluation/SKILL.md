@@ -51,7 +51,8 @@ Import rules:
 - `Directory.Build.props` can set `$(CustomBeforeDirectoryBuildTargets)` and `$(CustomAfterDirectoryBuildTargets)`
 
 Files outside the chain:
-- SDK comes from the environment's locked toolchain, and `global.json` holds only `test.runner`, which `dotnet test` reads
+- `global.json` `sdk` selects the SDK (`version`, `rollForward`, `allowPrerelease`, `paths`, `errorMessage`), a second version source wherever a locked toolchain already supplies the SDK
+- `global.json` `test.runner` selects the `dotnet test` platform, which no other file states
 - `global.json` `msbuild-sdks` versions project SDKs (`Microsoft.Build.NoTargets`), a version source beside the package catalog
 - Solution builds, `.slnx` included, evaluate a generated project importing `Directory.Solution.props` first and `Directory.Solution.targets` last
 - Generated solution projects import no `Directory.Build.*` file and pass no `Directory.Solution.props` property to the projects they build
