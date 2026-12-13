@@ -1,6 +1,6 @@
 # [PERFORMANCE]
 
-Counts of work (comparisons, allocations, instructions) decide a regression on any machine, and time decides one only on a machine left alone. Snippets test example code: `firstIndex(below:where:)` is a binary search, and `distinct` drops repeated values.
+Counts of work (comparisons, allocations, instructions) decide a regression on any machine with one toolchain, and time decides one only on a machine left alone. Snippets test example code: `firstIndex(below:where:)` is a binary search, `distinct` drops repeated values, and `MeasurementMode` and `trapping(_:)` belong to the repository's benchmark support package.
 
 ## [01]-[COUNTS]
 
@@ -25,59 +25,53 @@ Functions taking a closure let an ordinary test count its calls and hold an algo
 
 ## [02]-[BENCHMARKS]
 
-`Benchmark` targets build in release mode, outside every test target, and check stored thresholds:
+`Benchmark` targets build in release mode, outside every test target, and take their metrics, units, and iteration policy from the mode the run selects:
 
 ```swift
 let benchmarks: @Sendable () -> Void = {
-    let thresholds: [BenchmarkMetric: BenchmarkThresholds] = [.instructions: .init(relative: [.p90: 2]), .mallocCountTotal: .strict]
-    let configuration = Benchmark.Configuration(metrics: [.instructions, .mallocCountTotal], scalingFactor: .kilo, thresholds: thresholds)
-    [1_000, 2_000, 4_000].forEach { count in
-        Benchmark("distinct-\(count)", configuration: configuration) { benchmark, values in
+    let mode = MeasurementMode.current
+    mode.install()
+    [1_000, 10_000, 100_000].forEach { count in
+        Benchmark("distinct", configuration: mode.configuration(tags: ["count": "\(count)"], scaling: .kilo)) { benchmark, values in
             benchmark.scaledIterations.forEach { _ in blackHole(distinct(values)) }
         } setup: {
-            (0..<count).map { $0 % 97 }
+            let values = (0..<count).map { $0 % 97 }
+            precondition(distinct(values).count == 97)
+            return values
         }
     }
 }
 ```
 
 ```sh
-swift package --allow-writing-to-package-directory benchmark thresholds update --ignore-threshold-updates-within-tolerance
-swift package --allow-writing-to-package-directory benchmark thresholds update --relative --range --run-count 10
-swift package benchmark thresholds check
-swift package benchmark thresholds check <baseline> --skip-loading-benchmark-targets
-swift package benchmark --format histogramSamples --path <dir>
+BENCHMARK_MODE=timed swift package --disable-sandbox --scratch-path <scratch> benchmark --target <Target> --format histogramSamples --path <dir>
+BENCHMARK_MODE=counted swift package --traits AllocationCounting --scratch-path <scratch>-counted benchmark --target <Target> --format histogramSamples --path <dir>
+BENCHMARK_MODE=smoke swift package benchmark --target <Target>
 ```
 
-- `setup:` runs outside the measurement and passes its value in, so a benchmark measures no input construction
+- Modes run alone: `timed` (wall and CPU time), `instructions`, `counted` (malloc and ARC), and `smoke` (one iteration, no warmup)
+- Package-benchmark's default trait `MallocInterposer` adds a 16-byte header to every allocation while linked, so timing builds leave it out
+- Manifests forward it through a trait of their own: `traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]`
+- `ri_instructions` reads 0 in a virtual machine, and package-benchmark drops zero deltas, so hosted CI records no instructions
+- Configurations map every metric to units `.count`, as `.automatic` divides a mean of 10,000 or more by 1,000 and rounds the export
+- `setup:` runs outside the measurement, passes its value in, and checks the result once against its oracle
 - `blackHole` keeps a result alive, and work with an unused result is optimized away
-- Sizes doubling across one set of benchmarks show growth: instructions doubling are linear, and quadrupling are quadratic
-- `.scaledIterations` repeats work shorter than the cost of one measurement, and reported values are per `scalingFactor` block
-- `thresholds update` stores each `.p90` value of each metric, and `check` applies the tolerance of the code's `thresholds:` to it
-- `--ignore-threshold-updates-within-tolerance` keeps each stored value a new run falls within tolerance of, so small moves never drift it
-- `--relative --range` store `base` with `tolerancePercentage` and `min` with `max`, widened over `--run-count` runs, and replace code tolerances
-- `--skip-loading-benchmark-targets` checks a stored baseline against relative or range thresholds without building the targets
-- `check` exits 2 for a regression and 4 for improvements alone, so a faster change updates its thresholds in the same commit
-- `check` passes a benchmark without a stored file in silence beside others that have one, so adding a benchmark runs `update`
-- Names hold no space and no slash, as `update` writes each as `_` in a file name, where `check` then finds no file
-- Instruction counts differ between compilers and processors, so thresholds belong to one toolchain and one machine type
-- `histogramSamples` writes `<baseline>.<target>.<name>.<metric>.histogram.samples.tsv`, a `<metric> <unit>` header over one sample a line
-- Gates outside the plugin compare those samples with baselines committed per platform and architecture
-- `.mallocCountTotal` and retain counts hold across machines, and continuous integration on shared runners checks them alone
-- `BENCHMARK_DISABLE_MALLOC_INTERPOSER=1` builds a benchmark without its replaced allocator, for a sanitizer or a profile taken in Xcode
+- `.scaledIterations` repeats work shorter than 10 µs, and reported values are per `scalingFactor` block
+- Sizes 10 times apart show growth: instructions rising 10-fold are linear, and 100-fold quadratic
+- Errors thrown from a body or `setup:` drop the benchmark while `run` exits 0, so `trapping(_:)` turns a failure into a crash that fails the run
+- Names hold no space and no slash, as the export writes each as `_` in a file name
+- `throughput` restates `wallClock` per sample, so a configuration lists `wallClock` alone
 
 ## [03]-[COMPARISON]
 
-`baseline` stores whole distributions of one machine, which fits a change under review:
-
-```sh
-swift package --allow-writing-to-package-directory benchmark baseline update before
-swift package benchmark baseline compare before
-```
-
-- Both sides run on one machine in one sitting, and a difference inside the spread of an unchanged rerun is no result
-- Wall time reads at `.p50` with its `.p90` beside it, as a mean moves with one slow run
-- GPU work reads `gpuStartTime` and `gpuEndTime` of its commit feedback, as wall time includes queueing
+Exports feed the repository's benchmark gate, the one baseline store, through `nx bench <Target>`:
+- `histogramSamples` writes `<baseline>.<target>.<name>.<metric>.histogram.samples.tsv`, a `<metric> <unit>` header over one sample a line
+- Gate compares each metric with the committed baseline of its platform and architecture and appends one ledger row per metric
+- `nx bench <Target> -c update` records a baseline, and a new benchmark passes unrecorded until then
+- Timed rounds run the tool again into separate folders, as each round launches every benchmark in a fresh process
+- Wall time gates on one machine left alone, and instruction and allocation counts gate for one compiler and SDK
+- Package-benchmark's `baseline` and `thresholds` commands and `Thresholds/` folders form a second store, so runs never call them
+- GPU work records `gpuEndTime - gpuStartTime` of its commit feedback as a custom `_ns` metric, as wall time includes queueing
 
 ## [04]-[XCTEST_METRICS]
 

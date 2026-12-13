@@ -30,7 +30,7 @@ Tests use each module below before a hand-written equivalent:
 - [02]-[SNAPSHOTS](references/snapshots.md): Image, text, and inline references
 - [03]-[MACROS](references/macros.md): Macro expansions, diagnostics, and refused programs
 - [04]-[METAL](references/metal.md): Compute kernels and render passes against a CPU reference
-- [05]-[PERFORMANCE](references/performance.md): Benchmark thresholds, operation counts, and `XCTMetric`
+- [05]-[PERFORMANCE](references/performance.md): Operation counts, benchmark modes and exports, and `XCTMetric`
 - [06]-[XCODE](references/xcode.md): `xcodebuild` selection, test plans, repetition, and result bundles
 - [07]-[HOSTS](references/hosts.md): Views under events, and tests needing an app, a signature, or a privacy grant
 
