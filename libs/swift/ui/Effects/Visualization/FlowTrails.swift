@@ -39,8 +39,10 @@ public struct FlowTrails: Sendable {
         let updating = try VisualizationStorage.buffer(on: device, length: count * stride, label: "FlowParticles")
         let spawn = Pass(
             "flow_trails_seed", ["particles": .buffer(particles), "seed": .value(seed), "lifetime": .value(SIMD2(lifetime.lowerBound, lifetime.upperBound))],
-            grid: .threads(VisualizationStorage.grid(count)))
-        let clear = Pass("flow_trails_fade", ["output": .texture(first), "previous": .texture(second), "retention": .value(Float(0))], grid: .threads(VisualizationStorage.grid(first)))
+            library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(count)))
+        let clear = Pass(
+            "flow_trails_fade", ["output": .texture(first), "previous": .texture(second), "retention": .value(Float(0))], library: .bundle(EffectLibrary.bundle),
+            grid: .threads(VisualizationStorage.grid(first)))
         return (Self(texture: first, writing: second, particles: particles, updating: updating, count: count, seed: seed, lifetime: lifetime, frame: 0), [spawn, clear])
     }
 
@@ -58,12 +60,15 @@ public struct FlowTrails: Sendable {
             [
                 "previous": .buffer(particles), "next": .buffer(updating), "step": .value(SIMD4(deltaTime * speed, deltaTime, lifetime.lowerBound, lifetime.upperBound)),
                 "random": .value(SIMD2(seed, tick)), "vectors": .texture(velocity)
-            ], grid: .threads(VisualizationStorage.grid(count)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(count)))
         let retention = deltaTime == 0 ? 1 : persistence > 0 ? exp2(-deltaTime / persistence) : 0
-        let fade = Pass("flow_trails_fade", ["output": .texture(writing), "previous": .texture(texture), "retention": .value(retention)], grid: .threads(VisualizationStorage.grid(writing)))
+        let fade = Pass(
+            "flow_trails_fade", ["output": .texture(writing), "previous": .texture(texture), "retention": .value(retention)], library: .bundle(EffectLibrary.bundle),
+            grid: .threads(VisualizationStorage.grid(writing)))
         let extent = VisualizationStorage.extent(writing)
         let paint = Pass(
             vertex: "flow_trails_vertex", fragment: "flow_trails_fragment", into: writing, vertexCount: 4, primitive: .triangleStrip, instances: count, blend: .premultipliedAlpha, load: .load,
+            library: .bundle(EffectLibrary.bundle),
             [
                 "previous": .buffer(particles), "current": .buffer(updating), "viewport": .value(SIMD4(extent.x, extent.y, radius, colorReferenceStep)),
                 "colors": .buffer(try VisualizationStorage.shared(ramp.stops, on: writing.device, label: "FlowTrailRamp")), "count": .value(ramp.count)

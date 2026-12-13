@@ -125,6 +125,6 @@ public enum PathVisualization: Sendable {
         ]
         return Pass(
             vertex: "path_strip_vertex", fragment: "stroke_draw", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            constants: [0: .bool(substrate != nil)], fragmentArguments: substrate?.arguments ?? [:], arguments)
+            library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)], fragmentArguments: substrate?.arguments ?? [:], arguments)
     }
 }

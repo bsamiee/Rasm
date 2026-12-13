@@ -197,7 +197,7 @@ public struct GlyphAtlas: Sendable {
                 "spans": .buffer(try VisualizationStorage.shared(payload.spans, on: device, label: "GlyphRanges")),
                 "mappings": .buffer(try VisualizationStorage.shared(maps, on: device, label: "GlyphMaps")), "layout": .value(SIMD4(UInt32(wide), UInt32(tile.x), UInt32(tile.y), 0)),
                 "reach": .value(distanceRange), "output": .texture(texture)
-            ], grid: .threads(VisualizationStorage.grid(bounds.x, bounds.y, outlines.count)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(bounds.x, bounds.y, outlines.count)))
         return (Self(texture: texture, tile: bounds, columns: wide, glyphCount: outlines.count, distanceRange: distanceRange), pass)
     }
 
@@ -213,7 +213,7 @@ public struct GlyphAtlas: Sendable {
             [
                 "output": .texture(target), "field": .texture(texture), "uniforms": .buffer(try VisualizationStorage.shared([crop] + controls + cuts, on: target.device, label: "GlyphStyle")),
                 "kind_seed": .value(SIMD4(kind, seed, UInt32(cuts.count), 0))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 }
 
@@ -579,7 +579,7 @@ public enum GlyphVisualization: Sendable {
             uniquingKeysWith: { first, _ in first })
         return Pass(
             vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,
-            arguments)
+            library: .bundle(EffectLibrary.bundle), arguments)
     }
 
     fileprivate static func geometry<Curve>(_ outlines: [[Curve]], uniforms: (Curve) -> [SIMD4<Float>]) throws(RenderingError) -> (spans: [SIMD2<UInt32>], curves: [SIMD4<Float>]) {
@@ -603,7 +603,7 @@ public enum GlyphVisualization: Sendable {
             "seed": .value(medium.seed)
         ]
         return Pass(
-            "dry_media", arguments.merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }), constants: [0: .bool(substrate != nil)],
+            "dry_media", arguments.merging(substrate?.arguments ?? [:], uniquingKeysWith: { first, _ in first }), library: .bundle(EffectLibrary.bundle), constants: [0: .bool(substrate != nil)],
             grid: .threads(VisualizationStorage.grid(target)))
     }
 }

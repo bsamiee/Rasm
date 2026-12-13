@@ -71,7 +71,7 @@ public enum RasterVisualization: Sendable {
             [
                 "output": .texture(target), "first": .texture(reference), "second": .texture(candidate), "configuration": .buffer(setup), "ramp": .buffer(stops),
                 "options": .value(SIMD4(traits.mode, ramp.count, traits.radius, traits.axis))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 
     // --- [SCALAR_FIELDS]
@@ -88,7 +88,7 @@ public enum RasterVisualization: Sendable {
             [
                 "output": .texture(target), "field": .texture(values), "configuration": .buffer(try VisualizationStorage.shared(config, on: target.device, label: "HeatCells")),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "HeatRamp")), "count": .value(ramp.count)
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 
     public static func hillshade(
@@ -103,7 +103,7 @@ public enum RasterVisualization: Sendable {
                 "output": .texture(target), "heights": .texture(terrain), "options": .value(SIMD4(cellSize.x, cellSize.y, exaggeration, VisualizationStorage.unit(ambient))),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "SlopeRamp")), "lights": .buffer(sources),
                 "counts": .value(SIMD2(ramp.count, UInt32(lights.count)))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 
     // --- [VECTOR_FIELDS]
@@ -124,7 +124,7 @@ public enum RasterVisualization: Sendable {
                 "output": .texture(target), "vectors": .texture(vectors), "options": .buffer(try VisualizationStorage.shared(settings, on: target.device, label: "Convolution")),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "VelocityRamp")),
                 "counts": .value(SIMD4(ramp.count, max(1, UInt32(steps)), direction == .axes ? 1 : 0, seed))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 }
 
@@ -165,7 +165,7 @@ public struct SpectrogramRing: Sendable {
         try RenderingError.require(offset >= 0 && offset.isMultiple(of: MemoryLayout<Float>.alignment) && offset <= levels.length - bins * MemoryLayout<Float>.stride, .parameters)
         let pass = Pass(
             "spectrogram_append", ["levels": .buffer(levels, offset: offset), "column": .value(SIMD2(UInt32(head), encoding.rawValue)), "ring": .texture(texture)],
-            grid: .threads(VisualizationStorage.grid(bins)))
+            library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(bins)))
         return (Self(texture: texture, head: (head + 1) % texture.width, populatedColumns: min(populatedColumns + 1, texture.width)), pass)
     }
 
@@ -184,7 +184,7 @@ public struct SpectrogramRing: Sendable {
                 "output": .texture(target), "ring": .texture(texture), "mapping": .value(SIMD4(scale.x, scale.y, low, high)),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "SpectrogramRamp")),
                 "history": .value(SIMD4(UInt32(head), UInt32(populatedColumns), ramp.count, logarithmic))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
     }
 }
 
@@ -209,9 +209,13 @@ internal enum VisualizationStorage {
         try RenderingError.require(target.textureType == .type2D, .textureType(target.textureType))
         try RenderingError.require(target.usage.contains(usage), .textureUsage(target.usage))
         try RenderingError.require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)
-        _ = try inputs.map { input throws(RenderingError) in
-            try RenderingError.require(input.textureType == .type2D, .textureType(input.textureType))
-            try RenderingError.require(input.usage.contains(.shaderRead), .textureUsage(input.usage))
+        switch inputs.first(where: { $0.textureType != .type2D }) {
+        case let invalid?: throw .init(.unmet(.textureType(invalid.textureType)))
+        case nil: ()
+        }
+        switch inputs.first(where: { !$0.usage.contains(.shaderRead) }) {
+        case let invalid?: throw .init(.unmet(.textureUsage(invalid.usage)))
+        case nil: ()
         }
         try RenderingError.require(!inputs.contains { input in StorageIdentity.overlaps(input, target) }, .disjointStorage)
     }

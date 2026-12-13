@@ -30,7 +30,7 @@ public struct SeriesSamples: Sendable {
             Pass(
                 "chart_reduce",
                 ["values": .buffer(buffer, offset: offset), "columns": .buffer(output), "size": .value(SIMD4(UInt32(range.count), UInt32(columns), UInt32(range.lowerBound), UInt32(block)))],
-                grid: .threadgroups(VisualizationStorage.grid(columns), threadsPerThreadgroup: VisualizationStorage.grid(32))), output
+                library: .bundle(EffectLibrary.bundle), grid: .threadgroups(VisualizationStorage.grid(columns), threadsPerThreadgroup: VisualizationStorage.grid(32))), output
         )
     }
 }
@@ -78,9 +78,10 @@ public enum ChartVisualization: Sendable {
             try RenderingError.require(cells <= UInt64(limit), .capacity(Int(clamping: cells), limit: limit))
             try RenderingError.require(count >= 0 && count <= Int(UInt32.max) && count <= points.length / MemoryLayout<SIMD2<Float>>.stride, .parameters)
             let buffer = try VisualizationStorage.buffer(on: device, length: Int(cells) * stride, label: "DensityBins")
-            let clear = Pass("density_clear", ["bins": .buffer(buffer)], grid: .threads(VisualizationStorage.grid(Int(cells))))
+            let clear = Pass("density_clear", ["bins": .buffer(buffer)], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(Int(cells))))
             let deposit = Pass(
-                "density_accumulate", ["points": .buffer(points), "bins": .buffer(buffer), "grid": .value(packed), "extent": .value(dimensions)], grid: .threads(VisualizationStorage.grid(count)))
+                "density_accumulate", ["points": .buffer(points), "bins": .buffer(buffer), "grid": .value(packed), "extent": .value(dimensions)], library: .bundle(EffectLibrary.bundle),
+                grid: .threads(VisualizationStorage.grid(count)))
             return (count == 0 ? [clear] : [clear, deposit], buffer)
         }
     }
@@ -164,7 +165,7 @@ public enum ChartVisualization: Sendable {
         let reduced = try samples.reduce(requested, columns: count)
         let uniforms = [SIMD4(extent.x, extent.y, bounds.x, bounds.y), SIMD4(width * 0.5, baseline, VisualizationStorage.unit(fillOpacity), 0), color]
         let draw = Pass(
-            vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
+            vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load, library: .bundle(EffectLibrary.bundle),
             [
                 "columns": .buffer(reduced.output), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "SeriesStyle")),
                 "ramp": .buffer(try VisualizationStorage.shared(fill.stops, on: target.device, label: "SeriesRamp")), "counts": .value(SIMD2(UInt32(count), fill.count))
@@ -198,6 +199,7 @@ public enum ChartVisualization: Sendable {
         let reduced = try samples.reduce(aligned..<requested.upperBound, columns: count, block: stride)
         let draw = Pass(
             vertex: "chart_fullscreen", fragment: "waveform_strip", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
+            library: .bundle(EffectLibrary.bundle),
             ["columns": .buffer(reduced.output), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "WaveformStyle")), "count": .value(UInt32(count))])
         return [reduced.pass, draw]
     }
@@ -219,7 +221,7 @@ public enum ChartVisualization: Sendable {
                 "output": .texture(target), "bins": .buffer(reduced.bins), "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "DensityStyle")),
                 "counts": .value(SIMD4(grid.dimensions.x, grid.dimensions.y, ramp.count, scale.rawValue)),
                 "ramp": .buffer(try VisualizationStorage.shared(ramp.stops, on: target.device, label: "DensityRamp"))
-            ], grid: .threads(VisualizationStorage.grid(target)))
+            ], library: .bundle(EffectLibrary.bundle), grid: .threads(VisualizationStorage.grid(target)))
         return reduced.passes + [render]
     }
 
@@ -238,6 +240,7 @@ public enum ChartVisualization: Sendable {
         let uniforms = [SIMD4(extent.x, extent.y, max(0, outlineWidth), max(0, crowding)), viewport.packed, grid.packed, outline]
         let render = Pass(
             vertex: "scatter_vertex", fragment: "scatter_marks", into: target, vertexCount: 4, primitive: .triangleStrip, instances: ordered.count, blend: .premultipliedAlpha, load: load,
+            library: .bundle(EffectLibrary.bundle),
             [
                 "points": .buffer(try VisualizationStorage.shared(ordered.flatMap(\.packed), on: target.device, label: "ScatterMarks")),
                 "config": .buffer(try VisualizationStorage.shared(uniforms, on: target.device, label: "ScatterStyle")),
@@ -257,6 +260,7 @@ public enum ChartVisualization: Sendable {
         let vertices = roots.flatMap { node in node.vertices(curvature: .zero, height: height, attenuation: VisualizationStorage.unit(attenuation), inset: max(0, inset), extent: extent) }
         return Pass(
             vertex: "treemap_vertex", fragment: "treemap_cushion", into: target, vertexCount: 4, primitive: .triangleStrip, instances: vertices.count / 3, blend: .premultipliedAlpha, load: load,
+            library: .bundle(EffectLibrary.bundle),
             [
                 "rectangles": .buffer(try VisualizationStorage.shared(vertices, on: target.device, label: "TreemapNodes")), "extent": .value(extent),
                 "lighting": .value(SIMD4(simd_precise_normalize(light), VisualizationStorage.unit(ambient)))
