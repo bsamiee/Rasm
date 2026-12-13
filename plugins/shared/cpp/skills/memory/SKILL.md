@@ -5,16 +5,12 @@ description: "Use when writing or reviewing memory-sensitive C++, covering data 
 
 # [CPP_MEMORY]
 
-Choose storage by the access pattern and the lifetime of its data. Keep ownership explicit before exposing a view or changing the layout.
-
 [REFERENCES]:
 - [01]-[SIMD](references/simd.md): Multi-ISA Highway kernels, latency hiding, streaming stores, and pipelined prefetching
 - [02]-[PARALLEL_MEMORY](references/parallel-memory.md): Cache-line geometry, false-sharing isolation, banded passes, and lock-free rings
 - [03]-[VIRTUAL_MEMORY](references/virtual-memory.md): RAII mmap wrappers, huge pages, OS madvise contracts, NUMA first-touch, and benchmarking
 
 ## [01]-[LAYOUT]
-
-Memory layout follows access dimensionality and cache-line utilization:
 
 | [INDEX] | [LAYOUT] | [ACCESS_PATTERN]                                       | [TRADE_OFF]                                           |
 | :-----: | :------- | :----------------------------------------------------- | :---------------------------------------------------- |
@@ -58,11 +54,9 @@ Select contiguous and open-addressing containers by capacity bound, lookup order
 - Scan `unordered_dense::map` via `.values()`. Move storage out with `std::move(map).extract()` and rebuild the hash index with `replace`
 - Use `boost::concurrent_flat_map::cvisit` for reads, `visit` for updates, and `try_emplace_or_visit` for an insert-or-update operation
 - Keep borrowed entries inside the callback and avoid reentering the same map there
-- Reserve once when the batch size is known. An exact `reserve(size() + 1)` on every insert defeats geometric growth
+- Reserve once for a known final size. Reserving one extra slot per append can make vector growth quadratic
 
 ## [03]-[ALLOCATION]
-
-Match allocator lifetime to data lease length in place of fragmenting one global heap across mixed lifetimes:
 
 | [INDEX] | [LEASE]                                   | [ALLOCATOR_OR_STORAGE]                                                               |
 | :-----: | :---------------------------------------- | :----------------------------------------------------------------------------------- |
@@ -74,7 +68,9 @@ Match allocator lifetime to data lease length in place of fragmenting one global
 |  [06]   | Repeated per-element scratch              | Reused pre-sized `vector` or bounded monotonic resource                              |
 |  [07]   | Uninitialized buffer overwritten at once  | `std::make_unique_for_overwrite<T[]>(n)`, `string::resize_and_overwrite`             |
 
-- Destroy arena-backed containers before releasing the resource. Even after `clear()`, retained capacity can point into the arena
+- Budget for every vector reallocation in a monotonic arena. Discarded buffers consume space until release
+- Reuse a scratch vector with `clear()`, which keeps its capacity. Destroy arena-backed containers before `release()`
+- Release oversized `thread_local` buffers after bursts
 - Propagate the allocator into nested elements with allocator-aware types (`std::pmr::vector<std::pmr::string>`) or uses-allocator constructors
 - Pass the destination PMR allocator when copying. With unequal allocators, move assignment moves elements and swap is invalid
 - Use `__asan_poison_memory_region` on released custom arena storage and `__asan_unpoison_memory_region` on reused allocations
@@ -85,15 +81,14 @@ Match allocator lifetime to data lease length in place of fragmenting one global
 - `mi_heap_mallocn` returns null on count × size overflow. Check the byte count before `mi_heap_malloc_aligned` for over-aligned blocks
 - Use `mi_heap_alloc_new_n` only for a caller that expects new-handler semantics. After count overflow it can return null if the handler returns
 - Keep the global mimalloc override disabled when sanitizer runs need the runtime's allocation interceptors
-- Reuse scratch storage across passes with `clear()`. Release oversized `thread_local` buffers after bursts
-- Write a transform's output over its input when each element's read precedes its write, otherwise into a separate buffer or input window
+- Transform in place when each output reads only its own input. For overlapping windows, buffer inputs through their last read
 
 ## [04]-[VIEWS]
 
-Views reshape, slice, and stride buffers in place without copying data:
 - Pass contiguous 1D slices as `std::span<const T>` or `std::span<T>`, using static extent (`std::span<float, 16>`) when width is fixed
 - Build views from owners and slice with `subspan`. Establish a valid contiguous range before forming a span from a pointer and length
-- Rebuild views when their storage reallocates or a mutation invalidates covered elements. Keep the owner and elements alive through the last use
+- Keep owners and elements alive through the last use. Rebuild views after reallocation or element invalidation
+- Refresh a span to include appended elements even when the vector kept its storage
 - Shape N-D views with `std::mdspan` over `std::dims<N>`
 - Use `layout_stride` for an external pitch in elements. `layout_right_padded<P>` rounds row pitch up in units of `P` elements
 - Validate arithmetic before constructing a mapping. Give `layout_stride` positive strides that separate dimensions, such as pitch ≥ width

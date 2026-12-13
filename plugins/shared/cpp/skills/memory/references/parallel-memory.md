@@ -21,16 +21,21 @@ auto histogram(std::span<const std::uint32_t> samples, std::size_t bins, std::si
         const auto row = std::span{counts}.subspan(band * stride, bins);
         std::ranges::for_each(samples.subspan(cut(band), cut(band + 1U) - cut(band)), [row](std::uint32_t bin) { ++row[bin]; });
     };
-    const auto merge = [=](const std::vector<std::uint64_t>& counts) {
-        return std::ranges::fold_left(counts | std::views::chunk(stride), std::vector<std::uint64_t>(bins), [bins](auto totals, auto row) {
-            return std::views::zip_transform(std::plus{}, totals, row | std::views::take(bins)) | std::ranges::to<std::vector>();
-        });
+    const auto merge = [=](std::span<const std::uint64_t> counts) {
+        const auto total = [=](std::size_t bin) {
+            return std::ranges::fold_left(std::views::indices(bands), std::uint64_t{}, [=](auto sum, auto band) {
+                return sum + counts[band * stride + bin];
+            });
+        };
+        return std::views::indices(bins) | std::views::transform(total) | std::ranges::to<std::vector>();
     };
     return stdexec::just() | stdexec::then([=] { return std::vector<std::uint64_t>(bands * stride); }) | stdexec::bulk(stdexec::par, bands, tally) | stdexec::then(merge);
 }
 ```
 
-Callers prove `bands > 0`, each sample is below `bins`, and both the padded stride and table size fit. The sample storage stays alive through completion. `stdexec::starts_on(pool.get_scheduler(), histogram(...))` places the pass. A full interference distance between active rows isolates their writes regardless of allocation alignment.
+Require `bands > 0`, samples below `bins`, and a representable stride and table size. Keep samples alive and unchanged through completion. Schedule with `stdexec::starts_on(pool.get_scheduler(), histogram(...))`.
+
+Padding isolates writes even on an unaligned base. Folding by bin builds one result vector at the cost of strided reads across rows.
 
 - Parallelize at one outer level alone and cap inner BLAS or library pools (`VECLIB_MAXIMUM_THREADS=1`, `openblas_set_num_threads(1)`)
 - When `bulk_chunked` workers write contiguous disjoint ranges, partition in aligned cache-line units and handle partial end lines separately

@@ -5,7 +5,7 @@ description: "Use when writing or reviewing C++, covering algebraic types, funct
 
 # [CPP_CODING]
 
-C++ code is functional and expression-oriented, over algebraic types, range pipelines, and typed outcomes.
+Keep domain logic pure. Express state transitions as values and perform effects at the boundary.
 
 [REFERENCES]:
 - [01]-[CONCURRENCY](references/concurrency.md): Senders, cooperative cancellation, atomic ordering, and snapshot publication
@@ -106,6 +106,7 @@ struct Overloaded : Arms... {
 - Store mappings on other static keys in `constexpr std::array<Row, N>` searched via `std::ranges::find(rows, key, &Row::key)`
 - Keep conditional operators for binary value choices. Use `std::ranges::min`, `max`, or `clamp` when the choice is an extremum or a bound
 - Compute an expensive default through `or_else` or the conditional arm that reads it, as `value_or` evaluates its argument eagerly
+- Pass constructor arguments to `try_emplace`. A hit skips mapped value construction but still evaluates every argument
 - Reserve `std::unreachable()` for paths proven impossible and use a checked failure for invalid input
 
 ### [02.2]-[OWNERSHIP_AND_RESOURCES]
@@ -123,7 +124,6 @@ Choose an RAII owner for each resource and keep cleanup in its destructor:
 
 - Keep owning handles stable by deleting copy and move operations when external state refers to their address
 - Use stateless pointer deleters so implementations can compress them. `std::unique_ptr` invokes its deleter only for non-null handles
-- Pass constructor arguments to `try_emplace`, which constructs only on a miss
 
 ```cpp
 auto write_staged(std::span<const std::byte> data, const std::filesystem::path& staged, const std::filesystem::path& target)
@@ -144,8 +144,6 @@ Use `write_staged` with a private staging path on the target filesystem. Exclusi
 
 ## [03]-[PIPELINES]
 
-Each traversal names its intent through a range algorithm, view adaptor, `flux` combinator, or recursive fold:
-
 | [INDEX] | [TRAVERSAL_SHAPE]                   | [FORM]                                                                      |
 | :-----: | :---------------------------------- | :-------------------------------------------------------------------------- |
 |  [01]   | Accumulate into one value           | `std::ranges::fold_left`, `fold_left_first`, `fold_right`                   |
@@ -159,7 +157,8 @@ Each traversal names its intent through a range algorithm, view adaptor, `flux` 
 - Pass views by value or forwarding reference when the view lacks `const` iteration
 - Return a member by value when a transform projects it from a prvalue element. Returning a reference leaves it dangling
 - Join a transform returning `optional` prvalues. A separate filter and its consumer can each evaluate the same transform
-- Check range category, ownership, and evaluation count before saving a view or consuming it twice
+- Keep borrowed sources and captures alive through traversal. A second pass needs a forward range and can repeat projections
+- `views::cache_latest` is single-pass. Increment destroys cached prvalues, so take ownership of results needed later
 - Finish Flux pipelines with a fold or `for_each` when materialization would repeat a costly map on a multipass sequence
 - Fold trees through recursive explicit-object lambdas (`this const auto& self`), and search bounded prefixes of `flux::unfold` for fixed points
 

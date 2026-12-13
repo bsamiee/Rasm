@@ -42,12 +42,12 @@ constexpr auto checked_bit_ceil(Target value) noexcept -> std::optional<Target> 
 }
 ```
 
-- `std::bit_ceil(0U)` returns `1U`. Its input must have a ceiling representable in its type
+- `std::bit_ceil` rounds zero to one and has undefined behavior when the rounded value exceeds the type's range
 - Clear the lowest set bit with `rest & (rest - 1U)` in `flux::unfold`. Stop at zero and use `std::countr_zero` to read each index
 
 ## [03]-[FLOATING_POINT]
 
-- Avoid `-ffast-math` when testing for non-finite values or tracking rounding error. It permits finite-only math and reassociation
+- Build non-finite checks and rounding error calculations without `-ffast-math`, which assumes finite values and permits reassociation
 - Use `std::fma(a, b, c)` when single rounding is required. Disable contraction when an algorithm depends on rounding the multiply and add separately
 - Reject non-finite inputs when the domain requires finite values, and check intermediate results that can overflow with finite operands
 - Order floating-point keys with `std::strong_order` when NaN must have an order. Normalize signed zeros only when the key treats both as equivalent
