@@ -22,9 +22,7 @@ const packageArchive = executor(
         const base = name ?? project.name.replace(/^@/u, '').replaceAll('/', '-');
         const destination = name === undefined && extname(outputPath) !== '' ? resolve(root, outputPath) : join(resolve(root, outputPath), extname(base) === '' ? `${base}.zip` : base);
         const archiveExt = extname(destination);
-        if (dryRun) {
-            yield* Cause.done(`would write archive: ${destination}`);
-        }
+        yield* dryRun ? Cause.done(`would write archive: ${destination}`) : Effect.void;
         yield* fs.makeDirectory(dirname(destination), { recursive: true });
         const earlier = (yield* fs.glob(`*${archiveExt}`, { root: dirname(destination) })).map((file) => join(dirname(destination), file));
         yield* Effect.forEach(earlier, (file) => fs.remove(file, { force: true }), { concurrency: 'unbounded', discard: true });
