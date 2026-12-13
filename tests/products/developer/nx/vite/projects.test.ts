@@ -170,11 +170,10 @@ describe('projects the Vite targets join', () => {
             .graph(plugin);
 
         expect(
-            Record.map({ hybrid: graph.nodes['hybrid']?.data.targets ?? {}, checked: graph.nodes['checked']?.data.targets ?? {} }, (targets) => ({
-                names: Record.keys(targets).toSorted(),
-                build: targets['build']?.options,
-                previewDependsOn: targets['preview']?.dependsOn,
-            })),
+            Record.map({ hybrid: graph.nodes['hybrid']?.data.targets ?? {}, checked: graph.nodes['checked']?.data.targets ?? {} }, (targets) => {
+                const build: unknown = targets['build']?.options;
+                return { names: Record.keys(targets).toSorted(), build, previewDependsOn: targets['preview']?.dependsOn };
+            }),
         ).toStrictEqual({
             hybrid: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/hybrid' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
             checked: { names: ['build', 'clean', 'preview', 'serve'], build: { commands: [{ command: ['npx', 'vite', 'build', '--configLoader', 'native'], cwd: 'apps/checked' }] }, previewDependsOn: ['codegen', '^codegen', 'build'] },
