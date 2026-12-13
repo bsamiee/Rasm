@@ -25,7 +25,12 @@
         "outputDir": {
             "type": "string",
             "minLength": 1,
-            "description": "Directory relative to the workspace root receiving histogram sample exports and measured Suite JSON, a scoped temporary folder without it"
+            "description": "Directory relative to the workspace root receiving one histogram sample folder per run and measured Suite JSON, a scoped temporary folder without it"
+        },
+        "rounds": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0
         },
         "dryRun": {
             "type": "boolean",
@@ -91,5 +96,5 @@
     },
     "required": ["packagePath"],
     "additionalProperties": true,
-    "description": "Runs Release ordo-one/benchmark targets, decodes histogram sample exports into one Suite per target, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable"
+    "description": "Runs Release ordo-one/benchmark targets once per measurement mode, decodes histogram sample exports into one Suite per target with timed rounds, and gates regressions via @rasm/nx/benchmark, or runs a companion benchmark executable"
 }

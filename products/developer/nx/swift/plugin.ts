@@ -6,6 +6,7 @@ import { hashFile, hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Config, ConfigProvider, Effect, FileSystem, Function, Glob, Graph, Match, Option, Order, Predicate, Record, RegExp, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { BenchMode } from '#/executors/bench/mode';
 import { Metal } from '#/metal';
 import type { SwiftPackage } from '#/swift-package';
 
@@ -678,6 +679,25 @@ const plugin = Plugin({
                                   onUndefined: () => [],
                                   onDefined: ({ gated, linked }) => {
                                       const committed = NxWorkspace.benchmarkPaths({ root: target.at, name: target.name }, context);
+                                      const suiteInputs = [...inputs, ...reach([target]).flatMap(inputsOf), resolvedLock];
+                                      const release = (traits: readonly string[]) => {
+                                          const traited = SwiftPackage.traited(scratch, traits);
+                                          return ['swift', 'build', '--package-path', folder, '--scratch-path', traited.scratch, ...traited.flags, '--force-resolved-versions', '--no-color-diagnostics', '--disable-index-store', '--configuration', 'release', '--product', target.name] as const;
+                                      };
+                                      const compiled = (verb: 'build' | 'check', traits: readonly string[]): TargetPart => ({
+                                          verb,
+                                          technology: 'swift',
+                                          target: {
+                                              executor: runExecutor,
+                                              cache: true,
+                                              inputs: suiteInputs,
+                                              options: { runs: [release(traits)] },
+                                              metadata: {
+                                                  description: `Builds benchmark target ${target.name} of ${title} in release${Array.match(traits, { onEmpty: () => '', onNonEmpty: (enabled) => ` with traits ${enabled.join(', ')}` })}`,
+                                                  help: { command: 'swift build --help', example: { args: ['--jobs', '4'] } },
+                                              },
+                                          },
+                                      });
                                       return [
                                           {
                                               file,
@@ -686,6 +706,8 @@ const plugin = Plugin({
                                               technology: 'swift',
                                               bench: { host: linked ?? (links.some(({ from, to }) => from === target && 'at' in to && shaded.has(to.at)) ? METAL_HOST : undefined) },
                                               targets: [
+                                                  compiled('build', BenchMode.timed.traits),
+                                                  ...(gated ? [compiled('check', BenchMode.counted.traits)] : []),
                                                   {
                                                       verb: 'bench',
                                                       technology: 'swift',
@@ -693,7 +715,7 @@ const plugin = Plugin({
                                                           executor: executor('bench'),
                                                           cache: false,
                                                           parallelism: false,
-                                                          inputs: [...inputs, ...reach([target]).flatMap(inputsOf), resolvedLock],
+                                                          inputs: suiteInputs,
                                                           options: { packagePath: folder, ...(gated ? { target: target.name } : { mode: 'executable', executable: target.name }), ...(options.outputPath !== undefined && { outputDir: resolveOutput(options.outputPath, target.at, target.name) }), ...committed },
                                                           ...(gated && { configurations: { ...(committed.baselinesDir !== undefined && { update: { updateBaseline: true } }), smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } } }),
                                                           metadata: {

@@ -59,7 +59,7 @@ const BENCHMARK_WORKSPACE = {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Swift benchmark package inference and gate configurations', () => {
-    it('detects BenchmarkPlugin generically, splits each executable target into its own bench project with cross-package edges and a host tag, keeps the package check, skips install, and derives committed gate paths', async ({ workspace }) => {
+    it('detects BenchmarkPlugin generically, splits each executable target into its own bench project with release build and counted check targets, cross-package edges, and a host tag, keeps the package check, skips install, and derives committed gate paths', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
@@ -69,11 +69,16 @@ describe('Swift benchmark package inference and gate configurations', () => {
         const benchTarget = suite?.targets?.['bench'];
         const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
         const options = (project: string, configuration?: string) => Workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
+        const runs = (target: string) => (suite?.targets?.[target]?.options as { readonly runs?: readonly (readonly string[])[] } | undefined)?.runs?.flat() ?? [];
         const [gated, update, smoke, stacks, smoothness] = await Promise.all([options('CoreBenchmarks'), options('CoreBenchmarks', 'update'), options('CoreBenchmarks', 'smoke'), options('CoreBenchmarks', 'stacks'), options('SmoothnessHost')]);
 
         expect({
             suites: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
             packageTargets: ['check', 'install', 'pack', 'bench'].filter((name) => name in (packaged?.targets ?? {})),
+            suiteTargets: Record.keys(suite?.targets ?? {}).toSorted(),
+            companionTargets: Record.keys(graph.nodes['SmoothnessHost']?.data.targets ?? {}).toSorted(),
+            releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => runs('build').includes(flag)) && !runs('build').includes('--traits'),
+            countedCheck: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => runs('check').includes(flag)) && runs('check').some((flag) => flag.endsWith('.build-AllocationCounting')),
             suiteRoot: suite?.root,
             tags: suite?.tags,
             host: suite?.metadata?.['host'],
@@ -92,6 +97,10 @@ describe('Swift benchmark package inference and gate configurations', () => {
         }).toMatchObject({
             suites: ['CoreBenchmarks', 'SmoothnessHost'],
             packageTargets: ['check'],
+            suiteTargets: ['bench', 'build', 'check'],
+            companionTargets: ['bench', 'build'],
+            releaseBuild: true,
+            countedCheck: true,
             suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
             tags: ['bench:headless'],
             host: undefined,
@@ -110,37 +119,44 @@ describe('Swift benchmark package inference and gate configurations', () => {
         });
     });
 
-    it('plans histogram sample, smoke, allocation stack, and companion invocations over the workspace scratch build folder under dryRun', async ({ workspace }) => {
+    it('plans instructions, counted, and timed rounds into separate folders, smoke, allocation stack, and companion invocations over per-trait scratch folders under dryRun', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
             .graph(swiftPlugin);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
-        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks' });
-        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks', target: 'MetalBenchmarks' });
+        const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
+        await workspace.execute(bench, task(), { dryRun: true, outputDir: '.artifacts/swift/CoreBenchmarks', rounds: 2 });
         await workspace.execute(bench, task('smoke'), { dryRun: true, __unparsed__: ['--filter', 'blur'] });
         await workspace.execute(bench, task('stacks'), { dryRun: true, target: 'EncodingBenchmarks' });
         await workspace.execute(bench, task(undefined, 'SmoothnessHost'), { dryRun: true });
         const planned = log.mock.calls
             .map((call) => String(call.at(-1)))
             .filter((line) => line.startsWith('would run: '))
-            .map((line) => line.replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build /u, '--scratch-path <scratch> '));
+            .map((line) =>
+                line
+                    .replace(/--scratch-path \S+\/tests\/benchmarks\/swift\/\.build(?<trait>\S*) /u, '--scratch-path <scratch>$<trait> ')
+                    .replaceAll(samples, '<samples>')
+                    .replace(/--path \/\S+/u, '--path <temporary>'),
+            );
         log.mockRestore();
-        const samples = join(workspace.root, '.artifacts/swift/CoreBenchmarks/samples');
+        const exported = '--format histogramSamples --time-units nanoseconds --no-progress --quiet';
 
         expect(planned).toStrictEqual([
-            `would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --format histogramSamples --path ${samples} --time-units nanoseconds --no-progress --quiet --target CoreBenchmarks`,
-            `would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --format histogramSamples --path ${samples} --time-units nanoseconds --no-progress --quiet --target MetalBenchmarks`,
-            'would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --target CoreBenchmarks --filter blur',
-            'would run: swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark --allocation-stacks --target EncodingBenchmarks',
+            `would run: BENCHMARK_MODE=instructions swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <samples>/instructions --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions benchmark ${exported} --path <samples>/counted --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=timed swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <samples>/timed-1 --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=timed swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <samples>/timed-2 --target CoreBenchmarks`,
+            `would run: BENCHMARK_MODE=smoke swift package --disable-sandbox --scratch-path <scratch> --force-resolved-versions benchmark ${exported} --path <temporary> --target CoreBenchmarks --filter blur`,
+            'would run: BENCHMARK_MODE=counted swift package --traits AllocationCounting --disable-sandbox --scratch-path <scratch>-AllocationCounting --force-resolved-versions benchmark --allocation-stacks --target EncodingBenchmarks',
             'would run: swift run --scratch-path <scratch> --force-resolved-versions -c release SmoothnessHost',
         ]);
     });
 });
 
 describe('@rasm/nx-swift:bench executor', () => {
-    it('decodes histogram sample exports into one Suite per target, records the first gated run, gates with git ratchet and ledger rows, refuses partial and undecodable runs, and runs companions in the package folder', { timeout: 120_000 }, async ({ workspace }) => {
+    it('merges instructions, counted, and timed round exports into one Suite per target, drops throughput, decodes _ns custom metrics as time, records the first gated run, gates with git ratchet and ledger rows, refuses partial, scaled, host-refused, and failed runs, and runs companions in the package folder', { timeout: 120_000 }, async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
             .write(BENCHMARK_WORKSPACE)
@@ -154,10 +170,18 @@ describe('@rasm/nx-swift:bench executor', () => {
                 'while [ $# -gt 0 ]; do case "$1" in --path) out="$2"; shift 2 ;; *) shift ;; esac; done',
                 '[ -z "$out" ] && exit 0',
                 'mkdir -p "$out"',
+                'run="$out/Current_run.CoreBenchmarks.Basic_n=16"',
                 'wall="${FIXTURE_WALL_NS:-1000}"',
-                `{ printf '%s\\n' "\${FIXTURE_WALL_HEADER:-Time (wall clock) (ns)}"; seq "$wall" "$((wall + 19))"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.wallClock.histogram.samples.tsv"`,
-                `{ printf 'Malloc (total) \\n'; seq 1 20 | sed "s/.*/\${FIXTURE_MALLOCS:-0}/"; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.mallocCountTotal.histogram.samples.tsv"`,
-                `{ printf 'Instructions (K)\\n'; seq 10 29; } > "$out/Current_run.CoreBenchmarks.Basic_n=16.instructions.histogram.samples.tsv"`,
+                'case "$BENCHMARK_MODE" in',
+                `timed) [ -n "\${FIXTURE_REFUSAL:-}" ] && { printf 'refused: %s\\n' "$FIXTURE_REFUSAL" >&2; exit 3; }`,
+                `    [ -n "\${FIXTURE_FAILED:-}" ] && printf 'The following benchmarks failed: \\n\\nCoreBenchmarks/%s\\nWriting to %s\\n' "$FIXTURE_FAILED" "$out"`,
+                `    { printf 'Time (wall clock) (ns)\\n'; seq "$wall" "$((wall + 19))"; } > "$run.wallClock.histogram.samples.tsv"`,
+                `    { printf 'Throughput (# / s) (#)\\n'; seq 1 20; } > "$run.throughput.histogram.samples.tsv"`,
+                `    { printf 'gpu_ns \\n'; seq 500 519; } > "$run.gpu_ns.histogram.samples.tsv" ;;`,
+                `smoke) { printf 'Time (wall clock) (ns)\\n'; printf '%s\\n' "$wall"; } > "$run.wallClock.histogram.samples.tsv" ;;`,
+                `counted) { printf '%s\\n' "\${FIXTURE_MALLOC_HEADER:-Malloc (total) }"; seq 1 20 | sed "s/.*/\${FIXTURE_MALLOCS:-0}/"; } > "$run.mallocCountTotal.histogram.samples.tsv" ;;`,
+                `instructions) { printf 'Instructions \\n'; seq 10000 10019; } > "$run.instructions.histogram.samples.tsv" ;;`,
+                'esac',
             ].join('\n'),
         });
         const baselinePath = Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'swift', suite: 'CoreBenchmarks', platform, arch });
@@ -179,9 +203,17 @@ describe('@rasm/nx-swift:bench executor', () => {
         const leakCheck = await workspace.execute(bench, task()).catch((error: unknown) => error);
         vi.stubEnv('FIXTURE_MALLOCS', '0');
 
-        vi.stubEnv('FIXTURE_WALL_HEADER', 'Time (wall clock) (furlongs)');
-        const undecodable = await workspace.execute(bench, task()).catch((error: unknown) => error);
-        vi.stubEnv('FIXTURE_WALL_HEADER', 'Time (wall clock) (ns)');
+        vi.stubEnv('FIXTURE_MALLOC_HEADER', 'Malloc (total) (K)');
+        const scaled = await workspace.execute(bench, task()).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_MALLOC_HEADER', 'Malloc (total) ');
+
+        vi.stubEnv('FIXTURE_REFUSAL', 'host busy: thermal state 2, low power false');
+        const hostRefused = await workspace.execute(bench, task()).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_REFUSAL', '');
+
+        vi.stubEnv('FIXTURE_FAILED', 'Flaky (n: 4)');
+        const failedRun = await workspace.execute(bench, task()).catch((error: unknown) => error);
+        vi.stubEnv('FIXTURE_FAILED', '');
 
         const filteredUpdate = await workspace.execute(bench, task('update'), { __unparsed__: ['--filter', 'Basic'] }).catch((error: unknown) => error);
         const missingExecutable = await workspace.execute(bench, task(), { mode: 'executable' }).catch((error: unknown) => error);
@@ -197,11 +229,13 @@ describe('@rasm/nx-swift:bench executor', () => {
             created: created.success,
             updated: updated.success,
             steady: steady.success,
-            metrics: Record.map(stored.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}, ({ samples, unit, polarity, budget }) => ({ first: samples[0], unit, polarity, budget })),
+            metrics: Record.map(stored.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}, ({ samples, rounds, unit, polarity, budget }) => ({ first: samples[0], rounds: rounds?.length, unit, polarity, budget })),
             slowCheck: refused(/floor-guard rejected benchmark run/u)(slowCheck),
             slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/u)(slowUpdate),
             leakCheck: refused(/zero-tolerance/u)(leakCheck),
-            undecodable: refused(/undecodable/u)(undecodable),
+            scaled: refused(/undecodable/u)(scaled),
+            hostRefused: refused(/refused by its host.*host busy/u)(hostRefused),
+            failedRun: refused(/Flaky_\(n:_4\).*failed in timed-1 run/u)(failedRun),
             filteredUpdate: refused(/not a partial one/u)(filteredUpdate),
             missingExecutable: refused(/executable option/u)(missingExecutable),
             companion: companion.success,
@@ -220,14 +254,17 @@ describe('@rasm/nx-swift:bench executor', () => {
             updated: true,
             steady: true,
             metrics: {
-                wallClock: { first: 1000, unit: 'ns', polarity: 'lower', budget: 'latency' },
-                mallocCountTotal: { first: 0, unit: undefined, polarity: 'lower', budget: 'zero-tolerance' },
-                instructions: { first: 10_000, unit: undefined, polarity: 'lower', budget: 'instructions' },
+                instructions: { first: 10_000, rounds: undefined, unit: undefined, polarity: 'lower', budget: 'instructions' },
+                mallocCountTotal: { first: 0, rounds: undefined, unit: undefined, polarity: 'lower', budget: 'zero-tolerance' },
+                gpu_ns: { first: 500, rounds: 5, unit: 'ns', polarity: 'lower', budget: 'latency' },
+                wallClock: { first: 1000, rounds: 5, unit: 'ns', polarity: 'lower', budget: 'latency' },
             },
             slowCheck: true,
             slowUpdate: true,
             leakCheck: true,
-            undecodable: true,
+            scaled: true,
+            hostRefused: true,
+            failedRun: true,
             filteredUpdate: true,
             missingExecutable: true,
             companion: true,

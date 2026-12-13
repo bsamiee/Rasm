@@ -81,6 +81,12 @@ class SwiftPackage extends Schema.Opaque<SwiftPackage>()(
 
     static readonly products = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
 
+    static readonly traited = (scratch: string, traits: readonly string[]) =>
+        Array.match(traits, {
+            onEmpty: () => ({ scratch, flags: Array.empty<string>() }),
+            onNonEmpty: (enabled) => ({ scratch: `${scratch}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }),
+        });
+
     static readonly toolchain = Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const [developer, swift, toolchains] = yield* Effect.all(
