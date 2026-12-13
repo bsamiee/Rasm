@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Host-free Tier-0 tests of pure domain models in Rasm.RhinoCommon</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Runtime Assets">
+        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
+    </PropertyGroup>
+
+    <Import Project="$(RepositoryRoot)tests/support/dotnet/RhinoHost/RhinoHost.props" />
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino SDK">
+        <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

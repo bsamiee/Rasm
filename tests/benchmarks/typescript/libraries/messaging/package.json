@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of CloudEvents, schema registry framing and codecs, and webhook verification",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",
         "@confluentinc/schemaregistry": "catalog:",

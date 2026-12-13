@@ -6,7 +6,8 @@ import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Result, Schema } from 'effect';
+import { Effect, Option, Result, Schema } from 'effect';
+import { assertSamples } from '#/samples';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,14 +58,12 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
 
             const p3RedInSrgb: readonly [number, number, number] = [0.917488, 0.200287, 0.138561];
             const converted = yield* Effect.fromResult(p3ToSrgb.convertChannels(p3RedInSrgb));
-            Array.zip(converted, [1, 0, 0]).forEach(([got, want], channel) => {
-                assert.closeTo(got, want, 0.005, `ICC P3->sRGB[${channel}]`);
-            });
+            assertSamples(converted, [1, 0, 0], { tolerance: 0.005, label: 'ICC P3 to sRGB' });
 
             const convertedColor = yield* Effect.fromResult(p3ToSrgb.convert(Color.of(spaces.P3, p3RedInSrgb, 0.75)));
             assert.strictEqual(convertedColor.space, spaces.sRGB);
             assert.strictEqual(convertedColor.alpha, 0.75);
-            Array.zip(convertedColor.coords, [1, 0, 0]).forEach(([got, want]) => assert.closeTo(got ?? Number.NaN, want, 0.01));
+            assertSamples(convertedColor.coords, [1, 0, 0], { tolerance: 0.01 });
 
             const lutJson = yield* Effect.fromResult(p3ToSrgb.toPortableLut({ dataType: 'u8' }));
             using restored = yield* Effect.fromResult(IccTransform.fromPortableLut(lutJson));
@@ -91,7 +90,7 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
             const premul = Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), data: new Uint8Array([117, 25, 18, 128]) });
             const premulOut = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(p3ToSrgb.convertBuffer(premul)), Schema.is(Raster)));
             assert.strictEqual(premulOut.channels._tag, 'Premultiplied');
-            Array.zip(premulOut.data, [128, 0, 0, 128]).forEach(([got, want]) => assert.closeTo(got, want, 5));
+            assertSamples(premulOut.data, [128, 0, 0, 128], { tolerance: 5 });
 
             const opaque16 = Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint16Array([60_128, 13_126, 9081]) });
             const addedAlpha = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(p3ToSrgb.convertBuffer(opaque16, IccTransform.Alpha.Added())), Schema.is(Raster)));
@@ -103,15 +102,14 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
             const translucentWhite = Raster.make({ ...straight, data: new Uint8Array([255, 255, 255, 128]) });
             const flattened = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(p3ToSrgb.convertBuffer(translucentWhite, IccTransform.Alpha.Flattened({ background: Color.of(spaces.P3, [0, 0, 0]) }))), Schema.is(Raster)));
             assert.strictEqual(flattened.channels._tag, 'Opaque');
-            assert.strictEqual(flattened.data.length, 3);
-            Array.zip(flattened.data, [128, 128, 128]).forEach(([got, want]) => assert.closeTo(got, want, 2));
+            assertSamples(flattened.data, [128, 128, 128], { tolerance: 2 });
 
             const floatRaster = Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Float32Array([0.5, 0.5, 0.5]) });
             assert.strictEqual(p3ToSrgb.convertBuffer(floatRaster).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Transform');
 
             const deviceOut = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(p3ToSrgb.convertBuffer(IccTransform.Device.make({ channels: 3, data: new Uint8Array([234, 51, 35]) }))), Schema.is(IccTransform.Device)));
             assert.strictEqual(deviceOut.channels, 3);
-            Array.zip(deviceOut.data, [255, 0, 0]).forEach(([got, want]) => assert.closeTo(got, want, 8));
+            assertSamples(deviceOut.data, [255, 0, 0], { tolerance: 8 });
         }),
     );
 
@@ -122,9 +120,7 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
             const srgb = yield* Effect.fromResult(IccProfile.builtin('*sRGB'));
             using proof = yield* Effect.fromResult(IccTransform.of([p3, srgb, p3], { intent: 'relative', proofingIntent: 'relative', BPC: true }));
             const proofed = yield* Effect.fromResult(proof.convertChannels([1, 0, 0]));
-            Array.zip(proofed, [0.9175, 0.2003, 0.1386]).forEach(([got, want], channel) => {
-                assert.closeTo(got, want, 0.005, `Soft-proof[${channel}]`);
-            });
+            assertSamples(proofed, [0.9175, 0.2003, 0.1386], { tolerance: 0.005, label: 'soft proof' });
 
             using gamutMarked = yield* Effect.fromResult(
                 IccTransform.of([p3, srgb], {
@@ -133,7 +129,7 @@ describe('@rasm/color ICC profiles, transforms, and gamut boundaries', () => {
                 }),
             );
             const markedOut = yield* Effect.fromOption(Option.liftPredicate(yield* Effect.fromResult(gamutMarked.convertBuffer(Raster.make({ width: 1, height: 1, space: spaces.P3, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: new Uint8Array([255, 0, 0]) }))), Schema.is(Raster)));
-            Array.zip(markedOut.data, [0, 255, 255]).forEach(([got, want]) => assert.closeTo(got, want, 15, 'out-of-gamut P3 red replaced with cyan marker'));
+            assertSamples(markedOut.data, [0, 255, 255], { tolerance: 15, label: 'out-of-gamut P3 red replaced with cyan marker' });
         }),
     );
 

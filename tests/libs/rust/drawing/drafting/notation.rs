@@ -5,7 +5,6 @@ use proptest::property_test;
 use rasm_drafting::notation::{self, Angular, Decimal, Denominator, DenominatorError, Grouping, Inches, Increment, IncrementError, Linear, Separator, Sign, Slope, Subdivision, Unit, Zeros};
 use rasm_drawing::Visibility;
 use rstest::rstest;
-use rust_decimal::Decimal as Dec;
 use uom::si::angle::{degree, radian};
 use uom::si::f64::{Angle, Length, Ratio};
 use uom::si::length::{inch, meter, millimeter};
@@ -15,7 +14,7 @@ use crate::{Failure, Missing};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn inc(mantissa: i64, scale: u32) -> Result<Increment, Failure> { Ok(Increment::try_new(Dec::new(mantissa, scale))?) }
+fn inc(mantissa: i64, scale: u32) -> Result<Increment, Failure> { Ok(Increment::try_new(rust_decimal::Decimal::new(mantissa, scale))?) }
 
 fn denom(value: u16) -> Result<Denominator, Failure> { Ok(Denominator::try_new(NonZero::new(value).ok_or(Failure::Missing(Missing::NonZero))?)?) }
 
@@ -121,8 +120,8 @@ fn slope_formats_ratio_percent_and_pitch(#[case] kind: u8, #[case] mantissa: i64
 
 #[test]
 fn increment_and_denominator_refuse_invalid_values() {
-    assert_eq!(Increment::try_new(Dec::ZERO), Err(IncrementError::PredicateViolated));
-    assert_eq!(Increment::try_new(Dec::new(-1, 1)), Err(IncrementError::PredicateViolated));
+    assert_eq!(Increment::try_new(rust_decimal::Decimal::ZERO), Err(IncrementError::PredicateViolated));
+    assert_eq!(Increment::try_new(rust_decimal::Decimal::new(-1, 1)), Err(IncrementError::PredicateViolated));
     let three = const { NonZero::new(3).unwrap() };
     let six = const { NonZero::new(6).unwrap() };
     assert_eq!(Denominator::try_new(three), Err(DenominatorError::PredicateViolated));

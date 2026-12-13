@@ -7,10 +7,10 @@ from typing import Annotated, ClassVar, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
-import scipy as sp
+import scipy
 
 from rasm.blender.data import Ownership, Saved, Tag, Value
 from rasm.blender.nodes import Expr, Generated, Interface, InterfacePanel, mixed, Scalar, Socket, StockInput, switched, vector, xyz
@@ -52,11 +52,11 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
         specks = self.specks
 
         def built(camera: Raster) -> Expr:
-            content = content_hash(Specks, specks, camera.shape, providers=(np,))
+            content = content_hash(Specks, specks, camera.shape, providers=(numpy,))
 
-            def plane() -> Outcome[Option[npt.NDArray[np.float32]]]:
+            def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
                 coverage = specks.field(camera.shape)
-                return Ok(Some(np.broadcast_to(coverage[..., None], (*coverage.shape, 3))))
+                return Ok(Some(numpy.broadcast_to(coverage[..., None], (*coverage.shape, 3))))
 
             field = Expr(
                 kind=bpy.types.CompositorNodeImage,
@@ -100,7 +100,7 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
 
         def built(rasters: tuple[Raster, Raster]) -> Expr:
             data, camera = rasters
-            content = content_hash(Pupil, pupil, shell.config.getCacheID(), data, camera, providers=(np, sp, PyOpenColorIO))
+            content = content_hash(Pupil, pupil, shell.config.getCacheID(), data, camera, providers=(numpy, scipy, PyOpenColorIO))
             kernel = Generated(ownership=_KERNELS, content=content, name="Spectral Pupil", plane=partial(pupil.kernel, shell.config, data, camera=camera), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
             return switched(shell.input(_APERTURE), veil, filters.convolved(veil, kernel))
 

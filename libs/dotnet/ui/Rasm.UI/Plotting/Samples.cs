@@ -69,8 +69,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
             Seq<Vector2> kept = toSeq(toSeq(Range((int)float.Min(start, end) + 1, (int)MathF.Abs(end - start)))
                     .Map(column => int.Clamp((int)MathF.Ceiling(Position(domain, plane.Value(PhysicalAxis.Horizontal, column / columns))), run.Start, run.End))
                     .Add(run.Start).Add(run.End).Distinct().Order()
-                    .Window(2)
-                    .SelectMany(cut => Kept(domain, cut[0], cut[1])));
+                    .Window(2, cut => Kept(domain, cut[0], cut[1]))
+                    .SelectMany(static segment => segment));
             float[] xs = [.. kept.Map(static at => at.X)];
             float[] ys = [.. kept.Map(static at => at.Y)];
             plane.Fractions(PhysicalAxis.Horizontal, xs);

@@ -13,6 +13,39 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
     // --- [TRZ3002]
 
     [Fact]
+    public Task PreservesOverloadBindingWhenTheCatchAllPreviouslySetTheSwitchType() => VerifyCodeFixAsync(
+        """
+        internal enum Mode { First, Second }
+
+        internal static class Bindings {
+            internal static string Select(Mode value) => Pick(value switch {
+                Mode.First => 1,
+                Mode.Second => 2,
+                {|#0:_ => 3L|},
+            });
+
+            private static string Pick(int value) => "int";
+
+            private static string Pick(long value) => "long";
+        }
+        """,
+        [Diagnostic("TRZ3002").WithLocation(0).WithArguments("Mode")],
+        """
+        internal enum Mode { First, Second }
+
+        internal static class Bindings {
+            internal static string Select(Mode value) => Pick((long)(value {|CS8524:switch|} {
+                Mode.First => 1,
+                Mode.Second => 2,
+            }));
+
+            private static string Pick(int value) => "int";
+
+            private static string Pick(long value) => "long";
+        }
+        """);
+
+    [Fact]
     public Task DeletesCatchAllArmOverEnumWithEveryMemberNamed() => VerifyCodeFixAsync(
         """
         using System;
@@ -148,7 +181,7 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
         internal static class Chains {
             internal static int Ternary(Mode mode) => mode == Mode.First ? 1 : mode == Mode.Second ? 2 : {|#0:3|};
 
-            internal static int Patterned(Mode mode) => mode is Mode.First or Mode.Second ? 1 : 0;
+            internal static int Patterned(Mode mode) => mode is Mode.First or Mode.Second ? 1 : {|#3:0|};
 
             internal static int Branched(Mode mode) {
                 if (mode == Mode.First) {
@@ -170,6 +203,8 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
 
             internal static int Mixed(Mode mode, Mode other) => mode == Mode.First ? 1 : other == Mode.Second ? 2 : 3;
 
+            internal static int ReadSeparately(Func<Mode> read) => read() == Mode.First ? 1 : read() == Mode.Second ? 2 : 3;
+
             internal static int Unreturned(Mode mode, Func<int> act) {
                 if (mode == Mode.First) act();
                 if (mode == Mode.Second) act();
@@ -183,5 +218,6 @@ public sealed class CatchAllArmTests : CSharpCodeFixVerifier<CatchAllArmAnalyzer
         """,
         Diagnostic("TRZ3004").WithLocation(0).WithArguments("Mode", "`Mode.Third`"),
         Diagnostic("TRZ3004").WithLocation(1).WithArguments("Mode", "`Mode.Third`"),
-        Diagnostic("TRZ3004").WithLocation(2).WithArguments("Mode", "`Mode.Third`"));
+        Diagnostic("TRZ3004").WithLocation(2).WithArguments("Mode", "`Mode.Third`"),
+        Diagnostic("TRZ3004").WithLocation(3).WithArguments("Mode", "`Mode.Third`"));
 }

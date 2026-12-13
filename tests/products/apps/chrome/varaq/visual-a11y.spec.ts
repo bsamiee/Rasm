@@ -140,14 +140,13 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.bringToFront();
 
     const panel = await openOverlay(page, 'action');
-    const monolithBackdrop = () => monolith(page).then(Struct.get('backdropFilter'));
-    const monolithBorder = () => monolith(page).then(Struct.get('borderStyle'));
+    const appearance = () => monolith(page).then(({ backgroundColor, backdropFilter, borderStyle }) => ({ opaque: (parseColor(backgroundColor).alpha ?? 1) === 1, backdropFilter, borderStyle }));
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(panel.locator('.card').first()).toHaveCSS('transition-duration', '0s');
 
     await extension.emulateReducedTransparency(page, true);
-    await expect.poll(monolithBackdrop).toBe('none');
+    await expect.poll(appearance).toMatchObject({ opaque: true, backdropFilter: 'none' });
     await expect
         .poll(() =>
             panel
@@ -159,13 +158,11 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await extension.emulateReducedTransparency(page, false);
 
     await page.emulateMedia({ contrast: 'more' });
-    await expect.poll(monolithBorder).toBe('solid');
-    await expect.poll(monolithBackdrop).toBe('none');
+    await expect.poll(appearance).toMatchObject({ opaque: true, borderStyle: 'solid', backdropFilter: 'none' });
     await auditOverlayAndFrame(page, panel, []);
 
     await page.emulateMedia({ contrast: 'no-preference', forcedColors: 'active' });
-    await expect.poll(monolithBorder).toBe('solid');
-    await expect.poll(monolithBackdrop).toBe('none');
+    await expect.poll(appearance).toMatchObject({ opaque: true, borderStyle: 'solid', backdropFilter: 'none' });
     await page.emulateMedia({ forcedColors: 'none' });
 
     await panel.evaluate(() => {

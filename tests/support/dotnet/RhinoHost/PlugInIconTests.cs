@@ -5,7 +5,7 @@ using Rhino.PlugIns;
 using Rhino.UI;
 using Xunit;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

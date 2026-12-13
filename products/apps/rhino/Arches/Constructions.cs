@@ -1,6 +1,6 @@
 using System.Numerics;
-using Rasm.Rhino;
-using Rasm.Rhino.Modeling.Curves;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Rhino.Geometry.Intersect;
 

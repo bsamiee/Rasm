@@ -27,6 +27,7 @@ use core::{iter, mem};
 use std::env::{self, VarError};
 use std::sync::Arc;
 
+use cargo_metadata::semver::Comparator;
 use clippy_utils::consts::ConstEvalCtxt;
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::macros::{FormatArgsStorage, macro_backtrace};
@@ -37,8 +38,8 @@ use clippy_utils::{fn_def_id, get_expr_use_site, get_parent_expr, is_entrypoint_
 use itertools::{Either, Itertools as _};
 use rustc_abi::FieldIdx;
 use rustc_ast::{Crate, FormatArgs};
-use rustc_attr_ir::{RustcVersion, StableSince};
 use rustc_attr_ir::lang_items::LangItem;
+use rustc_attr_ir::{RustcVersion, StableSince};
 use rustc_attr_parsing::parse_version;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sync::Lock;
@@ -328,7 +329,9 @@ fn bounds_of<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: Ty<'tcx>) -> impl Iter
 // --- [PLACES]
 
 fn accessed_field(typeck: &TypeckResults<'_>, access: &Expr<'_>) -> Option<DefId> {
-    let ExprKind::Field(base, _) = access.kind else { return None };
+    let ExprKind::Field(base, _) = access.kind else {
+        return None;
+    };
     Some(typeck.expr_ty_adjusted(base).peel_refs().ty_adt_def()?.non_enum_variant().fields[typeck.field_index(access.hir_id)].did)
 }
 
@@ -362,8 +365,12 @@ fn access<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Access<'tcx> 
         match (borrowed, used.map(|used| (used, used.kind))) {
             (Some(Mutability::Mut), _) => break Access::Mutated,
             (Some(Mutability::Not), _) => break Access::Borrowed,
-            (None, Some((_, ExprKind::Assign(target, value, _)))) if target.hir_id == site.child_id => break Access::Assigned(value),
-            (None, Some((_, ExprKind::AssignOp(_, target, _)))) if target.hir_id == site.child_id => break Access::Mutated,
+            (None, Some((_, ExprKind::Assign(target, value, _)))) if target.hir_id == site.child_id => {
+                break Access::Assigned(value);
+            }
+            (None, Some((_, ExprKind::AssignOp(_, target, _)))) if target.hir_id == site.child_id => {
+                break Access::Mutated;
+            }
             (None, Some((projection, ExprKind::Field(base, _) | ExprKind::Unary(UnOp::Deref, base) | ExprKind::Index(base, ..)))) if base.hir_id == site.child_id => current = projection,
             (None, _) if is_copy(cx, typeck.expr_ty(current)) => break Access::Copied,
             (None, _) => break Access::Moved,
@@ -432,7 +439,9 @@ fn parameter(body: &Body<'_>, expr: &Expr<'_>) -> Option<usize> {
 }
 
 fn parameter_of<'tcx>(cx: &LateContext<'tcx>, call: &Expr<'_>, argument: &Expr<'_>) -> Option<(DefId, Ty<'tcx>)> {
-    let (ExprKind::Call(_, arguments) | ExprKind::MethodCall(_, _, arguments, _)) = call.kind else { return None };
+    let (ExprKind::Call(_, arguments) | ExprKind::MethodCall(_, _, arguments, _)) = call.kind else {
+        return None;
+    };
     let position = arguments.iter().position(|candidate| candidate.hir_id == argument.hir_id)?;
     let callee = fn_def_id(cx, call)?;
     let inputs = signature(cx.tcx, callee).inputs();
@@ -456,7 +465,9 @@ fn item_path(cx: &LateContext<'_>, item: DefId) -> String {
             owner(implementation).map_or_else(|| format!("<{}>", tcx.type_of(implementation).instantiate_identity().skip_normalization()), |owner| tcx.def_path_str(owner)),
             tcx.item_name(item)
         ),
-        (None, Some((owner, declared))) if declared.krate == item.krate && owner.krate != item.krate => format!("{}::{}", tcx.def_path_str(declared), tcx.item_name(item)),
+        (None, Some((owner, declared))) if declared.krate == item.krate && owner.krate != item.krate => {
+            format!("{}::{}", tcx.def_path_str(declared), tcx.item_name(item))
+        }
         (None, Some((owner, declared))) => format!("<{} as {}>::{}", tcx.def_path_str(owner), tcx.def_path_str(declared), tcx.item_name(item)),
         (None, None) => tcx.def_path_str(item),
     }
@@ -575,12 +586,11 @@ mod representation;
 #[expect(unsafe_code, reason = "dylint-driver loads register_lints by its unmangled symbol")]
 #[unsafe(no_mangle)]
 pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mut rustc_lint::LintStore) {
+    let rust_version = Symbol::intern("CARGO_PKG_RUST_VERSION");
     #[expect(clippy::disallowed_methods, reason = "rustc writes dep-info before a lint pass reads `TyCtxt::env_var_os`, so registration records it, as `dylint_linting` records `DYLINT_TOML`")]
     let (modules, version) = (
-        env::var("CARGO_PKG_NAME")
-            .map(|package| format!("{}_MODULE_FILES_{}", env!("CARGO_CRATE_NAME").to_uppercase(), package.replace('-', "_")))
-            .map(|variable| (env::var(&variable), variable)),
-        env::var("CARGO_PKG_RUST_VERSION"),
+        env::var("CARGO_PKG_NAME").map(|package| format!("{}_MODULE_FILES_{}", env!("CARGO_CRATE_NAME").to_uppercase(), package.replace('-', "_"))).map(|variable| (env::var(&variable), variable)),
+        env::var(rust_version.as_str()),
     );
     match modules {
         Ok((Ok(files), variable)) => _ = session.env_depinfo.lock().insert((Symbol::intern(&variable), Some(Symbol::intern(&files)))),
@@ -589,8 +599,11 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
         Ok((Err(VarError::NotUnicode(value)), _)) | Err(VarError::NotUnicode(value)) => _ = session.dcx().err(format!("`{}` is not UTF-8, so Cargo cannot track it", value.display())),
     }
     let written_version = version.as_ref().ok().map(|stated| Symbol::intern(stated));
-    _ = session.env_depinfo.lock().insert((Symbol::intern("CARGO_PKG_RUST_VERSION"), written_version));
-    let msrv = written_version.and_then(parse_version);
+    _ = session.env_depinfo.lock().insert((rust_version, written_version));
+    let msrv = written_version.and_then(|stated| {
+        let comparator = stated.as_str().parse::<Comparator>().ok()?;
+        Some(RustcVersion { major: comparator.major.try_into().ok()?, minor: comparator.minor.unwrap_or_default().try_into().ok()?, patch: comparator.patch.unwrap_or_default().try_into().ok()? })
+    });
     let (format_args, renderings) = (FormatArgsStorage::default(), Renderings::default());
     store.register_early_lint_pass(Box::new({
         let format_args = format_args.clone();
@@ -600,6 +613,8 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::blocking_call_in_async::Pass::new(tcx))));
     store.register_lints(&concurrency::detached_task::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::detached_task::Pass::new(tcx))));
+    store.register_lints(&concurrency::effect_in_rcu::Pass::lint_vec());
+    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::effect_in_rcu::Pass::new(tcx))));
     store.register_lints(&concurrency::short_circuited_join::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(concurrency::short_circuited_join::Pass::new(tcx))));
     store.register_lints(&concurrency::unending_join::Pass::lint_vec());
@@ -625,7 +640,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&errors::partition_by_result::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::partition_by_result::Pass::new(tcx))));
     store.register_lints(&errors::redundant_error_conversion::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::redundant_error_conversion::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(errors::redundant_error_conversion::Pass::new(tcx, msrv))));
     store.register_lints(&errors::source_in_error_message::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(errors::source_in_error_message::Pass::new(tcx))));
     store.register_lints(&errors::stringified_error::Pass::lint_vec());
@@ -640,7 +655,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&expressions::assertions_outside_tests::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::assertions_outside_tests::Pass::new(tcx))));
     store.register_lints(&expressions::explicit_iter_chain_zip::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::explicit_iter_chain_zip::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(expressions::explicit_iter_chain_zip::Pass::new(tcx, msrv))));
     store.register_lints(&expressions::reflexive_assertion::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(expressions::reflexive_assertion::Pass::new(tcx))));
     store.register_lints(&expressions::redundant_clone_in_closure::Pass::lint_vec());
@@ -667,7 +682,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&macros::restriction_in_macro::Pass::lint_vec());
     store.register_late_lint_pass(Box::new({
         let format_args = format_args.clone();
-        move |tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx, format_args.clone()))
+        move |tcx: TyCtxt<'_>| Box::new(macros::restriction_in_macro::Pass::new(tcx, format_args.clone(), msrv))
     }));
     store.register_lints(&manual::manual_anonymous_impl::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_anonymous_impl::Pass::new(tcx, msrv))));
@@ -678,29 +693,29 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&manual::manual_drop_guard::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_drop_guard::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_from_utf8_lossy_owned::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_from_utf8_lossy_owned::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_from_utf8_lossy_owned::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_partition::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_partition::Pass::new(tcx))));
     store.register_lints(&manual::manual_path_is_empty::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_path_is_empty::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_path_is_empty::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_retain_back::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_retain_back::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_retain_back::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_set_operator::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_set_operator::Pass::new(tcx))));
     store.register_lints(&manual::manual_slice_as_array::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_slice_as_array::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_slice_as_array::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_type_changing_struct_update::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_type_changing_struct_update::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_upcast::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_upcast::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_upcast::Pass::new(tcx, msrv))));
     store.register_lints(&manual::manual_vec_from_fn::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(manual::manual_vec_from_fn::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(manual::manual_vec_from_fn::Pass::new(tcx, msrv))));
     store.register_lints(&patterns::manual_deref_pattern::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(patterns::manual_deref_pattern::Pass::new(tcx, msrv))));
     store.register_lints(&patterns::matching::Pass::lint_vec());
     store.register_late_lint_pass(Box::new({
         let format_args = format_args.clone();
-        move |tcx: TyCtxt<'_>| Box::new(patterns::matching::Pass::new(tcx, format_args.clone()))
+        move |tcx: TyCtxt<'_>| Box::new(patterns::matching::Pass::new(tcx, format_args.clone(), msrv))
     }));
     store.register_lints(&patterns::wildcard_workspace_enum_match_arm::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(patterns::wildcard_workspace_enum_match_arm::Pass::new(tcx))));
@@ -724,7 +739,7 @@ pub extern "Rust" fn register_lints(session: &rustc_session::Session, store: &mu
     store.register_lints(&representation::option_field_pairs::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::option_field_pairs::Pass::new(tcx))));
     store.register_lints(&representation::restated_constant::Pass::lint_vec());
-    store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::restated_constant::Pass::new(tcx))));
+    store.register_late_lint_pass(Box::new(move |tcx: TyCtxt<'_>| Box::new(representation::restated_constant::Pass::new(tcx, msrv))));
     store.register_lints(&representation::single_impl_trait::Pass::lint_vec());
     store.register_late_lint_pass(Box::new(|tcx: TyCtxt<'_>| Box::new(representation::single_impl_trait::Pass::new(tcx))));
     store.register_lints(&representation::stringified_uuid::Pass::lint_vec());

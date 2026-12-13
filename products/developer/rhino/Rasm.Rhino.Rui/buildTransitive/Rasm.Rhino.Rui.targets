@@ -2,9 +2,11 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Toolbars" Condition="'$(TargetExt)' == '.rhp'">
-        <_RhinoToolbarFile>$(IntermediateOutputPath)$(TargetName).rui</_RhinoToolbarFile>
-        <_RhinoToolbarReferences>$(IntermediateOutputPath)$(TargetName).rui.references</_RhinoToolbarReferences>
+        <_RhinoToolbarFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).rui'))</_RhinoToolbarFile>
+        <_RhinoToolbarReferences>$(_RhinoToolbarFile).references</_RhinoToolbarReferences>
         <_RhinoToolbarAbsent>$(_RhinoToolbarFile).absent</_RhinoToolbarAbsent>
+        <_RhinoToolbarTools>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(MSBuildThisFileName)'))</_RhinoToolbarTools>
+        <_RhinoToolbarHost>$([MSBuild]::ValueOrDefault('$(DOTNET_HOST_PATH)', 'dotnet'))</_RhinoToolbarHost>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -22,9 +24,16 @@
         </PropertyGroup>
     </Target>
 
-    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="SelectRhinoToolbarOutput" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
+    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="SelectRhinoToolbarOutput" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
         <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;@(RhinoToolbarWriter->'%(FullPath)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />
+        <ItemGroup>
+            <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" />
+            <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />
+        </ItemGroup>
+        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" UseHardlinksIfPossible="true" SkipUnchangedFiles="true">
+            <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+        </Copy>
+        <Exec Command="&quot;$(_RhinoToolbarHost)&quot; &quot;@(RhinoToolbarWriter->'$(_RhinoToolbarTools)%(Filename)%(Extension)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />
         <Touch Files="$(_RhinoToolbarAbsent)" AlwaysCreate="true" Condition="!Exists('$(_RhinoToolbarFile)')" />
         <Delete Files="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarFile)') and Exists('$(_RhinoToolbarAbsent)')" />
         <ItemGroup>

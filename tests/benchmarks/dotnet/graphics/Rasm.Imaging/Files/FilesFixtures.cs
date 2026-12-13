@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -27,17 +26,4 @@ internal static class FilesFixtures {
 
     internal static Seq<ExrLayer<PixelFrame>> Render(PixelExtent extent, int aovs)
         => s_aovs.Take(aovs).Map((aov, index) => new ExrLayer<PixelFrame>(aov.Name, Frame(extent, (uint)(301 + index)), aov.Channels)).Strict();
-
-    // --- [STREAMS]
-
-    extension(RecyclableMemoryStream stream) {
-        internal long Rewritten(Func<Stream, IO<Unit>> write) {
-            stream.Position = 0L;
-            stream.SetLength(0L);
-            write(stream).Run();
-            return stream.Length;
-        }
-
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
-    }
 }

@@ -3,24 +3,30 @@
 use core::cell::UnsafeCell as Cell; //~ needless_import_rename
 use core::cmp::{Reverse as Flipped, *}; //~ needless_import_rename
 use core::fmt::{self as format, Error, Write as _}; //~ needless_import_rename
-use core::hint::black_box;
-use core::mem::{drop as discard, take as taken}; //~ needless_import_rename
-use core::sync::atomic::{AtomicU32, Ordering as Atomic};
+extern crate core as language; //~ needless_import_rename
+
+#[rustfmt::skip]
+use core::hint::black_box as black_box; //~ needless_import_rename
+use core::mem::{
+    drop as discard, //~ needless_import_rename
+    take as taken,   //~ needless_import_rename
+};
+use core::sync::atomic::{AtomicU32, Ordering as Atomic}; //~ needless_import_rename
 use std::collections::BTreeMap as Map; //~ needless_import_rename
 use std::ffi::{self, OsStr};
-use std::io::{Error as IoError, ErrorKind, Result as IoResult};
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt as Native;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt as Native;
+use std::io::{
+    Error as IoError, //~ needless_import_rename
+    ErrorKind,
+    Result as IoResult, //~ needless_import_rename
+};
 use std::process::ExitCode;
 use std::sync::Arc as Shared; //~ needless_import_rename
-use std::time::Instant as Clock;
-use std::vec::Vec as Items;
+use std::time::Instant as Clock; //~ needless_import_rename
+use std::vec::Vec as Items; //~ needless_import_rename
 
 use ::tokio::fs::DirEntry;
 
-use self::tokio as runtime;
+use self::tokio as runtime; //~ needless_import_rename
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -55,7 +61,8 @@ const fn waited() -> bool {
 }
 
 fn shadowed() -> bool {
-    use core::time::Duration as Span;
+    #[cfg(all())]
+    use core::time::Duration as Span; //~ needless_import_rename
     #[derive(Debug)]
     struct Duration;
     Span::from_secs(1).is_zero() && format!("{Duration:?}").is_empty()
@@ -63,18 +70,18 @@ fn shadowed() -> bool {
 
 fn dropped() -> bool {
     use std::rc::*;
-    use std::sync::Weak as Detached;
+    use std::sync::Weak as Detached; //~ needless_import_rename
     Detached::<u8>::new().upgrade().is_none() && Weak::<u8>::new().upgrade().is_none()
 }
 
 fn ranked() -> bool { Flipped(1) < Reverse(0) && runtime::local() && size_of::<DirEntry>() > 0 }
 
-fn native() -> [usize; 2] { [Native::as_bytes(OsStr::new("x")).len(), ffi::OsString::new().len()] }
+fn native() -> [usize; 3] { [OsStr::new("x").len(), ffi::OsString::new().len(), usize::from(language::mem::needs_drop::<String>())] }
 
 fn parameter_shadow(drop: String) { discard(drop); }
 
 fn local_shadow() {
-    use core::mem::take as moved;
+    use core::mem::take as moved; //~ needless_import_rename
     let mut values = vec![1_u8];
     let take = values.len();
     black_box((moved(&mut values), take));
@@ -100,7 +107,7 @@ fn pattern_shadow(value: Option<String>) {
 fn generic_shadow<Vec>(value: Vec) -> (Vec, Items<u8>) { (value, Items::new()) }
 
 fn implicit_shadow<Write>(value: Write) -> Write {
-    use core::fmt::Write as TextWrite;
+    use core::fmt::Write as TextWrite; //~ needless_import_rename
     let mut text = String::new();
     let _ = text.write_str("x");
     let result: Write = value;
@@ -117,13 +124,13 @@ fn later_binding() {
 }
 
 fn nested_shadow(drop: String) {
-    use core::mem::drop as dismiss;
+    use core::mem::drop as dismiss; //~ needless_import_rename
     fn consume(value: String) { dismiss(value); }
     black_box((drop, consume));
 }
 
 fn nested_local_shadow() {
-    use core::mem::drop as release;
+    use core::mem::drop as release; //~ needless_import_rename
     let drop = String::new();
     fn consume(value: String) { release(value); }
     black_box((drop, consume));
@@ -141,8 +148,8 @@ fn main() -> ExitCode {
 }
 
 mod paired {
-    use std::fmt::Error as FormatError;
-    use std::io::Error as SystemError;
+    use std::fmt::Error as FormatError; //~ needless_import_rename
+    use std::io::Error as SystemError; //~ needless_import_rename
 
     pub(crate) fn joined(format: FormatError, io: &SystemError) -> bool { format == FormatError && io.raw_os_error().is_none() }
 }

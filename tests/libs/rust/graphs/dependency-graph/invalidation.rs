@@ -13,13 +13,13 @@ use crate::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn settled<'id, N, E>(mut propagation: Propagation<'_, 'id, N, E>, mut ready: Vec<Ready<'id>>, outcomes: &[Outcome]) -> (Vec<usize>, BTreeSet<usize>, BTreeMap<usize, Outcome>) {
-    let ran = gen {
-        while let Some(next) = ready.pop() {
+    let ran = iter::from_fn(|| {
+        ready.pop().map(|next| {
             let node = next.node.index();
-            yield node;
             ready.extend(propagation.finish(next, outcomes[node]));
-        }
-    }
+            node
+        })
+    })
     .collect();
     (ran, propagation.dirty().map(NodeIndex::index).collect(), propagation.outstanding().map(|(node, outcome)| (node.index(), outcome)).collect())
 }

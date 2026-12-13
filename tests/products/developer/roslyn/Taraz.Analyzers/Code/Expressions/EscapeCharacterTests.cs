@@ -28,7 +28,7 @@ public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacter
             internal static ReadOnlySpan<byte> Utf8 => "{|#8:\u001B|}[0m"u8;
             internal static string Interpolated(int code) => $"{|#9:\u001B|}[{code}m{|#10:\x1B|}[0m";
             internal static char HexCast => {|#11:(char)0x1B|};
-            internal static char DecimalCast => {|#12:(char)27|};
+            internal static char DecimalCast => {|#12:(char)27L|};
             internal static char Converted => {|#13:Convert.ToChar(27)|};
             internal static string Utf32 => {|#14:char.ConvertFromUtf32(27)|};
         }
@@ -46,7 +46,7 @@ public sealed class EscapeCharacterTests : CSharpCodeFixVerifier<EscapeCharacter
             Diagnostic().WithLocation(9).WithArguments(@"\u001B"),
             Diagnostic().WithLocation(10).WithArguments(@"\x1B"),
             Diagnostic().WithLocation(11).WithArguments("(char)0x1B"),
-            Diagnostic().WithLocation(12).WithArguments("(char)27"),
+            Diagnostic().WithLocation(12).WithArguments("(char)27L"),
             Diagnostic().WithLocation(13).WithArguments("Convert.ToChar(27)"),
             Diagnostic().WithLocation(14).WithArguments("char.ConvertFromUtf32(27)"),
         ],

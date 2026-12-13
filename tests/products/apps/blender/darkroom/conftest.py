@@ -10,8 +10,8 @@ from types import ModuleType, SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -64,7 +64,7 @@ def _wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, 
 
 
 def _stage(
-    darkroom: SimpleNamespace, config: PyOpenColorIO.Config, scene: bpy.types.Scene, plane: npt.NDArray[np.float32], values: Mapping[object, object], /, *, precision: object | None = None
+    darkroom: SimpleNamespace, config: PyOpenColorIO.Config, scene: bpy.types.Scene, plane: NDArray[numpy.float32], values: Mapping[object, object], /, *, precision: object | None = None
 ) -> object:
     height, width, channels = plane.shape
     buf = settled(darkroom.module("rasm.imaging.files.buffers").located(plane, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT))))
@@ -146,8 +146,8 @@ def _build_scene_proof(scene: bpy.types.Scene, artifacts: Path) -> SimpleNamespa
             assert (artifacts / source.stem / f"v{version:03}").is_dir()
             for path, frame, expected in zip(outputs, _DELIVERY, values):
                 x, y, _ = _MOTION[frame - 1]
-                actual = np.asarray(pixel_at(read_exr(path), x, y), dtype=np.float32)
-                wanted = np.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=np.float32)
+                actual = numpy.asarray(pixel_at(read_exr(path), x, y), dtype=numpy.float32)
+                wanted = numpy.asarray((2.0 * expected, 2.0 * expected, 2.0 * expected, 1.0), dtype=numpy.float32)
                 assert_pixels_close(actual, wanted, rtol=0.0, atol=0.004, artifacts=artifacts, label=f"v{version}-frame-{frame}")
 
     return SimpleNamespace(delivery=_DELIVERY, animate=animate, verify_delivery=verify_delivery)
@@ -172,7 +172,7 @@ def darkroom(addon: ModuleType, identity: object, ocio_config: PyOpenColorIO.Con
     workspace = Path(__file__).resolve().parents[5] / "libs/python/blender/pyproject.toml"
     pins = dict(pin.lower().split("==", 1) for pin in tomllib.loads(workspace.read_text(encoding="utf-8"))["tool"]["uv"]["constraint-dependencies"])
     host_python = Path(sys.base_prefix).resolve()
-    for distribution, module in (("numpy", np), ("opencolorio", PyOpenColorIO), ("openimageio", OpenImageIO)):
+    for distribution, module in (("numpy", numpy), ("opencolorio", PyOpenColorIO), ("openimageio", OpenImageIO)):
         assert Path(module.__file__).resolve().is_relative_to(host_python)
         assert module.__version__ == pins[distribution]
 

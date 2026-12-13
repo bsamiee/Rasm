@@ -91,6 +91,14 @@ public sealed class ValueFactoryOverloadTests : CSharpAnalyzerVerifier<ValueFact
 
             internal static int ExtraOption<T>(T seed, Func<T, int> read) => read(seed);
             internal static int ExtraOption<T>(Func<T> make, Func<T, int> read, int otherwise) => read(make()) + otherwise;
+
+            internal static int Exchange<T>(ref T seed, Func<T, int> read) {
+                int before = read(seed);
+                seed = default!;
+                return before;
+            }
+
+            internal static int Exchange<T>(Func<T> make, Func<T, int> read) => read(make());
         }
         """,
         Diagnostic().WithLocation(0).WithLocation(1).WithArguments("IContract.Apply", "seed", "make"),

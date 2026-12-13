@@ -27,8 +27,6 @@ public enum DrawerDragResolution: Equatable, Sendable {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct DrawerStops: Equatable, Sendable {
-    public static let defaultGripDepth: CGFloat = PanelMetrics.standard.drawerGripDepth
-
     public struct Stop: Equatable, Sendable {
         public let detent: DrawerExtent
         public let extent: CGFloat
@@ -47,11 +45,11 @@ public struct DrawerStops: Equatable, Sendable {
     private let preferredGripDepth: CGFloat
     private let allowsDismissal: Bool
 
-    public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = Self.defaultGripDepth) {
+    public init(_ detents: [DrawerExtent], selection: DrawerExtent, limit: CGFloat, allowsDismissal: Bool, gripDepth: CGFloat = PanelMetrics.standard.drawerGripDepth) {
         let safeLimit = limit.isFinite && limit > 0 ? limit : 0
         self.detents = detents
         self.selection = selection
-        self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : Self.defaultGripDepth
+        self.preferredGripDepth = gripDepth.isFinite && gripDepth >= 0 ? gripDepth : PanelMetrics.standard.drawerGripDepth
         self.allowsDismissal = allowsDismissal
         self.limit = safeLimit
 

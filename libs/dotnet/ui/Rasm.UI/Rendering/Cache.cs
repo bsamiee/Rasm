@@ -8,6 +8,8 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI.Rendering;
 
+using NodaTime;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface ISlot : IDisposable {
@@ -114,7 +116,7 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<MarkKey, Outline.Traced> Contours { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, Option<Marker> Marker, float Diameter, float Scale), Option<SKImage>> Sprites { get; } = new(static value => value.Iter(static image => image.Dispose()));
     internal Slot<MarkKey, Seq<SKVertices>> Meshes { get; } = new(static value => value.Iter(static vertices => vertices.Dispose()));
-    internal Slot<(Typeset Set, MarkKey Mark), Option<SKTextBlob>> Labels { get; } = new(static value => value.Iter(static blob => blob.Dispose()));
+    internal Slot<(Typeset Set, MarkKey Mark, float Offset), Option<SKTextBlob>> Labels { get; } = new(static value => value.Iter(static blob => blob.Dispose()));
     internal Slot<(SKSize Size, Corners Corners, float Smoothing, float Scale), Option<SKImage>> Mattes { get; } = new(static value => value.Iter(static image => image.Dispose()));
     internal Slot<FillKey, Option<SKImageFilter>> Filters { get; } = new(static value => value.Iter(static filter => filter.Dispose()));
     internal Slot<FillKey, Option<SKPaint>> Brushes { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
@@ -122,8 +124,8 @@ internal sealed class PaintCache : IDisposable {
     internal Slot<(LayoutNode Layout, SKColorF Color), SKPaint> Images { get; } = new(static value => value.Dispose());
     internal Slot<(LayoutNode Layout, SKImage Source, SKRect Target, SKSamplingOptions Sampling), Option<SKPaint>> Valued { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     internal Slot<(MarkKey Mark, Seq<SKPaint> Paints), SKPicture> Dots { get; } = new(static value => value.Dispose());
-    internal Slot<(MarkKey Mark, Option<Marker> Marker, SKColorF Color), SKPicture> Atlases { get; } = new(static value => value.Dispose());
-    internal Slot<(MarkKey Mark, Option<SKColorF> Lead), Option<SKPaint>> Fields { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
+    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<Marker> Marker, SKColorF Color), SKPicture> Atlases { get; } = new(static value => value.Dispose());
+    internal Slot<(LayoutNode Layout, MarkKey Mark, Option<SKColorF> Lead), Option<SKPaint>> Fields { get; } = new(static value => value.Iter(static paint => paint.Dispose()));
     private Slot<ArtKey, LoadedMedia> Arts { get; } = new(static value => value.Dispose());
     private Slot<(ImageSource.Encoded Source, SKSizeI Pixels), Decoded> Decoded { get; } = new(static value => value.Dispose());
     private Slot<(Shadow Shadow, SKColorF Color), SKPaint> Shadows { get; } = new(static value => value.Dispose());

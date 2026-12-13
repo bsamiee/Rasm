@@ -18,10 +18,7 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         .Any(static rule => rule.CustomTags.Contains(WellKnownDiagnosticTags.CompilationEnd, StringComparer.Ordinal));
 
     public CSharpCodeFixTest() {
-        ReferenceAssemblies = AdditionalMetadataReferences.Framework;
-        DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
-        TestState.DocumentationMode = DocumentationMode.Parse;
-        CompilerDiagnostics = CompilerDiagnostics.Warnings;
+        AdditionalMetadataReferences.Configure(this);
         CodeActionValidationMode = CodeActionValidationMode.Full;
         CodeFixTestBehaviors = s_compilationEnd ? CodeFixTestBehaviors.SkipLocalDiagnosticCheck : CodeFixTestBehaviors.None;
         SolutionTransforms.Add((solution, _) => AdditionalMetadataReferences.AddPackages(solution, PackageReferences));

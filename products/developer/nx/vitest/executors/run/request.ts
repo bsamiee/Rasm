@@ -3,7 +3,7 @@ import { extname, resolve } from 'node:path';
 import process, { env } from 'node:process';
 import { deserialize, serialize } from 'node:v8';
 import { Suite } from '@rasm/nx/benchmark/suite';
-import { Effect, type Record, Schema, Stream } from 'effect';
+import { Cause, Effect, type Record, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,10 +21,9 @@ class Request extends Schema.Opaque<Request>()(
         words: Schema.Array(Schema.String),
         maxWorkers: Schema.optionalKey(Schema.Int),
         benchmarkArtifacts: Schema.optionalKey(Schema.Boolean),
-        group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Schema.toType(Options) })),
+        group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Options })),
     }),
 ) {
-    static readonly Options = Options;
     static readonly Outcome = Schema.Union([
         Schema.Struct({
             ok: Schema.Literal(true),
@@ -55,10 +54,25 @@ class Request extends Schema.Opaque<Request>()(
             stderr: 'inherit',
             additionalFds: { fd3: { type: 'output' } },
         }).pipe(
-            Effect.map((handle) => handle.getOutputFd(3)),
-            Stream.unwrap,
-            Stream.runCollect,
-            Effect.map((chunks): unknown => deserialize(Buffer.concat(chunks))),
+            Effect.flatMap((handle) =>
+                Effect.zipWith(
+                    handle.getOutputFd(3).pipe(Stream.runCollect),
+                    handle.exitStatus.pipe(
+                        Effect.filterOrFail(
+                            (status) => status._tag === 'Exited' && status.code === 0,
+                            (status) => new Cause.UnknownError(status, 'Vitest runner did not exit successfully'),
+                        ),
+                    ),
+                    (chunks) => chunks,
+                    { concurrent: true },
+                ),
+            ),
+            Effect.flatMap((chunks) =>
+                Effect.try({
+                    try: (): unknown => deserialize(Buffer.concat(chunks)),
+                    catch: (cause) => new Cause.UnknownError(cause, 'Vitest runner did not return a readable result'),
+                }),
+            ),
             Effect.flatMap(Schema.decodeUnknownEffect(Request.Outcome)),
         );
     }, Effect.scoped);

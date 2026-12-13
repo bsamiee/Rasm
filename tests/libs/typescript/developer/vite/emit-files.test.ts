@@ -8,7 +8,7 @@ import { emitFiles } from '@rasm/vite/emit-files';
 import { Effect, Record } from 'effect';
 import { FetchHttpClient, HttpClient } from 'effect/http';
 import { build, createServer, type Plugin } from 'vite';
-import { assert, expect, it as base } from 'vitest';
+import { assert, expect, it } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ const bytes = (source: string | Uint8Array) => Array.from(typeof source === 'str
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base.extend('workspace', async ({}, { onCleanup }) => {
+const test = it.extend('workspace', async ({}, { onCleanup }) => {
     const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-assets-'));
     onCleanup(() => folder.remove());
     const root = join(folder.path, 'files');
@@ -30,7 +30,7 @@ const it = base.extend('workspace', async ({}, { onCleanup }) => {
     return { root, project: folder.path, entry: join(folder.path, 'entry.js'), url: pathToFileURL(`${root}/`) };
 });
 
-it('emits only matched files, retaining their relative names and original source bytes with no destination', async ({ workspace: { root, project, entry } }) => {
+test('emits only matched files, retaining their relative names and original source bytes with no destination', async ({ workspace: { root, project, entry } }) => {
     expect.assertions(2);
 
     const emitter: Plugin = {
@@ -54,7 +54,7 @@ it('emits only matched files, retaining their relative names and original source
     });
 });
 
-it.for([
+test.for([
     { consumer: 'client', ssr: false, expected: ['download/labels.txt', 'download/nested/profile.icc'] },
     { consumer: 'server', ssr: true, expected: [] },
 ])('emits destination assets only for the client environment ($consumer)', async ({ ssr, expected }, { workspace: { project, entry, url } }) => {
@@ -70,7 +70,7 @@ it.for([
     ).toStrictEqual(expected);
 });
 
-it('serves selected assets beneath the configured base and destination with their MIME type and no-cache policy', async ({ workspace: { project, url }, onTestFinished }) => {
+test('serves selected assets beneath the configured base and destination with their MIME type and no-cache policy', async ({ workspace: { project, url }, onTestFinished }) => {
     const server = await createServer({ configFile: false, root: project, base: '/application/', logLevel: 'silent', plugins: [emitFiles.plugin({ root: url, include: INCLUDE, dest: 'download', mimeTypes: { icc: 'application/vnd.iccprofile' } })], server: { host: '127.0.0.1', port: 0, watch: null } });
     onTestFinished(() => server.close());
     await server.listen();

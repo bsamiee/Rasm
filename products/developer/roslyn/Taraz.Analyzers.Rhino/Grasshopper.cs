@@ -15,7 +15,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThread
         HostTypes host = HostTypes.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ControlFlow flow = ControlFlow.For(compilation);
-        ImmutableArray<IMethodSymbol> ui = [.. Members(host.RhinoApp, "InvokeOnUiThread", "InvokeOnUiThreadAsync"),
+        ImmutableArray<IMethodSymbol> ui = [.. Members(host.RhinoApp, "InvokeOnUiThread", "InvokeOnUiThreadAsync", "InvokeAndWait"),
             .. Members(types.GetOrCreateTypeByMetadataName("Eto.Forms.Application"), "Invoke", "AsyncInvoke", "InvokeAsync")];
         ImmutableArray<IMethodSymbol> background = [.. Members(types.Resolved(typeof(Task)), nameof(Task.Run)),
             .. Members(types.Resolved(typeof(ThreadPool)), nameof(ThreadPool.QueueUserWorkItem), nameof(ThreadPool.UnsafeQueueUserWorkItem))];
@@ -45,7 +45,7 @@ public sealed class UiThreadReadAnalyzer() : RuleAnalyzer(Descriptors.s_uiThread
                     ConcurrentDictionary<IMethodSymbol, ImmutableArray<bool?>> summaries = new(SymbolEqualityComparer.Default);
                     ImmutableArray<bool?> Modes(IMethodSymbol method)
                         => summaries.GetOrAdd(method.OriginalDefinition, held => ledger.Bodies(held).FirstOrDefault() is { } body && flow.Find(body, token) is { } scope
-                            ? [.. scope.Reaches<bool?>(scope.Exits, (state, before) => {
+                            ? [.. scope.Reaches<bool?>(scope.ExitPoints(includeExceptional: held.MethodKind is not MethodKind.Constructor), (state, before) => {
                                 IOperation? latest = scope.Events[scope.States[state].Block].Take(before).Reverse().FirstOrDefault(operation =>
                                     operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property, Instance: { } receiver } }
                                     && Same(property, threading) && flow.Origins(new ControlFlow.Value(receiver, (scope, state)), token)

@@ -41,15 +41,11 @@ public struct Lockfile: Sendable {
 
     public let url: URL
     public let policy: Policy
-    public var stale: Duration { policy.stale }
-    public var update: Duration { policy.update }
 
-    public init(_ url: URL, policy: Policy) {
+    public init(_ url: URL, policy: Policy = .init()) {
         self.url = url
         self.policy = policy
     }
-
-    public init(_ url: URL, stale: Duration = .seconds(10), update: Duration? = nil) { self.init(url, policy: Policy(stale: stale, update: update)) }
 
     public static func withLocks<Value: Sendable, Failure: Error>(
         _ lockfiles: [Self], within deadline: Duration = .zero, clock: some Clock<Duration> & Sendable = ContinuousClock(), wallClock: @escaping @Sendable () -> Date = { .now },
@@ -59,7 +55,7 @@ public struct Lockfile: Sendable {
     ) async throws(AggregateError<FileError>) -> (outcome: Result<Value, Failure>, released: AggregateError<FileError>?) {
         let paths = lockfiles.compactMap { lock in FilePath(lock.url) }
         let validation: Result<Void, AggregateError<FileError>> =
-            switch lockfiles.first(where: { lock in lock.update <= .zero || lock.update >= lock.stale || FilePath(lock.url) == nil }) {
+            switch lockfiles.first(where: { lock in lock.policy.update <= .zero || lock.policy.update >= lock.policy.stale || FilePath(lock.url) == nil }) {
             case let invalid?: .failure(AggregateError(first: .init(.invalidPath(invalid.url))))
             case nil where paths.count != Set(paths).count: .failure(AggregateError(first: .init(.system(.invalidArgument, at: nil))))
             case nil: .success(())
@@ -68,7 +64,7 @@ public struct Lockfile: Sendable {
         let ordered = lockfiles.sorted { first, second in first.url.filePath.string < second.url.filePath.string }
         let holder = try await acquire(ordered, until: clock.now.advanced(by: deadline), clock: clock, wallClock: wallClock, releaseEvents: releaseEvents)
         let outcome: RaceOutcome<Value, Failure> =
-            switch ordered.map(\.update).min() {
+            switch ordered.map(\.policy.update).min() {
             case let interval?:
                 await Task.race { () async -> RaceOutcome<Value, Failure> in
                     .body(await Result { () async throws(Failure) -> Value in try await body() })
@@ -128,7 +124,7 @@ public struct Lockfile: Sendable {
         case let watched?:
             try await watched.closing(url) { descriptor async throws(FileError) in
                 let held = try FileError.catching(as: FileError.system(url.filePath)) { () throws(Errno) in try descriptor.stat() }
-                let remaining = Duration(held.st_mtim) + stale - .seconds(wallClock().timeIntervalSince1970)
+                let remaining = Duration(held.st_mtim) + policy.stale - .seconds(wallClock().timeIntervalSince1970)
                 switch remaining {
                 case ...Duration.zero: ()
                 default:
@@ -175,7 +171,7 @@ private struct Lock: Sendable {
     static func acquire(_ lockfile: Lockfile, now: Date) throws(FileError) -> Self {
         let url = lockfile.url
         do throws(FileError) { return try create(url) } catch  where error.reason.is(\.alreadyLocked) {
-            try reclaim(url, olderThan: .seconds(now.timeIntervalSince1970) - lockfile.stale)
+            try reclaim(url, olderThan: .seconds(now.timeIntervalSince1970) - lockfile.policy.stale)
             return try create(url)
         }
     }

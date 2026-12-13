@@ -11,6 +11,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "metal/compute_harness.hpp"
@@ -21,9 +22,9 @@ using rasm::test::metal::Buffer_binding;
 using rasm::test::metal::checked;
 using rasm::test::metal::Compute_failure;
 using rasm::test::metal::Compute_harness;
+using rasm::test::metal::Copy;
 using rasm::test::metal::Dispatch;
 using rasm::test::metal::Fill;
-using rasm::test::metal::Step;
 using rasm::test::metal::Texture_binding;
 using rasm::test::metal::upload_buffer;
 
@@ -70,9 +71,8 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
             },
         };
         const std::array<float, 1> scale{2.0F};
-        constexpr auto format = MTLPixelFormatRGBA32Float;
-        const auto input = checked(harness.texture(extent, format, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
-        const auto output = checked(harness.texture(extent, format, MTLTextureUsageShaderWrite));
+        const auto output = checked(harness.texture(extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+        const auto input = checked(harness.texture(extent, output.pixelFormat, MTLTextureUsageShaderRead, std::as_bytes(std::span{source})));
         const auto uniform = upload_buffer(harness, scale);
         const std::array buffers{Buffer_binding{.index = 0, .buffer = uniform}};
         const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = input}};
@@ -81,7 +81,8 @@ TEST_CASE("Compute harness creates, binds, and reads back shared 2D textures", "
             const auto [red, green, blue, alpha] = pixel;
             return std::array{red * scale[0], green * scale[0], blue * scale[0], alpha + 0.25F};
         }) | std::ranges::to<std::vector>();
-        REQUIRE_THAT(checked(harness.read_texture<std::array<float, 4>>(output, format)), Catch::Matchers::RangeEquals(expected));
+        REQUIRE_THAT(checked(harness.read_texture<std::array<float, 4>>(output)), Catch::Matchers::RangeEquals(expected));
+        REQUIRE_FALSE((harness.read_texture<std::array<std::uint32_t, 4>>(output)).has_value());
     }
 }
 
@@ -93,7 +94,7 @@ TEST_CASE("Compute harness orders Metal 4 commits in flight and reports each GPU
         const auto input = upload_buffer(harness, source);
         const auto output = upload_buffer(harness, initialized);
         const auto frame = [&](std::int32_t bias) {
-            const std::array<Step, 2> steps{
+            const std::array<std::variant<Dispatch, Fill, Copy>, 2> steps{
                 Fill{.buffer = output, .value = 0U},
                 Dispatch{
                     .entry = "compute_probe",
@@ -143,11 +144,11 @@ TEST_CASE("Compute harness classifies invalid function, grid, and binding reques
         CAPTURE(slot);
         const std::array valid{Buffer_binding{.index = 2, .buffer = buf}, Buffer_binding{.index = 5, .buffer = buf}, Buffer_binding{.index = 7, .buffer = buf}};
         const auto omitted = valid | std::views::filter([slot](const Buffer_binding& binding) { return binding.index != slot; }) | std::ranges::to<std::vector>();
-        const std::array<Step, 2> malformed{
+        const std::array<std::variant<Dispatch, Fill, Copy>, 2> malformed{
             Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = omitted},
             Dispatch{.entry = "compute_probe", .grid = MTLSizeMake(1, 1, 1), .buffers = {valid[0], valid[1], valid[2], Buffer_binding{.index = slot, .buffer = buf}}},
         };
-        std::ranges::for_each(malformed, [&](const Step& step) {
+        std::ranges::for_each(malformed, [&](const auto& step) {
             const auto result = harness.compile(std::span{&step, 1});
             REQUIRE_FALSE(result.has_value());
             CHECK(result.error().kind == Compute_failure::binding);

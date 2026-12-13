@@ -8,7 +8,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino.Shells/Rasm.Rhino.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Rasm.Rhino packs the generator for package consumers, and project references carry no analyzer assets -->
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" /> <!-- Rasm.RhinoCommon packs the generator for package consumers, and project references carry no analyzer assets -->
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

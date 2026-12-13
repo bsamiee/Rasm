@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using static Taraz.Analyzers.RulePages;
 
 namespace Taraz.Analyzers;
 
@@ -96,7 +97,7 @@ internal static class Descriptors {
         Categories.LanguageExt,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value. A thunk returning a local, parameter, or range variable that holds a `Fin` or `Either` lifts it as a value (`IO.lift(fin)`) wherever it sits.",
+        "An `IO` continuation that only projects a value uses `Map` or a query `let`. A continuation lifting an unchanged `Fin` or `Either` binding can lift the value directly. A standalone thunk keeps its failure deferred.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_mapFlatten = new(
@@ -209,6 +210,16 @@ internal static class Descriptors {
         "`Try.lift(<dispose>).Run()` discards the release failure and runs the release wherever the call sits, where `use` ties the release to the effect owning the resource.",
         Link());
 
+    internal static readonly DiagnosticDescriptor s_skippedFinalizer = new(
+        "TRZ1025",
+        "Evaluated IO failure skips its finalizer",
+        "`Finally` skips this evaluated failure. Register the cleanup with `use` in the owning `Bracket`, or defer the failing operation before attaching the finalizer.",
+        Categories.LanguageExt,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "`IO.fail` and a direct lift of a failed `Fin` or `Either` create evaluated failures. `Map`, `Bind`, and other operations can forward that failure without registering a finalizer.",
+        Link());
+
     internal static readonly DiagnosticDescriptor s_closedCatchAll = new(
         "TRZ1101",
         "Catch-all arm or conditional dispatch over a smart enum or union, call generated `Switch`",
@@ -249,6 +260,16 @@ internal static class Descriptors {
         "A search of `Items` repeats generated lookup when it checks an unchanged key with the smart enum's equality comparer.",
         Link());
 
+    internal static readonly DiagnosticDescriptor s_spanKeyLookup = new(
+        "TRZ1109",
+        "Smart enum key copied to a string",
+        "Pass the character span directly to `{0}`",
+        Categories.Thinktecture,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A generated smart enum can search its frozen lookup directly using a character span with the default or a built-in equality comparer.",
+        Link());
+
     internal static readonly DiagnosticDescriptor s_memberPathMapping = new(
         "TRZ1301",
         "Mapping method returns a source member path, map the property",
@@ -267,6 +288,16 @@ internal static class Descriptors {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Mappings in a `[Mapper]` class map success values, so a mapping returning or taking a LanguageExt result or effect, unwrapping one, or throwing moves failure into a layer that only reshapes data.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_redundantMemberMapping = new(
+        "TRZ1303",
+        "Explicit property mapping repeats Mapperly’s naming convention",
+        "Mapperly already maps `{0}` to `{1}` by name, remove the explicit mapping",
+        Categories.Mapperly,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A direct `MapProperty` assignment without conversion options is redundant when the mapper already resolves the same members under its naming strategy.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_singleReader = new(
@@ -351,14 +382,14 @@ internal static class Descriptors {
         "Overloads with the same other parameter types expose one generic input as both a value and a parameterless factory.",
         Link());
 
-    internal static readonly DiagnosticDescriptor s_renamedType = new(
+    internal static readonly DiagnosticDescriptor s_aliasDeclaration = new(
         "TRZ3014",
-        "Using alias renames a type or namespace, write its name at each use",
-        "`{0}` renames a {1}, use its declared name or underlying shape",
+        "Alias declaration, use the original name or type shape",
+        "`{0}` declares an alias, use the original name or type shape and resolve conflicts at the declaration or reference",
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "Use the original declaration or inferred shape, preserving a same-name alias that disambiguates imports.",
+        "Use the declared name or the original type shape. Resolve collisions in source declarations, namespace imports, or assembly references.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_foldedMember = new(
@@ -429,7 +460,117 @@ internal static class Descriptors {
         Categories.CSharp,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        "`global::` works around a project name hiding a package name, which the hiding declaration's rename resolves at its owner.",
+        "Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_clockProjection = new(
+        "TRZ3031",
+        "Clock projection restates a NodaTime API",
+        "Read the clock directly with `{0}`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A TimeProvider supplies an instant through GetCurrentInstant and a local zone through BclDateTimeZone.FromTimeZoneInfo. Use ToClock or ToZonedClock when the adapter itself is needed.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_quantityProjection = new(
+        "TRZ3033",
+        "Quantity materialized for its scalar value alone",
+        "Read the converted value directly with `{0}`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "The typed UnitsNet scalar conversion uses the same converter without constructing another quantity whose unit is discarded.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_uuidNamespace = new(
+        "TRZ3034",
+        "Standard UUID namespace restated as a Guid literal",
+        "Use `{0}.{1}.{2}` for this UUID namespace",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "UUIDNext exposes the standard IANA namespaces as Guid fields. Passing the matching field preserves the name-based UUID.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_windowProjection = new(
+        "TRZ3030",
+        "Sliding windows allocated for immediate projections",
+        "Pass the projection to `Window` and reuse one buffer across the traversal",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "SuperLinq's span-selector overload computes each result without allocating a separate list for every full window.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_coalescedStream = new(
+        "TRZ3029",
+        "Pooled stream coalesced for a whole-payload operation",
+        "Use `GetReadOnlySequence()` to {0} without coalescing the pooled blocks",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "RecyclableMemoryStream can read its blocks as a sequence. A payload snapshot needs only the copy into its final array. An incremental digest can append each segment within the stream lifetime.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_kdTreeCosine = new(
+        "TRZ3036",
+        "Cosine distance invalidates k-d tree pruning",
+        "Use a coordinate-monotone metric so the k-d tree cannot prune the nearest point",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Supercluster's k-d tree measures distance to the coordinate-clamped point of each subtree. Cosine distance at that point is not a lower bound for distances inside the subtree.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_graphPartition = new(
+        "TRZ3028",
+        "Graph materialized solely for its connected components",
+        "`{0}` retains every edge only to find connected components, union the pairs with `ForestDisjointSet<T>`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A local undirected graph used solely for a partition allocates adjacency that a disjoint set does not need. Register isolated vertices, union each pair, and derive component labels in input order.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_integralParity = new(
+        "TRZ3027",
+        "Integral parity restated, use the numeric predicate",
+        "`{0}` tests integral parity, write `{1}.{2}({3})`",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Use the numeric type's parity predicate when the comparison or pattern returns the same result for every possible remainder.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_svdVectors = new(
+        "TRZ3026",
+        "Singular vectors computed without a reader",
+        "Pass `computeVectors: false` to `Svd` when only singular values are used",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Math.NET can compute singular values without updating singular vectors. Rank, condition number, and spectral norm only need the singular values.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_tensorPredicate = new(
+        "TRZ3032",
+        "Numeric predicate restated over a contiguous buffer",
+        "Call `TensorPrimitives.{0}` over the numeric span{1}",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A tensor predicate applies the same built-in numeric test across a span without copying it or creating an enumerable and a predicate delegate.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_derivativeElement = new(
+        "TRZ3035",
+        "Derivative array copied for one coefficient",
+        "Read the coefficient with HyperJet's `{0}` member",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "HyperJet exposes individual gradient and Hessian coefficients on fixed-size dual numbers. Reading one coefficient directly avoids copying the entire derivative into an array.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_advancedBufferView = new(
@@ -460,6 +601,17 @@ internal static class Descriptors {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "A nonpublic static method adds indirection when it only forwards its parameters to another type and each call binds directly to the same target.",
+        Link(),
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    internal static readonly DiagnosticDescriptor s_duplicateBody = new(
+        "TRZ3037",
+        "Repeated method implementation",
+        "`{0}` repeats the implementation of `{1}`, share the implementation",
+        Categories.CSharp,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "Nonpublic methods in the same type need one implementation when their signatures and bound operations agree after renaming parameters and locals.",
         Link(),
         WellKnownDiagnosticTags.CompilationEnd);
 

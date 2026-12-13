@@ -77,6 +77,20 @@ local function refusedPath(message: String): Step = new Step {
   diagnostic_format = "gcc"
 }
 
+local function refusedPathsTest(refused: List<String>, accepted: List<String>): StepTest = new StepTest {
+  tmpdir = true
+  write { for (file in refused + accepted) { [file] = "" } }
+  after = "test '{{ files_list | length }}' -eq \(refused.length)"
+  expect {
+    code = 1
+    diagnostics {
+      for (file in refused) {
+        new { path = file; line = 1; column = 1; severity = "error" }
+      }
+    }
+  }
+}
+
 // String arrays of the TOML keys `keys` matches, as Pkl ships no TOML parser
 local function tomlStrings(text: String, keys: String): List<String> =
   Regex(#"(?ms)^(?:\#(keys))\s*=\s*\[(.*?)\]"#)
@@ -134,8 +148,24 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       check { command { argv = checker + List("{{files}}") } }
       fix { command { argv = checker + List("-fix", "{{files}}") } }
       diagnostic_format = "gcc"
+      tests =
+        let (inherited = super.tests)
+          new Mapping<String, StepTest> {
+            local fixture = "Layout.props"
+            local config = read("../.editorconfig").text
+            for (name, test in inherited) {
+              [name] = (test) {
+                write = new Mapping {
+                  [".editorconfig"] = config
+                  [fixture] = test.write["test.txt"]
+                }
+                expect { files = new Mapping { [fixture] = test.expect.files["test.txt"] } }
+              }
+            }
+          }
     }
     ["file-names"] {
+      local duplicateName = "file name matches folder name, rename it for its contents"
       glob = "**/*.cs"
       check = new CommandSpec {
         command = new Command {
@@ -144,21 +174,69 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
               "jq",
               "-nr",
               "--args",
-              #"[$ARGS.positional[] | select(split("/")[-2:] | "\(.[0]).cs" == .[1])] | (.[] | "\(.):1:1: error: file name matches folder name, rename it for its contents"), if length > 0 then "" | halt_error(1) else empty end"#,
+              #"[$ARGS.positional[] | select(split("/")[-2:] | "\(.[0]).cs" == .[1])] | (.[] | "\(.):1:1: error: \#(duplicateName)"), if length > 0 then "" | halt_error(1) else empty end"#,
+              "--",
               "{{files}}",
             )
         }
         effect = "read"
       }
       diagnostic_format = "gcc"
+      tests {
+        ["reports a matching parent under an option-like path"] {
+          local violation = "-drawing/Curve Fitting/Curve Fitting.cs"
+          tmpdir = true
+          write { [violation] = "namespace Drawing;\n" }
+          expect {
+            code = 1
+            diagnostics {
+              new {
+                path = violation
+                line = 1
+                column = 1
+                severity = "error"
+                message = duplicateName
+              }
+            }
+          }
+        }
+        ["accepts root files and names matching only an ancestor"] {
+          tmpdir = true
+          write {
+            ["Drawing.cs"] = "namespace Drawing;\n"
+            ["Drawing/Curves/Drawing.cs"] = "namespace Drawing.Curves;\n"
+          }
+        }
+      }
     }
     ["lib-folders"] = (refusedPath("catch-all folder, rename it for its domain concept")) {
       glob = "libs/**/{utils,helpers,common,misc,drivers,types,testing}/**/*"
+      tests {
+        ["selects catch-all folder components within libraries"] =
+          refusedPathsTest(
+            List("utils", "helpers", "common", "misc", "drivers", "types", "testing")
+              .map((folder) -> "libs/geometry/\(folder)/fields.ts")
+              + List("libs/geometry/utils/deep/fields.ts"),
+            List("libs/geometry/common-modes/fields.ts", "products/geometry/utils/fields.ts"),
+          )
+      }
     }
     ["typescript-paths"] = (
       refusedPath("path states no concept, rename the file or folder (errors.ts for errors)")
     ) {
       glob = List("**/{src,internal}/**/*.{ts,tsx,js}", "**/{index,error,failure,failures}.ts")
+      tests {
+        ["selects catch-all folders and generic TypeScript file names"] =
+          refusedPathsTest(
+            List("index", "error", "failure", "failures").map((name) -> "drawing/\(name).ts")
+              + List("src/brushes.ts", "drawing/src/panel.tsx", "drawing/internal/mesh/brushes.js"),
+            List(
+              "drawing/errors.ts",
+              "drawing/internal-tools/brushes.ts",
+              "drawing/internal/brushes.css",
+            ),
+          )
+      }
     }
     ["hk"] = Builtins.hk_validate
     ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
@@ -183,7 +261,7 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
           + anyDepth(
             (new json.Parser {}.parse(read("../.oxfmtrc.json").text) as Dynamic)
               .ignorePatterns
-              .toList()
+              .toList(),
           )
       depends = "ryl"
     }
@@ -260,7 +338,23 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       fix { command { argv = ryl + List("--fix", "{{files}}") } }
       diagnostic_format = "stylish"
     }
-    ["shellcheck"] = Builtins.shellcheck
+    ["shellcheck"] = (Builtins.shellcheck) {
+      // SC2250 can be enabled by the host, so the backtick cases use braced variables.
+      tests {
+        local function braced(source: String): String = source.replaceAll("\"$x\"", "\"${x}\"")
+        for (
+          name in
+            List("diff autofixable file", "diff file with unfixable findings", "fix good file")
+        ) {
+          [name] =
+            let (test = Builtins.shellcheck.tests[name])
+              (test) {
+                write { ["test.sh"] = braced(test.write["test.sh"]) }
+                expect { files { ["test.sh"] = braced(test.expect.files["test.sh"]) } }
+              }
+        }
+      }
+    }
     ["shfmt"] = (rechecked(Builtins.shfmt, List(".editorconfig"))) { depends = "shellcheck" }
     ["tombi"] = (rechecked(Builtins.tombi, List("pyproject.toml"))) {
       check {
@@ -286,13 +380,10 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       check { command { argv = stylelint + List("{{files}}") } }
       fix { command { argv = stylelint + List("--fix", "{{files}}") } }
       tests =
-        configuredTests(
-          super.tests,
-          new Mapping<String, String> {
-            [typescript.stylelintConfig] =
-              Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
-          },
-        )
+        configuredTests(super.tests, new Mapping<String, String> {
+          [typescript.stylelintConfig] =
+            Builtins.stylelint.tests["check bad file"].write["stylelint.config.mjs"]
+        })
     }
   }
 
@@ -313,7 +404,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
         }
 
         """
-      check { command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") } }
+      check {
+        command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") }
+      }
       check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
       fix { command { argv = formatter + List("--replace", "{{files}}") } }
       tests {
@@ -540,10 +633,9 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       }
       fix { command { argv = rustfmt + List("{{files}}") } }
       tests =
-        configuredTests(
-          super.tests,
-          new Mapping<String, String> { [config] = read("rustfmt.toml").text },
-        )
+        configuredTests(super.tests, new Mapping<String, String> {
+          [config] = read("rustfmt.toml").text
+        })
     }
   }
 
@@ -614,7 +706,29 @@ local lanes: Mapping<String, Mapping<String, Step>> = new {
       fix { command { argv = oxlint + List("--fix", "{{files}}") } }
       tests =
         configuredTests(
-          super.tests,
+          (super.tests) {
+            local file = "foo.ts"
+            local good = #"export const state = (value: unknown) => value ? "open" : "closed";"#
+            ["fix bad file"] {
+              write { [file] = good.replaceFirst("=> value", "=> Boolean(value)") }
+              expect { files { [file] = good } }
+            }
+            ["fix good file"] {
+              write { [file] = good }
+              expect { files { [file] = good } }
+            }
+            ["fix leaves suggestions unchanged"] {
+              local suggestion = "export const atMost = (x: number, y: number) => x === y || x < y;"
+              run = "fix"
+              tmpdir = true
+              write { [file] = suggestion }
+              expect {
+                code = 1
+                stdout = "oxc(double-comparisons)"
+                files { [file] = suggestion }
+              }
+            }
+          },
           new Mapping<String, String> {
             [typescript.oxlintConfig] = "export default { options: { denyWarnings: true } };\n"
           },
@@ -681,16 +795,52 @@ hooks {
   ["commit-msg"] {
     steps {
       ["conventional-commit"] {
+        shell = "bash -o errexit -o pipefail -c"
         check = new CommandSpec {
           command =
-            #"scopes="$(node -e 'process.stdout.write(Object.keys(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).nodes).join())' "${NX_WORKSPACE_DATA_DIRECTORY:-.nx/workspace-data}/project-graph.json" 2>/dev/null || nx show projects --json | jq -r 'join(",")')"; [ -n "$scopes" ] || { printf 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints\n' >&2; exit 1; }; hk util check-conventional-commit --allowed-scopes="$scopes" "{{commit_msg_file}}""#
+            #"""
+            scopes="$(node -e '
+              const scopes = Object.keys(require("@nx/devkit").readCachedProjectGraph().nodes);
+              scopes.length ? process.stdout.write(scopes.join(",")) : process.exitCode = 1;
+            ' 2>/dev/null)" ||
+              scopes="$(nx show projects --json | jq -er 'select(length > 0) | join(",")')" || {
+                printf '%s\n' 'commit-msg: no project list, as the Nx graph does not load: run nx show projects and fix the error it prints' >&2
+                exit 1
+              }
+            exec hk util check-conventional-commit --allowed-scopes="$scopes" -- "{{commit_msg_file}}"
+            """#
           effect = "read"
         }
       }
       ["breaking-marker"] {
         check = new CommandSpec {
-          command =
-            #"! rg --no-config -qU '\A[^\s():!]+([^\S\n]*\(.+\))?!: |^([^#].*)?BREAKING CHANGE:' "{{commit_msg_file}}" || { printf 'commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x\nfix: subject without ! before the colon, body without BREAKING CHANGE:\n' >&2; exit 1; }"#
+          command = new Command {
+            argv =
+              List(
+                "node",
+                "--eval",
+                #"""
+                const { execFileSync } = require("node:child_process");
+                const { readFileSync } = require("node:fs");
+                const { parseConventionalCommitsMessage } = require("nx/src/command-line/release/utils/git");
+                const raw = readFileSync(process.argv[1]);
+                const message = execFileSync("git", ["stripspace", "--strip-comments"], {
+                  input: raw, encoding: "utf8", maxBuffer: raw.length + 1,
+                });
+                const [subject, ...body] = message.split("\n\n");
+                const marker = "BREAKING CHANGE:";
+                const breaking = parseConventionalCommitsMessage(subject.trimEnd().replaceAll("\n", " ")).breaking
+                  || body.some(paragraph => paragraph.includes(marker));
+                if (breaking) {
+                  console.error("commit-msg: breaking marker refused\ncause: nx release turns a breaking commit into a minor bump at 0.x"
+                    + "\nfix: omit ! before the subject colon and " + marker + " from the body");
+                  process.exitCode = 1;
+                }
+                """#,
+                "--",
+                "{{commit_msg_file}}",
+              )
+          }
           effect = "read"
         }
       }

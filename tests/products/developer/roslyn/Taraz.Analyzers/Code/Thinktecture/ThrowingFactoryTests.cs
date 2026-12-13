@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactoryAnalyzer> {
     [Fact]
-    public Task ReportsCreateAndCustomFactoryOnCallerDataButNotLiteralsNonValidatingTypesValidateOrStaticInitializers() => VerifyThinktectureAnalyzerAsync(
+    public Task ReportsGeneratedThrowingFactoriesOnCallerData() => VerifyThinktectureAnalyzerAsync(
         """
         using LanguageExt;
         using Thinktecture;
@@ -33,8 +33,18 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
         [ValueObject<int>]
         internal sealed partial class UnvalidatedTag;
 
+        [ValueObject<int>(SkipFactoryMethods = true)]
+        internal sealed partial class Saturated {
+            internal static Saturated Create(int value) => new(int.Max(value, 0));
+            internal static ValidationError? Validate(int value, out Saturated result) {
+                result = Create(value);
+                return null;
+            }
+            internal static int ValidateFactoryArguments(string text) => int.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         internal sealed class Meter(long total) {
-            internal static readonly Seq<Progress> Units = Seq(1, 2).Map(x => Progress.Create(x, 1));
+            internal static readonly Seq<Progress> Units = Seq(0, 1).Map(x => Progress.Create(x, 1));
 
             internal Progress Reported(int value) => {|#0:Progress.Create(value, total)|};
 
@@ -49,7 +59,9 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
 
             internal static UnvalidatedTag Unvalidated(int raw) => UnvalidatedTag.Create(raw);
 
-            internal static Seq<Progress> Whole => Seq(1, 2).Map(x => Progress.Create(x, 1));
+            internal static Saturated LowerBounded(int raw) => Saturated.Create(raw);
+
+            internal static Seq<Progress> Whole => Seq(0, 1).Map(x => Progress.Create(x, 1));
 
             internal static Option<Progress> Checked(long value, long total) => Progress.Validate(value, total, out Progress? item) is null ? Optional(item) : None;
         }
@@ -59,7 +71,7 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
         Diagnostic().WithLocation(2).WithArguments("CustomAmount.Make", "`amount` from the caller", "return `Fin<CustomAmount>` through `Validate`"));
 
     [Fact]
-    public Task ReportsThrowCreateGetParseAndExplicitCastsInsideValidationHookButNotValidateOrConstructorCheck() => VerifyThinktectureAnalyzerAsync(
+    public Task ReportsThrowingOperationsInsideFactoryValidation() => VerifyThinktectureAnalyzerAsync(
         """
         using System;
         using System.Globalization;
@@ -128,7 +140,7 @@ public sealed class ThrowingFactoryTests : CSharpAnalyzerVerifier<ThrowingFactor
     [Fact]
     public Task IgnoresCreateOnCallerDataWithoutALanguageExtReference() => VerifyAsync(new() {
         Generators = AdditionalMetadataReferences.Generators,
-        PackageReferences = AdditionalMetadataReferences.Without("LanguageExt.Core.dll"),
+        PackageReferences = AdditionalMetadataReferences.Without(typeof(Fin<>).Assembly),
         TestCode = """
             using Thinktecture;
 

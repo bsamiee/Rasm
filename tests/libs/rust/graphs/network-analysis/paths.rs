@@ -36,18 +36,34 @@ fn radius_rejects_cheaper_queued_path_without_losing_feasible_successors() -> Re
 #[case::at_relative_limit(Some(0.05), 2.0, &[2, 3])]
 fn tolerance_retains_eligible_paths_without_changing_minimum_cost(#[case] tolerance: Option<f64>, #[case] paths: f64, #[case] predecessors: &[usize]) -> Result<(), Failure> {
     let network = positive_graph::<Directed>(4, &[(0, 1, 4.0), (0, 2, 4.0), (1, 3, 6.0), (2, 3, 6.5)])?;
-    let reached = catchment(
-        &network,
-        NodeIndex::new(0),
-        |edge| *edge.weight(),
-        |_, cost| cost,
-        Catchment { tolerance: tolerance.map(StrictlyPositiveFinite::new).transpose()?, .. },
-    )?;
+    let reached = catchment(&network, NodeIndex::new(0), |edge| *edge.weight(), |_, cost| cost, Catchment { tolerance: tolerance.map(StrictlyPositiveFinite::new).transpose()?, .. })?;
     let target = &reached[&NodeIndex::new(3)];
     approx::assert_relative_eq!(target.distance, 10.0);
     approx::assert_relative_eq!(target.extent, 10.0);
     approx::assert_relative_eq!(target.paths, paths);
     assert_eq!(target.predecessors.iter().map(|edge| edge.id().index()).collect::<BTreeSet<_>>(), predecessors.iter().copied().collect());
+    Ok(())
+}
+
+#[rstest::rstest]
+#[case::unbounded(None, 2.0)]
+#[case::room_for_both(Some(11.5), 2.0)]
+#[case::one_prefix_runs_out_of_room(Some(11.0), 1.0)]
+fn tolerated_prefixes_keep_their_extent_through_the_next_leg(#[case] radius: Option<f64>, #[case] paths: f64) -> Result<(), Failure> {
+    let network = positive_graph::<Directed>(5, &[(0, 1, 4.0), (0, 2, 4.0), (1, 3, 6.0), (2, 3, 6.5), (3, 4, 1.0)])?;
+    let reached = catchment(
+        &network,
+        NodeIndex::new(0),
+        |edge| *edge.weight(),
+        |_, cost| cost,
+        Catchment { radius: radius.map(PositiveFinite::new).transpose()?, tolerance: Some(as_const!(StrictlyPositiveFinite, 0.05)), .. },
+    )?;
+    approx::assert_relative_eq!(reached[&NodeIndex::new(3)].paths, 2.0);
+    let target = &reached[&NodeIndex::new(4)];
+    approx::assert_relative_eq!(target.distance, 11.0);
+    approx::assert_relative_eq!(target.extent, 11.0);
+    approx::assert_relative_eq!(target.paths, paths);
+    assert_eq!(target.predecessors.iter().map(EdgeRef::id).collect::<Vec<_>>(), vec![EdgeIndex::new(4)]);
     Ok(())
 }
 
@@ -116,25 +132,26 @@ fn radius_pruning_uses_discovered_nodes_extent_even_when_distance_overflows() ->
 
 #[property_test]
 fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
-    #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, 1_u16..6), 0..10)] edges: Vec<(usize, usize, u16)>,
+    #[strategy = proptest::collection::vec((0_usize..5, 0_usize..5, (1_u16..6, 0_u16..6)), 0..13)] edges: Vec<(usize, usize, (u16, u16))>,
     #[strategy = 0_u16..13] radius: u16,
 ) {
     let network = graph::<_, Directed>(5, &edges);
     let reached = catchment(
         &network,
         NodeIndex::new(0),
-        |edge| PositiveFinite::from(*edge.weight()),
-        |_, cost| cost,
+        |edge| PositiveFinite::from(edge.weight().0),
+        |edge, _| PositiveFinite::from(edge.weight().1),
         Catchment { radius: Some(PositiveFinite::from(radius)), .. },
     )?;
-    let walks = iter::successors(Some(vec![(0_usize, 0_u32, 1_usize, None)]), |previous| {
+    let walks = iter::successors(Some(vec![(0_usize, 0_u32, 0_u32, 1_usize, None)]), |previous| {
         Some(
             previous
                 .iter()
-                .flat_map(|&(at, spent, seen, _)| {
-                    edges.iter().enumerate().filter_map(move |(index, &(from, to, step))| {
+                .flat_map(|&(at, spent, covered, seen, _)| {
+                    edges.iter().enumerate().filter_map(move |(index, &(from, to, (step, span)))| {
                         let cost = spent + u32::from(step);
-                        (from == at && seen & (1 << to) == 0 && cost <= u32::from(radius)).then_some((to, cost, seen | (1 << to), Some(index)))
+                        let extent = covered + u32::from(span);
+                        (from == at && seen & (1 << to) == 0 && extent <= u32::from(radius)).then_some((to, cost, extent, seen | (1 << to), Some(index)))
                     })
                 })
                 .collect(),
@@ -145,15 +162,19 @@ fn radius_and_path_multiplicity_match_enumerated_bounded_simple_walks(
     .collect::<Vec<_>>();
     let wanted = (0..5)
         .filter_map(|node| {
-            let cost = walks.iter().filter(|&&(target, ..)| target == node).map(|&(_, spent, _, _)| spent).min()?;
+            let cost = walks.iter().filter(|&&(target, ..)| target == node).map(|&(_, spent, ..)| spent).min()?;
             let shortest = walks.iter().filter(|&&(target, spent, ..)| target == node && spent == cost).collect::<Vec<_>>();
-            Some(u32::try_from(shortest.len()).map(|count| (node, (f64::from(cost), f64::from(count), shortest.iter().filter_map(|&&(_, _, _, last)| last).collect::<BTreeSet<_>>()))))
+            let extent = shortest.iter().map(|&&(_, _, extent, ..)| extent).min()?;
+            Some(
+                u32::try_from(shortest.len())
+                    .map(|count| (node, (f64::from(cost), f64::from(extent), f64::from(count), shortest.iter().filter_map(|&&(_, _, _, _, last)| last).collect::<BTreeSet<_>>()))),
+            )
         })
         .try_collect::<BTreeMap<_, _>>()?;
     prop_assert_eq!(reached.keys().map(|node| node.index()).collect::<BTreeSet<_>>(), wanted.keys().copied().collect::<BTreeSet<_>>());
-    wanted.into_iter().try_for_each(|(node, (cost, count, predecessors))| {
+    wanted.into_iter().try_for_each(|(node, (cost, extent, count, predecessors))| {
         let found = reached.get(&NodeIndex::new(node)).ok_or_else(|| TestCaseError::fail("bounded path missing"))?;
-        prop_assert_eq!((found.distance.to_bits(), found.extent.to_bits(), found.paths.to_bits()), (cost.to_bits(), cost.to_bits(), count.to_bits()));
+        prop_assert_eq!((found.distance.to_bits(), found.extent.to_bits(), found.paths.to_bits()), (cost.to_bits(), extent.to_bits(), count.to_bits()));
         prop_assert_eq!(found.predecessors.iter().map(|edge| edge.id().index()).collect::<BTreeSet<_>>(), predecessors);
         Ok(())
     })?;

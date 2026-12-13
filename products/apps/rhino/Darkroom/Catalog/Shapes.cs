@@ -92,7 +92,7 @@ internal sealed record Lightning(
     ShapeStyle Style, GeneratedLayer Layer, int Seed, Timing Timing, Hold Hold) : IPixelStage<Lightning> {
     public static Lightning Default { get; } = new(
         FieldPlacement.Default, ShortSideLength.Create(1f / 2f), ShortSideLength.Create(0.01f / (5f - (4.5f * 0.5f)) * ReferenceFrame.GreaterSide), ProceduralField.Bolt.Levels, 0.5f, 3, 0.4f,
-        Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(Duration.FromMilliseconds(50)));
+        Angle.FromRadians(0.5d), 0.5f, 1f / 0.05f, ShapeStyle.Default, GeneratedLayer.Added with { Exposure = 3f }, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromMilliseconds(50)));
 
     public static Fin<Option<PixelPass>> Pass(Lightning state, PixelPass input, PassContext context)
         => (Frame: state.Placement.Frame(context.Extent), Seed: NoiseStream.Lightning.Seed(state.Seed)) switch {

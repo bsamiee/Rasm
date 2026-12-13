@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-A guard and a field read split one case analysis into 2 steps that can drift apart, and the field name repeats what the variant already states. `match` of the variant's module folds both arms and hands each its payload.
+Guard tests followed by field reads repeat the variant check that `match` performs. `match` hands each arm its payload. The rule checks both branches of `Result` and `Exit`, including negated or reversed guards. Branches that need the whole narrowed object keep their guard.
 
 For an `Option` or successful `Result` with a nullish fallback, `getOrUndefined` and `getOrNull` read the payload directly.
 

@@ -214,8 +214,8 @@ internal sealed record Shake(Vector2 Amplitude, Angle Rotation, float Zoom, floa
     public bool Still => (Amplitude, Rotation, Zoom) == (Default.Amplitude, Default.Rotation, Default.Zoom);
 }
 
-internal sealed record ShutterMotion(Shake Shake, Duration Shutter, float Position) {
-    public static ShutterMotion Default { get; } = new(Shake.Default, Duration.Zero, 0.5f);
+internal sealed record ShutterMotion(Shake Shake, NodaTime.Duration Shutter, float Position) {
+    public static ShutterMotion Default { get; } = new(Shake.Default, NodaTime.Duration.Zero, 0.5f);
 
     public Fin<Func<double, WarpSample>> Path(Pose motion, Matrix3x2 placed, Resampling resampling, PassContext context)
         => PoseShake.Validated(Shake.Rate, Shake.Amplitude, (float)Shake.Rotation.Radians, Shake.Zoom, Shake.Octaves, NoiseStream.CameraShake.Seed(Shake.Seed)).Map(Func<double, WarpSample> (shake) =>
@@ -235,7 +235,7 @@ internal sealed record AffineTransform(
     public static AffineTransform Default { get; } = new(
         Vector2.Zero, Angle.Zero, Vector2.One, Angle.Zero, Angle.Zero, new Vector2(0.5f), Vector2.Zero, Angle.Zero, 1f, ShutterMotion.Default, Resampling.Default);
 
-    private bool Swept => (Travel, Turn, Zoom) != (Default.Travel, Default.Turn, Default.Zoom) || (Motion.Shutter != Duration.Zero && !Motion.Shake.Still);
+    private bool Swept => (Travel, Turn, Zoom) != (Default.Travel, Default.Turn, Default.Zoom) || (Motion.Shutter != NodaTime.Duration.Zero && !Motion.Shake.Still);
 
     private bool Placed => (Offset, Rotation, Scale, SkewX, SkewY) != (Default.Offset, Default.Rotation, Default.Scale, Default.SkewX, Default.SkewY);
 

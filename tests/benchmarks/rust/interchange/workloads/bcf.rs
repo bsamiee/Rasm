@@ -3,8 +3,9 @@ use std::io::{Cursor, Write as _};
 
 use itertools::{Either, Itertools as _, iproduct};
 use nalgebra::Vector3;
+use newtype_uuid::TypedUuid;
 use nonempty_collections::NEVec;
-use rasm_bcf::{BcfError, IfcGuid, Issues, Projection, Topic, TopicUuid, Uuid, ViewpointUuid, merge, newest, read, write};
+use rasm_bcf::{BcfError, IfcGuid, Issues, Projection, Topic, Uuid, Viewpoint, merge, newest, read, write};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use strum::VariantArray as _;
 use uom::si::angle::degree;
@@ -65,9 +66,7 @@ impl Side {
 
     fn description(self, index: u32) -> String { format!("Floor {index} as {} states it", <&str>::from(self)) }
 
-    fn viewpoints(self, index: u32) -> impl Iterator<Item = ViewpointUuid> {
-        (self.first_shot()..self.first_shot() + VIEWPOINTS).map(move |shot| ViewpointUuid::from_bytes(viewpoint_id(index, shot).into_bytes()))
-    }
+    fn viewpoints(self, index: u32) -> impl Iterator<Item = TypedUuid<Viewpoint>> { (self.first_shot()..self.first_shot() + VIEWPOINTS).map(move |shot| viewpoint_id(index, shot)) }
 
     fn stated(self, first: u32, issues: &Issues) -> Issues {
         let topics = iter::zip(first.., issues.topics.values())
@@ -79,7 +78,7 @@ impl Side {
                     viewpoints: iter::zip(self.viewpoints(index), topic.viewpoints.values().cloned()).collect(),
                     ..topic.clone()
                 };
-                (topic_key(index), stated)
+                (topic_id(index), stated)
             })
             .collect();
         must(Issues::new(issues.project.clone(), issues.extensions.clone(), issues.documents.clone(), topics).map_err(|errors| Refused::joined("restated issues", errors)))
@@ -115,7 +114,9 @@ impl Archive {
                 })
                 .to_string();
             let markup = format!(
-                r#"<Markup><Topic Guid="{topic}" TopicType="Clash" TopicStatus="Open"><Title>Façade &amp; structure 東京</Title><CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor><Description>Inspect floor {index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"#
+                "<Markup><Topic Guid=\"{topic}\" TopicType=\"Clash\" TopicStatus=\"Open\"><Title>Façade &amp; structure 東京</Title>\
+                 <CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>coordinator@example.com</CreationAuthor>\
+                 <Description>Inspect floor {index}</Description><Viewpoints>{references}</Viewpoints></Topic></Markup>"
             );
             iter::once((format!("{topic}/markup.bcf"), markup)).chain((0..VIEWPOINTS).map(move |shot| (format!("{topic}/{}.bcfv", viewpoint_id(index, shot)), visualization(view, index, shot))))
         });
@@ -170,7 +171,7 @@ impl Exchange {
         let merged = found.as_ref().map_err(|errors| Refused::joined("BCF merge", errors))?;
         let first = self.overlap.offset(self.topics);
         let total = first + self.topics;
-        Refused::unless(merged.topics.keys().copied().eq((0..total).map(topic_key)), "topics are the union by GUID, held ones first")?;
+        Refused::unless(merged.topics.keys().copied().eq((0..total).map(topic_id)), "topics are the union by GUID, held ones first")?;
         let descriptions = Iterator::try_collect::<Vec<_>>(&mut iter::zip(0.., merged.topics.values()).map(|(index, topic)| {
             let sides = [(Side::Held, 0..self.topics), (Side::Incoming, first..total)].into_iter().filter(|(_, stated)| stated.contains(&index)).map(|(side, _)| side).collect::<Vec<_>>();
             let winner = match sides.as_slice() {
@@ -222,11 +223,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
     reads.chain(writes).chain(merges)
 }
 
-fn topic_id(index: u32) -> Uuid { Uuid::from_u128(u128::from(index) + 1) }
+fn topic_id(index: u32) -> TypedUuid<Topic> { TypedUuid::from_u128(u128::from(index) + 1) }
 
-fn topic_key(index: u32) -> TopicUuid { TopicUuid::from_bytes(topic_id(index).into_bytes()) }
-
-fn viewpoint_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
+fn viewpoint_id(index: u32, shot: u32) -> TypedUuid<Viewpoint> { TypedUuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
 
 fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + shot)) }
 
@@ -240,18 +239,21 @@ fn visualization(view: View, index: u32, shot: u32) -> String {
     let clipping = match view {
         View::Camera => String::new(),
         View::Clipping => format!(
-            "<ClippingPlanes><ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane><ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
+            "<ClippingPlanes><ClippingPlane><Location><X>{index}</X><Y>0</Y><Z>0</Z></Location><Direction><X>2</X><Y>0</Y><Z>0</Z></Direction></ClippingPlane>\
+             <ClippingPlane><Location><X>{index}</X><Y>10</Y><Z>20</Z></Location><Direction><X>0</X><Y>-3</Y><Z>0</Z></Direction></ClippingPlane></ClippingPlanes>"
         ),
     };
     format!(
-        r#"<VisualizationInfo Guid="{id}"><Components><Selection><Component IfcGuid="{component}"/></Selection></Components><{camera}><CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection><CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"#
+        "<VisualizationInfo Guid=\"{id}\"><Components><Selection><Component IfcGuid=\"{component}\"/></Selection></Components><{camera}>\
+         <CameraViewPoint><X>{index}</X><Y>{shot}</Y><Z>30</Z></CameraViewPoint><CameraDirection>{direction}</CameraDirection>\
+         <CameraUpVector><X>0</X><Y>1</Y><Z>0</Z></CameraUpVector>{projection}<AspectRatio>1.5</AspectRatio></{camera}>{clipping}</VisualizationInfo>"
     )
 }
 
 fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
     Refused::equal(u32::try_from(issues.topics.len()).or_refuse("topic count")?, topics, "one topic per markup entry")?;
     let facts = Iterator::try_collect::<Vec<_>>(&mut (0..topics).map(|index| {
-        let topic = issues.topics.get(&topic_key(index)).or_refuse("topic of every markup GUID")?;
+        let topic = issues.topics.get(&topic_id(index)).or_refuse("topic of every markup GUID")?;
         let description = format!("Inspect floor {index}");
         Refused::unless(
             topic.title.as_str() == TITLE
@@ -263,7 +265,7 @@ fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
         )?;
         Refused::equal(u32::try_from(topic.viewpoints.len()).or_refuse("viewpoint count")?, VIEWPOINTS, "viewpoints per topic")?;
         Iterator::try_collect::<Vec<_>>(&mut (0..VIEWPOINTS).map(|shot| {
-            let viewpoint = topic.viewpoints.get(&ViewpointUuid::from_bytes(viewpoint_id(index, shot).into_bytes())).or_refuse("viewpoint of every reference")?;
+            let viewpoint = topic.viewpoints.get(&viewpoint_id(index, shot)).or_refuse("viewpoint of every reference")?;
             let visualization = viewpoint.visualization.as_ref().or_refuse("visualization of every viewpoint")?;
             let selected = match visualization.components.selection.as_slice() {
                 [component] => component.reference.as_ref().left().copied(),

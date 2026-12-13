@@ -112,9 +112,11 @@ def test_stubs_hook_generates_valid_syntax_pyopencolorio_stubs(hook_module: type
     try:
         placed = build_data["force_include"]
         assert isinstance(placed, dict)
+        ((generated, name),) = placed.items()
+        assert isinstance(generated, str)
+        assert name == "PyOpenColorIO-stubs"
         assert build_data["force_include_editable"] == placed
-        root = Path(next(iter(placed)))
-        assert placed[str(root)] == "PyOpenColorIO-stubs"
+        root = Path(generated)
         stubs = sorted(root.rglob("*.pyi"))
         assert stubs
         sources = tuple((stub, stub.read_text(encoding="utf-8")) for stub in stubs)

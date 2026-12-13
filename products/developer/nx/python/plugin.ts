@@ -1,13 +1,14 @@
+import { lstatSync, opendirSync, readlinkSync } from 'node:fs';
 import { basename, join, posix, resolve } from 'node:path';
-import { env } from 'node:process';
+import { argv, env } from 'node:process';
 import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
-import { quoteShellArg } from '@nx/devkit/internal';
+import { hashObject, quoteShellArg } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { inc, major, minor, minSatisfying, RANGE_PATTERN } from '@renovatebot/pep440';
-import { Array, Effect, FileSystem, Function, Glob, identity, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Function, Glob, identity, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -23,14 +24,6 @@ const BENCHMARKS = 'bench_*.py';
 const DISCOVERY_ENVIRONMENT = ['UV_CONFIG_FILE', 'UV_NO_CONFIG', 'UV_PREVIEW_FEATURES', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE'];
 const UV_ENVIRONMENT = [...DISCOVERY_ENVIRONMENT, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS', 'UV_CACHE_DIR', 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
 const METADATA_VERSION = 'preview';
-const EDITABLE_LINKS = `const { lstatSync, readdirSync, readlinkSync } = require('node:fs');
-const { join } = require('node:path');
-const directory = process.argv[1];
-const entry = lstatSync(directory, { throwIfNoEntry: false });
-const links = entry?.isSymbolicLink() ? [directory] : entry?.isDirectory()
-    ? readdirSync(directory, { recursive: true, withFileTypes: true }).filter((item) => item.isSymbolicLink()).map(({ parentPath, name }) => join(parentPath, name))
-    : [];
-console.log(JSON.stringify(links.toSorted().map((path) => [path, readlinkSync(path)])));`.replaceAll('\n', ' ');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -274,10 +267,11 @@ const plugin = Plugin({
                                 const selection = allPackages ? ['--all-packages'] : ['--package', member.name];
                                 const groups = group === undefined ? [] : (allPackages ? workspaceGroups : [group]).filter(({ name }) => name === group.name).map(Struct.get('id'));
                                 const selected = shadowed ? members.map(Struct.get('id')).flatMap(extras) : entryIds;
-                                const importInputs = Array.dedupe(Iterator.from(reach([...selected, ...groups])).flatMap((id) => manifests[id]?.editables ?? [])).flatMap((directory) => [
-                                    NxWorkspace.fileset(directory, '**', '*'),
-                                    { runtime: ['node', '--eval', EDITABLE_LINKS, '--', directory].map(quoteShellArg).join(' ') },
-                                ]);
+                                const editables = Array.dedupe(Iterator.from(reach([...selected, ...groups])).flatMap((id) => manifests[id]?.editables ?? [])).toSorted();
+                                const importInputs = [
+                                    ...editables.map((directory) => NxWorkspace.fileset(directory, '**', '*')),
+                                    ...(editables.length > 0 ? [{ runtime: ['node', context.relativize(import.meta.filename), ...editables].map(quoteShellArg).join(' ') }] : []),
+                                ];
                                 const loads = Array.some<string>((kind) => !kind.endsWith('.plugins') || kind === `${tool}.plugins`);
                                 const plugins = groups.flatMap(dependencies).filter((id) => {
                                     const declaring = manifests[id]?.project;
@@ -553,9 +547,10 @@ const plugin = Plugin({
         return (lock: string) =>
             UndefinedOr.map(byLock.get(lock), (result) =>
                 result.pipe(
-                    Result.map(({ sources, environment, warnings }) => ({
-                        projects: Record.fromEntries(planned.filter((member) => member.lock === lock).map((member) => [member.root, member.define(members, hits)] as const)),
+                    Result.map(({ sources, environment, warnings, members: owned }) => ({
+                        projects: Record.fromEntries(owned.map((member) => [member.root, member.define(members, hits)] as const)),
                         sources,
+                        listings: owned.flatMap(Struct.get('globs')),
                         environment,
                         executables: ['uv'],
                         warnings,
@@ -565,6 +560,20 @@ const plugin = Plugin({
             );
     }),
 });
+
+if (import.meta.main) {
+    const links = argv.slice(2).flatMap((path) => {
+        const root = lstatSync(path, { throwIfNoEntry: false });
+        using directory = root?.isDirectory() === true ? opendirSync(path, { recursive: true }) : undefined;
+        return root?.isSymbolicLink() === true
+            ? [path]
+            : Iterator.from(Iterable.takeWhile(Iterable.makeBy(() => directory?.readSync()), Predicate.isNotNullish))
+                  .filter((entry) => entry.isSymbolicLink())
+                  .map((entry) => join(entry.parentPath, entry.name))
+                  .toArray();
+    });
+    process.stdout.write(hashObject(links.toSorted().map((path) => [path, readlinkSync(path)])));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

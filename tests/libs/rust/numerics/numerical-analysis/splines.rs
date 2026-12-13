@@ -75,14 +75,13 @@ fn gcv_auto_smoothing_periodic_extrapolation_and_derivative_crossings_work() -> 
     let auto_spline = spline_through(&[0.0, 1.0, 2.0], &[0.0, 1.0, 0.0], Method::Smoothing(None))?;
     assert_abs_diff_eq!(read(&auto_spline, Reading::Value, &[0.0, 1.0, 2.0], Extrapolation::Refuse)?[..], [1.0 / 6.0, 2.0 / 3.0, 1.0 / 6.0][..], epsilon = 1.0e-12);
 
-    let period = TAU;
-    let p_sites: Vec<f64> = (0..12).map(|idx| f64::from(idx) * period / 12.0).collect();
+    let p_sites: Vec<f64> = (0..12).map(|idx| f64::from(idx) * TAU / 12.0).collect();
     let p_vals: Vec<f64> = p_sites.iter().map(|&x| x.sin()).collect();
     let obs = Observations::new(DMatrix::from_row_slice(1, p_sites.len(), &p_sites), DMatrix::from_row_slice(1, p_vals.len(), &p_vals), None)?;
-    let periodic = curve(&obs, Method::Smoothing(Some(NormalizedF64::ONE)), Some(period), (None, None))?;
+    let periodic = curve(&obs, Method::Smoothing(Some(NormalizedF64::ONE)), Some(TAU), (None, None))?;
     let base = read(&periodic, Reading::Value, &[0.8], Extrapolation::Refuse)?[0];
-    let wrapped = read(&periodic, Reading::Value, &[2.0_f64.mul_add(period, 0.8)], Extrapolation::Refuse)?[0];
-    let neg_wrapped = read(&periodic, Reading::Value, &[0.8 - period], Extrapolation::Refuse)?[0];
+    let wrapped = read(&periodic, Reading::Value, &[2.0_f64.mul_add(TAU, 0.8)], Extrapolation::Refuse)?[0];
+    let neg_wrapped = read(&periodic, Reading::Value, &[0.8 - TAU], Extrapolation::Refuse)?[0];
     assert_abs_diff_eq!(base, 0.8_f64.sin(), epsilon = 1.0e-3);
     assert_abs_diff_eq!(wrapped, base, epsilon = 1.0e-12);
     assert_abs_diff_eq!(neg_wrapped, base, epsilon = 1.0e-12);

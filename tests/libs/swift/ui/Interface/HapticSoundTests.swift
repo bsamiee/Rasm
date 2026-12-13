@@ -1,7 +1,8 @@
-internal import AppKit
 internal import AVFAudio
+internal import AppKit
 internal import CasePathsCore
 internal import Clocks
+internal import CustomDump
 internal import Foundation
 internal import Interface
 internal import Testing
@@ -90,21 +91,16 @@ internal import TestingSupport
 
     @Test(.temporaryDirectory) func stoppingPreservesPreloadedSoundsAndCacheEvictsLeastRecentlyUsed() async throws {
         let directory = try #require(TemporaryDirectory.current)
-        let sources = try (0..<3).map { index -> SoundSource in
-            let url = directory.appending(path: "\(index).caf")
-            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-            let file = try AVAudioFile(forWriting: url, settings: format.settings)
-            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
-            buffer.frameLength = 1
-            switch unsafe buffer.mutableChannelData(0) {
-            case .float(var channel): channel[0] = 0
-            case .int16: throw CocoaError(.fileReadUnknown)
-            case .int32: throw CocoaError(.fileReadUnknown)
-            @unknown default: throw CocoaError(.fileReadUnknown)
-            }
-            try file.write(from: buffer)
-            return .file(url)
+        let files = (0..<3).map { index in directory.appending(path: "\(index).caf") }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
+        buffer.frameLength = 1
+        switch unsafe buffer.mutableChannelData(0) {
+        case .float(var channel): channel[0] = 0
+        default: throw CocoaError(.fileReadUnknown)
         }
+        try files.forEach { url in try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+        let sources = files.map(SoundSource.file)
         let zeroDuration = SoundEffectPlayer(maximumDuration: .zero)
         let oversizedFile = await #expect(throws: InterfaceError.self) { try await zeroDuration.preload(sources[0]) }
         let isFileTooLarge = oversizedFile?.reason[case: \.soundDuration]?.0 == sources[0]
@@ -114,14 +110,14 @@ internal import TestingSupport
         try await player.preload(sources[1])
         try await player.preload(sources[0])
         try await player.preload(sources[2])
-        try FileManager.default.removeItem(at: directory.appending(path: "0.caf"))
-        try FileManager.default.removeItem(at: directory.appending(path: "1.caf"))
+        try FileManager.default.removeItem(at: files[0])
+        try FileManager.default.removeItem(at: files[1])
         await player.stopAll()
         try await player.preload(sources[0])
         let evicted = await #expect(throws: InterfaceError.self) { try await player.preload(sources[1]) }
         await player.clearCache()
         let cleared = await #expect(throws: InterfaceError.self) { try await player.preload(sources[0]) }
-        #expect(evicted?.reason.is(\.soundFile) == true)
-        #expect(cleared?.reason.is(\.soundFile) == true)
+        expectNoDifference(evicted?.reason[case: \.soundFile]?.0, files[1])
+        expectNoDifference(cleared?.reason[case: \.soundFile]?.0, files[0])
     }
 }

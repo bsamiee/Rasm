@@ -1,30 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
-import { upgrade as upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
+import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import pulumi from '@rasm/nx-pulumi';
 import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
-import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Effect, Formatter, Record, Schema } from 'effect';
-import { HttpClient, HttpClientResponse } from 'effect/http';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
-const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
-
-vi.mock(import('@rasm/nx/runtime'), async (actual) => {
-    const { Runtime: actualRuntime } = await actual();
-    const provide = <A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? run : Effect.provideService(run, HttpClient.HttpClient, transport.client));
-    return {
-        Runtime: Object.assign(<A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => provide(run).pipe(Effect.runPromise), {
-            layer: actualRuntime.layer,
-            provide,
-            normalizeError: actualRuntime.normalizeError,
-        }),
-    };
-});
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RANDOM = {
@@ -75,12 +59,10 @@ const test = it
                     .write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/Pulumi.json': pinned.project ?? project('{}'), 'packages/infra/package.json': pinned.manifest ?? manifest('{}'), 'packages/infra/stacks.mjs': 'export {};\n' })
                     .graph(pulumi);
                 Workspace.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
-                transport.client = HttpClient.make((request) => {
-                    const { host, pathname } = new URL(request.url);
-                    return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(documents[`${host}${pathname}`], { status: `${host}${pathname}` in documents ? 200 : 404 })));
-                });
-                onTestFinished(() => {
-                    transport.client = undefined;
+                vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+                    const { host, pathname } = new URL(new Request(input, init).url);
+                    const body = documents[`${host}${pathname}`];
+                    return Promise.resolve(body === undefined ? new Response(null, { status: 404 }) : new Response(body));
                 });
                 const {
                     commands: [step],

@@ -6,8 +6,10 @@ namespace Rasm.Rhino.Rui;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class RuiReason : IFaultReason {
-    public static readonly RuiReason Malformed = new("RUI0001", "is not a <project> <plug-in> <toolbar file> <references> argument list");
-    public static readonly RuiReason Unloadable = new("RUI0002", "fails to load with its references");
+    internal const string UnloadableCode = "RUI0002";
+    internal const string UnloadableMessage = "fails to load with its references";
+
+    public static readonly RuiReason Unloadable = new(UnloadableCode, UnloadableMessage);
     public static readonly RuiReason Unidentified = new("RUI0003", "carries no GuidAttribute plug-in id");
     public static readonly RuiReason Unsupported = new("RUI0004", "carries an enabled or marked rule, which a toolbar button cannot update");
     public static readonly RuiReason Repeated = new("RUI0005", "names more than one distinct toolbar file element");

@@ -1,36 +1,45 @@
 import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
+import { Pipes } from '#/ast/pipes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const MUTATORS = new Set(['copyWithin', 'fill', 'pop', 'push', 'reverse', 'shift', 'sort', 'splice', 'unshift']);
-const COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced']);
-const EFFECT_ARRAY = { Array: ['filter', 'filterMap', 'fromIterable', 'make', 'makeBy', 'map', 'range', 'sort', 'sortBy', 'sortWith'] };
-const isArrayType = Nodes.is('TSArrayType', 'TSTupleType');
+const REDUCE = { Array: ['reduce', 'reduceRight'] };
+const NATIVE_REDUCE = new Set(['reduce', 'reduceRight']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const builtHere = (sourceCode: SourceCode, value: ESTree.Node, typed = false): boolean => {
-    const subject = Nodes.unwrap(value);
-    const held = Scopes.origin(sourceCode, subject);
-    const initial = held === subject || (held !== undefined && held.range[1] <= subject.range[0]) ? held : undefined;
-    const made = initial?.type === 'AwaitExpression' ? initial.argument : initial;
-    const awaited = made !== initial;
-    const callee = made?.type === 'CallExpression' || made?.type === 'NewExpression' ? made.callee : undefined;
-    const method = Nodes.key(callee);
-    const annotation = typed ? Scopes.definition(Scopes.resolve(sourceCode, value))?.name.typeAnnotation?.typeAnnotation : undefined;
-    const named = annotation?.type === 'TSTypeReference' && annotation.typeName.type === 'Identifier' ? annotation.typeName.name : undefined;
-    return (
-        (!awaited && made?.type === 'ArrayExpression') ||
-        (callee !== undefined && !awaited && Scopes.isGlobal(sourceCode, callee, 'Array')) ||
-        (callee?.type === 'MemberExpression' && ((Scopes.isGlobal(sourceCode, callee.object, 'Array') && (awaited ? method === 'fromAsync' : method === 'from' || method === 'of')) || (!awaited && method !== undefined && COPIES.has(method) && builtHere(sourceCode, callee.object, true)))) ||
-        (!awaited && Members.is(sourceCode, callee, EFFECT_ARRAY)) ||
-        isArrayType(annotation?.type === 'TSTypeOperator' && annotation.operator === 'readonly' ? annotation.typeAnnotation : annotation) ||
-        ((named === 'Array' || named === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(value), named))
-    );
+const owned = (sourceCode: SourceCode, value: ESTree.Node): boolean => {
+    const held = Scopes.origin(sourceCode, value) ?? Nodes.unwrap(value);
+    const variable = Scopes.resolve(sourceCode, held);
+    const definition = Scopes.definition(variable);
+    const functionNode = definition?.type === 'Parameter' ? definition.node : undefined;
+    const reducer = Nodes.isCallable(functionNode) && functionNode.params[0] === definition?.name && functionNode.parent.type === 'CallExpression' ? functionNode : undefined;
+    const call = reducer?.parent;
+    const effect = call?.type === 'CallExpression' && Members.is(sourceCode, call.callee, REDUCE) ? Pipes.applied(sourceCode, call.callee) : undefined;
+    const native = call?.type === 'CallExpression' && call.arguments[0] === reducer && call.callee.type === 'MemberExpression' && NATIVE_REDUCE.has(Nodes.key(call.callee) ?? '') && Scopes.array(sourceCode, call.callee.object);
+    const effectSeed = effect?.subject !== undefined && effect.rest[1] === reducer ? effect.rest[0] : undefined;
+    const seed = effectSeed ?? (native ? call.arguments[1] : undefined);
+    const endings =
+        reducer?.body === null || reducer?.body === undefined
+            ? []
+            : Nodes.all(sourceCode, reducer.body, {
+                  matches: (node) => node.type === 'ReturnStatement',
+                  enters: (node) => !Nodes.isCallable(node) && !Nodes.isClass(node),
+              });
+    const keepsSeed = seed?.type === 'ArrayExpression' && variable?.references.every((reference) => !reference.isWrite()) === true && endings.length > 0 && endings.every((node) => node.type === 'ReturnStatement' && node.argument !== null && Scopes.resolve(sourceCode, node.argument) === variable);
+    return Nodes.unwrap(value).type === 'Identifier' && (Scopes.array(sourceCode, value, 'fresh') || keepsSeed);
+};
+
+const indexed = (sourceCode: SourceCode, target: ESTree.Node): boolean => {
+    const constant = target.type === 'MemberExpression' && target.computed ? Scopes.value(sourceCode, target.property)?.value : undefined;
+    const key = (target.type === 'MemberExpression' ? Nodes.key(target) : undefined) ?? (typeof constant === 'number' || typeof constant === 'string' ? String(constant) : undefined);
+    const index = typeof key === 'string' ? Number(key) : Number.NaN;
+    return target.type === 'MemberExpression' && (key === 'length' || (key === String(index) && Number.isInteger(index) && index >= 0 && index < 2 ** 32 - 1)) && owned(sourceCode, target.object);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -39,15 +48,19 @@ const noLocalArrayMutation = Rule.make(import.meta.url, {
     type: 'suggestion',
     description: 'Report in-place mutation of a locally built array',
     messages: {
-        mutation: '`.{{method}}()` mutates a local array in place, build the array with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a fold',
+        mutation: '`.{{method}}()` mutates a local array in place. Build its final contents with `Array` transforms, `toSorted`/`toReversed`/`toSpliced`, or a collection builder',
+        indexed: 'This write mutates a local array slot or length. Compute its final elements with a traversal',
     },
     check: {
         CallExpression: (node, { sourceCode }) => {
             const { callee } = node;
             const method = Nodes.key(callee);
-            const receiver = method !== undefined && MUTATORS.has(method) && callee.type === 'MemberExpression' ? Nodes.unwrap(callee.object) : undefined;
-            return method !== undefined && receiver?.type === 'Identifier' && builtHere(sourceCode, receiver) ? [{ node, messageId: 'mutation', data: { method } }] : [];
+            const receiver = method !== undefined && MUTATORS.has(method) && callee.type === 'MemberExpression' ? callee.object : undefined;
+            const empty = (method === 'push' || method === 'unshift') && node.arguments.length === 0;
+            return method !== undefined && receiver !== undefined && !empty && owned(sourceCode, receiver) ? [{ node, messageId: 'mutation', data: { method } }] : [];
         },
+        AssignmentExpression: (node, { sourceCode }) => (indexed(sourceCode, node.left) ? [{ node, messageId: 'indexed' }] : []),
+        UpdateExpression: (node, { sourceCode }) => (indexed(sourceCode, node.argument) ? [{ node, messageId: 'indexed' }] : []),
     },
 });
 

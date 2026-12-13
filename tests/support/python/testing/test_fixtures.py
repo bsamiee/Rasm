@@ -9,7 +9,7 @@ import anyio
 from anyio.from_thread import BlockingPortal
 from expression import Error, Ok
 from fontTools.ttLib import TTFont
-import numpy as np
+import numpy
 import pytest
 
 from rasm.records import Fault, Outcome, Reason
@@ -418,29 +418,29 @@ def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
 
 def test_array_digests_are_layout_independent_and_cover_shape_dtype_and_bytes() -> None:
     """Equal logical pixels have equal digests even in strided storage; distinct fields cannot collide by omission."""
-    dense = np.arange(6, dtype=np.int16).reshape(2, 3)
-    strided = np.zeros((2, 6), dtype=np.int16)
+    dense = numpy.arange(6, dtype=numpy.int16).reshape(2, 3)
+    strided = numpy.zeros((2, 6), dtype=numpy.int16)
     strided[:, ::2] = dense
     assert digest_array(dense) == digest_array(strided[:, ::2])
-    assert len({digest_array(dense), digest_array(dense.reshape(3, 2)), digest_array(dense.astype(np.uint16)), digest_array(dense + 1)}) == 4
+    assert len({digest_array(dense), digest_array(dense.reshape(3, 2)), digest_array(dense.astype(numpy.uint16)), digest_array(dense + 1)}) == 4
     with pytest.raises(ValueError, match="nondeterministic pointer bytes"):
-        digest_array(np.asarray(["pixel"], dtype=object))
+        digest_array(numpy.asarray(["pixel"], dtype=object))
 
 
 def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
     """RGBA premultiplication applies alpha to RGB alone; swatches are repeated across rows."""
-    np.testing.assert_array_equal(uniform_rgba((0.5, 1.0, 2.0), alpha=0.25, shape=(1, 2), premultiply=True), [[[0.125, 0.25, 0.5, 0.25]] * 2])
-    np.testing.assert_array_equal(swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2), [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
+    numpy.testing.assert_array_equal(uniform_rgba((0.5, 1.0, 2.0), alpha=0.25, shape=(1, 2), premultiply=True), [[[0.125, 0.25, 0.5, 0.25]] * 2])
+    numpy.testing.assert_array_equal(swatch_row(((0.25, 0.5, 1.0), (1.0, 0.0, 0.5)), rows=2), [[[0.25, 0.5, 1.0], [1.0, 0.0, 0.5]]] * 2)
 
 
 def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
     """The grid shape never changes with storage layout, and seeded outputs are reproducible."""
     actual = synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True)
     assert actual.shape == (16, 12, 4)
-    assert actual.dtype == np.float32
+    assert actual.dtype == numpy.float32
     assert not actual.flags.c_contiguous
-    assert np.all((actual[:2, :1, :3] > 0) & (actual[:2, :1, :3] < np.finfo(np.float32).tiny))
-    np.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True))
+    assert numpy.all((actual[:2, :1, :3] > 0) & (actual[:2, :1, :3] < numpy.finfo(numpy.float32).tiny))
+    numpy.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, strided=True, denormal=True))
     assert digest_array(actual) != digest_array(synthetic_hdr_grid(16, 12, channels=4, seed=22, strided=True, denormal=True))
 
 

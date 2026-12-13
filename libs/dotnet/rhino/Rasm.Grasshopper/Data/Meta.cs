@@ -1,7 +1,6 @@
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Data.Rules;
-using Rasm.Rhino;
 
 namespace Rasm.Grasshopper.Data;
 

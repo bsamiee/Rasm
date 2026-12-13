@@ -10,7 +10,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
-import numpy as np
+import numpy
 import OpenImageIO
 import PyOpenColorIO
 from typing_extensions import TypeForm
@@ -201,7 +201,7 @@ class _WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
             def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
                 held = tuple(
-                    (owner, np.asarray(descriptor.read(owner), dtype=np.float32))
+                    (owner, numpy.asarray(descriptor.read(owner), dtype=numpy.float32))
                     for entry in scene.compositor_effects
                     for group in option.of_optional(entry.node_group).to_list()
                     for socket in interface_sockets(group)

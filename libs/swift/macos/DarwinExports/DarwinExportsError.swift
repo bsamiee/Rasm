@@ -17,11 +17,12 @@ internal import VisionRecognition
 
 extension DarwinExportsError {
     init(_ error: VisionRecognitionError) {
-        self.init(
+        let reason: Reason =
             switch error.reason {
             case .unsupportedLanguages(let requested, let supported): .unsupported(requested: requested, supported: supported)
             case .cancelled: .cancelled
             case .vision(let underlying): .vision(underlying)
-            })
+            }
+        self.init(reason)
     }
 }

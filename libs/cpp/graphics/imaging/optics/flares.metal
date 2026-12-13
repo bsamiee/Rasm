@@ -28,7 +28,7 @@ inline auto flare_hotspot(const thread Flare_layer& parameters, const float reac
 inline auto flare_starburst(const thread Flare_layer& parameters, const float2 offset, const float reach) -> float4 {
     const float share = reach / parameters.starburst_length;
     const float fade = metal::saturate(1.0F - share);
-    const float4 streak = float4(parameters.starburst_density / (2.0F * M_PI_F) * metal::select(float2(1.0F, 0.0F), offset / reach, bool2(reach > 0.0F)), parameters.shimmer, 0.0F);
+    const float4 streak = float4(parameters.starburst_density / math_tau * metal::select(float2(1.0F, 0.0F), offset / reach, bool2(reach > 0.0F)), parameters.shimmer, 0.0F);
     const float level = parameters.starburst_gain * fade > 0.0F
                             ? metal::pow(metal::max(0.0F, 2.0F * basis_sample(parameters.streaks, streak, seeded(parameters.field)).value - 1.0F), parameters.starburst_sharpness)
                             : 0.0F;
@@ -64,16 +64,16 @@ inline auto flare_ghost(const thread Flare_layer& parameters, const float2 point
 inline auto flare_light(const thread Flare_layer& parameters, const rasm_metal_table_texture table, const float2 point, const float2 at, const float side) -> float3 {
     const float2 offset = point - at;
     const float reach = metal::length(offset);
-    const uint count = table.get_width() / 5U;
-    const auto colored = [&](const uint element, const float4 share) -> float3 {
-        const float4 color = metal::any(share.rgb > 0.0F) ? ramp_sample(table, element * count, count, 0.0F, share.a) : float4(0.0F);
+    const Flare_spectra spectra = parameters.spectra;
+    const auto colored = [&](const Flare_ramp ramp, const float4 share) -> float3 {
+        const float4 color = metal::any(share.rgb > 0.0F) ? ramp_sample(table, ramp.first, ramp.count, ramp.offset, share.a) : float4(0.0F);
         return metal::fmax(share.rgb, 0.0F) * (color.rgb * color.a);
     };
     const auto ghosts = [&](const thread auto& self, const uint field, const int ghost, const float3 sum) -> float3 {
-        return ghost < parameters.ghost_count ? self(self, field, ghost + 1, sum + colored(4U, flare_ghost(parameters, point, at, side, ghost, field))) : sum;
+        return ghost < parameters.ghost_count ? self(self, field, ghost + 1, sum + colored(spectra.ghosts, flare_ghost(parameters, point, at, side, ghost, field))) : sum;
     };
-    const float3 lit = colored(0U, flare_hotspot(parameters, reach, side)) + colored(1U, flare_starburst(parameters, offset, reach)) + colored(2U, flare_bar(parameters, offset, side))
-                       + colored(3U, flare_ring(parameters, point, at, side));
+    const float3 lit = colored(spectra.hotspot, flare_hotspot(parameters, reach, side)) + colored(spectra.starburst, flare_starburst(parameters, offset, reach))
+                       + colored(spectra.bar, flare_bar(parameters, offset, side)) + colored(spectra.ring, flare_ring(parameters, point, at, side));
     return parameters.ghost_gain > 0.0F ? ghosts(ghosts, seeded(parameters.draws), 0, lit) : lit;
 }
 

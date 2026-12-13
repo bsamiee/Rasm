@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="$(RepositoryRoot).config/dotnet/RoslynComponent.props" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Source generator writing the plug-in entry and loader shells of Rhino and Grasshopper plug-ins built on Rasm.RhinoCommon</Description>
+        <IsPackable>false</IsPackable> <!-- Rasm.RhinoCommon packs this generator under analyzers/dotnet/cs -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Host">
+        <RhinoHost>false</RhinoHost> <!-- Loads into the compiler, never into Rhino -->
+    </PropertyGroup>
+</Project>

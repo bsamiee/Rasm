@@ -1,11 +1,11 @@
 import { assert, it } from '@effect/vitest';
 import { SpriteSymbol } from '@rasm/iconography/sprite/symbol';
 import { assertValidHtml } from '@rasm/testing/web/html';
-import { Avatar } from '@rasm/web-ui/display/avatar';
+import { DisplayAvatar } from '@rasm/web-ui/display/avatar';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
@@ -26,7 +26,7 @@ const LocalizedAvatar = Html.component({
 }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => Messages.Locale(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (locale) => h.div.attrs(locale).children(Avatar(h, { props: { name: h.props.name } })) }),
+    view: (h) => Messages.Locale(h, { props: { locale: new Intl.Locale(h.props.locale) }, view: (locale) => h.div.attrs(locale).children(DisplayAvatar(h, { props: { name: h.props.name } })) }),
 });
 
 const Shell = Html.component({ name: 'Shell', model: Schema.Null, message: Schema.Never }).make({
@@ -39,7 +39,7 @@ const CustomField = Html.component({ name: 'CustomField', model: Schema.Null, me
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
-        Field.Parts(h, {
+        FormField.Parts(h, {
             props: { label: 'Scale', description: 'Drawing scale ratio', path: ['sheet', 'scale'], required: true, errors: ['Required'] },
             view: (field) => field.root(h.div).children(field.label(h.label), field.description?.(h.p), field.error(h.div)?.children(field.errors.map((error) => h.p.key(error).children(error))), field.control(h.input).attrs({ type: 'text' })),
         }),
@@ -50,7 +50,7 @@ const NotesRef = Html.ref('FieldNotes', 'textarea');
 const FocusedNotes = Html.component({ name: 'FocusedNotes', model: Schema.Null, message: Schema.Never }).make({
     init: ($) => $.set(null).run(HtmlCommand.focus(NotesRef, () => Component.noop)),
     update: ($) => $.model,
-    view: (h) => Field.Parts(h, { props: { label: 'Notes' }, view: (field) => field.root(h.div).children(field.label(h.label), field.control(h.textarea).ref(NotesRef)) }),
+    view: (h) => FormField.Parts(h, { props: { label: 'Notes' }, view: (field) => field.root(h.div).children(field.label(h.label), field.control(h.textarea).ref(NotesRef)) }),
 });
 
 const Material = Choice.of(Schema.Struct({ id: Schema.Int, finish: Schema.String }));
@@ -127,7 +127,7 @@ describe('accessible form controls', () => {
     ])(
         'labels and describes the $type field and emits edit and departure events',
         Effect.fnUntraced(function* ({ type, tag }) {
-            const play = yield* HtmlPlay.make(Field, { label: 'Contact', type, description: 'Used for delivery', path: ['guests', 2, 'contact'], name: 'contact', required: true, errors: ['Invalid address'], value: 'old' });
+            const play = yield* HtmlPlay.make(FormField, { label: 'Contact', type, description: 'Used for delivery', path: ['guests', 2, 'contact'], name: 'contact', required: true, errors: ['Invalid address'], value: 'old' });
             const control = HtmlLocator.role('textbox', { name: 'Contact' });
             yield* play.expect(control).toHaveAttributes({ 'aria-invalid': 'true', required: '', 'data-field-path': '["guests",2,"contact"]', name: 'contact' });
             yield* play.expect(control).toHaveValue('old');
@@ -165,7 +165,7 @@ describe('accessible form controls', () => {
             assert.strictEqual(partsPlay.root.get(partsControl).tag, 'textarea');
             yield* partsPlay.expect(partsControl).toBeFocused();
 
-            const fieldPlay = yield* HtmlPlay.make(Field, { label: 'Notes', type: 'textarea', ref: NotesRef, value: 'Initial' });
+            const fieldPlay = yield* HtmlPlay.make(FormField, { label: 'Notes', type: 'textarea', ref: NotesRef, value: 'Initial' });
             const fieldControl = HtmlLocator.role('textbox', { name: 'Notes' });
             assert.strictEqual(fieldPlay.root.get(fieldControl).tag, 'textarea');
             yield* fieldPlay.expect(fieldControl).toHaveValue('Initial');

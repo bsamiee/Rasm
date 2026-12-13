@@ -10,8 +10,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import called
@@ -81,7 +81,7 @@ class Ramp(Edited, frozen=True, kw_only=True):
         """Reads elements in host order through `foreach_get` with the interpolation members of the ramp a node or texture holds."""
 
         def stops(ramp: bpy.types.ColorRamp) -> tuple[Stop, ...]:
-            positions, colors = np.empty(len(ramp.elements), dtype=np.float32), np.empty((len(ramp.elements), 4), dtype=np.float32)
+            positions, colors = numpy.empty(len(ramp.elements), dtype=numpy.float32), numpy.empty((len(ramp.elements), 4), dtype=numpy.float32)
             ramp.elements.foreach_get("position", positions)
             ramp.elements.foreach_get("color", colors.reshape(-1))
             return tuple(Stop(position=position, color=(red, green, blue)) for position, (red, green, blue, _) in zip(positions.tolist(), colors.tolist()))
@@ -89,9 +89,9 @@ class Ramp(Edited, frozen=True, kw_only=True):
         return _ramp(live).map(lambda ramp: cls(stops=stops(ramp), interpolation=ramp.interpolation, color_mode=ramp.color_mode, hue_interpolation=ramp.hue_interpolation))
 
     @property
-    def table(self) -> npt.NDArray[np.float32]:
+    def table(self) -> NDArray[numpy.float32]:
         """Stops as float32 rows of position and RGB in position order."""
-        return np.array(sorted((stop.position, *stop.color) for stop in self.stops), dtype=np.float32)
+        return numpy.array(sorted((stop.position, *stop.color) for stop in self.stops), dtype=numpy.float32)
 
     def applied(self, ramp: bpy.types.ColorRamp) -> Outcome[None]:
         """Writes members and elements by position onto a host ramp, adding and removing elements to the stop count."""
@@ -239,7 +239,7 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
     ownership: Ownership[bpy.types.Image]
     content: ContentHash
     name: str
-    plane: Callable[[], Outcome[Option[npt.NDArray[np.float32]]]]
+    plane: Callable[[], Outcome[Option[NDArray[numpy.float32]]]]
     tag: Tag = Tag()
 
     def made(self, identity: Identity, *, of: Option[bpy.types.ID] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
@@ -287,7 +287,7 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
     def _made(self, identity: Identity, config: PyOpenColorIO.Config, content: ContentHash, of: Option[bpy.types.ID]) -> Outcome[Option[bpy.types.Image]]:
         """Reuses or packs pixels under one captured configuration and content identity."""
 
-        def built(values: npt.NDArray[np.float32]) -> Outcome[bpy.types.Image]:
+        def built(values: NDArray[numpy.float32]) -> Outcome[bpy.types.Image]:
             height, width, channels = values.shape
             return kept_block(
                 catch(bpy.data.images.new, exception=RuntimeError)(self.name, width, height, alpha=channels == 4, float_buffer=True).map_error(partial(Fault.of, Refusal.REFUSED, self.name)),
@@ -301,7 +301,7 @@ class Generated(Content, frozen=True, kw_only=True, eq=False):
                 ),
             )
 
-        def owned(values: npt.NDArray[np.float32]) -> Outcome[Option[bpy.types.Image]]:
+        def owned(values: NDArray[numpy.float32]) -> Outcome[Option[bpy.types.Image]]:
             return built(values).bind(lambda image: self.ownership.owned(identity, image, of=of, content=Some(content))).map(Some)
 
         return (

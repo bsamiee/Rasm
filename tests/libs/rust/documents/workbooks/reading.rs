@@ -105,21 +105,24 @@ fn open_refuses_legacy_encryption_without_password(#[case] bytes: &[u8]) {
     assert_matches!(open(bytes.to_vec(), None).err(), Some(WorkbooksError::Read(_)));
 }
 
-#[test]
-fn records_rewrites_serial_moments_and_reports_failing_record_index() -> Result<(), Failure> {
-    let mut range = Range::new((0, 0), (2, 3));
+#[rstest]
+#[case::sheet_origin(0, 0)]
+#[case::offset_range(5, 7)]
+fn records_rewrites_serial_moments_and_reports_failing_record_index(#[case] top: u32, #[case] left: u32) -> Result<(), Failure> {
+    let at = |row, column| (top + row, left + column);
+    let mut range = Range::new(at(0, 0), at(2, 3));
     (0_u32..).zip(["name", "count", "when", "elapsed"]).for_each(|(col, header)| {
-        range.set_value((0, col), Data::String(header.to_owned()));
+        range.set_value(at(0, col), Data::String(header.to_owned()));
     });
-    range.set_value((1, 0), Data::String("first".to_owned()));
-    range.set_value((1, 1), Data::Int(7));
-    range.set_value((1, 2), Data::DateTime(ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false)));
-    range.set_value((1, 3), Data::DateTime(ExcelDateTime::new(0.25, ExcelDateTimeType::TimeDelta, false)));
+    range.set_value(at(1, 0), Data::String("first".to_owned()));
+    range.set_value(at(1, 1), Data::Int(7));
+    range.set_value(at(1, 2), Data::DateTime(ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false)));
+    range.set_value(at(1, 3), Data::DateTime(ExcelDateTime::new(0.25, ExcelDateTimeType::TimeDelta, false)));
 
-    range.set_value((2, 0), Data::String("second".to_owned()));
-    range.set_value((2, 1), Data::Int(11));
-    range.set_value((2, 2), Data::DateTimeIso("2025-01-22T00:00:00Z".to_owned()));
-    range.set_value((2, 3), Data::DurationIso("P1DT12H".to_owned()));
+    range.set_value(at(2, 0), Data::String("second".to_owned()));
+    range.set_value(at(2, 1), Data::Int(11));
+    range.set_value(at(2, 2), Data::DateTimeIso("2025-01-22T00:00:00Z".to_owned()));
+    range.set_value(at(2, 3), Data::DurationIso("P1DT12H".to_owned()));
 
     let builder = RangeDeserializerBuilder::with_headers(&["name", "count", "when", "elapsed"]);
     let decoded = records::<Entry, _>(range.clone(), &builder)?;
@@ -131,7 +134,7 @@ fn records_rewrites_serial_moments_and_reports_failing_record_index() -> Result<
         ]
     );
 
-    range.set_value((2, 1), Data::String("not-an-int".to_owned()));
+    range.set_value(at(2, 1), Data::String("not-an-int".to_owned()));
     assert_matches!(records::<Entry, _>(range, &builder), Err(WorkbooksError::Record { index: 1, .. }));
     Ok(())
 }

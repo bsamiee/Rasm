@@ -13,8 +13,8 @@ from expression import Ok, Option, option, Some
 from expression.collections import Block
 from expression.extra.result import catch
 import mathutils
-import networkx as nx
-import numpy as np
+import networkx
+import numpy
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
@@ -220,7 +220,7 @@ def colors(count: int, palette: _Palette = _Palette.SPECTRUM, *, saturation: flo
     encoded = (
         tuple(colorsys.hsv_to_rgb(index / count, saturation, value) for index in range(count))
         if palette is _Palette.SPECTRUM
-        else tuple(map(tuple, np.resize(np.frombuffer(bytes.fromhex(palette.value), np.uint8).reshape(-1, 3), (count, 3)) / 255))
+        else tuple(map(tuple, numpy.resize(numpy.frombuffer(bytes.fromhex(palette.value), numpy.uint8).reshape(-1, 3), (count, 3)) / 255))
     )
     return tuple((red, green, blue) for red, green, blue in (mathutils.Color(rgb).from_srgb_to_scene_linear()[:] for rgb in encoded))
 
@@ -290,15 +290,15 @@ def _renamed(grammar: OutputName, scene: bpy.types.Scene) -> Outcome[int]:
     occupied = {layer.name: index for index, layer in enumerate(layers)}
 
     def stepped(names: tuple[str, ...]) -> Outcome[int]:
-        graph: nx.DiGraph[int, dict[str, object], dict[str, object]] = nx.DiGraph()
+        graph: networkx.DiGraph[int, dict[str, object], dict[str, object]] = networkx.DiGraph()
         graph.add_nodes_from(range(len(layers)))
         graph.add_edges_from((holder, index) for index, name in enumerate(names) if (holder := occupied.get(name, index)) != index)
-        groups = tuple(nx.strongly_connected_components(graph))
+        groups = tuple(networkx.strongly_connected_components(graph))
         steps = (
             step
-            for group in nx.topological_sort(nx.condensation(graph, groups))
+            for group in networkx.topological_sort(networkx.condensation(graph, groups))
             for first in (min(groups[group]),)
-            for order in (tuple(nx.dfs_preorder_nodes(graph.subgraph(groups[group]), first)),)
+            for order in (tuple(networkx.dfs_preorder_nodes(graph.subgraph(groups[group]), first)),)
             for step in (*(((first, "." if layers[first].name.startswith("_") else "_", False),) if len(order) > 1 else ()), *((index, names[index], True) for index in (*order[1:], first)))
         )
         return reduce(lambda done, step: done.bind(lambda count: written(layers[step[0]], ("name",), step[1]).map(lambda prior: count + (step[2] and prior.is_some()))), steps, Ok(0))

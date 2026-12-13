@@ -244,8 +244,8 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def assigned(row: CompositorEffect) -> Outcome[bpy.types.SceneCompositorEffect]:
             return (
-                row
-                .earliest(identity, scene)
+                option
+                .of_optional(next(row.entries(identity, scene), None))
                 .map(lambda entry: row.revised(identity, scene, entry, lambda _: Ok(record), form=row.record).map(lambda _: entry))
                 .default_with(lambda: self.placed(identity, scene, row, Entry(record=record)))
             )
@@ -274,7 +274,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return (
                 catch(scene.compositor_effects.remove, exception=RuntimeError)(held.entry)
                 .map_error(partial(Fault.of, Refusal.REFUSED, scene))
-                .bind(lambda _: self.release(identity, scene, row) if not row.entries(identity, scene) else Ok(None))
+                .bind(lambda _: self.release(identity, scene, row) if next(row.entries(identity, scene), None) is None else Ok(None))
                 .bind(lambda _: accumulated(owner.removed(identity) for owner in row.ownerships))
                 .map(lambda _: None)
             )
@@ -334,7 +334,7 @@ class OfferedEffects(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return reduce(lambda held, step: held.bind(lambda changed: step().map(lambda wrote: changed | wrote)), steps, Ok(False)).bind(
             lambda changed: (
                 holding(identity, scene)
-                .bind(lambda pair: accumulated(self.release(identity, scene, row) for row in self.rows if row.kind in pair[1] if not row.entries(identity, scene)))
+                .bind(lambda pair: accumulated(self.release(identity, scene, row) for row in self.rows if row.kind in pair[1] if next(row.entries(identity, scene), None) is None))
                 .map(lambda _: changed)
             )
         )

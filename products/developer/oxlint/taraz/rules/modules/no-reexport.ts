@@ -1,4 +1,5 @@
 import { Exports } from '#/ast/exports';
+import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
@@ -28,7 +29,19 @@ const noReexport = Rule.make(import.meta.url, {
                     ? undefined
                     : forwarded.find(({ source, exportKind, specifiers }) => source !== null && exportKind === 'value' && specifiers.length === 1 && specifiers.every((entry) => entry.exportKind === 'value' && Exports.name(entry.local) === 'default' && Exports.name(entry.exported) === 'default'));
             const worker = handler !== undefined || (objects !== undefined && body.some((node) => node.type === 'ExportDefaultDeclaration'));
-            return forwarded.flatMap((node) => (worker && (node === objects || node === handler) ? [] : [{ node, messageId: 'reexport' as const }]));
+            const copied = Exports.list(sourceCode).flatMap(({ node, declared, binding, typeOnly }) => {
+                const bindingNode = binding?.identifiers[0];
+                const init = declared?.type === 'VariableDeclarator' && declared.parent.type === 'VariableDeclaration' && declared.parent.kind === 'const' ? declared.init : undefined;
+                const unpacked = declared?.type === 'VariableDeclarator' && declared.id.type === 'ObjectPattern' && declared.id.properties.some((property) => property.type === 'Property' && property.value === bindingNode && Nodes.key(property) !== undefined);
+                const value = typeOnly ? undefined : Scopes.origin(sourceCode, node.type === 'ExportDefaultDeclaration' ? node.declaration : init);
+                const direct = value?.type === 'MemberExpression' && !value.optional && Nodes.key(value) !== undefined;
+                const receiver = direct ? Scopes.origin(sourceCode, value.object) : value;
+                const imported = receiver === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, receiver));
+                const namespace = imported?.node.type === 'ImportNamespaceSpecifier';
+                const copiedName = imported?.type === 'ImportBinding' && (node.type === 'ExportDefaultDeclaration' ? namespace && !direct : (declared?.type === 'VariableDeclarator' && declared.id.type === 'Identifier' && !direct) || (namespace && (direct || unpacked)));
+                return copiedName ? [node] : [];
+            });
+            return [...forwarded.filter((node) => !worker || (node !== objects && node !== handler)), ...copied].map((node) => ({ node, messageId: 'reexport' }));
         },
     },
 });

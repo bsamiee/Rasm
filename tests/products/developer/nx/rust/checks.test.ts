@@ -40,22 +40,21 @@ describe('check', () => {
         expect(success).toBe(passed);
     });
 
-    test('runs clippy only under -c clippy and omits rustdoc for crates with no lib or bin', async ({ workspace }) => {
+    test('fails the default check on an unresolved rustdoc link and passes the Clippy configuration', async ({ workspace }) => {
         const graph = await workspace
             .write({
                 ...crates,
-                'crates/suite/Cargo.toml': '[package]\nname = "suite"\nedition = "2024"\npublish = false\n\n[[test]]\nname = "smoke"\npath = "main.rs"\n',
-                'crates/suite/main.rs': '#[test]\nfn ok() {}\n',
+                'crates/kit/src/lib.rs': `#![deny(rustdoc::broken_intra_doc_links)]\n\n/// See [missing_item].\n${crates['crates/kit/src/lib.rs']}`,
             })
             .graph(rust);
+        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 
-        const kitDefault = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
-        const kitClippy = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
-        const suiteDefault = await Workspace.targetOptions(runCargo.options, { graph, project: 'suite', target: 'check' });
+        const documentation = await workspace.batch(runCargo, { graph, projects: ['kit'], target: 'check' });
+        const clippy = await workspace.execute(runCargo, { graph, project: 'kit', target: 'check', configuration: 'clippy' });
 
-        expect(kitDefault.commands.map(({ args }) => args[0])).toStrictEqual(['clippy', 'doc']);
-        expect(kitClippy.commands.map(({ args }) => args[0])).toStrictEqual(['clippy']);
-        expect(suiteDefault.commands.map(({ args }) => args[0])).toStrictEqual(['clippy']);
+        expect(clippy).toMatchObject({ success: true });
+        expect(documentation['kit:check']?.success).toBe(false);
+        expect(documentation['kit:check']?.terminalOutput).toContain('unresolved link to `missing_item`');
     });
 
     test.for([

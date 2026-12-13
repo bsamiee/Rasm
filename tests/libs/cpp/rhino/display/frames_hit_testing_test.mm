@@ -110,9 +110,6 @@ struct Frame_state {
 
 class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:
-    static constexpr int width = Frame_state::width;
-    static constexpr int height = Frame_state::height;
-
     // --- [FRAMEBUFFER]
 
     auto state() -> Frame_state& { return state_; }
@@ -131,11 +128,11 @@ public:
 
     auto GetDepthBuffer(float* out, int left, int bottom, int across, int rows) -> bool override {
         state_.region = std::array{left, bottom, across, rows};
-        const bool fits = left >= 0 && bottom >= 0 && across > 0 && rows > 0 && std::int64_t{left} + across <= width && std::int64_t{bottom} + rows <= height;
+        const bool fits = left >= 0 && bottom >= 0 && across > 0 && rows > 0 && std::int64_t{left} + across <= Frame_state::width && std::int64_t{bottom} + rows <= Frame_state::height;
         return rasm::rhino::require(state_.reads && out != nullptr && fits, rasm::rhino::Refusal::invalid)
             .transform([&] {
                 auto source = std::views::iota(bottom, bottom + rows) | std::views::transform([&](int row) {
-                    const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(width) + static_cast<std::size_t>(left);
+                    const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(Frame_state::width) + static_cast<std::size_t>(left);
                     return std::span{state_.depth}.subspan(offset, static_cast<std::size_t>(across));
                 }) | std::views::join;
                 const auto _ = std::ranges::copy(source, out);
@@ -243,11 +240,11 @@ public:
         REQUIRE(AttachEngine(engine.get()));
         held_ = engine.release();
         held_->SetCamera(viewport.VP());
-        SetFrameSize(Frame_engine::width, Frame_engine::height);
+        SetFrameSize(Frame_state::width, Frame_state::height);
         REQUIRE(Engine() == held_);
         const auto size = GetFrameSize();
-        REQUIRE(size.cx == Frame_engine::width);
-        REQUIRE(size.cy == Frame_engine::height);
+        REQUIRE(size.cx == Frame_state::width);
+        REQUIRE(size.cy == Frame_state::height);
         held_->state().driver_calls = 0U;
         held_->state().region.reset();
     }

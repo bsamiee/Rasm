@@ -4,7 +4,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import partial, reduce
 from types import MappingProxyType
-from typing import Final, overload, TYPE_CHECKING
+from typing import Final, Literal, overload, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -15,7 +15,7 @@ from rasm.records import Fault, Outcome, reached, Reason, typed
 
 from ..data._ids.store import embedded_tree
 from ..data._lifecycle.reports import Refusal
-from ..data._rna.descriptors import written
+from ..data._rna.descriptors import converted_value, written
 from ..data._rna.paths import id_data, rna_definition, struct_at
 
 if TYPE_CHECKING:
@@ -112,19 +112,12 @@ def native(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcom
 # --- [ITEMS]
 
 
-def matched_items[K: Hashable](live: Iterable[str], stored: Mapping[str, K], requests: Iterable[K]) -> tuple[tuple[int, ...], tuple[str | None, ...]]:
-    """Matches original requests to live native identifiers in item order, returning removed indices and a retained identifier per request."""
-    inventory = tuple(live)
-    available: defaultdict[K, deque[str]] = defaultdict(deque)
-    for identifier in inventory:
-        if identifier in stored:
-            available[stored[identifier]].append(identifier)
-    matched: list[str | None] = []
-    for request in requests:
-        candidates = available[request]
-        matched.append(candidates.popleft() if candidates else None)
-    kept = frozenset(identifier for identifier in matched if identifier is not None)
-    return tuple(index for index, identifier in enumerate(inventory) if identifier not in kept), tuple(matched)
+def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
+    """Matches each request to the next live item with that key in native order."""
+    available: defaultdict[K, deque[T]] = defaultdict(deque)
+    for key, item in live:
+        available[key].append(item)
+    return tuple(candidates.popleft() if (candidates := available.get(request)) is not None and candidates else None for request in requests)
 
 
 def ordered_items(live: Iterable[str], desired: Iterable[str], moved: Callable[[int, int], None]) -> None:
@@ -159,11 +152,13 @@ def interface_of(tree: bpy.types.NodeTree, /) -> bpy.types.NodeTreeInterface:
 def new_group[T: bpy.types.NodeTree](kind: type[T], name: str, /) -> Outcome[T]:
     """Creates empty node group of a tree class, `refused` fault for a class the host refuses."""
     refused = partial(Fault.of, Refusal.REFUSED, bpy.data.node_groups)
-    match rna_definition(kind).identifier:
-        case "GeometryNodeTree" | "CompositorNodeTree" | "ShaderNodeTree" | "TextureNodeTree" as identifier:
-            return catch(bpy.data.node_groups.new, exception=TypeError)(name, identifier).map_error(refused).bind(partial(typed, kind, name))
-        case identifier:
-            return Error(refused(identifier))
+    identifier = rna_definition(kind).identifier
+    return (
+        converted_value(identifier, Literal["GeometryNodeTree", "CompositorNodeTree", "ShaderNodeTree", "TextureNodeTree"], bpy.data.node_groups)
+        .map_error(lambda _: refused(identifier))
+        .bind(lambda tree_type: catch(bpy.data.node_groups.new, exception=TypeError)(name, tree_type).map_error(refused))
+        .bind(partial(typed, kind, name))
+    )
 
 
 @overload

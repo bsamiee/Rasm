@@ -4,7 +4,7 @@ import copy
 import pathlib
 
 from expression import option
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.imaging.color.authoring import ConfigBuild
@@ -16,7 +16,7 @@ from rasm.testing import settled
 
 def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
     table = PyOpenColorIO.Lut3DTransform(gridSize=5)
-    table.setData(np.power(table.getData(), gamma))
+    table.setData(numpy.power(table.getData(), gamma))
     return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
 
 
@@ -37,10 +37,10 @@ def test_staged_extracts_inline_luts_to_clf_filters_inactive_families_and_evalua
     assert utility_spaces
     assert all(map(merged.isInactiveColorSpace, utility_spaces))
 
-    probes = np.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=np.float32)
-    direct = np.power(probes, 0.85)
+    probes = numpy.array([[0.25, 0.5, 0.75], [0.75, 0.25, 0.0]], dtype=numpy.float32)
+    direct = numpy.power(probes, 0.85)
     staged_out = settled(converted(merged, merged.getViewTransform("CustomGamma").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), probes))
-    np.testing.assert_allclose(staged_out, direct, atol=1e-4)
+    numpy.testing.assert_allclose(staged_out, direct, atol=1e-4)
 
 
 def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -59,10 +59,10 @@ def test_keeping_retains_prior_custom_views_without_overwriting_new_ones(ocio_co
     next_stage.mkdir()
     merged = settled(kept_build.staged(copy.deepcopy(ocio_config), next_stage))
     assert len(tuple(next_stage.glob("*.clf"))) == 3
-    probes = np.array([[0.25, 0.5, 0.75]], dtype=np.float32)
+    probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
     direction = PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE
     for name, gamma in (("LegacyView", 0.7), ("SharedView", 0.9), ("FreshView", 0.8)):
-        np.testing.assert_allclose(settled(converted(merged, merged.getViewTransform(name).getTransform(direction), probes)), np.power(probes, gamma), atol=1e-4)
+        numpy.testing.assert_allclose(settled(converted(merged, merged.getViewTransform(name).getTransform(direction), probes)), numpy.power(probes, gamma), atol=1e-4)
 
 
 def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -93,8 +93,8 @@ def test_absorbed_archived_and_installed_produce_reopenable_configs(ocio_config:
     assert not stale.exists()
     from_disk = PyOpenColorIO.Config.CreateFromFile(str(installed_ocio))
 
-    probes = np.array([[0.25, 0.5, 0.75]], dtype=np.float32)
-    expected = np.power(probes, 0.8)
+    probes = numpy.array([[0.25, 0.5, 0.75]], dtype=numpy.float32)
+    expected = numpy.power(probes, 0.8)
     for config in (from_archive, from_disk):
         assert option.of_optional(config.getColorSpace("DoubleRec709")).is_some()
-        np.testing.assert_allclose(settled(converted(config, config.getViewTransform("PackView").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), probes)), expected, atol=1e-5)
+        numpy.testing.assert_allclose(settled(converted(config, config.getViewTransform("PackView").getTransform(PyOpenColorIO.VIEWTRANSFORM_DIR_FROM_REFERENCE), probes)), expected, atol=1e-5)

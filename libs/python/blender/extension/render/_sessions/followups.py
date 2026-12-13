@@ -10,8 +10,8 @@ from typing import Annotated
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import portalocker
 
 from rasm.records import accumulated, content_hash, Fault, Outcome, Reason, RecordFile
@@ -33,7 +33,7 @@ from .plans import JobScope, Plan, ranged, scene_of
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Pixels = npt.NDArray[np.float32]
+type Pixels = NDArray[numpy.float32]
 type TemporalPlane = tuple[Pixels, Pixels]
 type Temporal = Callable[[Identity, bpy.types.Scene, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Outcome[Pixels]]
 

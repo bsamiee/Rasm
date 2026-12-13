@@ -1,8 +1,8 @@
 language: swiftlang
 severity: error
+files: ['**/*.swift']
 rule:
-    kind: import_declaration
-    all:
-        - has: { kind: modifiers, has: { kind: attribute, regex: '^@_exported$' } }
-        - has: { kind: identifier, pattern: $MODULE }
-message: '`@_exported` re-exports `$MODULE` to every importer of its module, import `$MODULE` in each file naming its types and delete `@_exported`'
+    kind: attribute
+    has: { kind: user_type, regex: '^_exported$' }
+    inside: { kind: modifiers, inside: { kind: import_declaration } }
+message: 'Remove the re-export and import the declaring module at each use'

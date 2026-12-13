@@ -22,8 +22,13 @@ public sealed class DisplayModeOverrideTests : CSharpAnalyzerVerifier<DisplayMod
             internal static void Discarded(ObjectAttributes staged, DisplayModeDescription description, Guid viewport) => _ = staged.SetDisplayModeOverride(description, viewport);
 
             internal static void Stated(ObjectAttributes staged, DisplayModeDescription description) => staged.SetDisplayModeOverride(description);
+
+            internal static void AppliesIfPresent(ObjectAttributes? staged, DisplayModeDescription description) => staged?.SetDisplayModeOverride(description);
+
+            internal static bool? ReadsIfPresent(ObjectAttributes? staged, DisplayModeDescription description) => staged?{|#2:.SetDisplayModeOverride(description)|};
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("staged.SetDisplayModeOverride(description)"),
-        Diagnostic().WithLocation(1).WithArguments("staged.SetDisplayModeOverride(description, viewport)"));
+        Diagnostic().WithLocation(1).WithArguments("staged.SetDisplayModeOverride(description, viewport)"),
+        Diagnostic().WithLocation(2).WithArguments(".SetDisplayModeOverride(description)"));
 }

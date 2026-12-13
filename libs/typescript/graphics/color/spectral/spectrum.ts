@@ -1,7 +1,7 @@
 import { type Methods, spaces } from 'colorjs.io/fn';
 import { Array, Function, Number, Record, Schema } from 'effect';
 import jsColorEngine from 'jscolorengine';
-import { Color as SpectralColor } from 'spectral.js';
+import spectral from 'spectral.js';
 import { Color } from '#/color';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,7 +21,7 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
 
     // --- [CONSTRUCTORS]
 
-    static readonly fromColor = (color: Color): Spectrum => Spectrum.make({ start: 380, step: 10, values: new SpectralColor(color.toGamut({ space: spaces.sRGB }).coords.map((channel) => (channel ?? 0) * 255)).R });
+    static readonly fromColor = (color: Color): Spectrum => Spectrum.make({ start: 380, step: 10, values: new spectral.Color(color.toGamut({ space: spaces.sRGB }).coords.map((channel) => (channel ?? 0) * 255)).R });
 
     // --- [TRANSITIONS]
 

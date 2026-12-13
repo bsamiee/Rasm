@@ -6,7 +6,7 @@
         "module": "preserve",
         "types": ["vite/client"]
     },
-    "include": ["page.browser.test.ts"],
+    "include": ["**/*.browser.test.ts"],
     "references": [
         {
             "path": "../../../../products/web/portfolio"

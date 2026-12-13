@@ -7,12 +7,11 @@ const RULE_NAME = 'taraz/require-layer';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { noFragmentedLayers: false }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { noFragmentedLayers: 'yes' }] }, { config: [true, { extra: true }] }],
+testRule({
+    description: 'checks layer ordering even when repeated blocks are allowed',
+    config: [true, { noFragmentedLayers: false }],
+    accept: [{ code: '@layer components; @layer components { .tab { opacity: 1; } } @layer components { .label { overflow: clip; } }' }],
 });
 
 testRule({

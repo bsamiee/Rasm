@@ -19,7 +19,7 @@ public abstract partial record PathEffect {
         internal override bool Timed => Drift is not 0f;
 
         public static Fin<Dash> Validated(Seq<float> rhythm)
-            => Fault.Unless(rhythm.Count >= 2 && rhythm.Count % 2 is 0 && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f), UIReason.Range, rhythm)
+            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f), UIReason.Range, rhythm)
                 .Map(_ => new Dash(rhythm));
 
         internal override SKPathEffect Effect(float width, float clock) => SKPathEffect.CreateDash([.. Rhythm.Map(beat => beat * width)], Drift * width * clock);

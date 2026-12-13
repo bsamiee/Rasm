@@ -13,10 +13,29 @@ utils:
                   - not: { matches: static-modifier }
             - all:
                   - kind: init_declaration
-                  - not: { has: { kind: modifiers, has: { kind: attribute, regex: 'unavailable' } } }
+                  - not: { has: { kind: modifiers, has: { kind: attribute, regex: '^@available\s*\(\s*\*\s*,\s*unavailable(?:\s*,|\s*\))' } } }
             - kind: deinit_declaration
     plain-attribute:
         has: { kind: user_type, regex: '^(available|frozen|usableFromInline|MainActor|preconcurrency)$' }
+    static-access:
+        inside:
+            kind: navigation_expression
+            field: target
+            has: { field: suffix, has: { field: suffix, kind: simple_identifier, not: { regex: '^(init|self)$' } } }
+    instance-self:
+        regex: '^Self$'
+        any:
+            - kind: type_identifier
+            - kind: simple_identifier
+              not: { matches: static-access }
+    named-instance-use:
+        any:
+            - kind: type_identifier
+              pattern: $TYPE
+              inside: { kind: user_type }
+            - kind: simple_identifier
+              pattern: $TYPE
+              not: { matches: static-access }
 rule:
     kind: class_declaration
     has: { field: declaration_kind, regex: '^(struct|class)$' }
@@ -25,6 +44,15 @@ rule:
             - has: { kind: inheritance_specifier }
             - has: { stopBy: { kind: class_body }, kind: 'attribute, ERROR', not: { matches: plain-attribute } }
     all:
+        - has: { field: name, kind: type_identifier, pattern: $TYPE }
         - has: { field: body, kind: class_body, has: { matches: static-member } }
         - not: { has: { field: body, kind: class_body, has: { matches: instance-member } } }
+        - not:
+              has:
+                  field: body
+                  kind: class_body
+                  has:
+                      matches: static-member
+                      has: { stopBy: { kind: 'class_declaration, protocol_declaration' }, matches: instance-self }
+        - not: { inside: { stopBy: end, kind: source_file, has: { stopBy: end, matches: named-instance-use } } }
 message: 'Type hosting only static members: declare a caseless `enum` instead of a `struct` or `class` so it cannot be instantiated'

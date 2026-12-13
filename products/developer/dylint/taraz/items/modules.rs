@@ -1,4 +1,5 @@
 use core::fmt::Display;
+use core::ops::ControlFlow;
 use core::{iter, mem};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
@@ -7,6 +8,7 @@ use std::sync::Arc;
 
 use cargo_metadata::MetadataCommand;
 use clippy_utils::res::{MaybeDef, MaybeResPath as _};
+use clippy_utils::visitors::{for_each_expr_without_closures, is_local_used, is_res_used};
 use clippy_utils::{desugar_await, get_async_fn_body, peel_blocks_with_stmt, peel_hir_expr_refs, tokenize_with_text};
 use itertools::{Either, Itertools as _};
 use rustc_ast::visit;
@@ -19,7 +21,7 @@ use rustc_expand::module::{DirOwnership, ModError, default_submod_path};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{CRATE_DEF_ID, DefId, LocalDefId, LocalModId};
 use rustc_hir::intravisit::{self, FnKind, Visitor};
-use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item, ItemKind, LocalSource, Node, Pat, PatExprKind, PatKind, StmtKind};
+use rustc_hir::{Body, BodyId, CRATE_HIR_ID, Expr, ExprKind, FnDecl, HirId, Item, ItemKind, LocalSource, MatchSource, Node, Pat, PatExprKind, PatKind, StmtKind};
 use rustc_lexer::TokenKind;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
@@ -30,7 +32,8 @@ use rustc_session::parse::ParseSess;
 use rustc_span::{BytePos, FileName, Ident, Pos as _, RelativeBytePos, SourceFile, Span, Symbol, kw, sym};
 
 use crate::{
-    accessed_field, awaited_output, constructed, emit, entry, expanded_externally, exported, fn_item_value, generated, in_test, item_path, parameter, pattern_fields, signature, workspace_def,
+    accessed_field, awaited_output, constructed, emit, entry, expanded_externally, exported, fn_item_value, generated, impl_owner, in_test, item_path, parameter, pattern_fields, signature,
+    workspace_def,
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -491,30 +494,61 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && !unseen.contains(&name)
                     && !(foreign.contains(&name) && shared.contains(&map.lookup_source_file(tcx.def_span(target).lo()).start_pos)))
                 .then_some(())?;
+                let native_protocol = impl_owner(tcx, target.to_def_id()).and_then(Ty::ty_adt_def).is_some_and(|adt| adt.has_dtor(tcx))
+                    && tcx.hir_maybe_body_owned_by(target).is_some_and(|body| {
+                        let mut first = None;
+                        for_each_expr_without_closures(body.value, |expr| match expr.kind {
+                            ExprKind::Call(callee, _)
+                                if let Some(called) = callee.basic_res().opt_def_id()
+                                    && tcx.def_kind(tcx.parent(called)) == DefKind::ForeignMod
+                                    && *first.get_or_insert(called) != called =>
+                                ControlFlow::Break(()),
+                            _ => ControlFlow::Continue(()),
+                        })
+                        .is_some()
+                    });
                 let enumerated = |subject: &Expr<'_>| {
-                    tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id))
-                        .expr_ty(subject)
-                        .walk()
-                        .filter_map(GenericArg::as_type)
-                        .any(|part| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did())))
+                    let outside = tcx.typeck(tcx.hir_enclosing_body_owner(subject.hir_id)).expr_ty(subject);
+                    let declared = |part: Ty<'_>| part.ty_adt_def().is_some_and(|adt| adt.is_enum() && workspace_def(cx, adt.did()));
+                    declared(outside.peel_refs()) || (!co_located && outside.walk().filter_map(GenericArg::as_type).any(declared))
                 };
-                let dispatched = !co_located
+                let (scoped, recursive) = tcx.hir_maybe_body_owned_by(target).map_or((false, false), |body| match body.value.kind {
+                    ExprKind::Block(block, _) => block.stmts.iter().fold((false, false), |(scoped, recursive), statement| match statement.kind {
+                        StmtKind::Item(item) if tcx.def_kind(item.owner_id) == DefKind::Fn => {
+                            let function = Res::Def(DefKind::Fn, item.owner_id.to_def_id());
+                            let used = is_res_used(cx, function, body.id());
+                            (scoped || used, recursive || (used && tcx.hir_maybe_body_owned_by(item.owner_id.def_id).is_some_and(|nested| is_res_used(cx, function, nested.id()))))
+                        }
+                        StmtKind::Let(binding)
+                            if co_located
+                                && !scoped
+                                && matches!(binding.init, Some(Expr { kind: ExprKind::Closure(_), .. }))
+                                && let PatKind::Binding(_, callback, ..) = binding.pat.kind =>
+                            (is_local_used(cx, body.value, callback), recursive),
+                        _ => (scoped, recursive),
+                    }),
+                    _ => (false, false),
+                });
+                let dispatched = (!co_located || scoped)
                     && iter::once(read)
                         .chain(tcx.hir_parent_id_iter(read))
                         .tuple_windows()
                         .map(|(child, parent)| (child, parent, tcx.hir_node(parent)))
-                        .take_while(|(_, _, node)| !matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)))
+                        .take_while(|(_, _, node)| {
+                            !(matches!(node, Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_)) || co_located && matches!(node, Node::Expr(Expr { kind: ExprKind::Closure(_), .. })))
+                        })
                         .any(|(child, parent, node)| match node {
-                            Node::Arm(_) => matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) if enumerated(scrutinee)),
-                            Node::LetStmt(bound) => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(enumerated),
-                            Node::Block(block) => block
+                            Node::Arm(arm) if !co_located || arm.body.hir_id == child => matches!(tcx.parent_hir_node(parent), Node::Expr(Expr { kind: ExprKind::Match(scrutinee, arms, source), .. })
+                                    if (!co_located || matches!(source, MatchSource::Normal | MatchSource::Postfix) && arms.len() > 1) && enumerated(scrutinee)),
+                            Node::LetStmt(bound) if !co_located => bound.els.is_some_and(|otherwise| otherwise.hir_id == child) && bound.init.is_some_and(enumerated),
+                            Node::Block(block) if !co_located => block
                                 .stmts
                                 .iter()
                                 .take_while(|stmt| stmt.hir_id != child)
                                 .any(|stmt| matches!(stmt.kind, StmtKind::Let(bound) if bound.els.is_some() && bound.init.is_some_and(enumerated))),
                             _ => false,
                         });
-                (!dispatched && (co_located || movable(cx, target, module))).then_some((target, caller, name, tcx.hir_span(read)))
+                (!recursive && !dispatched && !native_protocol && (co_located || movable(cx, target, module))).then_some((target, caller, name, tcx.hir_span(read)))
             })
             .for_each(|(target, caller, name, read)| {
                 let caller_name = tcx.item_name(caller);

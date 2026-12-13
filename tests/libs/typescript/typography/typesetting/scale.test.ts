@@ -66,8 +66,19 @@ describe('@rasm/typography TypeScale fluid and static scales', () => {
         });
     });
 
-    it('preserves fluid clamp generation, honors relativeTo, and reports WCAG resize violations', () => {
-        const steps = TypeScale.make({ ...BASE, progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'container' } }).steps();
+    it('interpolates fluid sizes and metrics, honors relativeTo, and reports WCAG resize violations', () => {
+        const steps = TypeScale.make({
+            ...BASE,
+            progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'container' },
+            leading: [
+                { size: 14, ratio: 1.6 },
+                { size: 32, ratio: 1.2 },
+            ],
+            tracking: [
+                { size: 14, em: 0.01 },
+                { size: 32, em: -0.02 },
+            ],
+        }).steps();
         assert.deepStrictEqual(
             steps.map(({ step, size }) => ({ step, size })),
             [
@@ -81,6 +92,16 @@ describe('@rasm/typography TypeScale fluid and static scales', () => {
             assert.include(clamp, 'cqi');
             [clamp, leading.clamp, tracking.clamp].forEach((token) => assert.include(token, 'clamp('));
         });
+
+        const [below, base] = steps;
+        assert.isDefined(below);
+        assert.isDefined(base);
+        assert.strictEqual(below.leading.min, 1.6);
+        assert.strictEqual(below.tracking.min, 0.01);
+        assert.closeTo(base.leading.min, 1.5555555556, 1e-6);
+        assert.closeTo(base.leading.max, 1.4666666667, 1e-6);
+        assert.closeTo(base.tracking.min, 0.0066666667, 1e-6);
+        assert.closeTo(base.tracking.max, 0, 1e-6);
 
         const extreme = TypeScale.make({ ...BASE, progression: { _tag: 'Fluid', width: { min: 320, max: 1920 }, size: { min: 12, max: 60 }, ratio: { min: 1.1, max: 1.2 } }, range: { negative: 0, positive: 1 } }).steps();
         assert.isTrue(extreme.some(({ violation }) => Option.isSome(violation)));

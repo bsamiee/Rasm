@@ -10,7 +10,7 @@ using Grasshopper2.UI;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 using Rhino;
 using Xunit;
 

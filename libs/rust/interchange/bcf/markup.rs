@@ -2,12 +2,13 @@ use indexmap::map::Entry;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::{Timestamp, civil};
+use newtype_uuid::TypedUuid;
 use validated::Validated;
 use xot::Node;
 
 use crate::visualization::Visualization;
 use crate::xml::{Codec, Keyed, Reader, Writer, codec, document, holds_text, required, resolve, sides, stored};
-use crate::{BcfError, CommentUuid, DocumentReferenceUuid, DocumentUuid, FILE, GUID, IS_EXTERNAL, IfcGuid, Image, REFERENCE, TOPIC, Text, TopicUuid, ViewpointUuid};
+use crate::{BcfError, Document, FILE, GUID, IS_EXTERNAL, IfcGuid, Image, REFERENCE, TOPIC, Text};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -40,10 +41,10 @@ pub struct Topic {
     pub stage: Option<Text>,
     pub description: Option<Text>,
     pub bim_snippet: Option<BimSnippet>,
-    pub document_references: IndexMap<DocumentReferenceUuid, DocumentReference>,
-    pub related_topics: IndexSet<TopicUuid>,
-    pub comments: IndexMap<CommentUuid, Comment>,
-    pub viewpoints: IndexMap<ViewpointUuid, Viewpoint>,
+    pub document_references: IndexMap<TypedUuid<DocumentReference>, DocumentReference>,
+    pub related_topics: IndexSet<TypedUuid<Self>>,
+    pub comments: IndexMap<TypedUuid<Comment>, Comment>,
+    pub viewpoints: IndexMap<TypedUuid<Viewpoint>, Viewpoint>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,7 +91,7 @@ impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentReference {
-    pub target: Either<DocumentUuid, Text>,
+    pub target: Either<TypedUuid<Document>, Text>,
     pub description: Option<Text>,
 }
 
@@ -98,7 +99,7 @@ pub struct DocumentReference {
 pub struct Comment {
     pub date: Either<Timestamp, civil::DateTime>,
     pub author: Text,
-    pub remark: EitherOrBoth<Text, ViewpointUuid>,
+    pub remark: EitherOrBoth<Text, TypedUuid<Viewpoint>>,
     pub modified_date: Option<Either<Timestamp, civil::DateTime>>,
     pub modified_author: Option<Text>,
 }
@@ -159,10 +160,10 @@ codec! {
     }
 }
 
-impl Codec for Either<DocumentUuid, Text> {
+impl Codec for Either<TypedUuid<Document>, Text> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         reader
-            .element::<Option<DocumentUuid>>(node, &[], DOCUMENT_GUID)
+            .element::<Option<TypedUuid<Document>>>(node, &[], DOCUMENT_GUID)
             .map2(reader.element::<Option<Text>>(node, &[], URL), |guid, link| guid.map(Self::Left).or_else(|| link.map(Self::Right)).ok_or_else(|| reader.refused(DOCUMENT_GUID, None)))
             .ok()
             .map_or_else(Validated::Fail, Validated::from)
@@ -176,7 +177,7 @@ impl Codec for Either<DocumentUuid, Text> {
     }
 }
 
-impl Codec for EitherOrBoth<Text, ViewpointUuid> {
+impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
@@ -186,8 +187,8 @@ impl Codec for EitherOrBoth<Text, ViewpointUuid> {
     }
 }
 
-impl Keyed<ViewpointUuid> for Viewpoint {
-    fn read_keyed(reader: &Reader<'_>, node: Node, _: ViewpointUuid) -> Validated<Self, BcfError> {
+impl Keyed<TypedUuid<Self>> for Viewpoint {
+    fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> {
         reader
             .element::<Option<Text>>(node, &[], VIEWPOINT)
             .ok()
@@ -200,7 +201,7 @@ impl Keyed<ViewpointUuid> for Viewpoint {
             .map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
     }
 
-    fn write_keyed(&self, key: ViewpointUuid, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { visualization, snapshot } = self;
         visualization.iter().try_for_each(|shown| {
             let name = format!("{key}.bcfv");

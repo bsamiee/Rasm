@@ -203,7 +203,7 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
-      "rasm.rhino": {
+      "rasm.rhinocommon": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",

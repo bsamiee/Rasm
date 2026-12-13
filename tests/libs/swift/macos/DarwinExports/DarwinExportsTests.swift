@@ -1,13 +1,14 @@
-import CoreFoundation
-import CoreGraphics
-import CoreText
-import CustomDump
-import DarwinExports
-import DarwinExportsABI
-import Foundation
-import Testing
-import Vision
-import os
+internal import CoreFoundation
+internal import CoreGraphics
+internal import CoreText
+internal import CustomDump
+internal import DarwinExports
+internal import DarwinExportsABI
+internal import Foundation
+internal import Testing
+internal import Vision
+internal import VisionRecognition
+internal import os
 
 // --- [MODELS] --------------------------------------------------------------------------
 

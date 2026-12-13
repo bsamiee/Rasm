@@ -32,7 +32,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <NxTestPackage Include="Darkroom;Arches" />
     </ItemGroup>
 

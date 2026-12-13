@@ -3,6 +3,7 @@ import { posix } from 'node:path';
 import { createConformanceRule } from '@nx/conformance';
 import type boundaries from '@nx/conformance/enforce-project-boundaries';
 import { DependencyType } from '@nx/devkit';
+import { fileDataDepTarget } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Function, Option, Record, Struct } from 'effect';
 
@@ -13,7 +14,7 @@ type DepConstraint = NonNullable<Parameters<typeof boundaries.default.implementa
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EPHEMERAL_TAG = /^(?:layer|scope):/u;
-const UNCONSTRAINED_TAG = 'layer:__unconstrained';
+const UNCONSTRAINED_TAG = 'layer:';
 const PUBLIC_PRIVATE_CONSTRAINT = { sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -55,7 +56,7 @@ const rule = createConformanceRule<{
             const entry = layer.pipe(
                 Option.flatMap((found) => Record.get(rows, found)),
                 Option.map(({ folder, dependsOn, notDependsOn, scoped, allowApps }) => {
-                    const sourceTag = scoped ? `scope:${Array.takeWhile(chain, (at) => at !== folder).findLast((at) => projectRoots.has(at)) ?? root}` : `layer:${folder}`;
+                    const sourceTag = scoped ? `scope:${chain.findLast((at) => projectRoots.has(at) && NxWorkspace.isContained(posix.relative(folder, at))) ?? root}` : `layer:${folder}`;
                     const denied = Array.dedupe(notDependsOn.flatMap(expandLayer));
                     return {
                         allowApps,
@@ -78,39 +79,32 @@ const rule = createConformanceRule<{
         });
         const constraints = Record.getSomes(Record.map(classified, Struct.get('constraint')));
         const depConstraints: DepConstraint[] = Array.dedupe([...Record.values(constraints), { sourceTag: UNCONSTRAINED_TAG, onlyDependOnProjectsWithTags: ['*'] }, PUBLIC_PRIVATE_CONSTRAINT, ...(context.ruleOptions.depConstraints ?? [])]);
+        const appViolations = Record.collect(dependencies, (sourceProject, edges) =>
+            Option.toArray(Record.get(classified, sourceProject)).flatMap(({ allowApps, constraint }) =>
+                edges
+                    .filter(({ type, target }) => type !== DependencyType.implicit && nodes[target]?.type === 'app')
+                    .filter(
+                        ({ target }) =>
+                            !allowApps ||
+                            Option.exists(constraint, ({ onlyDependOnProjectsWithTags, notDependOnProjectsWithTags = [] }) => {
+                                const tags = new Set(classified[target]?.node.data.tags);
+                                return !onlyDependOnProjectsWithTags.some((tag) => tags.has(tag)) || notDependOnProjectsWithTags.some((tag) => tags.has(tag));
+                            }),
+                    )
+                    .flatMap(({ target }) => {
+                        const files = (context.fileMapCache.fileMap.projectFileMap[sourceProject] ?? []).filter(({ deps }) => deps?.some((dep) => fileDataDepTarget(dep) === target)).map(Struct.get('file'));
+                        return (files.length > 0 ? files : [undefined]).map((file) => ({ sourceProject, ...(file !== undefined && { file }), message: `A dependency on an app project is forbidden (found "${target}")` }));
+                    }),
+            ),
+        ).flat();
         return ENFORCE_BOUNDARIES.implementation({
             ...context,
             projectGraph: {
                 ...context.projectGraph,
-                nodes: Record.map(classified, Struct.get('node')),
-                dependencies: Record.map(dependencies, (edges, from) =>
-                    Option.match(Record.get(classified, from), {
-                        onNone: () => edges,
-                        onSome: ({ constraint, allowApps }) =>
-                            allowApps
-                                ? edges.map((edge) =>
-                                      nodes[edge.target]?.type === 'app' &&
-                                      Option.match(constraint, {
-                                          onNone: Function.constTrue,
-                                          onSome: ({ onlyDependOnProjectsWithTags, notDependOnProjectsWithTags = [] }) =>
-                                              Option.exists(
-                                                  Record.get(classified, edge.target),
-                                                  ({
-                                                      node: {
-                                                          data: { tags },
-                                                      },
-                                                  }) => onlyDependOnProjectsWithTags.some((tag) => tags.includes(tag)) && !notDependOnProjectsWithTags.some((tag) => tags.includes(tag)),
-                                              ),
-                                      })
-                                          ? { ...edge, type: DependencyType.implicit }
-                                          : edge,
-                                  )
-                                : edges,
-                    }),
-                ),
+                nodes: Record.map(classified, ({ node }) => (node.type === 'app' ? { ...node, type: 'lib' } : node)),
             },
             ruleOptions: { depConstraints },
-        }).then((result) => ({ ...result, severity: 'high' }));
+        }).then(({ details }) => ({ severity: 'high', details: { ...details, violations: [...appViolations, ...details.violations] } }));
     },
 });
 

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
@@ -25,11 +26,6 @@ internal sealed record Consumer(NuGetFramework Framework, HashMap<EqStringOrdina
 
 internal sealed record Pin(ProjectElement Element, string Written, VersionRange Range, Seq<string> Ids, Seq<Consumer> Consumers) {
     public string Spelled(NuGetVersion version) => new VersionRange(version, Range.IsMinInclusive, Range.MaxVersion, Range.IsMaxInclusive).ToShortString();
-
-    public (int Line, string Name, bool Attribute) Located => Element switch {
-        ProjectMetadataElement { ExpressedAsAttribute: true, Parent: { } item } metadata => (item.Location.Line, metadata.Name, true),
-        _ => (Element.Location.Line, Element.ElementName, false),
-    };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -156,22 +152,34 @@ internal static partial class Catalog {
     }
 
     private static int Written(Seq<(Pin Pin, string Spelled)> moves, bool dry) {
-        toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)).Filter(_ => !dry).Iter(static file => File.WriteAllText(file.Key, Edited(File.ReadAllText(file.Key), file.ToFrozenDictionary(static move => move.Pin.Located, static move => move.Spelled))));
+        toSeq(moves.AsEnumerable().GroupBy(static move => move.Pin.Element.ContainingProject.FullPath, StringComparer.Ordinal)).Filter(_ => !dry).Iter(static file => {
+            Encoding encoding = file.First().Pin.Element.ContainingProject.Encoding;
+            Seq<ReadOnlyMemory<char>> edited = Edited(File.ReadAllText(file.Key, encoding), file.ToFrozenDictionary(static move => (move.Pin.Element.Location.Line, move.Pin.Element.Location.Column), static move => move.Spelled));
+            using StreamWriter output = new(file.Key, append: false, encoding);
+            edited.Iter(part => output.Write(part.Span));
+        });
         moves.Iter(static move => Console.Out.WriteLine($"{string.Join(", ", move.Pin.Ids)}: {move.Pin.Written} -> {move.Spelled}"));
         return 0;
     }
 
-    private static string Edited(string text, FrozenDictionary<(int Line, string Name, bool Attribute), string> spelled) {
-        int[] lines = [0, .. text.Index().Where(static at => at.Item is '\n').Select(static at => at.Index + 1)];
+    private static Seq<ReadOnlyMemory<char>> Edited(string text, FrozenDictionary<(int Line, int Column), string> spelled) {
+        int[] lines = [0, .. text.Index().Where(at => at.Item is '\n' || (at.Item is '\r' && (at.Index + 1 == text.Length || text[at.Index + 1] is not '\n'))).Select(static at => at.Index + 1)];
         int Offset(IXmlLineInfo at) => lines[at.LineNumber - 1] + at.LinePosition - 1;
-        return toSeq(XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants())
-            .Bind(element => toSeq(element.Attributes())
-                .Map(attribute => (Key: (((IXmlLineInfo)element).LineNumber, attribute.Name.LocalName, true), Start: text.IndexOfAny(['"', '\''], Offset(attribute)) + 1))
-                .Map(value => (value.Key, value.Start, End: text.IndexOf(text[value.Start - 1], value.Start, StringComparison.Ordinal)))
-                + toSeq(element.Nodes().Take(1).OfType<XText>().Where(static inner => inner.NodeType is XmlNodeType.Text))
-                    .Map(inner => (Key: (((IXmlLineInfo)element).LineNumber, element.Name.LocalName, false), Start: Offset(inner), End: text.IndexOf('<', Offset(inner), StringComparison.Ordinal))))
-            .Choose(edit => Optional(spelled.GetValueOrDefault(edit.Key)).Map(value => (edit.Start, edit.End, Value: value)))
-            .OrderByDescending(static edit => edit.Start)
-            .Aggregate(text, static (held, edit) => string.Concat(held.AsSpan(0, edit.Start), edit.Value, held.AsSpan(edit.End)));
+        (int Start, int End, string Version)[] edits =
+            (from element in XDocument.Parse(text, LoadOptions.SetLineInfo | LoadOptions.PreserveWhitespace).Descendants()
+             from node in element.Attributes().Cast<XObject>().Append(element)
+             let location = (IXmlLineInfo)node
+             from version in Optional(spelled.GetValueOrDefault((location.LineNumber, location.LinePosition - 1))).ToSeq()
+             let quote = node is XAttribute ? text.IndexOfAny(['"', '\''], Offset(location)) : -1
+             from part in node is XElement owner
+                 ? owner.Nodes().OfType<XText>().Where(static value => !string.IsNullOrWhiteSpace(value.Value)).Index()
+                     .Select(held => (Start: Offset(held.Item), Close: held.Item is XCData ? "]]>" : "<", Version: held.Index is 0 ? version : ""))
+                 : [(Start: quote + 1, Close: text[quote].ToString(), Version: version)]
+             let end = text.IndexOf(part.Close, part.Start, StringComparison.Ordinal)
+             let content = text.AsMemory(part.Start, end - part.Start).TrimStart()
+             select (end - content.Length, end - content.Length + content.TrimEnd().Length, part.Version)).ToArray();
+        return toSeq(edits.Append((Start: text.Length, End: text.Length, Version: "")).Index())
+            .Bind(held => Seq(text.AsMemory((held.Index is 0 ? 0 : edits[held.Index - 1].End)..held.Item.Start), held.Item.Version.AsMemory()))
+            .Strict();
     }
 }

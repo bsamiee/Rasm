@@ -2,12 +2,6 @@
     "name": "@rasm/nx-rust",
     "version": "0.1.0",
     "description": "Standalone Nx plugin inferring Rust workspaces, crates, batched checks, tests, and releases from Cargo",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/rust"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -26,19 +20,6 @@
         "./version-actions": "./version-actions.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./executors.json": "./executors.json",
-            "./executors/*/executor": "./dist/executors/*/executor.js",
-            "./version-actions": "./dist/version-actions.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@decimalturn/toml-patch": "catalog:",
         "@rasm/nx": "workspace:*",
@@ -51,9 +32,6 @@
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json"
 }

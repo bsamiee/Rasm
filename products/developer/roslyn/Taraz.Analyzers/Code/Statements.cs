@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
@@ -21,6 +22,7 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.s_statement) 
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         ImmutableArray<INamedTypeSymbol> writable = [.. types.Present("System.Span`1", "System.Numerics.Tensors.TensorSpan`1", "CommunityToolkit.HighPerformance.Span2D`1", "CommunityToolkit.HighPerformance.Enumerables.RefEnumerable`1").Where(static type => !Sourced(type))];
         ImmutableArray<INamedTypeSymbol> views = [.. writable, .. types.Present("System.ReadOnlySpan`1", "System.Numerics.Tensors.ReadOnlyTensorSpan`1", "CommunityToolkit.HighPerformance.ReadOnlySpan2D`1", "CommunityToolkit.HighPerformance.Enumerables.ReadOnlyRefEnumerable`1").Where(static type => !Sourced(type))];
+        INamedTypeSymbol? sequence = types.Resolved(typeof(ReadOnlySequence<>));
         ImmutableArray<ISymbol> allocate = [.. Declared(compilation, "M:System.GC.AllocateUninitializedArray``1(System.Int32,System.Boolean)"), .. views.SelectMany(static view => Members(view, nameof(Span<>.ToArray)))];
         INamedTypeSymbol? stream = types.Resolved(typeof(Stream));
         ISymbol? position = stream?.GetMembers(nameof(Stream.Position)).FirstOrDefault();
@@ -152,7 +154,8 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.s_statement) 
             ImmutableHashSet<ISymbol> fresh = body.Any(static held => held is IArrayElementReferenceOperation) ? arrays.GetValue(extent, FreshArrays) : [];
             bool Owns(IOperation buffer) => Writable(buffer.Type) || (Variable(Stripped(buffer)) is { } array && fresh.Contains(array));
             bool Reads(IOperation value) => value.DescendantsAndSelf().Any(held => Indexed(held) is not null);
-            bool reads = body.Any(held => Indexed(held) is not null) || (loop is IForEachLoopOperation each && Among(Stripped(each.Collection).Type, views));
+            bool reads = body.Any(held => Indexed(held) is not null)
+                || (loop is IForEachLoopOperation each && Stripped(each.Collection).Type is { } carrier && Among(carrier, views));
             ILookup<IOperation, IOperation> writes = (from operation in body
                 from buffer in BufferWrites(operation, token)
                 where operation is IInvocationOperation || Owns(buffer)
@@ -165,7 +168,10 @@ public sealed class StatementAnalyzer() : RuleAnalyzer(Descriptors.s_statement) 
                 && Overridden(property).Any(member => Same(member, position)) && Variable(Stripped(receiver)) is { } owner && streams.Contains(owner);
             ImmutableHashSet<IOperation> borrowed = writes.Count is 0 || body.Any(static held => held is IBranchOperation { BranchKind: BranchKind.GoTo })
                 ? [] : Borrowed(body, statements, writes);
-            ImmutableHashSet<IOperation> actions = reads ? [.. statements.OfType<IInvocationOperation>().Where(call => Acts(call, token))] : [];
+            ImmutableHashSet<IOperation> actions = [.. statements.OfType<IInvocationOperation>().Where(call =>
+                (reads || (loop is IForEachLoopOperation each && Same(Stripped(each.Collection).Type, sequence)
+                    && call.Arguments.SelectMany(static argument => Locals(argument.Value)).Any(local => each.Locals.Contains(local, SymbolEqualityComparer.Default))))
+                && Acts(call, token))];
             ImmutableArray<ICompoundAssignmentOperation> totals = loop is IForEachLoopOperation iterated && Among(Stripped(iterated.Collection).Type, views)
                 ? [.. from step in body.OfType<ICompoundAssignmentOperation>()
                    where step.OperatorKind is BinaryOperatorKind.Add && Reassigned(step) is { } local

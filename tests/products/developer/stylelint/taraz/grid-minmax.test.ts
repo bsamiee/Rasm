@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/grid-minmax';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME, computeEditInfo: true });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { axes: ['columns'] }] }, { config: [true, { axes: ['columns', 'rows'], ignoreSelectors: ['.legacy', String.raw`/^\.raw-/`] }] }],
-    reject: [{ config: false }, { config: 'always' }, { config: [true, 'not-an-object'] }, { config: [true, { axes: ['diagonal'] }] }, { config: [true, { ignoreSelectors: ['/[unclosed/'] }] }, { config: [true, { unknownOption: true }] }],
-});
 
 testRule({
     description: 'enforces minmax() around flex tracks and bounded auto-repeat',

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -33,34 +33,34 @@ def test_bases_all_six_cases_and_voronoi_feature_cells_fallback(darkroom: Simple
     kept = bases_mod.Voronoi(texture=darkroom.nodes.textures.Voronoi(voronoi_dimensions="4D", feature="F2", distance="CHEBYCHEV"))
     assert kept.feature_cells == kept.texture
 
-    pts = np.stack((np.linspace(-2.0, 2.0, 32), np.linspace(0.3, 3.5, 32), np.linspace(-1.2, 1.8, 32)), axis=-1).astype(np.float32)
+    pts = numpy.stack((numpy.linspace(-2.0, 2.0, 32), numpy.linspace(0.3, 3.5, 32), numpy.linspace(-1.2, 1.8, 32)), axis=-1).astype(numpy.float32)
     p = darkroom.nodes.column("p", bpy.types.NodeSocketVector)
     expressions = tuple(expr for case in ordered for expr in bases_mod.drawn(case, p, 0.0, (0.0, 0.0, 0.0), NOTHING))
     results = settled(darkroom.nodes.sampled(darkroom.identity, {"p": pts}, *expressions))
-    assert all(np.all(np.isfinite(values)) and float(np.ptp(values)) > 0.0 for values in results)
+    assert all(numpy.all(numpy.isfinite(values)) and float(numpy.ptp(values)) > 0.0 for values in results)
 
 
 def test_emission_spectrum_evaluates_tint_unit_luminance_blackbody_and_gradient(darkroom: SimpleNamespace, ocio_config: PyOpenColorIO.Config) -> None:
     """`spectrum` interpolates `Tint` linearly, yields unit-luminance CIE blackbodies for `Incandescence`, and evaluates host `ShaderNodeValToRGB` ramps for `Gradient`."""
     emission_mod = darkroom.module("effects.optics.emission")
-    tones = np.array([0.0, 0.25, 0.5, 1.0], dtype=np.float64)
+    tones = numpy.array([0.0, 0.25, 0.5, 1.0], dtype=numpy.float64)
 
     tint = emission_mod.Tint(start=(0.2, 0.4, 0.8, 1.0), end=(1.0, 0.0, 0.2, 1.0))
     tinted = settled(emission_mod.spectrum(darkroom.identity, tint, tones, ocio_config))
-    expected_tint = (1.0 - tones[:, None]) * np.array((0.2, 0.4, 0.8)) + tones[:, None] * np.array((1.0, 0.0, 0.2))
-    np.testing.assert_allclose(tinted, expected_tint, atol=1e-6)
+    expected_tint = (1.0 - tones[:, None]) * numpy.array((0.2, 0.4, 0.8)) + tones[:, None] * numpy.array((1.0, 0.0, 0.2))
+    numpy.testing.assert_allclose(tinted, expected_tint, atol=1e-6)
 
     incandescent = emission_mod.Incandescence(cool=2000.0, hot=10000.0)
     blackbodies = settled(emission_mod.spectrum(darkroom.identity, incandescent, tones, ocio_config))
     luma_weights = settled(darkroom.imaging.luma(ocio_config))
-    np.testing.assert_allclose(blackbodies @ luma_weights, np.ones(len(tones)), atol=2e-3)
+    numpy.testing.assert_allclose(blackbodies @ luma_weights, numpy.ones(len(tones)), atol=2e-3)
     assert float(blackbodies[0, 0] - blackbodies[0, 2]) > 0.0
     assert float(blackbodies[-1, 2] - blackbodies[-1, 0]) > 0.0
 
     ramp = darkroom.nodes.Ramp(stops=(darkroom.nodes.Stop(position=0.0, color=(0.1, 0.2, 0.3)), darkroom.nodes.Stop(position=1.0, color=(0.9, 0.8, 0.7))))
     graded = settled(emission_mod.spectrum(darkroom.identity, emission_mod.Gradient(ramp=ramp), tones, ocio_config))
-    np.testing.assert_allclose(graded[0], (0.1, 0.2, 0.3), atol=2e-3)
-    np.testing.assert_allclose(graded[-1], (0.9, 0.8, 0.7), atol=2e-3)
+    numpy.testing.assert_allclose(graded[0], (0.1, 0.2, 0.3), atol=2e-3)
+    numpy.testing.assert_allclose(graded[-1], (0.9, 0.8, 0.7), atol=2e-3)
 
 
 # --- [DETAIL]
@@ -79,7 +79,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     spiked[8, 8, :3] = 50.0
     cleaned = sampler((denoise_entry,), spiked)
     assert float(cleaned[8, 8, 0]) < 1.0
-    assert_pixels_close(cleaned[2, 2, :3], np.array((0.2, 0.2, 0.2), dtype=np.float32), rtol=0.0, atol=5e-2, label="denoise-uniform-region")
+    assert_pixels_close(cleaned[2, 2, :3], numpy.array((0.2, 0.2, 0.2), dtype=numpy.float32), rtol=0.0, atol=5e-2, label="denoise-uniform-region")
 
     settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, denoise_entry.name))
     assert camera_scene.path_resolve("cycles.use_denoising") is True
@@ -128,9 +128,9 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     with pytest.raises(RuntimeError, match=r"f_stop|positive"):
         raised(call_op(darkroom.identity, match_iris, {"name": defocus_entry.name}))
 
-    grad = np.zeros((16, 16, 4), dtype=np.float32)
-    grad[..., 0] = np.linspace(0.1, 0.9, 16, dtype=np.float32)[None, :]
-    grad[..., 1] = np.linspace(0.2, 0.8, 16, dtype=np.float32)[:, None]
+    grad = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    grad[..., 0] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[None, :]
+    grad[..., 1] = numpy.linspace(0.2, 0.8, 16, dtype=numpy.float32)[:, None]
     grad[..., 2] = 0.3
     grad[..., 3] = 1.0
 
@@ -138,8 +138,8 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
     assert_pixels_close(sampler((dist_zero,), grad)[2:-2, 2:-2], grad[2:-2, 2:-2], rtol=0.0, atol=2e-3, label="distortion-zero-identity")
 
     spectrum = lens_mod.Aberration(samples=8).spectrum
-    weight_sum = np.sum(np.asarray([weights for _, weights in spectrum], dtype=np.float64), axis=0)
-    np.testing.assert_allclose(weight_sum, (1.0, 1.0, 1.0), atol=1e-6)
+    weight_sum = numpy.sum(numpy.asarray([weights for _, weights in spectrum], dtype=numpy.float64), axis=0)
+    numpy.testing.assert_allclose(weight_sum, (1.0, 1.0, 1.0), atol=1e-6)
     uniform = uniform_rgba((0.35, 0.25, 0.15), shape=(12, 12))
     aberration_entry = darkroom.place(camera_scene, lens_mod.aberration, values={"dispersion": 0.05, "axial": 0.0})
     assert_pixels_close(sampler((aberration_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="aberration-constant-field")
@@ -181,15 +181,15 @@ def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_mo
     cam_data.type = "PERSP"
     settled(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)))
 
-    grad = np.zeros((16, 16, 4), dtype=np.float32)
-    grad[..., 0] = np.linspace(0.05, 0.95, 16, dtype=np.float32)[None, :]
-    grad[..., 1] = np.linspace(0.1, 0.9, 16, dtype=np.float32)[:, None]
+    grad = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    grad[..., 0] = numpy.linspace(0.05, 0.95, 16, dtype=numpy.float32)[None, :]
+    grad[..., 1] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[:, None]
     grad[..., 2] = 0.25
     grad[..., 3] = 1.0
     outputs = {mode: sampler((darkroom.place(camera_scene, warps_mod.projection, values={"mode": mode}),), grad) for mode in ("Kaleidoscope", "Tiling", "Polar", "Panoramic")}
-    assert all(np.all((out[..., :3] >= -1e-4) & (out[..., :3] <= 1.0 + 1e-4)) for out in outputs.values())
-    assert not np.allclose(outputs["Kaleidoscope"], outputs["Polar"], atol=1e-2)
-    assert not np.allclose(outputs["Tiling"], outputs["Panoramic"], atol=1e-2)
+    assert all(numpy.all((out[..., :3] >= -1e-4) & (out[..., :3] <= 1.0 + 1e-4)) for out in outputs.values())
+    assert not numpy.allclose(outputs["Kaleidoscope"], outputs["Polar"], atol=1e-2)
+    assert not numpy.allclose(outputs["Tiling"], outputs["Panoramic"], atol=1e-2)
 
 
 # --- [FLARES_MEDIA_AND_PARTICLES]
@@ -222,14 +222,14 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     settled(darkroom.render.entered(darkroom.identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
     dark_plane = uniform_rgba((0.05, 0.05, 0.05), shape=(16, 16))
     flared = sampler((flare_entry,), dark_plane)
-    assert np.all(np.isfinite(flared))
+    assert numpy.all(numpy.isfinite(flared))
     assert float(flared[8, 8, 0]) > float(dark_plane[8, 8, 0])
     assert float(flared[..., :3].min()) >= float(dark_plane[..., :3].min()) - 1e-4
 
     field_entry = darkroom.place(camera_scene, media_mod.noise_field)
     field_out = sampler((field_entry,), dark_plane)
-    assert np.all(np.isfinite(field_out))
-    assert not np.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
+    assert numpy.all(numpy.isfinite(field_out))
+    assert not numpy.allclose(field_out[..., :3], dark_plane[..., :3], atol=1e-4)
 
 
 def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkroom: SimpleNamespace, ocio_config: PyOpenColorIO.Config) -> None:
@@ -251,7 +251,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     for record in empty_cases:
         estimate = settled(record.applied(darkroom.identity, buf, bounds, frame=1.0, rate=24.0, shutter=(-0.25, 0.25), precision=precision, linear_rgb=linear_rgb))
         assert estimate.value is buf
-        assert float(np.max(estimate.standard_error)) == 0.0
+        assert float(numpy.max(estimate.standard_error)) == 0.0
 
     lit = particles_mod.Particles(
         population=darkroom.imaging.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),
@@ -266,6 +266,6 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     first_px = settled(darkroom.imaging.pixels(first.value))
     second_px = settled(darkroom.imaging.pixels(second.value))
 
-    assert np.array_equal(first_px, second_px)
+    assert numpy.array_equal(first_px, second_px)
     assert float(first_px[..., :3].sum()) > float(base[..., :3].sum())
     assert_pixels_close(first_px[..., 3], base[..., 3], rtol=0.0, atol=1e-6, label="emissive-particles-alpha")

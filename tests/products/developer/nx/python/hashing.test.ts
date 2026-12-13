@@ -133,10 +133,22 @@ describe('python task hashing', () => {
     });
 
     test.for([
-        { case: 'mypy.ini in member root', project: 'library', target: 'check', source: 'def one():\n    return 1\n', edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' } },
-        { case: 'ty.toml at uv root', project: 'uv-tutorial', target: 'check--python', source: 'def one() -> float:\n    return 1 / 0\n', edited: { 'ty.toml': '[rules]\ndivision-by-zero = "error"\n' } },
-    ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, source, edited }, { workspace, check }) => {
-        uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), 'proj/library/src/library/__init__.py': source });
+        {
+            case: 'mypy.ini in member root',
+            project: 'library',
+            target: 'check',
+            files: { 'proj/library/src/library/__init__.py': 'def one():\n    return 1\n' },
+            edited: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' },
+        },
+        {
+            case: 'ty.toml at uv root',
+            project: 'uv-tutorial',
+            target: 'check--python',
+            files: { '.ignore': 'proj/library/src/library/generated.py\n', 'proj/library/src/library/generated.py': 'def decoded() -> int:\n    return "invalid"\n' },
+            edited: { 'ty.toml': '[src]\nrespect-ignore-files = false\n' },
+        },
+    ])('changes $target hash and result of $project in graph built before $case', async ({ project, target, files, edited }, { workspace, check }) => {
+        uv.lock(workspace, { ...uv.workspace(['mypy', 'ty']), ...files });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed({ graph, project, target });
         const passed = await check({ graph, project, target });
@@ -193,9 +205,14 @@ describe('python task hashing', () => {
 
         expect(graph.nodes['library']?.data.targets?.['check']?.inputs).toContain('{workspaceRoot}/editable paths/**/*');
 
+        symlinkSync(join(workspace.root, 'sources/second'), join(workspace.root, 'sources/first/nested'), 'junction');
+        const nested = await hashes(await workspace.graph(python));
+
+        expect(nested).toStrictEqual(before);
+
         unlinkSync(link);
         symlinkSync(join(workspace.root, 'sources/second'), link, 'junction');
-        const relinked = await hashes(await workspace.graph(python));
+        const relinked = await hashes(graph);
         const marked = await hashes(await workspace.write({ 'proj/library/src/library/py.typed': '' }).graph(python));
 
         expect(relinked.map((hash, index) => hash !== before[index])).toStrictEqual([true, true, false]);

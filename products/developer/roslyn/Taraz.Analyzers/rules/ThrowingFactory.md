@@ -15,7 +15,7 @@ Throwing factory on caller data, return `Fin` through `Validate`.
 
 ## [02]-[REFUSES]
 
-Generated `Create` on validating value objects takes no caller data outside static initializers, and `ValidateFactoryArguments` holds no `throw`, exception throw helper, throwing `Create`, `Get`, or `Parse`, or explicit conversion from a key.
+Outside static initializers, pass caller data to `Validate` when a value object implements the `ValidateFactoryArguments` partial hook. Inside that hook, assign `validationError`. Avoid `throw`, exception helpers, throwing factories, `Get`, `Parse` and explicit key conversions.
 
 ## [03]-[MESSAGE]
 

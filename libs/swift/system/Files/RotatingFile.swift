@@ -35,27 +35,22 @@ public final class RotatingFile: Sendable {
 
     public let url: URL
     public let policy: Policy
-    public var size: UInt { policy.size }
-    public var age: Duration { policy.age }
-    public var backups: UInt { policy.backups }
     private let writer = Mutex<OwnedFileDescriptor?>(nil)
     private let lastFailure = Mutex<FileError?>(nil)
 
-    public init(_ url: URL, policy: Policy) {
+    public init(_ url: URL, policy: Policy = .init()) {
         self.url = url
         self.policy = policy
     }
 
-    public convenience init(_ url: URL, size: UInt = 8 << 20, age: Duration = .seconds(86_400), backups: UInt = 7) { self.init(url, policy: Policy(size: size, age: age, backups: backups)) }
-
     // --- [OPERATIONS]
 
-    public var urls: [URL] { stride(from: backups, through: 0, by: -1).map(file) }
+    public var urls: [URL] { stride(from: policy.backups, through: 0, by: -1).map(file) }
 
     public var failure: FileError? { lastFailure.withLock { held in held } }
 
     public func append(_ data: Data, at now: Date = .now) throws(FileError) {
-        let expiry = Duration.seconds(now.timeIntervalSince1970) - age
+        let expiry = Duration.seconds(now.timeIntervalSince1970) - policy.age
         do throws(FileError) {
             let path =
                 switch FilePath(url) {
@@ -127,8 +122,8 @@ public final class RotatingFile: Sendable {
                     let outcome: AppendOutcome = needsRotation(current, adding: data.count, before: expiry) ? .replaced : .written
                     let aged: StrideThrough<UInt> =
                         switch (outcome, origin) {
-                        case (.replaced, _): stride(from: backups, through: 0, by: -1)
-                        case (.written, .opened): stride(from: backups, through: 1, by: -1)
+                        case (.replaced, _): stride(from: policy.backups, through: 0, by: -1)
+                        case (.written, .opened): stride(from: policy.backups, through: 1, by: -1)
                         case (.written, .cached): stride(from: 0, through: 1, by: -1)
                         }
                     try aged.reduce(Result<Void, FileError>.success(())) { result, index in
@@ -164,7 +159,7 @@ public final class RotatingFile: Sendable {
 
     private func needsRotation(_ stat: Stat, adding count: Int, before expiry: Duration) -> Bool {
         let current = UInt(clamping: stat.size)
-        return current > 0 && (current > size || UInt(count) > size - current || Duration(stat.st_birthtim) <= expiry)
+        return current > 0 && (current > policy.size || UInt(count) > policy.size - current || Duration(stat.st_birthtim) <= expiry)
     }
 
     private func ageBackup(_ index: UInt, shifting: Bool, before expiry: Duration) throws(FileError) {
@@ -172,7 +167,7 @@ public final class RotatingFile: Sendable {
         let source = target.filePath
         try FileError.catching(as: FileError.system(source)) { () throws(Errno) in
             switch try target.ifPresent({ () throws(Errno) in try source.stat() }) {
-            case let current? where (shifting && index == backups) || Duration(current.st_mtim) <= expiry:
+            case let current? where (shifting && index == policy.backups) || Duration(current.st_mtim) <= expiry:
                 _ = try target.ifPresent { () throws(Errno) in try fileCall { unsafe source.withPlatformString { pointer in unsafe unlink(pointer) } } }
             case .some where shifting: _ = try target.ifPresent { () throws(Errno) in try source.rename(to: file(index + 1).filePath) }
             case .some, nil: ()

@@ -63,6 +63,8 @@ internal sealed class ControlFlow {
             IDelegateCreationOperation creation => [value.With(creation.Target)],
             IParenthesizedOperation parenthesized => [value.With(parenthesized.Operand)],
             ISimpleAssignmentOperation assignment => [value.With(assignment.Value)],
+            IConditionalOperation { Condition.ConstantValue.Value: bool chosen, WhenFalse: { } otherwise } conditional =>
+                [value.With(chosen ? conditional.WhenTrue : otherwise)],
             IConditionalOperation { WhenFalse: { } otherwise } conditional => [value.With(conditional.WhenTrue), value.With(otherwise)],
             ICoalesceOperation coalesce => [value.With(coalesce.Value), value.With(coalesce.WhenNull)],
             ISwitchExpressionOperation expression => [.. expression.Arms.Select(arm => value.With(arm.Value))],
@@ -172,15 +174,13 @@ internal sealed class ControlFlow {
             Positions = Events.SelectMany(static (events, block) => events.Select((value, before) => (value.Syntax.Span, Block: block, Before: before)))
                 .ToLookup(static point => point.Span, static point => (point.Block, point.Before));
             IEnumerable<Point> Unwind(BasicBlock source)
-                => Chain(source.EnclosingRegion, static region => region.EnclosingRegion)
-                    .Where(static region => region.Kind is ControlFlowRegionKind.Try).Select(static region => region.EnclosingRegion)
-                    .OfType<ControlFlowRegion>().ToImmutableArray() switch {
-                        var regions when regions.Any(static region => region.Kind is ControlFlowRegionKind.TryAndCatch) => [],
-                        var regions => [regions.Where(static region => region.Kind is ControlFlowRegionKind.TryAndFinally)
+                => ProtectedRegions(source).ToImmutableArray() switch {
+                    var regions when regions.Any(static region => region.Kind is ControlFlowRegionKind.TryAndCatch) => [],
+                    var regions => [regions.Where(static region => region.Kind is ControlFlowRegionKind.TryAndFinally)
                             .SelectMany(static region => region.NestedRegions.Where(static nested => nested.Kind is ControlFlowRegionKind.Finally))
                             .Reverse().Aggregate(new Point(graph.Blocks.Length - 1, Continuation: null, Exceptional: true),
                                 static (exit, region) => new Point(region.FirstBlockOrdinal, exit))],
-                    };
+                };
             IEnumerable<(Point Next, ControlFlowBranch Branch)> Next(Point state)
                 => from branch in new[] { graph.Blocks[state.Block].FallThroughSuccessor, graph.Blocks[state.Block].ConditionalSuccessor }.OfType<ControlFlowBranch>()
                    from entered in (branch, state.Continuation) switch {
@@ -222,8 +222,9 @@ internal sealed class ControlFlow {
 
         private ILookup<int, (int End, ControlFlowBranch Branch)> Successors { get; }
 
-        internal IEnumerable<(int State, int Before)> Exits
-            => StatesByBlock[_graph.Blocks.Length - 1].Where(state => !States[state].Exceptional).Select(state => (state, Events[_graph.Blocks.Length - 1].Length));
+        internal IEnumerable<(int State, int Before)> ExitPoints(bool includeExceptional = false)
+            => StatesByBlock[_graph.Blocks.Length - 1].Where(state => includeExceptional || !States[state].Exceptional)
+                .Select(state => (state, Events[_graph.Blocks.Length - 1].Length));
 
         internal ConcurrentDictionary<(IOperation Operation, int? State), ImmutableArray<Optional<Value>>> Values { get; } = [];
 
@@ -240,10 +241,14 @@ internal sealed class ControlFlow {
                     .Where(branch => !(block is { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } condition }
                         && StatesByBlock[block.Ordinal].All(state => guards(new Value(condition, (this, state)), branch.IsConditionalSuccessor == (block.ConditionKind is ControlFlowConditionKind.WhenTrue)))))
                     .Select(static branch => branch.Destination).OfType<BasicBlock>()
-                    .Concat(from region in Trace<ControlFlowRegion, ControlFlowRegion>([block.EnclosingRegion], static region => (region.EnclosingRegion switch { { } outer => [outer], null => [] }, [region]), depthFirst: false, token)
-                            from handler in region switch { { Kind: ControlFlowRegionKind.Try, EnclosingRegion: { } guarded } => guarded.NestedRegions, _ => [] }
+                    .Concat(from region in ProtectedRegions(block)
+                            from handler in region.NestedRegions
                             select _graph.Blocks[handler.FirstBlockOrdinal]),
                 [block.Ordinal]), depthFirst: false, token)];
+
+        private static IEnumerable<ControlFlowRegion> ProtectedRegions(BasicBlock block)
+            => Chain(block.EnclosingRegion, static region => region.Kind is ControlFlowRegionKind.Root ? null : region.EnclosingRegion)
+                .Where(static region => region.Kind is ControlFlowRegionKind.Try).Select(static region => region.EnclosingRegion).OfType<ControlFlowRegion>();
 
         internal IEnumerable<T> Reaches<T>(IEnumerable<(int State, int Before)> seeds, Func<int, int, (bool Found, T Value)> found, CancellationToken token)
             => Trace<(int State, int Before), T>(seeds, position => found(position.State, position.Before) switch {

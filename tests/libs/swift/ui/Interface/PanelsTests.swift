@@ -1,8 +1,10 @@
 internal import AppKit
-@testable import Interface
+internal import CustomDump
+internal import Desktop
 internal import SwiftUI
 internal import Testing
-import Desktop
+
+@testable internal import Interface
 
 // --- [DOUBLES] -------------------------------------------------------------------------
 
@@ -198,18 +200,16 @@ import Desktop
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 140)
         let concave = NotchIslandShape(topCornerRadius: -14, bottomCornerRadius: 20)
         let square = NotchIslandShape(topCornerRadius: 0, bottomCornerRadius: 20)
-        let convex = NotchIslandShape(topCornerRadius: 18, bottomCornerRadius: 20)
+        let convex = NotchIslandShape(topCornerRadius: 18, bottomCornerRadius: 24)
 
         #expect(!concave.path(in: bounds).isEmpty)
         #expect(!square.path(in: bounds).isEmpty)
         #expect(!convex.path(in: bounds).isEmpty)
 
         var interpolated = concave
-        interpolated.animatableData = AnimatableValues(10, 22)
-        let topRadiusUpdated = interpolated.topCornerRadius == 10
-        let bottomRadiusUpdated = interpolated.bottomCornerRadius == 22
-        #expect(topRadiusUpdated)
-        #expect(bottomRadiusUpdated)
+        interpolated.animatableData.interpolate(towards: convex.animatableData, amount: 0.75)
+        expectNoDifference(interpolated.topCornerRadius, 10)
+        expectNoDifference(interpolated.bottomCornerRadius, 23)
     }
 
     @MainActor @Test func surfacePanelLifecycleSpaceBinderAndRegionHitTest() {
@@ -223,9 +223,9 @@ import Desktop
                 activationCount += 1
                 return nil
             }, present: { _, profile in presentedProfiles.append(profile) }, dismiss: { _ in dismissedPanelCount += 1 })
-        let panel = SurfacePanel(profile: .popover, transitionConfiguration: .instant, spaceBinder: { _ in recorder.count += 1 }, presenter: presenter) {
-            Color.black.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        let panel = SurfacePanel(
+            profile: .popover, transitionConfiguration: .instant, spaceBinder: { _ in recorder.count += 1 }, presenter: presenter,
+            content: { Color.black.frame(maxWidth: .infinity, maxHeight: .infinity) })
         panel.onDismiss = { reason in dismissedReasons.append(reason) }
         panel.setHitRegion { point, bounds in point.x >= 0 && point.x <= bounds.width * 0.5 }
         panel.show(at: .frame(CGRect(x: 100, y: 100, width: 200, height: 120)), size: CGSize(width: 200, height: 120))

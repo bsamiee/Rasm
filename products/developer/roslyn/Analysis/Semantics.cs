@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
@@ -125,6 +124,9 @@ internal static class Semantics {
 
     internal static bool Sourced(ISymbol symbol) => symbol.Locations.Any(static location => location.IsInSource);
 
+    internal static bool FixedDispatch(IMethodSymbol method)
+        => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
+
     internal static bool Exposed(ISymbol symbol)
         => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
         || Containers(symbol).TakeWhile(static held => held is not INamespaceSymbol)
@@ -166,6 +168,24 @@ internal static class Semantics {
 
     internal static IOperation? Consumer(IOperation operation)
         => Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
+
+    internal static bool CapturesText(IOperation expression, INamedTypeSymbol? caller)
+        => caller is not null && Chain(expression, static held => held.Parent).Any(held => held.Parent switch {
+            IArgumentOperation { Parameter: { } parameter, Parent: var call } => Captured(call, parameter.Name, caller),
+            IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when receiver == held
+                => Captured(call, method.ReducedFrom?.Parameters[0].Name ?? method.ContainingType.ExtensionParameter?.Name, caller),
+            _ => false,
+        });
+
+    private static bool Captured(IOperation? call, string? name, INamedTypeSymbol caller)
+        => name is not null && (call switch {
+            IInvocationOperation invocation => invocation.Arguments,
+            IObjectCreationOperation creation => creation.Arguments,
+            IPropertyReferenceOperation indexer => indexer.Arguments,
+            _ => [],
+        }).Any(argument => argument is { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
+            && Marked(parameter, caller)?.ConstructorArguments is [{ Value: string captured }]
+            && string.Equals(name, captured, StringComparison.Ordinal));
 
     internal static IOperation Stripped(IOperation operation)
         => Chain(operation, static held => held is IConversionOperation { IsImplicit: true, OperatorMethod: null } conversion ? conversion.Operand : null).Last();

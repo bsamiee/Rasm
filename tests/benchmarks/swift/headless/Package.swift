@@ -1,4 +1,5 @@
 // swift-tools-version: 6.4
+import Foundation
 import PackageDescription
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -11,10 +12,13 @@ let swiftSettings: [SwiftSetting] = [
     .treatWarning("UntypedThrows", as: .error)
 ]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
+let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
+let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
-    "DataBenchmarks": ["Rasm": ["Encoding", "Search"]], "AppearanceBenchmarks": ["Rasm": ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": ["Rasm": ["Concurrency", "Encoding", "JSONRPC"]],
-    "InterfaceBenchmarks": ["Rasm": ["Interface"]], "WindowLayoutBenchmarks": ["Rasm": ["Desktop", "Interface"], "swift-tagged": ["Tagged"]]
+    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"]], "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]],
+    "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
+    "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop", "Interface"], "swift-tagged": ["Tagged"]]
 ]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -22,7 +26,7 @@ let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
 let package = Package(
     name: "swift-headless-benchmarks", platforms: [.macOS(.v27)], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
-        .package(name: "Rasm", path: "../../../.."), .package(path: "../../../support/swift/BenchmarkSupport"),
+        .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
         .package(url: "https://github.com/ordo-one/benchmark", from: "1.43.4", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))]),
         .package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0")
     ],

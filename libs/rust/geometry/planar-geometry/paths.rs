@@ -4,7 +4,7 @@ use cavalier_contours::core::math::{self, Vector2};
 use cavalier_contours::polyline::internal::pline_intersects::{OverlappingSlice, sort_and_join_overlapping_intersects};
 use cavalier_contours::polyline::{self, FindIntersectsOptions, PlineBasicIntersect, PlineIntersectsCollection, PlineSource as _, PlineVertex, PlineViewData, SplitResult};
 use cavalier_contours::shape_algorithms::IndexedPolyline;
-use cavalier_contours::static_aabb2d_index::Control;
+use cavalier_contours::static_aabb2d_index::{Control, NeighborPriorityQueue};
 use itertools::{Either, Itertools as _};
 use nalgebra::{Point2, UnitVector2};
 use typed_floats::tf64::{NonNaNFinite, StrictlyPositiveFinite};
@@ -31,7 +31,9 @@ pub struct Clearance {
 
 #[must_use]
 pub fn closest<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, point: Point2<f64>, tolerance: StrictlyPositiveFinite) -> Station<1> {
-    let (index, near, _) = nearest(&polyline.outline, Vector2::new(point.x, point.y), tolerance);
+    let spatial = &polyline.outline.spatial_index;
+    let mut pending = NeighborPriorityQueue::with_capacity(spatial.count().min(spatial.node_size()));
+    let (index, near, _) = nearest(&polyline.outline, Vector2::new(point.x, point.y), tolerance, &mut pending);
     let (length, tangent) = along(polyline, index, near, tolerance);
     Station { point: Point2::new(near.x, near.y), lengths: [length], tangents: [tangent] }
 }
@@ -118,12 +120,13 @@ pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiv
     (point.x.is_finite() && point.y.is_finite()).then_some(())?;
     let shape = &region.shape;
     let at = Vector2::new(point.x, point.y);
+    let mut pending = NeighborPriorityQueue::new();
     let mut best: Option<(&IndexedPolyline<f64>, usize, Vector2<f64>, f64)> = None;
     shape.plines_index.visit_neighbors(point.x, point.y, &mut |index: usize, squared: f64| match best {
         Some((_, _, _, nearest)) if squared > nearest => Control::Break(()),
         Some(_) | None => {
             let outline = boundary(shape, index);
-            let (closest, near, distance) = nearest(outline, at, tolerance);
+            let (closest, near, distance) = nearest(outline, at, tolerance, &mut pending);
             best = best.filter(|&(_, _, _, nearest)| distance >= nearest).or(Some((outline, closest, near, distance)));
             Control::Continue
         }
@@ -142,7 +145,7 @@ pub fn clearance(region: &Region, point: Point2<f64>, tolerance: StrictlyPositiv
     })
 }
 
-fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: StrictlyPositiveFinite) -> (usize, Vector2<f64>, f64) {
+fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: StrictlyPositiveFinite, pending: &mut NeighborPriorityQueue<f64>) -> (usize, Vector2<f64>, f64) {
     let IndexedPolyline { polyline: path, spatial_index } = outline;
     let projected = |index: usize| {
         let (start, end) = segment(path, index);
@@ -150,13 +153,18 @@ fn nearest(outline: &IndexedPolyline<f64>, at: Vector2<f64>, tolerance: Strictly
         (index, near, math::dist_squared(near, at))
     };
     let mut closest = projected(0);
-    spatial_index.visit_neighbors(at.x, at.y, &mut |index: usize, squared: f64| match squared {
-        beyond if beyond > closest.2 => Control::Break(()),
-        _ => {
-            closest = cmp::min_by(closest, projected(index), |left, right| left.2.total_cmp(&right.2));
-            Control::Continue
-        }
-    });
+    spatial_index.visit_neighbors_with_queue(
+        at.x,
+        at.y,
+        &mut |index: usize, squared: f64| match squared {
+            beyond if beyond > closest.2 => Control::Break(()),
+            _ => {
+                closest = cmp::min_by(closest, projected(index), |left, right| left.2.total_cmp(&right.2));
+                Control::Continue
+            }
+        },
+        pending,
+    );
     closest
 }
 

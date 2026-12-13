@@ -193,7 +193,7 @@ internal abstract class Outline : IDisposable {
         return radius switch { <= 0f => default, _ => (extent, 2f * b, b, c, d, arc) };
     }
 
-    private static float Side(SKRect frame, int corner) => corner % 2 is 0 ? frame.Width : frame.Height;
+    private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 
     private static float Share(Seq<float> radii, int corner, int adjacent, float side) => radii[corner] <= 0f ? 0f : side * radii[corner] / (radii[corner] + radii[adjacent]);
 }

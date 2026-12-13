@@ -8,7 +8,7 @@ import { Paragraph } from '#/composition/paragraph';
 import type { Face } from '#/font/face';
 import type { Metrics } from '#/font/metrics';
 import type { ParagraphStyle } from '#/style/paragraph';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -146,7 +146,7 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                     );
                 const fill = (height: number) => {
                     const [next, columns] = Array.mapAccum(
-                        Array.makeBy(setting.columns, (column) => box.x + Direction.toVisual(direction, column, setting.columns - 1 - column)[0] * (width + gap)),
+                        Array.makeBy(setting.columns, (column) => box.x + TextDirection.toVisual(direction, column, setting.columns - 1 - column)[0] * (width + gap)),
                         start,
                         (from, left) => {
                             const placed = walk(left, from, { until: end, height, shift: 0 });

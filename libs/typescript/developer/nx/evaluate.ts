@@ -10,20 +10,6 @@ type ModuleEdge = readonly [url: string, specifier: string];
 
 type Reply = Record.ReadonlyRecord<string, unknown> & { readonly loaded?: readonly string[] };
 
-type Sizing =
-    | {
-          readonly size: number;
-          readonly concurrency?: number | undefined;
-          readonly targetUtilization?: number | undefined;
-      }
-    | {
-          readonly minSize: number;
-          readonly maxSize: number;
-          readonly concurrency?: number | undefined;
-          readonly targetUtilization?: number | undefined;
-          readonly timeToLive: Duration.Input;
-      };
-
 type Evaluation = {
     readonly worker: string;
     readonly env: Record.ReadonlyRecord<string, string>;
@@ -44,7 +30,7 @@ type SourceTools = {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluator', {
-    make: Effect.fnUntraced(function* (sizing: Sizing) {
+    make: Effect.fnUntraced(function* (fresh: boolean) {
         const threads = new Set<Worker>();
         const held = yield* RcRef.make({
             acquire: Effect.acquireRelease(
@@ -102,9 +88,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
             }),
             (handle) => Effect.sync(handle.close).pipe(Effect.andThen(Effect.promise(() => handle.thread.terminate().then(Function.constVoid)))),
         );
-        const pool = yield* 'size' in sizing
-            ? Pool.make({ acquire, size: sizing.size, concurrency: sizing.concurrency ?? 1, targetUtilization: sizing.targetUtilization })
-            : Pool.makeWithTTL({ acquire, min: sizing.minSize, max: sizing.maxSize, timeToLive: sizing.timeToLive, concurrency: sizing.concurrency ?? 1, targetUtilization: sizing.targetUtilization });
+        const pool = yield* fresh ? Pool.make({ acquire, size: 1 }) : Pool.makeWithTTL({ acquire, min: 1, max: 2, timeToLive: Duration.infinity });
 
         const dispatch = (payload: Evaluation): Effect.Effect<{ readonly value: unknown; readonly loaded: readonly string[] }, Cause.UnknownError> =>
             Pool.get(pool).pipe(
@@ -140,8 +124,7 @@ class Evaluator extends Context.Service<Evaluator>()('@rasm/nx/evaluate/Evaluato
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const evaluatorLayer = (sizing: Sizing) => Layer.effect(Evaluator, Evaluator.make(sizing));
-const pooled = ManagedRuntime.make(evaluatorLayer({ minSize: 1, maxSize: 2, timeToLive: Duration.infinity }));
+const pooled = Evaluator.make(false).pipe(Layer.effect(Evaluator), ManagedRuntime.make);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -172,7 +155,7 @@ const evaluate = Effect.fnUntraced(function* <S extends Schema.Decoder<object>>(
     readonly source?: { readonly workspaceRoot: string; readonly file: string };
 }) {
     const call = Evaluator.use((run) => run({ worker, env: Record.filter(env, Predicate.isString), task, ...(source !== undefined && { source: { workspaceRoot: source.workspaceRoot, entry: join(source.workspaceRoot, source.file) } }) }));
-    const answer = yield* fresh ? Effect.provide(call, evaluatorLayer({ size: 1 })) : Effect.provideContext(call, yield* pooled.contextEffect);
+    const answer = yield* fresh ? Effect.provideServiceEffect(call, Evaluator, Evaluator.make(fresh)).pipe(Effect.scoped) : Effect.provideContext(call, yield* pooled.contextEffect);
     const { NxWorkspace } = yield* Effect.promise(() => import('#/workspace'));
     const decoded = yield* Schema.decodeUnknownEffect(reply)(answer.value);
     return { ...decoded, loaded: source === undefined ? Array.empty<string>() : Array.dedupe([source.file, ...answer.loaded.map((at) => NxWorkspace.relativize(source.workspaceRoot, at))]).filter(NxWorkspace.isWorkspacePath) };
@@ -183,14 +166,12 @@ if (import.meta.main && parentPort !== null) {
     const staticGraph = new Map<string, Map<string, string>>();
     const realpaths = new Map<string, string>();
     const cjsMtimes = new Map<string, { readonly mtimeMs: number; readonly envHash: string }>();
-    const recording: { tools: Option.Option<SourceTools>; edges: ModuleEdge[]; envHash: string; entryUrl: Option.Option<string>; root: Option.Option<string> } = {
+    const recording: { tools: Option.Option<SourceTools>; edges: ModuleEdge[]; source: Option.Option<{ readonly entry: string; readonly envHash: string; readonly root: string }> } = {
         tools: Option.none(),
         edges: [],
-        envHash: '',
-        entryUrl: Option.none(),
-        root: Option.none(),
+        source: Option.none(),
     };
-    const busts = (isContained: (relativePath: string) => boolean) => (at: string) => Option.exists(recording.root, (root) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
+    const busts = (isContained: (relativePath: string) => boolean) => (at: string) => Option.exists(recording.source, ({ root }) => isContained(relative(root, at)) && !at.split(sep).includes('.pnpm'));
 
     port.on('message', ({ id, worker, env: stated, source, task }: Evaluation & { readonly id: number }) => {
         const toolsPromise: Promise<Option.Option<SourceTools>> =
@@ -209,8 +190,8 @@ if (import.meta.main && parentPort !== null) {
                                       const targetUrl = Option.map(filePath, (at) => {
                                           const url = new URL(resolved.url);
                                           const mtime = Option.liftThrowable((path: string) => statSync(path).mtimeMs)(at).pipe(Option.getOrElse(() => 0));
-                                          const isEntry = Option.contains(recording.entryUrl, `${url.origin}${url.pathname}`);
-                                          url.searchParams.set('evaluation', isEntry ? `${mtime}:${recording.envHash}` : `${mtime}`);
+                                          const revision = Option.match(recording.source, { onNone: () => `${mtime}`, onSome: ({ entry, envHash }) => (entry === at ? `${mtime}:${envHash}` : `${mtime}`) });
+                                          url.searchParams.set('evaluation', revision);
                                           return url.href;
                                       });
                                       const finalUrl = Option.getOrElse(targetUrl, () => resolved.url);
@@ -241,18 +222,15 @@ if (import.meta.main && parentPort !== null) {
                     },
                     onSome: ({ source: current, tools: active }) => {
                         const envHash = active.hashObject(stated);
-                        const entryUrl = Option.some(pathToFileURL(current.entry).href);
-                        Object.assign(recording, {
-                            edges: [],
-                            envHash,
-                            entryUrl,
-                            root: Option.some(realpaths.getOrInsertComputed(current.workspaceRoot, () => active.realpathSync(current.workspaceRoot))),
-                        });
+                        const entry = Option.liftThrowable(active.realpathSync)(current.entry).pipe(Option.getOrElse(() => current.entry));
+                        const root = realpaths.getOrInsertComputed(current.workspaceRoot, () => active.realpathSync(current.workspaceRoot));
+                        recording.edges = [];
+                        recording.source = Option.some({ entry, envHash, root });
                         Record.keys<string, unknown>(active.cache)
                             .filter(busts(active.isContained))
                             .filter((key) => {
                                 const mtimeMs = Option.liftThrowable((at: string) => active.statSync(at).mtimeMs)(key).pipe(Option.getOrElse(() => -1));
-                                const isEntry = key === current.entry;
+                                const isEntry = key === entry;
                                 const prior = cjsMtimes.get(key);
                                 cjsMtimes.set(key, { mtimeMs, envHash });
                                 return prior === undefined || prior.mtimeMs !== mtimeMs || (isEntry && prior.envHash !== envHash);
@@ -260,10 +238,10 @@ if (import.meta.main && parentPort !== null) {
                             .forEach((key) => {
                                 Reflect.deleteProperty(active.cache, key);
                             });
-                        const entryUrls = [pathToFileURL(current.entry).href];
+                        const entryUrl = pathToFileURL(entry).href;
                         return () => {
-                            const direct = [...new Map(recording.edges.filter(([url]) => !entryUrls.includes(url)))];
-                            const initialUrls = [...entryUrls, ...direct.map(([url]) => url)];
+                            const direct = [...new Map(recording.edges.filter(([url]) => url !== entryUrl))];
+                            const initialUrls = [entryUrl, ...direct.map(([url]) => url)];
                             return [...direct, ...walkStaticGraph(staticGraph, initialUrls, new Set(initialUrls))];
                         };
                     },
@@ -292,8 +270,7 @@ if (import.meta.main && parentPort !== null) {
                 return null;
             })
             .finally(() => {
-                recording.root = Option.none();
-                recording.entryUrl = Option.none();
+                recording.source = Option.none();
             })
             .catch((error: unknown) => {
                 const fallback = Error.isError(error) ? new Error(error.message, { cause: error.stack }) : new Error(Formatter.format(error));

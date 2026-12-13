@@ -288,6 +288,7 @@ export default defineConfig({
         'unicorn/no-instanceof-builtins': ['error', { useErrorIsError: true }],
         'unicorn/no-nested-ternary': 'off',
         'unicorn/no-null': 'off',
+        'unicorn/no-unreadable-iife': 'off',
         'unicorn/no-useless-undefined': ['error', { checkArguments: false, checkArrowFunctionBody: false }],
         'unicorn/number-literal-case': 'off',
         'unicorn/prefer-code-point': 'off',

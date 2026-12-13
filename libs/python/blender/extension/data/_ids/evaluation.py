@@ -10,7 +10,7 @@ from expression import NOTHING, Option, option, Result, Some
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import Fault, Outcome, Reason
 
@@ -72,10 +72,10 @@ def instances(depsgraph: bpy.types.Depsgraph) -> tuple[_Instance, ...]:
         def instancing(instancer: bpy.types.Object) -> _Instancing:
             return _Instancing(
                 instancer=instancer,
-                persistent_id=tuple(np.asarray(item.persistent_id).tolist()),
+                persistent_id=tuple(numpy.asarray(item.persistent_id).tolist()),
                 random_id=item.random_id,
                 orco=item.orco[:],
-                uv=tuple(np.asarray(item.uv).tolist()),
+                uv=tuple(numpy.asarray(item.uv).tolist()),
                 particle_system=option.of_optional(item.particle_system).map(lambda system: system.name),
             )
 

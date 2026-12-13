@@ -28,7 +28,10 @@ pub(crate) fn path(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
             ([], []) => Ok(None),
             ([], [_, ..]) => Err(Refusal::Fitted),
             (control, _) => nurbs(usize::try_from(spline.degree)?, &control.iter().map(|vertex| frame * point(*vertex)).collect::<Vec<_>>(), weights, &spline.knots, tolerance.get())
-                .map(|path| Some(path.into_iter().chain((spline.flags.closed || spline.flags.periodic).then_some(PathEl::ClosePath)).collect()))
+                .map(|mut path| {
+                    (spline.flags.closed || spline.flags.periodic).then(|| path.close_path());
+                    Some(path)
+                })
                 .ok_or(Refusal::Unsupported),
         }
     };
@@ -176,7 +179,8 @@ pub(super) fn band(entity: &EntityType, frame: Affine, tolerance: StrictlyPositi
             };
             let outline = match &widths {
                 _ if constant(0.0) => None,
-                [(_, _, width, _), ..] if constant(*width) => Some(stroke(chained(&polyline, local).iter(), &Stroke::new(*width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
+                [(_, _, width, _), ..] if constant(*width) =>
+                    Some(stroke(chained(&polyline, local).iter(), &Stroke::new(*width).with_caps(Cap::Butt).with_join(Join::Miter), &StrokeOpts::default(), local)),
                 _ => Some(tapered()),
             };
             outline.map(|outline| Region::new(plane * outline, FillRule::NonZero, tolerance))
@@ -338,9 +342,10 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
     }
     fn cartesian(&[x, y, weight]: &[f128; 3]) -> Point { Point::new((x / weight).cast::<f64>(), (y / weight).cast::<f64>()) }
     #[stacksafe::stacksafe]
-    fn subdivided(piece: &[[f128; 3]], rational: bool, tolerance: f64) -> Option<Vec<PathEl>> {
+    fn subdivided(mut path: BezPath, piece: &[[f128; 3]], rational: bool, tolerance: f64) -> Option<BezPath> {
         let controls = piece.iter().map(cartesian).collect::<Vec<_>>();
         let (&start, &end) = controls.first().zip(controls.last())?;
+        controls.iter().copied().all(Point::is_finite).then_some(())?;
         let flat = || {
             let magnitude = controls.iter().map(|point| point.x.abs().max(point.y.abs())).fold(0.0, |largest, next| max_by(largest, next, f64::total_cmp));
             magnitude == 0.0 || {
@@ -351,21 +356,17 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                 controls.iter().all(|&point| chord.nearest(normalized(point), 0.0).distance_sq <= reach * reach)
             }
         };
-        match polynomial(&controls, |point| *point) {
-            _ if !controls.iter().copied().all(Point::is_finite) => None,
-            Some(element) if !rational => Some(vec![element]),
-            _ if flat() => Some(vec![PathEl::LineTo(end)]),
-            _ => {
-                let rows = iter::successors(Some(piece.to_vec()), |row| {
-                    (row.len() > 1).then(|| row.array_windows().map(|[low, high]| array::from_fn(|axis| low[axis].midpoint(high[axis]))).collect())
-                })
+        if let Some(element) = polynomial(&controls, |&point| point).filter(|_| !rational).or_else(|| flat().then_some(PathEl::LineTo(end))) {
+            path.push(element);
+            Some(path)
+        } else {
+            let rows = iter::successors(Some(piece.to_vec()), |row| (row.len() > 1).then(|| row.array_windows().map(|[low, high]| array::from_fn(|axis| low[axis].midpoint(high[axis]))).collect()))
                 .collect::<Vec<_>>();
-                let left = rows.iter().filter_map(|row| row.first().copied()).collect::<Vec<_>>();
-                let right = rows.iter().rev().filter_map(|row| row.last().copied()).collect::<Vec<_>>();
-                match (left.as_slice(), right.as_slice()) {
-                    (same, _) | (_, same) if same == piece => None,
-                    (left, right) => Some(subdivided(left, rational, tolerance)?.into_iter().chain(subdivided(right, rational, tolerance)?).collect()),
-                }
+            let left = rows.iter().filter_map(|row| row.first().copied()).collect::<Vec<_>>();
+            let right = rows.iter().rev().filter_map(|row| row.last().copied()).collect::<Vec<_>>();
+            match (left.as_slice(), right.as_slice()) {
+                (same, _) | (_, same) if same == piece => None,
+                (left, right) => subdivided(subdivided(path, left, rational, tolerance)?, right, rational, tolerance),
             }
         }
     }
@@ -435,11 +436,9 @@ fn nurbs(degree: usize, control: &[Point], weights: Option<&[f64]>, knots: &[f64
                 })
                 .collect::<Option<Vec<_>>>()?;
             let first_point = Some(cartesian(pieces.first()?.first()?)).filter(|point| point.is_finite())?;
-            Some(
-                iter::once(PathEl::MoveTo(first_point))
-                    .chain(pieces.into_iter().map(|piece| subdivided(piece, rational, tolerance)).collect::<Option<Vec<_>>>()?.into_iter().flatten())
-                    .collect(),
-            )
+            let mut path = BezPath::with_capacity(pieces.len().saturating_add(1));
+            path.move_to(first_point);
+            pieces.into_iter().try_fold(path, |path, piece| subdivided(path, piece, rational, tolerance))
         }
     }
 }
@@ -531,9 +530,7 @@ fn sweep(start: f64, end: f64) -> f64 {
     if swept == 0.0 && end - start != 0.0 { TAU } else { swept }
 }
 
-fn framed(affine: Affine, tolerance: f64, local: impl FnOnce(f64) -> BezPath) -> BezPath {
-    affine * local(tolerance / affine.spectral_norm())
-}
+fn framed(affine: Affine, tolerance: f64, local: impl FnOnce(f64) -> BezPath) -> BezPath { affine * local(tolerance / affine.spectral_norm()) }
 
 const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
 

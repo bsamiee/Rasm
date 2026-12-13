@@ -3,7 +3,7 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { makeRadioGroup, makeSelect } from 'effect/ui/kit';
 import { Indexed } from '#/collection/indexed';
-import { Field } from '#/form/field';
+import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -25,7 +25,7 @@ const Choice = {
                 label: Schema.String,
                 description: Schema.optional(Schema.String),
                 placeholder: Schema.optional(Schema.String),
-                path: Schema.optional(Field.Path),
+                path: Schema.optional(FormField.Path),
                 required: Schema.optional(Schema.Boolean),
                 disabled: Schema.optional(Schema.Boolean),
                 control: Schema.optional(Schema.Literals(['radios', 'select'])),
@@ -50,7 +50,7 @@ const Choice = {
                         Option.map((next) => ChoiceMessage.Changed({ value: next })),
                         Option.getOrUndefined,
                     );
-                return Field.Parts(h, {
+                return FormField.Parts(h, {
                     props: { ...Struct.pick(h.props, ['label', 'description', 'path', 'disabled', 'errors']), id: control === 'select' ? controlId : undefined, filled: chosen !== null },
                     view: (field) => {
                         const notes = [field.description?.(h.p), field.error(h.div)?.children(field.errors.map((e) => h.p.key(e).children(e)))];

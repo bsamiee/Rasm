@@ -1148,6 +1148,20 @@ name = "pyopencolorio-stubs"
 version = "0.1.0"
 source = { editable = "opencolorio-stubs" }
 
+[package.dev-dependencies]
+dev = [
+    { name = "hatchling" },
+    { name = "pybind11-stubgen" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "hatchling" },
+    { name = "pybind11-stubgen" },
+]
+
 [[package]]
 name = "pyopencolorio-stubs-tests"
 version = "0.1.0"
@@ -1403,9 +1417,7 @@ bench = [
 ]
 dev = [
     { name = "fake-bpy-module-latest" },
-    { name = "hatchling" },
     { name = "mypy" },
-    { name = "pybind11-stubgen" },
     { name = "pydantic" },
     { name = "pyopencolorio-stubs" },
     { name = "refurb" },
@@ -1426,9 +1438,7 @@ test = [
 bench = [{ name = "rasm-testing", extras = ["bench"], editable = "../../../tests/support/python/testing" }]
 dev = [
     { name = "fake-bpy-module-latest" },
-    { name = "hatchling" },
     { name = "mypy" },
-    { name = "pybind11-stubgen" },
     { name = "pydantic" },
     { name = "pyopencolorio-stubs", editable = "opencolorio-stubs" },
     { name = "refurb" },

@@ -2,7 +2,7 @@ use std::assert_matches;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use acadrust::entities::{EntityType, Hatch, Insert, Line, Point as CadPoint, Ray, Spline, Wipeout, WipeoutClipType};
+use acadrust::entities::{EntityType, Hatch, Insert, Line, Ray, Spline, Wipeout, WipeoutClipType};
 use acadrust::objects::{ObjectType, SortEntitiesTable};
 use acadrust::plot_style::{PlotStyleEntry, PlotStyleTable};
 use acadrust::tables::{BlockRecord, Layer, LineType, LineTypeComplexData, LineTypeElement};
@@ -14,7 +14,7 @@ use parlance::{FontFamily, FontFamilyName, GenericFamily};
 use proptest::strategy::Just;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
-use rasm_drawing::{Alignment, Cmyk, Color as DrawingColor, Content, Dashes, Descriptor, Element, Family, Linetype, Pattern, Side, Target};
+use rasm_drawing::{Alignment, Cmyk, Content, Dashes, Descriptor, Element, Family, Linetype, Pattern, Side, Target};
 use rasm_dwg::linework::{Projection, drawing, layers};
 use rasm_dwg::{CadError, Format, Reading, Refusal, read, write};
 use rstest::rstest;
@@ -119,7 +119,7 @@ fn pdmode_and_pdsize_render_point_markers(#[case] mode: i16, #[case] expected: R
     let mut doc = mm_doc();
     doc.header.point_display_mode = mode;
     doc.header.point_display_size = 4.0;
-    let mut pt = CadPoint::new();
+    let mut pt = acadrust::entities::Point::new();
     pt.location = Vector3::new(5.0, 5.0, 0.0);
     doc.add_entity(EntityType::Point(pt))?;
     let (_, out) = layers(&mut doc, &PROJECTION)?;
@@ -177,7 +177,7 @@ fn ctb_and_stb_plot_styles_override_color_lineweight_and_screening(#[case] filen
         })
         .ok_or(Failure::Missing(Missing::PlottedStroke))?;
     assert_abs_diff_eq!(pen.width.get(), expected_width, epsilon = 1.0e-6);
-    let DrawingColor::Srgb(rgb) = pen.color else { return Err(Failure::Missing(Missing::SrgbColor)) };
+    let rasm_drawing::Color::Srgb(rgb) = pen.color else { return Err(Failure::Missing(Missing::SrgbColor)) };
     let rgba = rgb.to_rgba8();
     assert_eq!((rgba.r, rgba.g, rgba.b), (128, 128, 128));
     Ok(())
@@ -225,7 +225,7 @@ fn complex_linetypes_are_refused() -> Result<(), Failure> {
 
 #[test]
 fn authoring_refuses_device_color() -> Result<(), Failure> {
-    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: DrawingColor::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), opacity: NormalizedF64::ONE };
+    let cmyk_el = Element::Fill { region: rect_region(0.0, 0.0, 5.0, 5.0)?, color: rasm_drawing::Color::Cmyk(Cmyk { cyan: 0, magenta: 0, yellow: 0, black: 255 }), opacity: NormalizedF64::ONE };
     assert_matches!(
         drawing(vec![visible_layer("L", vec![cmyk_el])], mm_unit()?, &AUTHORING),
         Err(errors) if matches!(errors.first(), CadError::Refused { reason: Refusal::DeviceColor, .. })
@@ -271,7 +271,7 @@ fn authoring_refuses_clipped_text() -> Result<(), Failure> {
                 placement: placement(Affine::IDENTITY)?,
                 ..
             },
-            color: DrawingColor::Srgb(color::OpaqueColor::BLACK),
+            color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK),
             opacity: NormalizedF64::ONE,
         }]
         .into(),
@@ -307,7 +307,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     };
     let original_fill = Element::Fill {
         region: rect_region(0.0, 0.0, x, y).map_err(|error| TestCaseError::fail(error.to_string()))?,
-        color: DrawingColor::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)),
+        color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(40, 50, 60)),
         opacity: NormalizedF64::ONE,
     };
     let original_hatch = Element::Hatch {
@@ -330,15 +330,11 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
             placement: placement(Affine::translate((x, y)) * Affine::FLIP_Y).map_err(|error| TestCaseError::fail(error.to_string()))?,
             ..
         },
-        color: DrawingColor::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
+        color: rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(80, 90, 100)),
         opacity: NormalizedF64::ONE,
     };
-    let doc = drawing(
-        vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])],
-        mm_unit().map_err(|error| TestCaseError::fail(error.to_string()))?,
-        &AUTHORING,
-    )
-    .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
+    let doc = drawing(vec![visible_layer("A", vec![stroke, original_fill, original_hatch, original_text])], mm_unit().map_err(|error| TestCaseError::fail(error.to_string()))?, &AUTHORING)
+        .map_err(|errors| TestCaseError::fail(format!("{errors:?}")))?;
     let mut bytes = Cursor::new(Vec::new());
     write(&doc, format, |_| false, &mut bytes).map_err(|error| TestCaseError::fail(error.to_string()))?;
     let mut reloaded = read(Cursor::new(bytes.into_inner()), Reading { options: DwgReadOptions::default(), .. }).map_err(|error| TestCaseError::fail(error.to_string()))?.document;
@@ -351,7 +347,7 @@ fn linework_drawing_roundtrips_strokes_fills_hatch_text_and_dashed_periods(
     prop_assert!((bb.x1 - x).abs() <= 1.0e-3 && (bb.y1 - y).abs() <= 1.0e-3);
     prop_assert!(bb.x0.abs() <= 1.0e-3 && bb.y0.abs() <= 1.0e-3);
     prop_assert!((pen.width.get() - 0.35).abs() <= 1.0e-6);
-    prop_assert_eq!(&pen.color, &DrawingColor::Srgb(color::OpaqueColor::from_rgb8(10, 20, 30)));
+    prop_assert_eq!(&pen.color, &rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(10, 20, 30)));
     let lt = linetype.as_ref().ok_or_else(|| TestCaseError::fail("missing linetype"))?;
     let period: f64 = lt.dashes.iter().sum();
     prop_assert!((period - (dash + gap)).abs() <= 1.0e-6, "period={} want={}", period, dash + gap);

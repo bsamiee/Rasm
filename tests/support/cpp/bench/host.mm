@@ -5,14 +5,13 @@
 #include <IOKit/ps/IOPSKeys.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <benchmark/benchmark_api.h>
+#include <magic_enum/magic_enum.hpp>
 #include <pthread/qos.h>
 
-#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include "bench/allocation_tracker.hpp"
 #include "bench/runner.hpp"
@@ -38,7 +37,11 @@ auto power_source() -> std::string_view {
 }
 
 auto thermal_state() noexcept -> Thermal_state {
-    return static_cast<Thermal_state>(std::clamp<NSInteger>(Process::info.thermalState, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical));
+    const NSProcessInfoThermalState state = Process::info.thermalState;
+    return state <= NSProcessInfoThermalStateNominal   ? Thermal_state::nominal
+           : state == NSProcessInfoThermalStateFair    ? Thermal_state::fair
+           : state == NSProcessInfoThermalStateSerious ? Thermal_state::serious
+                                                       : Thermal_state::critical;
 }
 
 }
@@ -50,7 +53,7 @@ auto main(int argc, char** const argv) -> int {
         benchmark::MaybeReenterWithoutASLR(argc, argv);
         rasm::bench::Process::info = NSProcessInfo.processInfo;
         benchmark::AddCustomContext("user_interactive_qos", pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? "true" : "false");
-        benchmark::AddCustomContext("thermal_state", std::string{rasm::bench::thermal_names[std::to_underlying(rasm::bench::thermal_state())]});
+        benchmark::AddCustomContext("thermal_state", std::string{magic_enum::enum_name(rasm::bench::thermal_state())});
         benchmark::AddCustomContext("power_source", std::string{rasm::bench::power_source()});
         benchmark::AddCustomContext("low_power_mode", rasm::bench::Process::info.lowPowerModeEnabled ? "true" : "false");
         benchmark::AddCustomContext("compiler", __VERSION__);

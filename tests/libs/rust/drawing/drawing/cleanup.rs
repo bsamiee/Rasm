@@ -39,12 +39,11 @@ fn total_stroke_length(elements: &[Element]) -> f64 {
 #[case::outside(Side::Outside, 6.0, 84.0, 2.0)]
 #[stacksafe::stacksafe]
 fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Side, #[case] want_stroke: f64, #[case] want_fill_area: f64, #[case] want_nested: f64) -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
-    let mask = Region::new(Rect::new(3.0, 3.0, 7.0, 7.0), FillRule::NonZero, tolerance)?;
-    let full_square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
+    let mask = Region::new(Rect::new(3.0, 3.0, 7.0, 7.0), FillRule::NonZero, TOLERANCE)?;
+    let full_square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, TOLERANCE)?;
     let pattern = Pattern { families: nev![Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::ORIGIN, delta: Vec2::new(0.0, 2.0), dashes: None })?], target: Target::Model };
     let text = Text { content: Arc::from("NOTE"), family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 2.5), placement: Placement::default(), .. };
-    let nested_mask = Region::new(Rect::new(2.0, 4.0, 8.0, 6.0), FillRule::NonZero, tolerance)?;
+    let nested_mask = Region::new(Rect::new(2.0, 4.0, 8.0, 6.0), FillRule::NonZero, TOLERANCE)?;
     let maskable = vec![
         Element::Text { text, color: pen(0.0).color, .. },
         Element::Glyphs { run: sample_glyph_run(Target::Model, Placement::default()), color: pen(0.0).color, .. },
@@ -59,7 +58,7 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
         maskable[2].clone(),
         Element::Clip { region: nested_mask.clone(), keep: Side::Inside, elements: vec![stroke_line((2.0, 5.0), (8.0, 5.0), 0.0)?].into() },
     ];
-    let clipped = cleanup::clip(elements, &mask, side, tolerance)?;
+    let clipped = cleanup::clip(elements, &mask, side, TOLERANCE)?;
     let (path, [fill, hatch], (wrapping_mask, keep, inner), (existing_mask, existing_side, nested)) = match &clipped {
         [
             Element::Stroke { path, .. },
@@ -80,11 +79,10 @@ fn clip_trims_strokes_fills_hatches_and_wraps_maskable_elements(#[case] side: Si
 
 #[test]
 fn clip_against_empty_region_short_circuits_by_side() -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
     let empty = Region::default();
     let elems = vec![stroke_line((0.0, 0.0), (5.0, 0.0), 1.0)?];
-    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Inside, tolerance)?, Vec::<Element>::new());
-    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Outside, tolerance)?, elems);
+    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Inside, TOLERANCE)?, Vec::<Element>::new());
+    assert_eq!(cleanup::clip(elems.clone(), &empty, Side::Outside, TOLERANCE)?, elems);
     Ok(())
 }
 
@@ -110,6 +108,19 @@ fn coincident_keeps_higher_priority_stroke_and_trims_overlap_only() -> Result<()
         })
         .sum::<f64>();
     assert_abs_diff_eq!(low_len, 6.0, epsilon = 1.0e-2);
+    Ok(())
+}
+
+#[test]
+#[stacksafe::stacksafe]
+fn coincident_preserves_nested_clips_while_trimming_overlapping_strokes() -> Result<(), Failure> {
+    let region = Region::new(Rect::new(0.0, -1.0, 10.0, 1.0), FillRule::NonZero, TOLERANCE)?;
+    let group = |elements: Vec<Element>| Element::Clip { region: region.clone(), keep: Side::Inside, elements: elements.into() };
+    let elements = vec![group(vec![group(vec![stroke_line((0.0, 0.0), (5.0, 0.0), 0.0)?])]), group(vec![stroke_line((2.0, 0.0), (10.0, 0.0), 1.0)?])];
+    let cleaned = cleanup::coincident(elements, |_| 0_u8, TOLERANCE)?;
+    let [Element::Clip { elements: first, .. }, Element::Clip { elements: second, .. }] = cleaned.as_slice() else { return Err(Failure::Missing(Missing::ClippedElements)) };
+    let [Element::Clip { elements: inner, .. }] = first.as_slice() else { return Err(Failure::Missing(Missing::ClippedElements)) };
+    assert_abs_diff_eq!(total_stroke_length(inner) + total_stroke_length(second), 10.0, epsilon = 1.0e-2);
     Ok(())
 }
 

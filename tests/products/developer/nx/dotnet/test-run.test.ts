@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
-import { test as testDotnet } from '@rasm/nx-dotnet/executors/test/executor';
+import { runTests } from '@rasm/nx-dotnet/executors/test/executor';
 import { Record } from 'effect';
 import { expect } from 'vitest';
 import { test } from '#/analyzer';
@@ -36,7 +36,7 @@ const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => 
 });
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
-    const run = (words: readonly string[]) => workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
+    const run = (words: readonly string[]) => workspace.execute(runTests, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
     const reports = () => [...workspace.files()].map(normalizePath).filter((file) => /^tests\/application\/TestResults\/application\.csproj\/Release\/run-[^/]+\//u.test(file));
 
     const firstRun = await run(['--filter-method', '*AlwaysRuns']);
@@ -61,7 +61,7 @@ it('cleans passing run directories on repeated runs while keeping non-empty fail
 });
 
 it('requires a fresh TRX report even when dotnet test exits successfully without running tests', async ({ built: { workspace, graph } }) => {
-    const run = (words: readonly string[]) => workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
+    const run = (words: readonly string[]) => workspace.execute(runTests, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words });
 
     await expect(run(['--filter-method', '*AlwaysRuns'])).resolves.toStrictEqual({ success: true });
     await expect(run(['--help'])).rejects.toThrow(/completed without a TRX report/u);
@@ -70,7 +70,7 @@ it('requires a fresh TRX report even when dotnet test exits successfully without
 it('enforces the minimum in each MTP module when forwarding module arguments', async ({ built: { workspace, graph } }) => {
     const words = ['--', '--filter-method', '*OnlyInEleven'];
 
-    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).rejects.toThrow(/exited 9/u);
+    await expect(workspace.execute(runTests, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).rejects.toThrow(/exited 9/u);
 });
 
 it.for([
@@ -79,5 +79,5 @@ it.for([
 ])('requires a report only for the selected $syntax, including hidden filenames', async ({ options }, { built: { workspace, graph } }) => {
     const words = [...options, '--', '--filter-method', '*OnlyInEleven', '--report-trx-filename', '.selected.trx'];
 
-    await expect(workspace.execute(testDotnet, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).resolves.toStrictEqual({ success: true });
+    await expect(workspace.execute(runTests, { graph, project: 'application', target: 'test', configuration: 'release' }, { __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });

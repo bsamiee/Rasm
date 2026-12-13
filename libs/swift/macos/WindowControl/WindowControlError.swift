@@ -57,7 +57,7 @@ public enum QueryParameter: String, CaseIterable, Codable, Hashable, Sendable {
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct WindowControlError: ClassifyingError, Equatable {
-    @CasePathable @ErrorReason public enum Reason {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
         case windowServer(WindowServerError)
         case desktop(DesktopError)
         case application(ApplicationError)

@@ -12,7 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import msgspec
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import LightingReading
@@ -261,7 +261,7 @@ def _referenced(recipe: Callable[[_RigState], ReferenceImage], holder: bpy.types
     return (
         Generated(
             ownership=_LightRig.reference,
-            content=content_hash(_RigState, chosen, config.getCacheID().encode(), arrays=(np.asarray(setup.size, dtype=np.int64),)),
+            content=content_hash(_RigState, chosen, config.getCacheID().encode(), arrays=(numpy.asarray(setup.size, dtype=numpy.int64),)),
             name=f"{holder.name} Reference",
             plane=lambda: chosen.plane(setup.size).map(Some),
             tag=Tag(space=Some(PyOpenColorIO.ROLE_SCENE_LINEAR), view_as_render=Some(True)),

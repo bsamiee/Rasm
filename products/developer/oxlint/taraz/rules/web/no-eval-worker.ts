@@ -1,6 +1,14 @@
+import type { ESTree, SourceCode } from '@oxlint/plugins';
 import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const urlApi = (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+    const imported = Scopes.imported(sourceCode, node);
+    return Scopes.isGlobal(sourceCode, node, 'URL') || (imported?.name === 'URL' && (imported.source === 'node:url' || imported.source === 'url'));
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -8,7 +16,7 @@ const noEvalWorker = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report a worker built from source text',
     messages: {
-        evaluated: 'Worker source held in a string is never checked or bundled, pass the worker module as a URL',
+        evaluated: 'Move inline worker code to a typed module and pass its URL',
     },
     check: {
         NewExpression: (node, { sourceCode }) => {
@@ -18,9 +26,14 @@ const noEvalWorker = Rule.make(import.meta.url, {
             const thread = imported?.name === 'Worker' && (imported.source === 'node:worker_threads' || imported.source === 'worker_threads');
             const worker = thread || Scopes.isGlobal(sourceCode, constructor, 'Worker') || Scopes.isGlobal(sourceCode, constructor, 'SharedWorker');
             const address = worker ? Scopes.origin(sourceCode, source) : undefined;
-            const url = Scopes.value(sourceCode, address?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, address.callee, 'URL') ? address.arguments[0] : address)?.value;
-            const blob = address?.type === 'CallExpression' && address.callee.type === 'MemberExpression' && Nodes.key(address.callee) === 'createObjectURL' && Scopes.isGlobal(sourceCode, address.callee.object, 'URL');
-            return blob || (typeof url === 'string' && URL.parse(url)?.protocol === 'data:') || (thread && Scopes.value(sourceCode, Scopes.property(sourceCode, options, 'eval'))?.value === true) ? [{ node, messageId: 'evaluated' }] : [];
+            const wrapped = (address?.type === 'NewExpression' && urlApi(sourceCode, address.callee)) || (address?.type === 'CallExpression' && address.callee.type === 'MemberExpression' && Nodes.key(address.callee) === 'parse' && urlApi(sourceCode, address.callee.object));
+            const input = wrapped ? Scopes.origin(sourceCode, address.arguments[0]) : address;
+            const url = input?.type === 'TemplateLiteral' ? input.quasis[0]?.value.cooked : Scopes.value(sourceCode, input)?.value;
+            const blob = input?.type === 'CallExpression' && input.callee.type === 'MemberExpression' && Nodes.key(input.callee) === 'createObjectURL' && urlApi(sourceCode, input.callee.object) ? Scopes.origin(sourceCode, input.arguments[0]) : undefined;
+            const parts = blob?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, blob.callee, 'Blob') ? Scopes.origin(sourceCode, blob.arguments[0]) : undefined;
+            const inline = parts?.type === 'ArrayExpression' && parts.elements.some((part) => Scopes.origin(sourceCode, part)?.type === 'TemplateLiteral' || typeof Scopes.value(sourceCode, part)?.value === 'string');
+            const evaluates = thread && Boolean(Scopes.value(sourceCode, Scopes.property(sourceCode, options, 'eval'))?.value);
+            return inline || (typeof url === 'string' && URL.parse(url)?.protocol === 'data:') || evaluates ? [{ node, messageId: 'evaluated' }] : [];
         },
     },
 });

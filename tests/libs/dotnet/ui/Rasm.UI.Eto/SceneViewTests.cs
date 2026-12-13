@@ -10,6 +10,8 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Trait("Platform", "macOS")]

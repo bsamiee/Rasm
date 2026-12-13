@@ -8,8 +8,8 @@ from typing import Annotated, Final, Literal, override
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Open, Operator, Save, Unchanged
@@ -101,7 +101,7 @@ class Lookup(CompositorRecord, frozen=True, kw_only=True):
         """Samples the operations before the file's first 3D table on the stated lattice, then that table and the rest."""
         name = Path(self.source).name
 
-        def built(parts: tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, npt.NDArray[np.float32]]]]) -> Outcome[Expr]:
+        def built(parts: tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]) -> Outcome[Expr]:
             head, suffix = parts
             entering = (
                 option
@@ -201,7 +201,7 @@ def export_cdl(call: Call[Exported]) -> Outcome[Answer]:
 # --- [LOOKUPS]
 
 
-def _parts(identity: Identity, record: Lookup, config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, npt.NDArray[np.float32]]]]]:
+def _parts(identity: Identity, record: Lookup, config: PyOpenColorIO.Config) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
     """Splits the reloaded file into the operations before its first 3D table and that table on its own lattice."""
     return reloaded(identity, record.source, config).bind(lambda path: cube_split(config, PyOpenColorIO.FileTransform(src=path, interpolation=PyOpenColorIO.INTERP_BEST)))
 

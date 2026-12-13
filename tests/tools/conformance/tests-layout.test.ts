@@ -24,6 +24,17 @@ const checked = (files: Record.ReadonlyRecord<string, string>, setup?: (root: st
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tests-layout', () => {
+    it('reads MSBuild declarations only in property and item groups at project scope', async () => {
+        const benchmark = 'tests/benchmarks/dotnet/Bench.csproj';
+        const suite = 'tests/tools/dotnet/Tool.csproj';
+        await expect(
+            checked({
+                [benchmark]: '<Project><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ProjectExtensions><PropertyGroup><OutputType>Library</OutputType></PropertyGroup></ProjectExtensions></Project>',
+                [suite]: '<Project><ItemGroup><PackageReference Include="xunit" /></ItemGroup><ProjectExtensions><ItemGroup><PackageReference Include="BenchmarkDotNet" /></ItemGroup></ProjectExtensions></Project>',
+            }),
+        ).resolves.toStrictEqual([]);
+    });
+
     it('accepts language-first harnesses and executable benchmark suites apart from unit and integration tests', async () => {
         await expect(
             checked({

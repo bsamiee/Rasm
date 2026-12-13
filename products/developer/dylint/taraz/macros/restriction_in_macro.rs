@@ -2,6 +2,7 @@ use clippy_utils::macros::{FormatArgsStorage, first_node_macro_backtrace, is_pan
 use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, is_inside_always_const_context, sym};
 use rustc_ast::{FormatArgsPiece, FormatTrait};
+use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, Expr, ExprKind, LetStmt};
@@ -9,7 +10,7 @@ use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnId, MacroKind, Span};
 
-use crate::{emit, expanded_externally, item_path, paths, resolve};
+use crate::{Gate, emit, expanded_externally, item_path, path, paths, resolve};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, msrv: Option<RustcVersion>) -> Self {
         const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
         const ON_ERR: (&str, &str) = ("`Err`", "return the error with `?`");
         const ON_OK: (&str, &str) = ("`Ok`", "match the `Result` and handle `Ok`");
@@ -51,7 +52,10 @@ impl Pass {
                     ],
                 ))
                 .collect(),
-            pins: paths(tcx, PathNS::Macro, &["tokio::pin"]),
+            pins: match Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::pin::pin")) {
+                Gate::Closed => FxHashSet::default(),
+                Gate::Open | Gate::Feature(_) => paths(tcx, PathNS::Macro, &["tokio::pin"]),
+            },
             pin_sites: FxHashMap::default(),
         }
     }

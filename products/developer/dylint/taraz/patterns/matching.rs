@@ -1,28 +1,32 @@
 use core::iter;
 use core::ops::ControlFlow;
 
-use clippy_utils::macros::{FormatArgsStorage, PanicCall, find_assert_args, is_assert_macro, matching_root_macro_call, root_macro_call_first_node};
+use clippy_utils::macros::{FormatArgsStorage, PanicCall, find_assert_args, matching_root_macro_call, root_macro_call_first_node};
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::snippet;
 use clippy_utils::ty::{has_debug_impl, is_copy};
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, sym};
 use itertools::{Either, Itertools as _};
+use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashMap;
 use rustc_hir::def::Res;
+use rustc_hir::def_id::DefId;
 use rustc_hir::{Arm, BinOp, BinOpKind, ByRef, Expr, ExprKind, PatKind, Path, QPath, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 
 use crate::macros::has_temporary_drop;
-use crate::{emit, expanded_externally, in_test};
+use crate::{Gate, emit, expanded_externally, in_test, path};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 pub(crate) struct Pass {
     format_args: FormatArgsStorage,
+    assertions: FxHashMap<DefId, (DefId, Gate)>,
 }
 
 lint! {
@@ -32,7 +36,20 @@ lint! {
 }
 
 impl Pass {
-    pub(crate) const fn new(_: TyCtxt<'_>, format_args: FormatArgsStorage) -> Self { Self { format_args } }
+    pub(crate) fn new(tcx: TyCtxt<'_>, format_args: FormatArgsStorage, msrv: Option<RustcVersion>) -> Self {
+        Self {
+            format_args,
+            assertions: [(sym::assert_macro, "core::assert_matches"), (sym::debug_assert_macro, "core::debug_assert_matches")]
+                .into_iter()
+                .filter_map(|(original, replacement)| {
+                    let original = tcx.get_diagnostic_item(original)?;
+                    let replacement = path(tcx, PathNS::Macro, replacement)?;
+                    let gate = Gate::item(tcx, msrv, Some(replacement));
+                    gate.open().then_some((original, (replacement, gate)))
+                })
+                .collect(),
+        }
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -46,7 +63,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
 
         if let Some(call) = root_macro_call_first_node(cx, expr)
-            && is_assert_macro(cx, call.def_id)
+            && let Some(&(replacement, gate)) = self.assertions.get(&call.def_id)
             && !expanded_externally(cx, call.span)
             && in_test(cx.tcx, expr.hir_id)
             && !cx.tcx.hir_is_inside_const_context(expr.hir_id)
@@ -54,11 +71,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && match message {
                 PanicCall::DefaultMessage => true,
                 PanicCall::Format(message) => self.format_args.get(cx, message, call.expn).is_some_and(|arguments| arguments.arguments.all_args().is_empty()),
-                PanicCall::Str2015(message) => matches!(message.kind, ExprKind::Lit(literal) if literal.node.is_str()),
+                PanicCall::Str2015(message) => {
+                    matches!(message.kind, ExprKind::Lit(literal) if literal.node.is_str())
+                }
                 PanicCall::Display(_) => false,
             }
             && let Some((value, pattern)) = matched(condition).map(|(value, arm)| (value, Either::Left(arm))).or_else(|| {
-                let (ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])) = condition.kind else { return None };
+                let (ExprKind::MethodCall(_, receiver, [], _) | ExprKind::Call(_, [receiver])) = condition.kind else {
+                    return None;
+                };
                 let method = fn_def_id(cx, condition)?;
                 let pattern = match cx.tcx.item_name(method) {
                     sym::is_some => "core::option::Option::Some(_)",
@@ -83,7 +104,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Either::Left(Arm { pat, guard: Some(guard), .. }) => format!("{} if {}", snippet(cx, pat.span, "pattern"), snippet(cx, guard.span, "condition")).into(),
                     Either::Right(variant) => variant.into(),
                 };
-                diag.help(format!("assert `{pattern}` through `core::{}_matches!`, retaining custom messages", cx.tcx.item_name(call.def_id)));
+                diag.help(format!("assert `{pattern}` through `core::{}!`{gate}, retaining custom messages", cx.tcx.item_name(replacement)));
             });
         }
 
@@ -101,7 +122,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => (None, node),
         };
         let tested = |operand| {
-            let Some((subject, &Arm { pat, guard: None, .. })) = matched(positive(operand)?) else { return None };
+            let Some((subject, &Arm { pat, guard: None, .. })) = matched(positive(operand)?) else {
+                return None;
+            };
             let mut bindings = FxHashMap::default();
             pat.each_binding_or_first(&mut |_, id, span, name| _ = bindings.insert(name.name, (typeck.extract_binding_mode(cx.tcx.sess, id, span), typeck.node_type(id))));
             (pat.walk_short(|part| !matches!(part.kind, PatKind::Deref(_) | PatKind::Guard(..)))
@@ -118,7 +141,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .then_some((subject, pat, bindings))
         };
         let (rest, last) = split(expr);
-        let Some((value, pattern, expected)) = (!expanded_externally(cx, expr.span)).then_some(last).and_then(tested) else { return };
+        let Some((value, pattern, expected)) = (!expanded_externally(cx, expr.span)).then_some(last).and_then(tested) else {
+            return;
+        };
         let same = |operand| tested(operand).and_then(|(subject, pat, bindings)| (bindings == expected && eq_expr_value(cx, expr.span.ctxt(), value, subject)).then_some(pat));
         if get_parent_expr(cx, expr).and_then(|parent| same(split(parent).1)).is_none()
             && let Some(patterns) = iter::successors(rest.map(split), |&(rest, _)| rest.map(split)).map(|(_, operand)| same(operand)).collect::<Option<Vec<_>>>()

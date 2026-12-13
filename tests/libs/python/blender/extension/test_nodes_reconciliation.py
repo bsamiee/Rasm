@@ -2,8 +2,8 @@
 
 import bpy
 from expression import Ok, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.data import Identity, meshed, Ownership, Saved, written
@@ -198,9 +198,9 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
 def test_generated_image_reuses_same_datablock_across_reconciles(identity: Identity) -> None:
     """`Generated` hashes content and OCIO cache ID so repeated reconciles invoke `plane()` once and reuse the packed image."""
     calls = 0
-    plane = np.full((2, 2, 4), 0.5, dtype=np.float32)
+    plane = numpy.full((2, 2, 4), 0.5, dtype=numpy.float32)
 
-    def make_plane() -> Ok[Some[npt.NDArray[np.float32]]]:
+    def make_plane() -> Ok[Some[NDArray[numpy.float32]]]:
         nonlocal calls
         calls += 1
         return Ok(Some(plane))

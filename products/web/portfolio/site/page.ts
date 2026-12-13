@@ -2,7 +2,7 @@ import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Option, Schema } from 'effect';
 import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
@@ -160,7 +160,7 @@ const Site = Html.component({
                                                   props: { open: model.editor === 'open', popupId: EDITOR_POPUP_ID },
                                                   fallback: (result) =>
                                                       result._tag === 'Failure'
-                                                          ? Dialog(h, {
+                                                          ? OverlayDialog(h, {
                                                                 key: 'editor-error-dialog',
                                                                 props: { open: model.editor === 'open', id: EDITOR_POPUP_ID, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
                                                                 onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },

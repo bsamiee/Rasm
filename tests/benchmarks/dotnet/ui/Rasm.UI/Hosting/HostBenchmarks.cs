@@ -4,6 +4,8 @@ using Rasm.UI.Hosting;
 
 namespace Rasm.UI.Benchmarks.Hosting;
 
+using NodaTime;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum HostRegime {

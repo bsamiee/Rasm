@@ -332,10 +332,10 @@ const reconcile = (
     const now = owned(said);
     const was = owned(nodes);
     const versions = HashMap.toValues(fresh).map((version) => {
-        const listed = Option.getOrElse(Option.fromUndefinedOr(now.get(version.ref)), Array.empty).map(({ element }) => element);
+        const listed = (now.get(version.ref) ?? []).map(({ element }) => element);
         const refs = new Set(listed.map(({ ref }) => ref));
         const unlisted = listed.reduce((count, each) => count + ((each._tag === 'control' && each.kind === 'collection' && (each.total ?? 0)) || 0) - Number.Number(each._tag === 'control' && each.kind === 'row'), 0);
-        return { version, short: version.truncated || unlisted > 0, lacking: Option.getOrElse(Option.fromUndefinedOr(was.get(version.ref)), Array.empty).filter(({ element }) => !refs.has(element.ref)) };
+        return { version, short: version.truncated || unlisted > 0, lacking: (was.get(version.ref) ?? []).filter(({ element }) => !refs.has(element.ref)) };
     });
     const dropped = nodes.filter(({ containers }) => gone(Array.lastNonEmpty(containers)));
     const complete = new Set(versions.filter(({ short }) => !short).map(({ version }) => version.locator));

@@ -436,10 +436,6 @@ public final class RasterCache: Sendable {
         }
     }
 
-    public static let maxEditBakeDimension = Configuration.standard.maxEditBakeDimension
-    public static let defaultFrameTTL: UInt64 = Configuration.standard.frameTTL
-    public static let defaultIdleDuration: Duration = Configuration.standard.idleDuration
-
     // --- [MODELS]
 
     private struct CacheEntry: Sendable {
@@ -506,16 +502,7 @@ public final class RasterCache: Sendable {
     private let state: Mutex<CacheState>
     private let pressure = PressureSubscription()
 
-    public convenience init<C: Clock<Duration>>(
-        frameTTL: UInt64 = defaultFrameTTL, idleDuration: Duration = defaultIdleDuration, maxEntriesPerTier: Int = 64, maxBytesPerTier: Int? = nil, clock: C = ContinuousClock(),
-        pressurePolicy: PressurePolicy = .manual
-    ) {
-        self.init(
-            configuration: Configuration(frameTTL: frameTTL, idleDuration: idleDuration, maxEntriesPerTier: maxEntriesPerTier, maxBytesPerTier: maxBytesPerTier, pressurePolicy: pressurePolicy),
-            clock: clock)
-    }
-
-    public init<C: Clock<Duration>>(configuration: Configuration, clock: C = ContinuousClock()) {
+    public init<C: Clock<Duration>>(configuration: Configuration = .standard, clock: C = ContinuousClock()) {
         let start = clock.now
         self.frameTTL = configuration.frameTTL
         self.idleDuration = configuration.idleDuration

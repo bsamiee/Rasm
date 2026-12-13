@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import PyOpenColorIO
 import pytest
 
@@ -30,7 +30,7 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
     out = sampler((entry,), plane, alpha=True)
 
     expected = plane.copy()
-    expected[..., :3] *= np.float32(2.0**stops)
+    expected[..., :3] *= numpy.float32(2.0**stops)
     assert_pixels_close(out[..., :3], expected[..., :3], rtol=1e-4, atol=1e-5, label=f"exposure-{stops}")
     assert_pixels_close(out[..., 3], plane[..., 3], rtol=0.0, atol=1e-6, label=f"exposure-alpha-{stops}")
 
@@ -98,8 +98,8 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     sat_zero = darkroom.place(camera_scene, primary_mod.saturation, values={"scale": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
     weights = settled(darkroom.imaging.luma(ocio_config))
-    expected_luma = plane[0, :3, :3] @ weights.astype(np.float32)
-    assert_pixels_close(desat[0, :3, :3], np.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
+    expected_luma = plane[0, :3, :3] @ weights.astype(numpy.float32)
+    assert_pixels_close(desat[0, :3, :3], numpy.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
 
     sat_vib_pos = darkroom.place(camera_scene, primary_mod.saturation, values={"scale": 1.0, "vibrance": 0.8})
     muted_vivid = swatch_row(((0.22, 0.20, 0.19, 1.0), (0.60, 0.05, 0.05, 1.0)))
@@ -147,13 +147,13 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(darkroom: SimpleNamespac
     cube_path = tmp_path / "channel_scale.cube"
     lattice = darkroom.imaging.Lattice(size=5)
     grid = settled(lattice.samples())
-    scaled = np.stack((grid[..., 0] * 0.5, grid[..., 1] * 0.75, grid[..., 2] * 0.25), axis=-1).astype(np.float32)
+    scaled = numpy.stack((grid[..., 0] * 0.5, grid[..., 1] * 0.75, grid[..., 2] * 0.25), axis=-1).astype(numpy.float32)
     lut_format = next(fmt for fmt in darkroom.imaging.LutFormat.bakeable() if fmt.extension == "cube")
     settled(darkroom.imaging.LutOutput(format=lut_format, lattice=Some(lattice)).written({cube_path: lattice.transform(scaled)}))
 
     lookup_entry = darkroom.place(camera_scene, luts_mod.lookup, record=luts_mod.Lookup(source=str(cube_path), space=PyOpenColorIO.ROLE_SCENE_LINEAR, lattice=17))
     lookup_out = sampler((lookup_entry,), plane)
-    expected_lookup = np.stack((plane[0, :, 0] * 0.5, plane[0, :, 1] * 0.75, plane[0, :, 2] * 0.25), axis=-1)
+    expected_lookup = numpy.stack((plane[0, :, 0] * 0.5, plane[0, :, 1] * 0.75, plane[0, :, 2] * 0.25), axis=-1)
     assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
 
 
@@ -216,18 +216,18 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     rec709 = darkroom.imaging.REC709_SCENE
     to_709 = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709)
     from_709 = PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR)
-    in_709 = settled(darkroom.imaging.converted(ocio_config, to_709, plane[0, :, :3])).astype(np.float64)
+    in_709 = settled(darkroom.imaging.converted(ocio_config, to_709, plane[0, :, :3])).astype(numpy.float64)
     start_compression = 0.8 - 0.04
     desaturation = 0.15
-    pos = np.maximum(in_709, 0.0)
-    x = np.min(pos, axis=-1, keepdims=True)
-    color = pos - np.where(x < 0.08, x - 6.25 * x * x, 0.04)
-    peak = np.max(color, axis=-1, keepdims=True)
+    pos = numpy.maximum(in_709, 0.0)
+    x = numpy.min(pos, axis=-1, keepdims=True)
+    color = pos - numpy.where(x < 0.08, x - 6.25 * x * x, 0.04)
+    peak = numpy.max(color, axis=-1, keepdims=True)
     d = 1.0 - start_compression
     new_peak = 1.0 - (d * d) / (peak + d - start_compression)
-    scaled = color * (new_peak / np.where(peak > 0.0, peak, 1.0))
+    scaled = color * (new_peak / numpy.where(peak > 0.0, peak, 1.0))
     g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
-    mapped_709 = np.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(np.float32)
+    mapped_709 = numpy.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(numpy.float32)
     expected = settled(darkroom.imaging.converted(ocio_config, from_709, mapped_709))
     assert_pixels_close(out[0, :, :3], expected, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral")
 
@@ -252,8 +252,8 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
     plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
     entry = darkroom.place(camera_scene, getattr(darkroom.module("effects.formation.tone"), effect), values=values)
     out = sampler((entry,), plane)[0, :, 0]
-    assert np.all(np.isfinite(out))
-    assert np.all(np.diff(out) >= -1e-4)
+    assert numpy.all(numpy.isfinite(out))
+    assert numpy.all(numpy.diff(out) >= -1e-4)
     assert float(out[probes.index(anchor)]) == pytest.approx(expected, abs=3e-3)
 
 
@@ -267,7 +267,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 def test_tone_curves_refuse_undefined_mapping(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, kind: str, color: float, values: dict[str, object]) -> None:
     """Refuses all-black auto-white and zero-contrast Hable mappings."""
     record = getattr(darkroom.module("effects.formation.tone"), kind)()
-    stage = darkroom.stage(camera_scene, np.full((4, 4, 4), color, dtype=np.float32), values)
+    stage = darkroom.stage(camera_scene, numpy.full((4, 4, 4), color, dtype=numpy.float32), values)
     refused(record.prepared(stage), darkroom.records.Reason.OUTSIDE)
 
 
@@ -275,7 +275,7 @@ def test_piecewise_power_preserves_monotonic_tones(darkroom: SimpleNamespace, ca
     """Piecewise Power preserves the order of increasing scene-linear tones."""
     plane = swatch_row(tuple((value, value, value, 1.0) for value in (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)))
     entry = darkroom.place(camera_scene, darkroom.module("effects.formation.tone").tone_curve, values={"curve": "Piecewise Power"})
-    assert np.all(np.diff(sampler((entry,), plane)[0, :, 0]) >= -1e-4)
+    assert numpy.all(numpy.diff(sampler((entry,), plane)[0, :, 0]) >= -1e-4)
 
 
 def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt2390_eetf(
@@ -307,4 +307,4 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     assert float(pq_out[1]) == pytest.approx(0.2, abs=2e-3)
     assert float(pq_out[3]) < 0.80
     assert float(pq_out[3]) > 0.70
-    assert np.all(np.diff(pq_out) >= -1e-4)
+    assert numpy.all(numpy.diff(pq_out) >= -1e-4)

@@ -7,8 +7,9 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import Host
+internal import Keyboard
 internal import Processes
-import Search
+internal import Search
 internal import System
 internal import Tagged
 internal import TestSupport
@@ -124,15 +125,15 @@ private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, 
 
 private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError.Reason] {
     let core: [AutomationError.Reason] = [
-        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen(nearest: ["Notes"]), .disabled, .secureField, .readBack(.text("actual")), .noChangeSeen, .refused,
-        .undelivered(routes: [.init(route: .system, failure: .init(.refused))]), .systemShortcut("⌘Space")
+        .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen(nearest: NearestContainer(kind: .window, title: "Notes")), .disabled, .secureField, .readBack(.text("actual")),
+        .noChangeSeen, .refused, .undelivered(routes: [.init(route: .system, failure: .init(.refused))]), .systemShortcut(KeyChord(.special(.space), [.command]))
     ]
     let interaction: [AutomationError.Reason] = [
         .frontElsewhere("Finder"), .keyFocusElsewhere("Finder"), .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3),
         .outsideWindow, .absent, .noBackingStore
     ]
     let display: [AutomationError.Reason] = [
-        .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), extensions: ["mov"]), .notOnConsole, .screenLocked, .displayAsleep,
+        .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), supportedTypes: [.quickTimeMovie]), .notOnConsole, .screenLocked, .displayAsleep,
         .accessibility(AccessibilityStatus(.failure)), .windowServer(GraphicsStatus(CGError(rawValue: 1000) ?? .failure))
     ]
     let nested: [AutomationError.Reason] = [

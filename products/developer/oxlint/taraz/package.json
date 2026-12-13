@@ -14,7 +14,6 @@
         "typescript"
     ],
     "homepage": "https://github.com/bsamiee/Rasm/tree/main/products/developer/oxlint/taraz",
-    "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/bsamiee/Rasm.git",
@@ -36,18 +35,6 @@
         "./plugin.config": "./plugin.config.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./plugin.config": "./dist/plugin.config.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "dependencies": {
         "@babel/helper-validator-identifier": "catalog:",
         "@oxlint/plugins": "catalog:"
@@ -58,8 +45,5 @@
     },
     "peerDependencies": {
         "oxlint": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

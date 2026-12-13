@@ -7,16 +7,15 @@ namespace Rasm.Benchmarking;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagnoserHandler {
-    private Fin<(TMark Mark, long Operations)> _open = Error.New("WorkloadActualStop arrived before any WorkloadActualStart.");
-    private Fin<Seq<(TMark Start, TMark Stop, long Operations)>> _windows = Seq<(TMark, TMark, long)>();
+    private Fin<(Option<(TMark Mark, long Operations)> Open, Seq<(TMark Start, TMark Stop, long Operations)> Windows)> _iterations = (None, []);
     private CaseReading _reading = new();
 
     // --- [LIFECYCLE]
 
     public virtual void Initialize(string? serializedConfig) { }
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) =>
-        signal switch {
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
+        => signal switch {
             BenchmarkSignal.BeforeActualRun => OpeningAsync(cancellationToken),
             BenchmarkSignal.AfterActualRun => ClosingAsync(cancellationToken),
             BenchmarkSignal.AfterEngine => ReleasedAsync(),
@@ -38,7 +37,11 @@ public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagno
 
     private async ValueTask ClosingAsync(CancellationToken cancellationToken) {
         _ = Mute();
-        _reading = await ClosedAsync(_windows.ThrowIfFail(), cancellationToken).ConfigureAwait(false);
+        _reading = await ClosedAsync(_iterations.ThrowIfFail() switch {
+            { Open.IsSome: true } => throw new InvalidDataException("The actual stage ended with an unfinished iteration."),
+            { Windows.IsEmpty: true } => throw new InvalidDataException("The actual stage emitted no iteration windows."),
+            { Windows: var windows } => windows,
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private ValueTask ReleasedAsync() {
@@ -48,17 +51,22 @@ public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagno
 
     // --- [ITERATIONS]
 
-    protected abstract Fin<TMark> Mark(EventOpcode edge);
+    protected abstract Fin<TMark> Mark();
 
-    protected override void OnEventWritten(EventWrittenEventArgs eventData) =>
-        (_open, _windows) = (eventData.EventId, eventData.Payload) switch {
-            (EngineEventSource.WorkloadActualStartEventId, [long operations]) =>
-                (Mark(EventOpcode.Start).Map(mark => (mark, operations)), _windows),
-            (EngineEventSource.WorkloadActualStopEventId, _) =>
-                (_open, from stop in Mark(EventOpcode.Stop)
-                        from windows in _windows
-                        from open in _open
-                        select windows.Add((open.Mark, stop, open.Operations))),
-            _ => (_open, _windows),
+    protected override void OnEventWritten(EventWrittenEventArgs eventData)
+        => _iterations = (eventData.EventId, eventData.Payload) switch {
+            (EngineEventSource.WorkloadActualStartEventId, [long operations]) when operations > 0L =>
+                _iterations.Bind(held => held.Open.IsSome
+                    ? Error.New("An iteration started before the preceding iteration stopped.")
+                    : Mark().Map(mark => (Some((mark, operations)), held.Windows))),
+            (EngineEventSource.WorkloadActualStopEventId, [long operations]) when operations > 0L =>
+                _iterations.Bind(held => held.Open.Match(
+                    Some: open => open.Operations == operations
+                        ? Mark().Map(mark => (Option<(TMark, long)>.None, held.Windows.Add((open.Mark, mark, operations))))
+                        : Error.New("The actual iteration started and stopped with different operation counts."),
+                    None: static () => Error.New("An iteration stopped without a matching start."))),
+            (EngineEventSource.WorkloadActualStartEventId or EngineEventSource.WorkloadActualStopEventId, _) =>
+                _iterations.IsFail ? _iterations : Error.New("An actual iteration event supplied no positive operation count."),
+            _ => _iterations,
         };
 }

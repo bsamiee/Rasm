@@ -4,8 +4,6 @@ using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.Types.Assistant;
-using Rasm.Rhino;
-using Rasm.Rhino.Document;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -30,47 +28,52 @@ public static class Bakes {
     public static IO<Seq<Guid>> Reconcile(
         RhinoDoc target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default)
         => Commits.Commit(target, $"Bake {process}", new RedrawPolicy.AllViews(Deferred: true),
-            from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
-            from basis in use(() => attributes.Map(static held => held.Duplicate()).IfNone(target.CreateDefaultAttributes))
-            from configured in IO.lift(() => user.AssignToAttributes(basis, target))
-            from ids in IO.lift(() => Written(process, id, desired, expired, new Store(
-                from obj in target.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })
-                where obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid) == id
-                from baked in Observed(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, process).ToSeq()
-                select baked,
-                target.Groups.Add,
-                found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
-                found => Optional(target.Objects.FindId(found)).Exists(held => target.Objects.Delete(held, quiet: true, ignoreModes: true)),
-                pear => meta.ModifyAttributes(basis, target, pear.TryMeta()),
-                (assistant, pear, styled) => assistant.ModifyBakeAttributes(pear, target, styled),
-                (key, shape, styled, prior) => prior.Match(
-                    Some: held =>
-                        from replaced in Fault.Unless(target.Objects.Replace(held, shape, ignoreModes: true), RhinoReason.Declined, key)
-                        from modified in Fault.Unless(target.Objects.ModifyAttributes(held, styled, quiet: true), RhinoReason.Declined, key)
-                        select held,
-                    None: () => Added(key, target.Objects.Add(shape, styled))),
-                (key, written) => key.AssignToObject(target.Objects.FindId(written))))).Bracket())
+            (from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
+             from basis in use(() => attributes.Map(static held => held.Duplicate()).IfNone(target.CreateDefaultAttributes))
+             from configured in IO.lift(() => user.AssignToAttributes(basis, target))
+             from ids in IO.lift(Written(process, id, desired, expired, new Store(
+                 from obj in target.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })
+                 where id != Guid.Empty && obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid) == id
+                 from baked in Observed(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, process).ToSeq()
+                 select baked,
+                 target.Groups.Add,
+                 found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
+                 found => Optional(target.Objects.FindId(found)).Exists(held => target.Objects.Delete(held, quiet: true, ignoreModes: true)),
+                 pear => meta.ModifyAttributes(basis, target, pear.TryMeta()),
+                 (assistant, pear, styled) => assistant.ModifyBakeAttributes(pear, target, styled),
+                 (key, shape, styled, prior) => prior.Match(
+                     Some: held =>
+                         from replaced in Fault.Unless(target.Objects.Replace(held, shape, ignoreModes: true), RhinoReason.Declined, key)
+                         from modified in Fault.Unless(target.Objects.ModifyAttributes(held, styled, quiet: true), RhinoReason.Declined, key)
+                         select held,
+                     None: () => Added(key, target.Objects.Add(shape, styled))),
+                 (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
+             select ids).Bracket())
             .Map(static committed => committed.Value);
 
     public static IO<Seq<Guid>> Reconcile(
         File3dm target, string process, Guid id, ITree desired, StashOverwriteMode expired, UserPattern user = default, MetaPattern meta = default, Option<ObjectAttributes> attributes = default)
         => (from layers in IO.lift(() => BakeContext.EnsureLayers(desired, target, attributes.ValueUnsafe(), user, meta))
-           from basis in use(() => attributes.Map(static held => held.Duplicate()).IfNone(static () => new ObjectAttributes()))
-           from configured in IO.lift(() => user.AssignToAttributes(basis, target))
-           from ids in IO.lift(() => Written(process, id, desired, expired, new Store(
-               from obj in target.Objects
-               where !obj.IsDeleted && obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid) == id
-               where obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom)
-               from baked in Observed(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, process).ToSeq()
-               select baked,
-               target.AllGroups.AddGroup,
-               found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
-               target.Objects.Delete,
-               pear => meta.ModifyAttributes(basis, target, pear.TryMeta()),
-               (assistant, pear, styled) => assistant.ModifyBakeAttributes(pear, target, styled),
-               (key, shape, styled, prior) => prior.Traverse(held => Fault.Unless(target.Objects.Delete(held), RhinoReason.Declined, key)).As().Bind(_ => Added(key, target.Objects.Add(shape, styled))),
-               (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
-           select ids).Bracket();
+            from basis in use(() => attributes.Map(static held => held.Duplicate()).IfNone(static () => new ObjectAttributes()))
+            from configured in IO.lift(() => user.AssignToAttributes(basis, target))
+            from ids in IO.lift(Written(process, id, desired, expired, new Store(
+                from obj in target.Objects
+                where id != Guid.Empty && !obj.IsDeleted && obj.Attributes.UserDictionary.GetGuid(BakeKey.BakeProcessGuid) == id
+                    && obj.Geometry.ObjectType is not (ObjectType.InstanceDefinition or ObjectType.Grip or ObjectType.Phantom)
+                from baked in Observed(BakeKey.HarvestFromObject(obj, out BakeKey key), key, obj.Id, process).ToSeq()
+                select baked,
+                target.AllGroups.AddGroup,
+                found => Optional(target.Objects.FindId(found)).Map(static held => held.Attributes),
+                target.Objects.Delete,
+                pear => meta.ModifyAttributes(basis, target, pear.TryMeta()),
+                (assistant, pear, styled) => assistant.ModifyBakeAttributes(pear, target, styled),
+                (key, shape, styled, prior) => Added(key, target.Objects.Add(shape, styled)).Bind(Fin<Guid> (written) =>
+                    prior.Exists(held => !target.Objects.Delete(held))
+                        ? Fault.Of(RhinoReason.Declined, key,
+                            inner: Conversions.Present<Error>(!target.Objects.Delete(written), Fault.Of(RhinoReason.Declined, written)))
+                        : written),
+                (key, written) => key.AssignToObject(target.Objects.FindId(written)))))
+            select ids).Bracket();
 
     private static Option<Baked> Observed(BakeDataState state, BakeKey key, Guid id, string process)
         => state is BakeDataState.Valid or BakeDataState.Expired
@@ -81,36 +84,37 @@ public static class Bakes {
 
     private static Fin<Seq<Guid>> Written(string process, Guid id, ITree desired, StashOverwriteMode expired, Store store) {
         Seq<Baked> held = toSeq(store.Baked).Strict();
-        var groups = (
+        Seq<(IPear Pear, ITypeAssistant Assistant, Seq<(BakeKey Key, GeometryBase Shape)> Parts)> groups = (
             from leaf in toSeq(desired.AllTwigs).Map(static (twig, index) => toSeq(twig.Pears).Map((pear, item) => (Twig: index, Item: item, Pear: pear))).Flatten()
             from pear in Optional(leaf.Pear).ToSeq()
             from assistant in Optional(TypeAssistantServer.FindByType(pear.Type)).Filter(static assistant => assistant.ZupportsBake).ToSeq()
             let parts = Conversions.Rows(assistant.ToGeometry(pear)).Map((shape, at) => (Key: new BakeKey(process, id, leaf.Twig, leaf.Item, at), Shape: shape)).Strict()
             where !parts.IsEmpty
             select (Pear: pear, Assistant: assistant, Parts: parts)).Strict();
-        HashSet<BakeKey> wanted = toHashSet(groups.Bind(static group => group.Parts.Map(static part => part.Key)));
+        LanguageExt.HashSet<BakeKey> wanted = toHashSet(groups.Bind(static group => group.Parts.Map(static part => part.Key)));
         HashMap<BakeKey, Seq<Baked>> occupied = toHashMap(held.GroupBy(static row => row.Key).Select(static slot => (slot.Key, toSeq(slot).Strict())));
         Seq<Guid> deleted = toSeq(occupied.Keys).Filter(slot => !Skipped(slot)).Bind(slot => Writable(slot).Skip(wanted.Contains(slot) ? 1 : 0)).Map(static row => row.Id).Strict();
-        held.Filter(row => expired is StashOverwriteMode.Sever && Touched(row))
-            .Iter(row => store.Attributes(row.Id).Iter(static attributes => s_keys.Value.Iter(key => attributes.UserDictionary.Remove(key))));
-        return Fault.Unless(deleted.Map(store.Delete).Strict().ForAll(static removed => removed), RhinoReason.Declined, deleted)
-            .Bind(_ => groups.TraverseM(group => {
-                var writes = group.Parts.Filter(part => !Skipped(part.Key)).Strict();
-                if (writes.IsEmpty)
-                    return Fin.Succ(Seq<Guid>());
-
-                using ObjectAttributes prepared = store.Prepare(group.Pear);
-                ObjectAttributes styled = store.Refine(group.Assistant, group.Pear, prepared) ?? prepared;
-                using ObjectAttributes? replacement = ReferenceEquals(prepared, styled) ? null : styled;
-                Attributes(group.Pear, styled, group.Parts.Count, store.AddGroup);
-                return writes.TraverseM(part => {
-                    using GeometryBase? copied = ReferenceEquals(part.Shape, group.Pear.Item) ? part.Shape.Duplicate() : null;
-                    return store.Write(part.Key, copied ?? part.Shape, styled, Writable(part.Key).Head.Map(static row => row.Id)).Map(written => {
-                        store.Assign(part.Key, written);
-                        return written;
-                    });
-                }).As();
-            }).As().Map(static rows => rows.Flatten()));
+        return groups.TraverseM(group => group.Parts.Filter(part => !Skipped(part.Key)).Strict().Match(
+                Empty: static Fin<Seq<Guid>> () => Seq<Guid>(),
+                Seq: writes => {
+                    using ObjectAttributes prepared = store.Prepare(group.Pear);
+                    ObjectAttributes styled = store.Refine(group.Assistant, group.Pear, prepared) ?? prepared;
+                    using ObjectAttributes? replacement = ReferenceEquals(prepared, styled) ? null : styled;
+                    Attributes(group.Pear, styled, group.Parts.Count, store.AddGroup);
+                    return writes.TraverseM(part => {
+                        using GeometryBase? copied = ReferenceEquals(part.Shape, group.Pear.Item) ? part.Shape.Duplicate() : null;
+                        return store.Write(part.Key, copied ?? part.Shape, styled, Writable(part.Key).Head.Map(static row => row.Id)).Map(written => {
+                            store.Assign(part.Key, written);
+                            return written;
+                        });
+                    }).As();
+                })).As().Bind(written =>
+                Fault.Unless(deleted.Map(store.Delete).Strict().ForAll(static removed => removed), RhinoReason.Declined, deleted)
+                    .Map(_ => {
+                        held.Filter(row => expired is StashOverwriteMode.Sever && Touched(row))
+                            .Iter(row => store.Attributes(row.Id).Iter(static attributes => s_keys.Iter(key => attributes.UserDictionary.Remove(key))));
+                        return written.Flatten();
+                    }));
 
         static bool Touched(Baked row) => row.State is not BakeDataState.Valid;
 
@@ -135,7 +139,7 @@ public static class Bakes {
 
     // --- [KEYS]
 
-    private static readonly Memo<Seq<string>> s_keys = memo(static () => toSeq(typeof(BakeKey).GetFields(BindingFlags.Public | BindingFlags.Static))
-        .Filter(static field => field.IsLiteral)
-        .Choose(static field => field.GetRawConstantValue() is string key ? Some(key) : None));
+    private static readonly Seq<string> s_keys = [
+        BakeKey.BakeObjectGuid, BakeKey.BakeObjectHash, BakeKey.BakeProcessName, BakeKey.BakeProcessGuid, BakeKey.BakeTwigIndex, BakeKey.BakeItemIndex, BakeKey.BakePartIndex,
+    ];
 }

@@ -2,6 +2,8 @@
 
 Reports `Deserialize::deserialize` calls on concrete untracked deserializers, except primitives, text, `serde_json::Value`, or derived unit enums decoded by `StrDeserializer`.
 
+`UnitDeserializer` and Serde map or sequence adapters backed by `core::iter::Empty` carry no fields or indices to track.
+
 ## [01]-[REASON]
 
 Untracked deserializers name a failure without its field path, so a nested decode error leaves its location unstated.

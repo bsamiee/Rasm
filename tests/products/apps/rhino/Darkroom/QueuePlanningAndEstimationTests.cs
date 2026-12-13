@@ -1,19 +1,20 @@
 using System.Diagnostics;
 using System.Drawing;
-using Size = System.Drawing.Size;
 using System.Text.Json;
 using CsCheck;
 using Darkroom.Queue;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.Imaging.Pixels;
-using Rasm.Rhino;
-using Rasm.Rhino.Document.Files;
-using Rasm.Rhino.Render.Settings;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Files;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Testing;
 using Rhino.Render;
 using Xunit;
 
 namespace Darkroom.Tests;
+
+using NodaTime;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -50,7 +51,7 @@ public sealed class QueuePlanningAndEstimationTests {
         OverscanFrame framed = OverscanFrame.Around(extent, overscan).ThrowIfFail();
 
         Assert.Equal(extent, framed.Frame);
-        Assert.Equal(new Size(padX, padY), framed.Pad);
+        Assert.Equal((padX, padY), (framed.Pad.Width, framed.Pad.Height));
         Assert.Equal(new Rectangle(-padX, -padY, width + (2 * padX), height + (2 * padY)), framed.DataWindow);
     }
 
@@ -107,7 +108,7 @@ public sealed class QueuePlanningAndEstimationTests {
 
             Assert.Equal((9, "building.3dm"), (job.RhinoVersion, job.Copy));
             QueueJob.Entry entry = Assert.Single(job.Entries);
-            Assert.Equal(Queued("Atrium") with { Extent = new Size(120, 80) }, entry.Queued);
+            Assert.Equal(Queued("Atrium") with { Extent = new(120, 80) }, entry.Queued);
             Assert.Equal(("out", "building", false), (entry.Folder, (string)entry.Stem, entry.Overwrite));
             QueueJob.Output output = Assert.Single(entry.Outputs);
             Assert.Equal((0, "exr", "float16", expected, true, 81), ((int)output.Frame, output.Target.FileFormat.Key, output.Target.ColorDepth.Key, output.Target.Codec.Key, output.Target.Alpha, output.Target.Quality));
@@ -187,7 +188,7 @@ public sealed class QueuePlanningAndEstimationTests {
 
     // --- [FIXTURES]
 
-    private static QueuedEntry Queued(string view) => new(Renders: true, RenderSettings.RenderingSources.NamedView, Some(view), new Size(120, 80));
+    private static QueuedEntry Queued(string view) => new(Renders: true, RenderSettings.RenderingSources.NamedView, Some(view), new(120, 80));
 
     private static QueueContext Context(DirectoryInfo folder, TimeProvider clock, Func<QueueEvent, IO<Unit>> notify)
         => new(OutputPath.Of(Path.Join(folder.FullName, "progress.json")).ThrowIfFail(),

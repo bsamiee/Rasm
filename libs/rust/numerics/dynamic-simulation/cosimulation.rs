@@ -15,7 +15,7 @@ use fmi::fmi3::{self, CoSimulation as _, Fmi3Error, Fmi3Model as _, GetSet};
 use fmi::import::{from_path, peek_descr_path};
 use fmi::schema::traits::{DefaultExperiment, FmiModelDescription as _};
 use fmi::traits::{FmiImport as _, FmiInstance, FmiStatus};
-use itertools::Itertools as _;
+use itertools::{Either, Itertools as _};
 use nonempty_collections::NEVec;
 use uom::si::f64::Time;
 use uom::si::time::second;
@@ -324,7 +324,7 @@ fn stored<I, T, R, E>(
 where
     E: Into<fmi::Error>,
 {
-    let (narrowed, refused): (Vec<T>, Vec<(u32, f64)>) = iter::zip(value_references, written).map(|(&reference, value)| narrow(value).ok_or((reference, value))).partition_result();
+    let (narrowed, refused): (Vec<_>, Vec<_>) = iter::zip(value_references, written).partition_map(|(&reference, value)| narrow(value).map_or(Either::Right((reference, value)), Either::Left));
     NEVec::try_from_vec(refused).map_or_else(|| setter(instance, value_references, &narrowed).map(drop).map_err(failure(Operation::Set)), |values| Err(DynamicsError::Narrowed { values }))
 }
 

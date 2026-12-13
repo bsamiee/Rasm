@@ -3,10 +3,14 @@
 [package]
 name              = "taraz-tests-stable"
 edition.workspace = true
-rust-version      = "1.100"
+rust-version      = "1.85"
 publish           = false
 
 # --- [TARGETS] --------------------------------------------------------------------------
+
+[[example]]
+name = "library_availability_stable"
+path = "examples/library_availability.rs"
 
 [[example]]
 name = "manual_default_field_values_stable"

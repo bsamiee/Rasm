@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
 import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
+import { layer } from '@effect/platform-node/NodeServices';
 import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import { diagLogLevelFromString, getBooleanFromEnv, getNumberFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
@@ -150,214 +150,214 @@ const envContextLayer = Layer.unwrap(
     }),
 );
 
-const layer = (options: NodeOptions): Layer.Layer<never> => {
-    const { resource } = options;
-    const shutdownTimeout = options.shutdownTimeout ?? Duration.seconds(3);
-    const file = Option.fromUndefinedOr(options.file);
-    const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
-    const json = Logger.map(record, Formatter.formatJson);
-    const pretty = Logger.consolePrettyTty();
-    const sinks: NonNullable<NodeOptions['sinks']> =
-        options.sinks ??
-        Option.match(file, {
-            onNone: () => [Logger.withConsoleError(json)],
-            onSome: ({ path, rotation }) => [
-                RotatingFile.toLogger(json, path, rotation).pipe(Effect.provide(nodeServices)),
-                ...Array.liftPredicate(() => process.stderr.isTTY)(
-                    Logger.make((entry: Logger.Options<unknown>) => {
-                        Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);
-                    }),
-                ),
-            ],
-        });
-    const hooks = Effect.gen(function* () {
-        const services = yield* Effect.context<never>();
-        const report = { compact: true, excludeEnv: true, reportOnFatalError: true, reportOnUncaughtException: true, ...Option.match(file, { onNone: () => ({ filename: 'stderr' }), onSome: ({ path }) => ({ directory: dirname(path), filename: `${parse(path).name}.report.json` }) }) };
-        const before = Struct.pick(process.report, Struct.keys(report));
-        const reportUncaught = (...[error, origin]: ProcessEventMap['uncaughtExceptionMonitor']) => Cause.die(error).pipe(Effect.logFatal, Effect.annotateLogs({ origin }), Effect.runSyncWith(services)<void, never>);
-        yield* Effect.acquireRelease(
-            Effect.sync(() => Object.assign(process.report, report)),
-            Function.constant(Effect.sync(() => Object.assign(process.report, before))),
-        );
-        yield* Effect.acquireRelease(
-            Effect.sync(() => process.on('uncaughtExceptionMonitor', reportUncaught)),
-            Function.constant(Effect.sync(() => process.removeListener('uncaughtExceptionMonitor', reportUncaught))),
-        );
-    }).pipe(
-        Effect.andThen(
-            Effect.addFinalizer((exit) =>
-                Exit.getCause(exit).pipe(
-                    Option.filter(Predicate.not(Cause.hasInterruptsOnly)),
-                    Option.bindTo('cause'),
-                    Option.bind('error', ({ cause }) =>
-                        cause.pipe(
-                            Cause.squash,
-                            Option.liftPredicate((error): error is object => Predicate.isObject(error) && Runtime.getErrorReported(error)),
-                        ),
-                    ),
-                    Option.map(({ cause, error }) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))))),
-                    Effect.transposeOption,
-                ),
-            ),
-        ),
-        Layer.effectDiscard,
-    );
-    return hooks.pipe(
-        Layer.provideMerge(
-            Effect.serviceOption(SystemLog).pipe(
-                Effect.map(Option.map((log) => log.open(resource.serviceName))),
-                Effect.flatMap(Effect.transposeOption),
-                Effect.map(
-                    Option.map((writeLine) =>
+const NodeTelemetry = {
+    layer(options: NodeOptions): Layer.Layer<never> {
+        const { resource } = options;
+        const shutdownTimeout = options.shutdownTimeout ?? Duration.seconds(3);
+        const file = Option.fromUndefinedOr(options.file);
+        const record = LogRecord.make({ ...resource, attributes: { [ATTR_PROCESS_PID]: process.pid, ...resource.attributes } });
+        const json = Logger.map(record, Formatter.formatJson);
+        const pretty = Logger.consolePrettyTty();
+        const sinks: NonNullable<NodeOptions['sinks']> =
+            options.sinks ??
+            Option.match(file, {
+                onNone: () => [Logger.withConsoleError(json)],
+                onSome: ({ path, rotation }) => [
+                    RotatingFile.toLogger(json, path, rotation).pipe(Effect.provide(layer)),
+                    ...Array.liftPredicate(() => process.stderr.isTTY)(
                         Logger.make((entry: Logger.Options<unknown>) => {
-                            const formatted = record.log(entry);
-                            writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
+                            Array.liftPredicate(({ logLevel }: Logger.Options<unknown>) => LogLevel.isGreaterThanOrEqualTo(logLevel, 'Warn'))(entry).forEach(pretty.log);
                         }),
                     ),
-                ),
-                Effect.map((logger) => Layer.mergeAll(Layer.empty, ...Option.toArray(logger).map((current) => Layer.merge(Logger.layer([current], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))))),
-                Effect.catch((error) => Effect.logWarning('system log unavailable', Cause.fail(error)).pipe(Effect.as(Layer.empty))),
-                Layer.unwrap,
-            ),
-        ),
-        Layer.provideMerge(
-            LogRecord.layer(
-                UndefinedOr.match(getStringFromEnv('OTEL_CONFIG_FILE'), {
-                    onUndefined: Effect.fnUntraced(function* () {
-                        const { instrumentations, ...overrides } = options.sdk ?? {};
-                        const resourceContext = yield* Layer.build(Resource.layerEmpty);
-                        const metricsSdk = importModule(() => import('@opentelemetry/sdk-metrics'), 'OpenTelemetry metric readers');
-                        const interval = Math.max(0, getNumberFromEnv('OTEL_METRIC_EXPORT_INTERVAL') ?? 0) || 60_000;
-                        const timing = { exportIntervalMillis: interval, exportTimeoutMillis: Math.min(Math.max(0, getNumberFromEnv('OTEL_METRIC_EXPORT_TIMEOUT') ?? 0) || 30_000, interval) };
-                        const producer = (temporality: OtelMetrics.TemporalityPreference) => OtelMetrics.makeProducer(temporality).pipe(Effect.provide(resourceContext));
-                        const readers: Record.ReadonlyRecord<string, Effect.Effect<{ readonly reader: IMetricReader; readonly start: Effect.Effect<void> }, Cause.UnknownError>> = {
-                            prometheus: Effect.gen(function* () {
-                                const { PrometheusExporter } = yield* importModule(() => import('@opentelemetry/exporter-prometheus'), 'Prometheus metric exporter');
-                                const exporter = new PrometheusExporter({
-                                    ...Option.fromUndefinedOr(getStringFromEnv('OTEL_EXPORTER_PROMETHEUS_HOST')).pipe(Option.bindTo('host'), Option.getOrUndefined),
-                                    ...Option.fromUndefinedOr(getNumberFromEnv('OTEL_EXPORTER_PROMETHEUS_PORT')).pipe(Option.bindTo('port'), Option.getOrUndefined),
-                                    metricProducers: [yield* producer('cumulative')],
-                                    preventServerStart: true,
-                                });
-                                return { reader: exporter, start: Effect.tryPromise({ try: () => exporter.startServer(), catch: (cause) => new Cause.UnknownError(cause, 'Prometheus exporter server failed to start') }).pipe(Effect.ignore({ log: 'Warn' })) };
-                            }),
-                            console: Effect.gen(function* () {
-                                const { ConsoleMetricExporter, PeriodicExportingMetricReader } = yield* metricsSdk;
-                                return { reader: new PeriodicExportingMetricReader({ exporter: new ConsoleMetricExporter(), metricProducers: [yield* producer('cumulative')], ...timing }), start: Effect.void };
-                            }),
-                            otlp: Effect.gen(function* () {
-                                const { AggregationTemporality, InstrumentType, PeriodicExportingMetricReader } = yield* metricsSdk;
-                                const requested = (getStringFromEnv('OTEL_EXPORTER_OTLP_METRICS_PROTOCOL') ?? getStringFromEnv('OTEL_EXPORTER_OTLP_PROTOCOL'))?.trim() ?? 'http/protobuf';
-                                const protocol = yield* Effect.fromOption(Array.findFirst(Struct.keys(METRIC_EXPORTERS), Equal.equals(requested))).pipe(Effect.catch(() => Effect.logWarning(`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL ${requested} unsupported, using http/protobuf`).pipe(Effect.as('http/protobuf' as const))));
-                                const exporter = yield* Effect.tryPromise({ try: (): Promise<PushMetricExporter> => METRIC_EXPORTERS[protocol](), catch: (cause) => new Cause.UnknownError(cause, `OTLP ${protocol} metric exporter failed to initialize`) });
-                                return { reader: new PeriodicExportingMetricReader({ exporter, metricProducers: [yield* producer(exporter.selectAggregationTemporality?.(InstrumentType.COUNTER) === AggregationTemporality.DELTA ? 'delta' : 'cumulative')], ...timing }), start: Effect.void };
-                            }),
-                        };
-                        const built = yield* Effect.filterMapEffect(overrides.metricReaders === undefined ? exportersOf('OTEL_METRICS_EXPORTER') : [], (name) =>
-                            Record.get(readers, name).pipe(
-                                Option.getOrElse(() => Effect.fail(new Cause.UnknownError(name, `OTEL_METRICS_EXPORTER value ${name} unsupported`))),
-                                Effect.tapError(warnFailure),
-                                Effect.result,
+                ],
+            });
+        const hooks = Effect.gen(function* () {
+            const services = yield* Effect.context<never>();
+            const report = { compact: true, excludeEnv: true, reportOnFatalError: true, reportOnUncaughtException: true, ...Option.match(file, { onNone: () => ({ filename: 'stderr' }), onSome: ({ path }) => ({ directory: dirname(path), filename: `${parse(path).name}.report.json` }) }) };
+            const before = Struct.pick(process.report, Struct.keys(report));
+            const reportUncaught = (...[error, origin]: ProcessEventMap['uncaughtExceptionMonitor']) => Cause.die(error).pipe(Effect.logFatal, Effect.annotateLogs({ origin }), Effect.runSyncWith(services)<void, never>);
+            yield* Effect.acquireRelease(
+                Effect.sync(() => Object.assign(process.report, report)),
+                Function.constant(Effect.sync(() => Object.assign(process.report, before))),
+            );
+            yield* Effect.acquireRelease(
+                Effect.sync(() => process.on('uncaughtExceptionMonitor', reportUncaught)),
+                Function.constant(Effect.sync(() => process.removeListener('uncaughtExceptionMonitor', reportUncaught))),
+            );
+        }).pipe(
+            Effect.andThen(
+                Effect.addFinalizer((exit) =>
+                    Exit.getCause(exit).pipe(
+                        Option.filter(Predicate.not(Cause.hasInterruptsOnly)),
+                        Option.bindTo('cause'),
+                        Option.bind('error', ({ cause }) =>
+                            cause.pipe(
+                                Cause.squash,
+                                Option.liftPredicate((error): error is object => Predicate.isObject(error) && Runtime.getErrorReported(error)),
                             ),
-                        );
-                        const metricReaders = overrides.metricReaders ?? built.map(Struct.get('reader'));
-                        const active = { spanProcessors: (overrides.spanProcessors ?? exportersOf('OTEL_TRACES_EXPORTER')).length > 0, logRecordProcessors: (overrides.logRecordProcessors ?? exportersOf('OTEL_LOGS_EXPORTER')).length > 0 };
-                        const launch = Effect.gen(function* () {
-                            const { startNodeSdk } = yield* importModule(() => import('@opentelemetry/sdk-node'), 'OpenTelemetry Node SDK');
-                            const diagLevel = diagLevelFromEnv(overrides.logLevel);
-                            yield* startSdk({
-                                start: () =>
-                                    startNodeSdk({
-                                        ...overrides,
-                                        ...Record.map(
-                                            Record.filter(active, (on) => !on),
-                                            () => [],
-                                        ),
-                                        metricReaders,
-                                        logLevel: DiagLogLevel[Math.min(diagLevel, DiagLogLevel.WARN)] ?? 'WARN',
-                                        resourceAttributes: { ...Resource.configToAttributes(options.resource), ...overrides.resourceAttributes },
-                                    }),
-                                signals: Struct.pick(OtelRuntime.slots, ['trace', 'metrics', 'logs']),
-                                diagLevel: Function.constant(diagLevel),
-                                metricsStarted: Effect.forEach(built, Struct.get('start'), { discard: true }),
-                                shutdownTimeout,
-                            });
-                            return yield* activeSignalsLayer(options, instrumentations);
-                        }).pipe(Effect.tapError(() => Effect.forEach(built, ({ reader }) => OtelRuntime.shutdown(reader, shutdownTimeout, 'OpenTelemetry metric reader'), { concurrency: 'unbounded', discard: true })));
-                        return yield* Record.some(active, Function.identity) || metricReaders.length > 0 ? launch : Effect.succeed(Layer.empty);
-                    }),
-                    onDefined: Effect.fnUntraced(function* (configFile: string) {
-                        const [local, [{ startNodeSdk }, { config }, { mergeResourceAttributesConfig }], resourceContext] = yield* Effect.all(
-                            [Effect.context<never>(), importModule(() => Promise.all([import('@opentelemetry/sdk-node'), import('@opentelemetry/api-config'), import('@opentelemetry/sdk-config')]), 'OpenTelemetry SDK packages for config file'), Layer.build(Resource.layerEmpty)],
-                            { concurrency: 'unbounded' },
-                        );
-                        const producers = Context.merge(local, resourceContext);
-                        const inspected = MutableRef.make(Option.none<ConfigurationModel>());
-                        const started = yield* Effect.exit(
-                            startSdk({
-                                start: () =>
-                                    startNodeSdk({
-                                        componentProviderRegistries: [
-                                            {
-                                                MetricProducer: {
-                                                    effect: (_registry, properties) =>
-                                                        Option.liftPredicate(properties['temporality'], Predicate.isString).pipe(
-                                                            Option.flatMap((key) => Record.get(TEMPORALITIES, key)),
-                                                            Option.getOrElse(Function.constant<OtelMetrics.TemporalityPreference>('cumulative')),
-                                                            OtelMetrics.makeProducer,
-                                                            Effect.runSyncWith(producers),
-                                                        ),
-                                                },
-                                            },
-                                        ] satisfies StartSdkFromConfigOptions['componentProviderRegistries'],
-                                        customizeConfig: (model) => {
-                                            MutableRef.set(inspected, Option.some(model));
-                                            (model.meter_provider?.readers ?? []).forEach(({ periodic, pull }) => {
-                                                Array.fromNullishOr(periodic).forEach((reader) => {
-                                                    attachEffectProducer(reader, {
-                                                        temporality: reader.exporter.otlp_http?.temporality_preference ?? reader.exporter.otlp_grpc?.temporality_preference ?? reader.exporter['otlp_file/development']?.temporality_preference ?? reader.exporter.console?.temporality_preference ?? 'cumulative',
-                                                    });
-                                                });
-                                                Array.fromNullishOr(pull).forEach((reader) => {
-                                                    attachEffectProducer(reader, {});
-                                                });
-                                            });
-                                            const existing = new Set((mergeResourceAttributesConfig(model.resource?.attributes ?? undefined, model.resource?.attributes_list) ?? []).filter(({ value }) => value !== null).map(Struct.get('name')));
-                                            const additions = Record.collect(
-                                                Record.filterMap(Resource.configToAttributes(options.resource), (raw, name) => (existing.has(name) ? Result.failVoid : Result.mapError(decodeAttribute(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid))),
-                                                (name, value) => ({ name, value }),
-                                            );
-                                            Object.assign(model, { resource: { ...model.resource, attributes: [...(model.resource?.attributes ?? []), ...additions] } });
-                                        },
-                                    }),
-                                signals: { ...Struct.pick(OtelRuntime.slots, ['trace', 'metrics', 'logs']), config: { read: () => config.getConfigProvider(), disable: () => config.disable() } },
-                                diagLevel: () =>
-                                    inspected.pipe(
-                                        MutableRef.get,
-                                        Option.flatMapNullishOr(Struct.get('log_level')),
-                                        Option.flatMap((level) => Option.firstSomeOf([Record.get(CONFIG_DIAG_LEVELS, level), Option.fromUndefinedOr(diagLogLevelFromString(level.replace(/[2-4]$/u, '')))])),
-                                        Option.getOrElse(diagLevelFromEnv),
-                                    ),
-                                metricsStarted: Effect.void,
-                                shutdownTimeout,
+                        ),
+                        Option.map(({ cause, error }) => Effect.logError(cause).pipe(Effect.andThen(Effect.sync(() => Reflect.set(error, Runtime.errorReported, false))))),
+                        Effect.transposeOption,
+                    ),
+                ),
+            ),
+            Layer.effectDiscard,
+        );
+        return hooks.pipe(
+            Layer.provideMerge(
+                Effect.serviceOption(SystemLog).pipe(
+                    Effect.map(Option.map((log) => log.open(resource.serviceName))),
+                    Effect.flatMap(Effect.transposeOption),
+                    Effect.map(
+                        Option.map((writeLine) =>
+                            Logger.make((entry: Logger.Options<unknown>) => {
+                                const formatted = record.log(entry);
+                                writeLine(formatted.scope ?? resource.serviceName, entry.logLevel, () => LogRecord.formatText(formatted));
                             }),
-                        );
-                        const model = yield* Effect.fromOption(MutableRef.get(inspected), () => new Cause.UnknownError(configFile, 'OpenTelemetry config file failed to load, SDK disabled'));
-                        return yield* model.disabled === true ? Effect.succeed(Layer.empty) : Effect.andThen(started, activeSignalsLayer(options, options.sdk?.instrumentations));
-                    }),
-                }).pipe(
-                    Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),
+                        ),
+                    ),
+                    Effect.map((logger) => Layer.mergeAll(Layer.empty, ...Option.toArray(logger).map((current) => Layer.merge(Logger.layer([current], { mergeWithExisting: true }), Layer.succeed(References.MinimumLogLevel, 'Trace'))))),
+                    Effect.catch((error) => Effect.logWarning('system log unavailable', Cause.fail(error)).pipe(Effect.as(Layer.empty))),
                     Layer.unwrap,
                 ),
-                { sinks, level: options.level ?? References.MinimumLogLevel.defaultValue(), filter: options.filter },
             ),
-        ),
-        Layer.provideMerge([Layer.succeed(Logger.LogToStderr, true), envContextLayer]),
-    );
-};
-
-const NodeTelemetry = {
-    layer,
+            Layer.provideMerge(
+                LogRecord.layer(
+                    UndefinedOr.match(getStringFromEnv('OTEL_CONFIG_FILE'), {
+                        onUndefined: Effect.fnUntraced(function* () {
+                            const { instrumentations, ...overrides } = options.sdk ?? {};
+                            const resourceContext = yield* Layer.build(Resource.layerEmpty);
+                            const metricsSdk = importModule(() => import('@opentelemetry/sdk-metrics'), 'OpenTelemetry metric readers');
+                            const interval = Math.max(0, getNumberFromEnv('OTEL_METRIC_EXPORT_INTERVAL') ?? 0) || 60_000;
+                            const timing = { exportIntervalMillis: interval, exportTimeoutMillis: Math.min(Math.max(0, getNumberFromEnv('OTEL_METRIC_EXPORT_TIMEOUT') ?? 0) || 30_000, interval) };
+                            const producer = (temporality: OtelMetrics.TemporalityPreference) => OtelMetrics.makeProducer(temporality).pipe(Effect.provide(resourceContext));
+                            const readers: Record.ReadonlyRecord<string, Effect.Effect<{ readonly reader: IMetricReader; readonly start: Effect.Effect<void> }, Cause.UnknownError>> = {
+                                prometheus: Effect.gen(function* () {
+                                    const { PrometheusExporter } = yield* importModule(() => import('@opentelemetry/exporter-prometheus'), 'Prometheus metric exporter');
+                                    const exporter = new PrometheusExporter({
+                                        ...Option.fromUndefinedOr(getStringFromEnv('OTEL_EXPORTER_PROMETHEUS_HOST')).pipe(Option.bindTo('host'), Option.getOrUndefined),
+                                        ...Option.fromUndefinedOr(getNumberFromEnv('OTEL_EXPORTER_PROMETHEUS_PORT')).pipe(Option.bindTo('port'), Option.getOrUndefined),
+                                        metricProducers: [yield* producer('cumulative')],
+                                        preventServerStart: true,
+                                    });
+                                    return { reader: exporter, start: Effect.tryPromise({ try: () => exporter.startServer(), catch: (cause) => new Cause.UnknownError(cause, 'Prometheus exporter server failed to start') }).pipe(Effect.ignore({ log: 'Warn' })) };
+                                }),
+                                console: Effect.gen(function* () {
+                                    const { ConsoleMetricExporter, PeriodicExportingMetricReader } = yield* metricsSdk;
+                                    return { reader: new PeriodicExportingMetricReader({ exporter: new ConsoleMetricExporter(), metricProducers: [yield* producer('cumulative')], ...timing }), start: Effect.void };
+                                }),
+                                otlp: Effect.gen(function* () {
+                                    const { AggregationTemporality, InstrumentType, PeriodicExportingMetricReader } = yield* metricsSdk;
+                                    const requested = (getStringFromEnv('OTEL_EXPORTER_OTLP_METRICS_PROTOCOL') ?? getStringFromEnv('OTEL_EXPORTER_OTLP_PROTOCOL'))?.trim() ?? 'http/protobuf';
+                                    const protocol = yield* Effect.fromOption(Array.findFirst(Struct.keys(METRIC_EXPORTERS), Equal.equals(requested))).pipe(
+                                        Effect.catch(() => Effect.logWarning(`OTEL_EXPORTER_OTLP_METRICS_PROTOCOL ${requested} unsupported, using http/protobuf`).pipe(Effect.as('http/protobuf' as const))),
+                                    );
+                                    const exporter = yield* Effect.tryPromise({ try: (): Promise<PushMetricExporter> => METRIC_EXPORTERS[protocol](), catch: (cause) => new Cause.UnknownError(cause, `OTLP ${protocol} metric exporter failed to initialize`) });
+                                    return { reader: new PeriodicExportingMetricReader({ exporter, metricProducers: [yield* producer(exporter.selectAggregationTemporality?.(InstrumentType.COUNTER) === AggregationTemporality.DELTA ? 'delta' : 'cumulative')], ...timing }), start: Effect.void };
+                                }),
+                            };
+                            const built = yield* Effect.filterMapEffect(overrides.metricReaders === undefined ? exportersOf('OTEL_METRICS_EXPORTER') : [], (name) =>
+                                Record.get(readers, name).pipe(
+                                    Option.getOrElse(() => Effect.fail(new Cause.UnknownError(name, `OTEL_METRICS_EXPORTER value ${name} unsupported`))),
+                                    Effect.tapError(warnFailure),
+                                    Effect.result,
+                                ),
+                            );
+                            const metricReaders = overrides.metricReaders ?? built.map(Struct.get('reader'));
+                            const active = { spanProcessors: (overrides.spanProcessors ?? exportersOf('OTEL_TRACES_EXPORTER')).length > 0, logRecordProcessors: (overrides.logRecordProcessors ?? exportersOf('OTEL_LOGS_EXPORTER')).length > 0 };
+                            const launch = Effect.gen(function* () {
+                                const { startNodeSdk } = yield* importModule(() => import('@opentelemetry/sdk-node'), 'OpenTelemetry Node SDK');
+                                const diagLevel = diagLevelFromEnv(overrides.logLevel);
+                                yield* startSdk({
+                                    start: () =>
+                                        startNodeSdk({
+                                            ...overrides,
+                                            ...Record.map(
+                                                Record.filter(active, (on) => !on),
+                                                () => [],
+                                            ),
+                                            metricReaders,
+                                            logLevel: DiagLogLevel[Math.min(diagLevel, DiagLogLevel.WARN)] ?? 'WARN',
+                                            resourceAttributes: { ...Resource.configToAttributes(options.resource), ...overrides.resourceAttributes },
+                                        }),
+                                    signals: Struct.pick(OtelRuntime.slots, ['trace', 'metrics', 'logs']),
+                                    diagLevel: Function.constant(diagLevel),
+                                    metricsStarted: Effect.forEach(built, Struct.get('start'), { discard: true }),
+                                    shutdownTimeout,
+                                });
+                                return yield* activeSignalsLayer(options, instrumentations);
+                            }).pipe(Effect.tapError(() => Effect.forEach(built, ({ reader }) => OtelRuntime.shutdown(reader, shutdownTimeout, 'OpenTelemetry metric reader'), { concurrency: 'unbounded', discard: true })));
+                            return yield* Record.some(active, Function.identity) || metricReaders.length > 0 ? launch : Effect.succeed(Layer.empty);
+                        }),
+                        onDefined: Effect.fnUntraced(function* (configFile: string) {
+                            const [local, [{ startNodeSdk }, { config }, { mergeResourceAttributesConfig }], resourceContext] = yield* Effect.all(
+                                [Effect.context<never>(), importModule(() => Promise.all([import('@opentelemetry/sdk-node'), import('@opentelemetry/api-config'), import('@opentelemetry/sdk-config')]), 'OpenTelemetry SDK packages for config file'), Layer.build(Resource.layerEmpty)],
+                                { concurrency: 'unbounded' },
+                            );
+                            const producers = Context.merge(local, resourceContext);
+                            const inspected = MutableRef.make(Option.none<ConfigurationModel>());
+                            const started = yield* Effect.exit(
+                                startSdk({
+                                    start: () =>
+                                        startNodeSdk({
+                                            componentProviderRegistries: [
+                                                {
+                                                    MetricProducer: {
+                                                        effect: (_registry, properties) =>
+                                                            Option.liftPredicate(properties['temporality'], Predicate.isString).pipe(
+                                                                Option.flatMap((key) => Record.get(TEMPORALITIES, key)),
+                                                                Option.getOrElse(Function.constant<OtelMetrics.TemporalityPreference>('cumulative')),
+                                                                OtelMetrics.makeProducer,
+                                                                Effect.runSyncWith(producers),
+                                                            ),
+                                                    },
+                                                },
+                                            ] satisfies StartSdkFromConfigOptions['componentProviderRegistries'],
+                                            customizeConfig: (model) => {
+                                                MutableRef.set(inspected, Option.some(model));
+                                                (model.meter_provider?.readers ?? []).forEach(({ periodic, pull }) => {
+                                                    Array.fromNullishOr(periodic).forEach((reader) => {
+                                                        attachEffectProducer(reader, {
+                                                            temporality: reader.exporter.otlp_http?.temporality_preference ?? reader.exporter.otlp_grpc?.temporality_preference ?? reader.exporter['otlp_file/development']?.temporality_preference ?? reader.exporter.console?.temporality_preference ?? 'cumulative',
+                                                        });
+                                                    });
+                                                    Array.fromNullishOr(pull).forEach((reader) => {
+                                                        attachEffectProducer(reader, {});
+                                                    });
+                                                });
+                                                const existing = new Set((mergeResourceAttributesConfig(model.resource?.attributes ?? undefined, model.resource?.attributes_list) ?? []).filter(({ value }) => value !== null).map(Struct.get('name')));
+                                                const additions = Record.collect(
+                                                    Record.filterMap(Resource.configToAttributes(options.resource), (raw, name) => (existing.has(name) ? Result.failVoid : Result.mapError(decodeAttribute(globalThis.Array.isArray(raw) ? raw.filter(Predicate.isNotNullish) : raw), Function.constVoid))),
+                                                    (name, value) => ({ name, value }),
+                                                );
+                                                Object.assign(model, { resource: { ...model.resource, attributes: [...(model.resource?.attributes ?? []), ...additions] } });
+                                            },
+                                        }),
+                                    signals: { ...Struct.pick(OtelRuntime.slots, ['trace', 'metrics', 'logs']), config: { read: () => config.getConfigProvider(), disable: () => config.disable() } },
+                                    diagLevel: () =>
+                                        inspected.pipe(
+                                            MutableRef.get,
+                                            Option.flatMapNullishOr(Struct.get('log_level')),
+                                            Option.flatMap((level) => Option.firstSomeOf([Record.get(CONFIG_DIAG_LEVELS, level), Option.fromUndefinedOr(diagLogLevelFromString(level.replace(/[2-4]$/u, '')))])),
+                                            Option.getOrElse(diagLevelFromEnv),
+                                        ),
+                                    metricsStarted: Effect.void,
+                                    shutdownTimeout,
+                                }),
+                            );
+                            const model = yield* Effect.fromOption(MutableRef.get(inspected), () => new Cause.UnknownError(configFile, 'OpenTelemetry config file failed to load, SDK disabled'));
+                            return yield* model.disabled === true ? Effect.succeed(Layer.empty) : Effect.andThen(started, activeSignalsLayer(options, options.sdk?.instrumentations));
+                        }),
+                    }).pipe(
+                        Effect.catch((error) => warnFailure(error).pipe(Effect.as(Layer.empty))),
+                        Layer.unwrap,
+                    ),
+                    { sinks, level: options.level ?? References.MinimumLogLevel.defaultValue(), filter: options.filter },
+                ),
+            ),
+            Layer.provideMerge([Layer.succeed(Logger.LogToStderr, true), envContextLayer]),
+        );
+    },
     layerFromConfig: Effect.fnUntraced(function* (options: Omit<NodeOptions, 'file'> & { readonly target: typeof LogTarget.Type; readonly file?: string | undefined; readonly rotation?: Parameters<typeof RotatingFile.toLogger>[2] | undefined }): Effect.fn.Return<Layer.Layer<never>> {
         const { resource, target, level, filter, file, rotation, ...rest } = options;
         const settings = yield* Effect.all(
@@ -416,7 +416,7 @@ const NodeTelemetry = {
             Effect.andThen(Effect.addFinalizer((exit) => Effect.logInfo('process interrupted').pipe(Effect.when(Effect.sync(() => isInterrupted(exit)))))),
             Layer.effectDiscard,
             Layer.provideMerge(
-                layer({
+                NodeTelemetry.layer({
                     ...rest,
                     ...destination,
                     resource,

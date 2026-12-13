@@ -3,6 +3,7 @@ use clippy_utils::source::walk_span_to_context;
 use clippy_utils::ty::{implements_trait, same_type_modulo_regions};
 use clippy_utils::{desugar_await, fn_def_id, is_from_proc_macro, peel_blocks, sym};
 use itertools::Itertools as _;
+use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_errors::Applicability;
 use rustc_hir::def::{CtorKind, DefKind};
@@ -10,14 +11,22 @@ use rustc_hir::def_id::DefId;
 use rustc_hir::{ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, FnRetTy, HirId, Item, ItemKind, MatchSource, Node};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, FieldDef, TypeVisitableExt as _, VariantDef};
+use rustc_middle::ty::{self, FieldDef, TyCtxt, TypeVisitableExt as _, VariantDef};
 
 use super::derives;
-use crate::{associated_trait, awaited_output, constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, parameter, result_parts, suggest};
+use crate::{Gate, associated_trait, awaited_output, constructed, derived_impl, emit, expanded_externally, impl_owner, is_error, parameter, result_parts, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
+pub(crate) struct Pass {
+    heterogeneous: Gate,
+}
+
+lint!(Pass; REDUNDANT_ERROR_CONVERSION: "`map_err` conversions that `?` applies, and hand-written `From` impls that a `#[from]` field replaces");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { heterogeneous: Gate::language(tcx, msrv, sym::try_blocks_heterogeneous) } }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -75,7 +84,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let Some(returned) = arms.iter().find_map(|arm| if let ExprKind::Ret(Some(returned)) | ExprKind::Break(_, Some(returned)) = arm.body.kind { Some(returned) } else { None })
             && let residual = fn_def_id(cx, returned)
             && let homogeneous = residual.is_lang_item(cx, LangItem::ResidualIntoTryType)
-            && (homogeneous || residual.is_lang_item(cx, LangItem::TryTraitFromResidual))
+            && (homogeneous && self.heterogeneous.open() || residual.is_lang_item(cx, LangItem::TryTraitFromResidual))
             && let Some((_, target_error)) = result_parts(cx, typeck.expr_ty(returned))
             && !same_type_modulo_regions(source_error, target_error)
             && result_parts(cx, typeck.expr_ty(converted)).is_some_and(|(_, converted_error)| same_type_modulo_regions(converted_error, target_error))
@@ -94,7 +103,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let (message, help) = if homogeneous {
                 (
                     "`?` in a homogeneous `try` block applies no `From`, `map_err` converts by hand",
-                    Some("name the block's type with `try bikeshed <result> { .. }` and delete the `map_err` call, each `?` converting into it"),
+                    Some(format!("name the block's type with `try bikeshed <result> {{ .. }}`{} and delete the `map_err` call, each `?` converting into it", self.heterogeneous)),
                 )
             } else {
                 ("`map_err` repeats the `From` conversion `?` applies", None)

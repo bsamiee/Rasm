@@ -4,11 +4,13 @@
 
 ## [01]-[REASON]
 
-Worker source held in a string escapes type checking, linting, and bundling, and runs through `eval`. The worker module passes as a URL, which bundlers resolve and checkers read.
+Worker source held in a string escapes type checking, linting, and bundling. This applies to Node's `eval` option, data URLs, and object URLs built from inline blob text. Pass the worker module as a URL so bundlers and checkers can read it. Blob URLs can still load a bundle fetched at runtime.
 
 ## [02]-[REFUSED]
 
 ```ts
+import { Worker } from 'node:worker_threads';
+
 new Worker(source, { eval: true });
 ```
 

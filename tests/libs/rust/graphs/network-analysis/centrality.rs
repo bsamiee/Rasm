@@ -44,6 +44,28 @@ fn diamond_splits_directed_betweenness_equally_between_two_shortest_paths() -> R
     Ok(())
 }
 
+#[rstest]
+#[case::trading_cost_for_extent(2, 1.0, 1.0, 5.0)]
+#[case::equal_cost_different_extents(1, 0.5, 1.5, 4.0)]
+fn geodesic_routes_dependency_through_feasible_prefixes(#[case] short_span_cost: u16, #[case] high_span_share: f64, #[case] low_span_share: f64, #[case] sink_cost: f64) -> Result<(), Failure> {
+    let network = graph::<_, Directed>(5, &[(0, 1, (1_u16, 2_u16)), (1, 3, (1, 1)), (0, 2, (short_span_cost, 1)), (2, 3, (1, 1)), (3, 4, (2, 1))]);
+    let actual = geodesic(
+        &network,
+        [NodeIndex::new(0)],
+        |edge| PositiveFinite::from(edge.weight().0),
+        |edge, _| PositiveFinite::from(edge.weight().1),
+        |_| PositiveFinite::from(1_u16),
+        f64::recip,
+        Catchment { radius: Some(PositiveFinite::from(3_u16)), .. },
+    )?;
+    let start_cost = f64::from(short_span_cost);
+    assert_scores(
+        &actual,
+        &[[4.0, 3.0 + start_cost + sink_cost, 1.5 + start_cost.recip() + sink_cost.recip(), 0.0], [0.0, 0.0, 0.0, high_span_share], [0.0, 0.0, 0.0, low_span_share], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
+    );
+    Ok(())
+}
+
 #[test]
 fn eigenvector_of_star_satisfies_unit_norm_and_analytic_eigenpair() -> Result<(), Failure> {
     let network = graph::<_, Undirected>(5, &[(0, 1, 1_u16), (0, 2, 1_u16), (0, 3, 1_u16), (0, 4, 1_u16)]);
@@ -77,8 +99,7 @@ fn power_iterations_report_requested_convergence_limit() {
 #[test]
 fn geodesic_weights_destination_metrics_and_origin_to_destination_betweenness() -> Result<(), Failure> {
     let network = graph::<_, Directed>(3, &[(0, 1, 2_u16), (1, 2, 3_u16)]);
-    let actual =
-        geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, CATCHMENT)?;
+    let actual = geodesic(&network, [NodeIndex::new(0)], |edge| PositiveFinite::from(*edge.weight()), |_, cost| cost, |node| PositiveFinite::from([2_u16, 3, 5][node.index()]), f64::recip, CATCHMENT)?;
     assert_scores(&actual, &[[8.0, 31.0, 2.5, 0.0], [0.0, 0.0, 0.0, 10.0], [0.0; 4]]);
     Ok(())
 }

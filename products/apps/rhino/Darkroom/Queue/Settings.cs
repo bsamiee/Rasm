@@ -1,14 +1,14 @@
-using Rasm.Rhino.Persistence;
+using Rasm.RhinoCommon.Persistence;
 
 namespace Darkroom.Queue;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record QueueHeartbeat(Duration Interval, int Misses) {
-    public Duration Silence => Interval * Misses;
+internal sealed record QueueHeartbeat(NodaTime.Duration Interval, int Misses) {
+    public NodaTime.Duration Silence => Interval * Misses;
 }
 
-internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEstimate, bool KeepAwake, bool ShutDownAfterSuccess, QueueHeartbeat Heartbeat, NoticeSettings Notices) {
+internal sealed record QueueSettings(int Retries, NodaTime.Duration Delay, bool SampleEstimate, bool KeepAwake, bool ShutDownAfterSuccess, QueueHeartbeat Heartbeat, NoticeSettings Notices) {
 
     // --- [SETTINGS]
 
@@ -23,7 +23,7 @@ internal sealed record QueueSettings(int Retries, Duration Delay, bool SampleEst
              Preference.Setting(node, "HeartbeatMisses", 10, Some<Func<int, bool>>(static misses => misses > 0)).Read,
              Notified(node))
             .Apply(static (retries, delay, sample, awake, shutDown, beat, misses, notices) => new QueueSettings(
-                retries, Duration.FromSeconds(delay), sample, awake, shutDown, new QueueHeartbeat(Duration.FromSeconds(beat), misses), notices))
+                retries, NodaTime.Duration.FromSeconds(delay), sample, awake, shutDown, new QueueHeartbeat(NodaTime.Duration.FromSeconds(beat), misses), notices))
             .As());
 
     private static IO<NoticeSettings> Notified(SettingsNode node)

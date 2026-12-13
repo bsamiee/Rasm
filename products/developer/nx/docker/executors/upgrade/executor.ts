@@ -18,7 +18,7 @@ const Images = Schema.fromJsonString(Schema.Struct({ nx: Schema.Struct({ metadat
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const upgrade = executor(
+const upgradeImages = executor(
     Schema.Struct({
         manifest: Schema.String.annotate({ description: 'package.json stating nx.metadata.docker.images, relative to the workspace root' }).pipe(Schema.optionalKey),
         dockerfiles: executor.defaulted(Schema.Array(Schema.String), [], 'Dockerfiles whose FROM instructions pin images, relative to the workspace root'),
@@ -58,10 +58,10 @@ const upgrade = executor(
                     ),
             })),
         ];
-        const reads = yield* Effect.forEach(sources, ({ file, pins }) => fs.readFileString(join(root, file)).pipe(Effect.flatMap((text) => Effect.map(pins(text), (stated) => ({ file, text, stated })))), { concurrency: 'unbounded' });
-        const pins = Array.dedupe(reads.flatMap(({ stated }) => stated.map(Struct.get('value')))).flatMap((from) => Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })));
+        const originals = yield* Effect.forEach(sources, ({ file, pins }) => fs.readFileString(join(root, file)).pipe(Effect.flatMap(pins)), { concurrency: 'unbounded' });
+        const images = Array.dedupe(originals.flatMap((rows) => rows.map(Struct.get('value')))).flatMap((from) => Array.fromNullishOr(REFERENCE.exec(from)?.groups).map(({ repository = '', tag = '', digest }) => ({ from, repository, tag, digested: digest !== undefined })));
         const [moved, failures] = yield* Effect.partition(
-            pins,
+            images,
             ({ from, repository, tag, digested }) => {
                 const newest = run(['regctl', 'tag', 'ls', repository, '--include', tag.split(/\d+/u).map(RegExp.escape).join('[0-9]+')], { cwd: root }).pipe(Effect.map(({ stdout }) => `${repository}:${Array.max([tag, ...stdout.split(/\r?\n/u).filter(String.isNonEmpty)], NUMERIC_ORDER)}`));
                 return (digested ? newest.pipe(Effect.flatMap((to) => Effect.map(run(['regctl', 'image', 'digest', to], { cwd: root }), ({ stdout }) => `${to}@${String.trim(stdout)}`))) : newest).pipe(Effect.map((to) => [from, to] as const));
@@ -70,11 +70,14 @@ const upgrade = executor(
         );
         const moves = new Map(moved.filter(([from, to]) => from !== to));
         yield* Effect.forEach(
-            reads,
-            Effect.fnUntraced(function* ({ file, text, stated }) {
+            moves.size > 0 ? sources : [],
+            Effect.fnUntraced(function* ({ file, pins }) {
+                const at = join(root, file);
+                const text = yield* fs.readFileString(at);
+                const stated = yield* pins(text);
                 const moving = stated.flatMap((pin) => Array.fromNullishOr(moves.get(pin.value)).map((to) => ({ ...pin, to, edits: pin.edit(to) })));
-                yield* Effect.forEach(moving, ({ at, value, to }) => Console.log(`${file}:${at} ${value} -> ${to}`), { discard: true });
-                yield* !dryRun && Array.isReadonlyArrayNonEmpty(moving) ? fs.writeFileString(join(root, file), applyEdits(text, moving.flatMap(Struct.get('edits')))) : Effect.void;
+                yield* !dryRun && Array.isReadonlyArrayNonEmpty(moving) ? fs.writeFileString(at, applyEdits(text, moving.flatMap(Struct.get('edits')))) : Effect.void;
+                yield* Effect.forEach(moving, ({ at: site, value, to }) => Console.log(`${file}:${site} ${value} -> ${to}`), { discard: true });
             }),
             { discard: true },
         );
@@ -84,4 +87,4 @@ const upgrade = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { upgrade };
+export { upgradeImages };

@@ -12,9 +12,7 @@ use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Allocation, Case, Id, Refuse as _, Refused, Size, Throughput, digest, must};
 use rasm_proximity::rays::{self, Hit};
-use rasm_proximity::{
-    Assembly, Clash, Cloud, Icp, Interference, Metric, Neighborhood, Projection, ProximityError, Registration, Target, clashes, containing, nearest, normals, project, register,
-};
+use rasm_proximity::{Assembly, Clash, Cloud, Icp, Interference, Metric, Neighborhood, Projection, ProximityError, Registration, Target, clashes, containing, nearest, normals, project, register};
 use rasm_stats::OpenUnitInterval;
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use strum::{IntoStaticStr, VariantArray};
@@ -185,14 +183,14 @@ fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Vec<(Isometry3<f64
 
 fn grid(side: u32) -> Vec<(Isometry3<f64>, SharedShape)> { boxes((0..side.pow(2)).map(|index| placement(center(index, side)))) }
 
-fn assembly(elements: &[(Isometry3<f64>, SharedShape)]) -> Assembly { must(Assembly::new(BvhBuildStrategy::Binned, elements.iter().cloned()).map_err(|errors| Refused::joined("assembly refused", errors))) }
+fn assembly(elements: &[(Isometry3<f64>, SharedShape)]) -> Assembly {
+    must(Assembly::new(BvhBuildStrategy::Binned, elements.iter().cloned()).map_err(|errors| Refused::joined("assembly refused", errors)))
+}
 
 fn refit(side: u32) -> Refit {
     let shape = SharedShape::cuboid(1.0, 1.0, 1.0);
-    let moves = (0..side.pow(2))
-        .step_by(MOVED.strict_cast::<usize>())
-        .map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone()))))
-        .collect();
+    let moves =
+        (0..side.pow(2)).step_by(MOVED.strict_cast::<usize>()).map(|index| (index.strict_cast::<usize>(), Some((placement(center(index, side) + Vector3::z() * LIFT), shape.clone())))).collect();
     Refit { assembly: assembly(&grid(side)), moves, side }
 }
 
@@ -233,8 +231,7 @@ fn probes(count: u32) -> Probes {
 }
 
 fn answered<T>(rays: u32) -> Allocation {
-    let [collected, grown] = [rays, rays.next_power_of_two()].map(|count| count.strict_cast::<usize>());
-    Allocation::Bounded { blocks: 3 + grown.ilog2().strict_cast::<usize>(), bytes: collected * size_of::<Option<T>>() + 2 * grown * size_of::<T>() + INJECTOR_BLOCK }
+    Allocation::Bounded { blocks: 3 + rays.next_power_of_two().ilog2().strict_cast::<usize>(), bytes: rays.strict_cast::<usize>() * (size_of::<T>() + size_of::<bool>()) + INJECTOR_BLOCK }
 }
 
 fn scan([columns, rows]: [u32; 2]) -> (Vec<Point3<f64>>, Rotation3<f64>, ChaCha8Rng) {
@@ -392,12 +389,15 @@ fn checked_neighbors(input: &Neighbors, output: &Result<Vec<QueryResultItem<Poin
 fn checked_normals(input: &Orientation, output: &Result<Vec<Option<Unit<Vector3<f64>>>>, ProximityError>) -> Result<u64, Refused> {
     let found = output.as_ref().or_refuse("normal query refused")?;
     Refused::equal(found.len(), input.points.len(), "one normal per query")?;
-    found.iter().try_for_each(|normal| Refused::near((normal.as_ref().or_refuse("planar neighborhood without a normal")?.into_inner() - input.normal.into_inner()).norm(), 0.0, 1.0e-6, "normal against the scan plane's"))?;
+    found.iter().try_for_each(|normal| {
+        Refused::near((normal.as_ref().or_refuse("planar neighborhood without a normal")?.into_inner() - input.normal.into_inner()).norm(), 0.0, 1.0e-6, "normal against the scan plane's")
+    })?;
     Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
 }
 
 fn checked_registration(input: &Alignment, output: Option<&Result<Option<Registration>, NEVec<ProximityError>>>) -> Result<u64, Refused> {
-    let registration = output.or_refuse("empty registration source")?.as_ref().map_err(|errors| Refused::joined("registration refused", errors))?.as_ref().or_refuse("registration ran no iteration")?;
+    let registration =
+        output.or_refuse("empty registration source")?.as_ref().map_err(|errors| Refused::joined("registration refused", errors))?.as_ref().or_refuse("registration ran no iteration")?;
     Refused::equal(registration.matched.get(), input.source.len(), "matched source points")?;
     Refused::unless(registration.converged, "registration stopped unconverged")?;
     Refused::near(registration.rms, 0.0, 1.0e-8, "registration residual")?;
@@ -516,10 +516,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Id::new("icp", fit.into(), Size::new(u64::from(count), "points")),
             Throughput::Elements(u64::from(count)),
             move || alignment(count, fit),
-            |input| {
-                NESlice::try_from_slice(&input.source)
-                    .map(|source| register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some)))
-            },
+            |input| NESlice::try_from_slice(&input.source).map(|source| register(Target::Cloud(&input.cloud), source, Isometry3::identity(), input.icp).try_fold(None, |_, step| step.map(Some))),
             |input, output| checked_registration(input, output.as_ref()),
         )
         .pooled()

@@ -24,6 +24,18 @@ fn weighted_median_interpolates_between_the_two_central_observations() {
     assert_eq!(quantile([(9.0, 2), (3.0, 2)], 0.5), Some(6.0));
 }
 
+#[test]
+fn weighted_quantile_accepts_frequencies_beyond_a_materialized_sample() {
+    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.25), Some(3.0));
+    assert_eq!(quantile([(12.0, 1), (3.0, usize::MAX), (9.0, usize::MAX)], 0.75), Some(9.0));
+}
+
+#[property_test]
+fn frequency_quantile_agrees_with_explicit_repetitions(#[strategy = proptest::collection::vec((-8_i8..8, 0_usize..5), ..40)] rows: Vec<(i8, usize)>, #[strategy = 0.0..=1.0_f64] probability: f64) {
+    let expanded = rows.iter().flat_map(|&(value, count)| iter::repeat_n((f64::from(value), 1), count));
+    proptest::prop_assert_eq!(quantile(rows.iter().map(|&(value, count)| (f64::from(value), count)), probability), quantile(expanded, probability));
+}
+
 #[rstest]
 #[case::no_values(&[])]
 #[case::zero_frequencies(&[(10.0, 0), (2.0, 0)])]

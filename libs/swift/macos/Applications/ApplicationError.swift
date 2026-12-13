@@ -13,7 +13,7 @@ public import System
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct ApplicationError: ClassifyingError, Equatable {
-    @CasePathable @ErrorReason public enum Reason {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
         case absent
         case alreadyRunning
         case notRunning

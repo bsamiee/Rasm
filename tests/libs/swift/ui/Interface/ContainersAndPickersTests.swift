@@ -188,8 +188,8 @@ internal import TestingSupport
         }
         let host = ViewRendering().host(flow, size: CGSize(width: 420, height: 300))
         withExtendedLifetime(host) {
-            #expect(seen == [expected])
-            #expect(current == expected)
+            expectNoDifference(seen, [expected])
+            expectNoDifference(current, expected)
         }
     }
 

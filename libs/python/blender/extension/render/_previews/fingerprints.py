@@ -11,8 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import accumulated, content_hash, ContentHash, Fault, Outcome, paired, reached, Tree
 
@@ -56,7 +56,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
         captures: Iterable[Outcome[tuple[object, Iterable[bpy.types.ID | None]]]],
         records: Iterable[object] = (),
         *,
-        arrays: tuple[npt.NDArray[np.bool | np.int32 | np.float32 | np.float64], ...] = (),
+        arrays: tuple[NDArray[numpy.bool | numpy.int32 | numpy.float32 | numpy.float64], ...] = (),
         needs: Iterable[_Subject | tuple[_Subject]] = (),
     ) -> Outcome[Option[ContentHash]]:
         """Hashes captured records, then folds in the hash of each referenced block and need, Nothing once one has none."""
@@ -103,10 +103,10 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
     def capture(struct: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING) -> Outcome[tuple[Snapshot, Iterable[bpy.types.ID | None]]]:
         return Snapshot.capture(struct, selection).map(lambda snapshot: (snapshot, references(struct, snapshot.tree)))
 
-    def buffers[T](members: Iterable[bpy.types.Property], *collections: _Elements[T]) -> Iterator[npt.NDArray[np.bool | np.int32 | np.float32]]:
+    def buffers[T](members: Iterable[bpy.types.Property], *collections: _Elements[T]) -> Iterator[NDArray[numpy.bool | numpy.int32 | numpy.float32]]:
         fields = tuple((member.identifier, math.prod(Descriptor.dimensions(member)), DTYPES[type(member)]) for member in members if type(member) in DTYPES)
         for values, (name, size, dtype) in product(collections, fields):
-            buffer: npt.NDArray[np.bool | np.int32 | np.float32] = np.empty(len(values) * size, dtype)
+            buffer: NDArray[numpy.bool | numpy.int32 | numpy.float32] = numpy.empty(len(values) * size, dtype)
             values.foreach_get(name, buffer)
             yield buffer
 
@@ -119,12 +119,12 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
                 | bpy.types.Image(source="VIEWER", has_data=False)
             ):
                 return Ok(NOTHING)
-            case _ if not np.asarray(block.size).prod():
+            case _ if not numpy.asarray(block.size).prod():
                 return Ok(NOTHING)
             case _:
                 members = Descriptor.saved(block, lambda prop: prop != bpy.types.Image.bl_rna.properties["pixels"])
                 settings = msgspec.msgpack.encode((block.type, block.is_float))
-                packed = tuple(np.frombuffer(file.data, np.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
+                packed = tuple(numpy.frombuffer(file.data, numpy.uint8) for part in block.packed_files for file in option.of_optional(part.packed_file).to_list())
                 return paired(pixels(block), Snapshot.capture(block, Some(members))).map(lambda pair: Some(content_hash(bpy.types.Image, pair[1], settings, arrays=(pair[0], *packed))))
 
     def graph(owner: bpy.types.NodeTree | bpy.types.Node, tree: bpy.types.NodeTree, nodes: Iterable[bpy.types.Node]) -> Outcome[Option[ContentHash]]:
@@ -147,12 +147,12 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
 
     def elements(
         block: bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Lattice | bpy.types.MetaBall | bpy.types.Volume,
-        *weights: npt.NDArray[np.float64],
+        *weights: NDArray[numpy.float64],
     ) -> Outcome[Option[ContentHash]]:
         shapes = option.of_optional(block.shape_keys).to_list() if isinstance(block, bpy.types.Mesh | bpy.types.Curve | bpy.types.Lattice) else []
         keys = tuple(key for shape in shapes for key in shape.key_blocks)
 
-        def parts() -> tuple[tuple[Struct, ...], tuple[bpy.types.Attribute, ...], tuple[npt.NDArray[np.bool | np.int32 | np.float32], ...], tuple[tuple[str, str | None], ...]]:
+        def parts() -> tuple[tuple[Struct, ...], tuple[bpy.types.Attribute, ...], tuple[NDArray[numpy.bool | numpy.int32 | numpy.float32], ...], tuple[tuple[str, str | None], ...]]:
             match block:
                 case bpy.types.Mesh():
                     arrays = (
@@ -230,7 +230,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
     def members(block: bpy.types.ID) -> Outcome[Option[ContentHash]]:
         native = Capture[Value | tuple[IdName | None, ...]](
             block,
-            lambda descriptor, struct, _inside, _compound: Some(
+            lambda descriptor, struct, _compound: Some(
                 tuple(option.of_optional(held).map(IdName.of).to_optional() for held in getattr(struct, descriptor.prop.identifier))
                 if isinstance(descriptor.prop, bpy.types.CollectionProperty)
                 else descriptor.read(struct)
@@ -277,7 +277,7 @@ def fingerprinted(owner: _Subject | tuple[_Subject, ...], *, weighted: bool = Fa
         match key:
             case (bpy.types.Mesh() as mesh,):
                 weights = (value for index, vertex in enumerate(mesh.vertices) for element in vertex.groups for value in (index, element.group, element.weight))
-                return elements(mesh, np.fromiter(weights, np.float64))
+                return elements(mesh, numpy.fromiter(weights, numpy.float64))
             case (subject,):
                 return hashed(subject)
             case bpy.types.Image():

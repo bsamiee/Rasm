@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-DOM removal matches the target, event type, listener identity, and capture flag. Pass an abort signal tied to the registration's lifetime or remove the matching listener on cleanup. A one-shot listener removes itself after its event fires. [DOM EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget)
+DOM removal matches the target, event type, listener identity, and capture flag. Pass an abort signal tied to the registration's lifetime or remove the matching listener on cleanup. Another inline callback cannot remove the one already registered. A one-shot listener removes itself after its event fires. [DOM EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget)
 
 Node's `process.on` and `process.addListener` take an event and listener. Use `process.once` for a one-shot listener or pass both values to `process.off` on cleanup. [Node EventEmitter](https://nodejs.org/api/events.html#class-eventemitter)
 

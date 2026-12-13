@@ -18,8 +18,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Map
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -89,7 +89,7 @@ class CompletedRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     space: Option[str] = NOTHING
     raw: Option[RenderSource] = NOTHING
     view: Option[DisplayView] = NOTHING
-    codes: Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]] = Ok(NOTHING)
+    codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]] = Ok(NOTHING)
 
     @classmethod
     def stored(cls, file: Multilayer, config: PyOpenColorIO.Config, *, space: Option[str], raw: Option[RenderSource] = NOTHING, number: int | None = None) -> Self:
@@ -135,7 +135,7 @@ class _Frame(msgspec.Struct, frozen=True, kw_only=True):
     consumers: tuple[Outcome[Consume], ...]
     coding: Outcome[Option[tuple[Snapshot, str]]] | None
 
-    def completed(self, file: Multilayer, codes: Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]) -> CompletedRender:
+    def completed(self, file: Multilayer, codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]) -> CompletedRender:
         """Resolves actual final and raw source ownership from native saved parts."""
         owners = _owners(file)
         raw = tuple(name for name in owners if name and name != _COMPOSITE)
@@ -227,12 +227,12 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
         ).held(scene.render.image_settings) as formatted:
             return formatted.bind(lambda _: self.exported(scene, path))
 
-    def codes(self, scene: bpy.types.Scene, frame: _Frame, folder: Path, identity: Identity) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+    def codes(self, scene: bpy.types.Scene, frame: _Frame, folder: Path, identity: Identity) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
         """Reads finished native file codes, exporting a no-write preview under captured native formation."""
         if (coding := frame.coding) is None:
             return Ok(NOTHING)
 
-        def written(files: tuple[Written, ...]) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+        def written(files: tuple[Written, ...]) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
             match tuple(file for file in files if file.output is Output.PREVIEW):
                 case ():
                     return Ok(NOTHING)
@@ -241,11 +241,11 @@ class _Job(msgspec.Struct, frozen=True, kw_only=True):
                 case found:
                     return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in found), member="one native camera-view code receipt"))
 
-        def preview(capture: tuple[Snapshot, str]) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+        def preview(capture: tuple[Snapshot, str]) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
             settings, suffix = capture
             path = folder / f"preview{suffix}"
 
-            def exported(before: Snapshot) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+            def exported(before: Snapshot) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
                 try:
                     answer = (
                         settings

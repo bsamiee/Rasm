@@ -549,98 +549,99 @@ select                    = ["ALL"]
 ignore                    = [
     # --- [FORMATTER]
 
-    "missing-trailing-comma",                                                                                                                                                                    # `skip-magic-trailing-comma` removes commas COM812 adds
+    "missing-trailing-comma",                                                                                                                                                            # `skip-magic-trailing-comma` removes commas COM812 adds
 
     # --- [COUNTS]
 
-    "complex-structure",                                                                                                                                                                         # Complexity scores push one-caller helper extraction, an ast-grep rule bounds nesting
-    "too-many-boolean-expressions",                                                                                                                                                              # Boolean counts push one-caller predicate helpers
-    "too-many-branches",                                                                                                                                                                         # Branch counts push one-caller helper extraction, an ast-grep rule bounds nesting
-    "too-many-locals",                                                                                                                                                                           # Local counts push one-caller helper extraction
-    "too-many-nested-blocks",                                                                                                                                                                    # Nesting has an ast-grep rule with a rebuild message
-    "too-many-parameters",                                                                                                                                                                       # Parameter counts push one-caller parameter records and wrappers
-    "too-many-positional-parameters",                                                                                                                                                            # Positional counts do not establish a domain record or keyword contract
-    "too-many-public-methods",                                                                                                                                                                   # Member counts push one-caller helper extraction
-    "too-many-return-statements",                                                                                                                                                                # Return counts push one-caller helper extraction, `match` arms return per case
-    "too-many-statements",                                                                                                                                                                       # Statement counts push one-caller helper extraction
-    "too-many-statements-in-try-clause",                                                                                                                                                         # Statement counts do not establish exception scope for native effects and typed refusals
+    "complex-structure",                                                                                                                                                                 # Complexity scores push one-caller helper extraction, an ast-grep rule bounds nesting
+    "too-many-boolean-expressions",                                                                                                                                                      # Boolean counts push one-caller predicate helpers
+    "too-many-branches",                                                                                                                                                                 # Branch counts push one-caller helper extraction, an ast-grep rule bounds nesting
+    "too-many-locals",                                                                                                                                                                   # Local counts push one-caller helper extraction
+    "too-many-nested-blocks",                                                                                                                                                            # Nesting has an ast-grep rule with a rebuild message
+    "too-many-parameters",                                                                                                                                                               # Parameter counts push one-caller parameter records and wrappers
+    "too-many-positional-parameters",                                                                                                                                                    # Positional counts do not establish a domain record or keyword contract
+    "too-many-public-methods",                                                                                                                                                           # Member counts push one-caller helper extraction
+    "too-many-return-statements",                                                                                                                                                        # Return counts push one-caller helper extraction, `match` arms return per case
+    "too-many-statements",                                                                                                                                                               # Statement counts push one-caller helper extraction
+    "too-many-statements-in-try-clause",                                                                                                                                                 # Statement counts do not establish exception scope for native effects and typed refusals
 
     # --- [EXTRACTION]
 
-    "f-string-in-exception",                                                                                                                                                                     # Moves message into a local only the raise reads
-    "lambda-assignment",                                                                                                                                                                         # Pushes a `def` statement for a callback each `match` arm binds
-    "magic-value-comparison",                                                                                                                                                                    # Moves a compared literal into a constant only that comparison reads
-    "raise-exception-with-message",                                                                                                                                                              # Pushes an exception class per message, raises stay for defects
-    "return-in-generator",                                                                                                                                                                       # A typed generator's return value is part of its `yield from` contract
-    "string-literal-in-exception",                                                                                                                                                               # Moves message into a local only the raise reads
+    "f-string-in-exception",                                                                                                                                                             # Moves message into a local only the raise reads
+    "lambda-assignment",                                                                                                                                                                 # Pushes a `def` statement for a callback each `match` arm binds
+    "magic-value-comparison",                                                                                                                                                            # Moves a compared literal into a constant only that comparison reads
+    "raise-exception-with-message",                                                                                                                                                      # Pushes an exception class per message, raises stay for defects
+    "return-in-generator",                                                                                                                                                               # A typed generator's return value is part of its `yield from` contract
+    "string-literal-in-exception",                                                                                                                                                       # Moves message into a local only the raise reads
 
     # --- [IMPORTS]
 
-    "typing-only-first-party-import",                                                                                                                                                            # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
-    "typing-only-standard-library-import",                                                                                                                                                       # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
-    "typing-only-third-party-import",                                                                                                                                                            # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+    "typing-only-first-party-import",                                                                                                                                                    # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+    "typing-only-standard-library-import",                                                                                                                                               # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
+    "typing-only-third-party-import",                                                                                                                                                    # Fixes mark always-loaded modules `lazy`, multi-name `TYPE_CHECKING` imports raise `NameError` in cyclopts `App.command`
 
     # --- [PROCESSES]
 
-    "start-process-with-partial-path",                                                                                                                                                           # Commands resolve tools on the project shell's `PATH`
-    "subprocess-without-shell-equals-true",                                                                                                                                                      # Reports every argument-vector `subprocess` call
-    "suspicious-subprocess-import",                                                                                                                                                              # Reports every `subprocess` import, process boundaries call it
+    "start-process-with-partial-path",                                                                                                                                                   # Commands resolve tools on the project shell's `PATH`
+    "subprocess-without-shell-equals-true",                                                                                                                                              # Reports every argument-vector `subprocess` call
+    "suspicious-subprocess-import",                                                                                                                                                      # Reports every `subprocess` import, process boundaries call it
 
     # --- [BANNED_API]
 
-    "blocking-http-call-httpx-in-async-function",                                                                                                                                                # `banned-api` rejects `httpx`
-    "blocking-http-call-in-async-function",                                                                                                                                                      # `banned-api` rejects every client it names
-    "blocking-sleep-in-async-function",                                                                                                                                                          # `banned-api` rejects `time.sleep`
-    "no-explicit-stacklevel",                                                                                                                                                                    # `banned-api` rejects `warnings.warn`
-    "reimplemented-operator",                                                                                                                                                                    # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
-    "request-without-timeout",                                                                                                                                                                   # `banned-api` rejects every client it names
+    "blocking-http-call-httpx-in-async-function",                                                                                                                                        # `banned-api` rejects `httpx`
+    "blocking-http-call-in-async-function",                                                                                                                                              # `banned-api` rejects every client it names
+    "blocking-sleep-in-async-function",                                                                                                                                                  # `banned-api` rejects `time.sleep`
+    "no-explicit-stacklevel",                                                                                                                                                            # `banned-api` rejects `warnings.warn`
+    "reimplemented-operator",                                                                                                                                                            # Rewrites to `operator` functions typeshed types as returning `Any`, `banned-api` rejects the getters
+    "request-without-timeout",                                                                                                                                                           # `banned-api` rejects every client it names
 
     # --- [REFURB]
 
-    "delete-full-slice",                                                                                                                                                                         # refurb FURB131 covers attribute receivers
-    "for-loop-writes",                                                                                                                                                                           # refurb FURB122 owns the form
-    "hashlib-digest-hex",                                                                                                                                                                        # refurb FURB181 covers attribute receivers
-    "len-test",                                                                                                                                                                                  # refurb FURB115 owns the form
-    "multiple-starts-ends-with",                                                                                                                                                                 # refurb FURB102 owns the form
-    "readlines-in-for",                                                                                                                                                                          # refurb FURB129 owns the form
-    "slice-copy",                                                                                                                                                                                # refurb FURB145 owns the form
-    "true-false-comparison",                                                                                                                                                                     # refurb FURB149 reports `is` and `==` on bool-typed operands alone
-    "unnecessary-enumerate",                                                                                                                                                                     # refurb FURB148 owns the form, comprehensions included
+    "delete-full-slice",                                                                                                                                                                 # refurb FURB131 covers attribute receivers
+    "for-loop-writes",                                                                                                                                                                   # refurb FURB122 owns the form
+    "hashlib-digest-hex",                                                                                                                                                                # refurb FURB181 covers attribute receivers
+    "len-test",                                                                                                                                                                          # refurb FURB115 owns the form
+    "multiple-starts-ends-with",                                                                                                                                                         # refurb FURB102 owns the form
+    "readlines-in-for",                                                                                                                                                                  # refurb FURB129 owns the form
+    "slice-copy",                                                                                                                                                                        # refurb FURB145 owns the form
+    "true-false-comparison",                                                                                                                                                             # refurb FURB149 reports `is` and `==` on bool-typed operands alone
+    "unnecessary-enumerate",                                                                                                                                                             # refurb FURB148 owns the form, comprehensions included
 
     # --- [RECEIVER_TYPES]
 
-    "check-and-remove-from-set",                                                                                                                                                                 # Nominal receiver types do not prove exact builtin mutation, hashing, or equality
-    "for-loop-set-mutations",                                                                                                                                                                    # Nominal receiver types do not prove exact builtin set mutation
-    "repeated-append",                                                                                                                                                                           # Nominal receiver types do not prove exact builtin list mutation
+    "check-and-remove-from-set",                                                                                                                                                         # Nominal receiver types do not prove exact builtin mutation, hashing, or equality
+    "for-loop-set-mutations",                                                                                                                                                            # Nominal receiver types do not prove exact builtin set mutation
+    "repeated-append",                                                                                                                                                                   # Nominal receiver types do not prove exact builtin list mutation
 
     # --- [TYPE_CHECKERS]
 
-    "any-type",                                                                                                                                                                                  # mypy `disallow_any_explicit` owns explicit `Any` in every position
-    "undefined-name",                                                                                                                                                                            # ty `unresolved-reference` owns undefined names
+    "any-type",                                                                                                                                                                          # mypy `disallow_any_explicit` owns explicit `Any` in every position
+    "undefined-name",                                                                                                                                                                    # ty `unresolved-reference` owns undefined names
 
     # --- [FORMS]
 
-    "batched-without-explicit-strict",                                                                                                                                                           # `strict=True` asserts lengths the code constructs
-    "compare-with-tuple",                                                                                                                                                                        # PLR1714 reports the form as a set membership PLR6201 accepts
-    "exception-class-without-error-suffix",                                                                                                                                                      # Reads base names, so refurb Error records, which are no exceptions, take a suffix
-    "float-equality-comparison",                                                                                                                                                                 # Authored controls compare against exact identity values (`0.0`, `1.0`)
-    "function-uses-loop-variable",                                                                                                                                                               # Reports closures `Result` and `Option` combinators call before the loop advances
-    "missing-copyright-notice",                                                                                                                                                                  # Files hold no license header
-    "os-path-abspath",                                                                                                                                                                           # `os.path.abspath` drops `..` without following symlinks, a combination no `pathlib` member has
-    "zip-without-explicit-strict",                                                                                                                                                               # `strict=True` asserts lengths the code constructs
+    "batched-without-explicit-strict",                                                                                                                                                   # `strict=True` asserts lengths the code constructs
+    "compare-with-tuple",                                                                                                                                                                # PLR1714 reports the form as a set membership PLR6201 accepts
+    "exception-class-without-error-suffix",                                                                                                                                              # Reads base names, so refurb Error records, which are no exceptions, take a suffix
+    "float-equality-comparison",                                                                                                                                                         # Authored controls compare against exact identity values (`0.0`, `1.0`)
+    "function-uses-loop-variable",                                                                                                                                                       # Reports closures `Result` and `Option` combinators call before the loop advances
+    "missing-copyright-notice",                                                                                                                                                          # Files hold no license header
+    "non-empty-init-module",                                                                                                                                                             # Host loaders read package-level entry points and their shared registration scope
+    "os-path-abspath",                                                                                                                                                                   # `os.path.abspath` drops `..` without following symlinks, a combination no `pathlib` member has
+    "zip-without-explicit-strict",                                                                                                                                                       # `strict=True` asserts lengths the code constructs
 ]
 flake8-bandit             = { check-typed-exception = true }
 flake8-boolean-trap       = { extend-allowed-calls = ["expression.Ok", "expression.Some", "iter"] }
-flake8-import-conventions = { extend-aliases = { "dask.array" = "da", "dask.dataframe" = "dd", datetime = "datetime", scipy = "sp", sympy = "sym", xarray = "xr" }, banned-from = ["builtins"] }
-flake8-self               = { extend-ignore-names = ["_PropertyDeferred", "_is_gil_enabled", "_jit"] }                                                                                           # Blender's deferred property type and CPython's documented runtime queries
+flake8-import-conventions = { aliases = {}, banned-from = ["builtins"] }
+flake8-self               = { extend-ignore-names = ["_PropertyDeferred", "_is_gil_enabled", "_jit"] }                                                                                   # Blender's deferred property type and CPython's documented runtime queries
 flake8-pytest-style       = { parametrize-names-type = "csv", raises-extend-require-match-for = ["AttributeError", "KeyError", "RuntimeError", "TypeError", "msgspec.ValidationError"] }
 flake8-type-checking      = { runtime-evaluated-base-classes = ["msgspec.Struct"] }
 isort                     = { combine-as-imports = true, force-sort-within-sections = true, known-first-party = ["rasm"], order-by-type = false, split-on-trailing-comma = false }
 pycodestyle               = { max-line-length = 300 }
 pydoclint                 = { ignore-one-line-docstrings = true }
 pydocstyle                = { convention = "google" }
-pylint                    = { allow-dunder-method-names = ["__name__", "__version__"] }                                                                                                          # Protocol properties type module attributes, which ty matches to a property alone
-task-tags                 = ["---", "TODO", "FIXME", "XXX"]                                                                                                                                      # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
+pylint                    = { allow-dunder-method-names = ["__name__", "__version__"] }                                                                                                  # Protocol properties type module attributes, which ty matches to a property alone
+task-tags                 = ["---", "TODO", "FIXME", "XXX"]                                                                                                                              # `# --- [<LABEL>]` dividers open with `---`, commented-out-code skips comments opening with a task tag
 
 [tool.ruff.lint.per-file-ignores]
 "plugins/antigravity/orchestrate/hooks/orchestrate_guard.py" = ["banned-api"] # The hook runs under `python3 -I` and uses stdlib `json` without third-party dependencies

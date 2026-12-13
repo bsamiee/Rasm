@@ -21,9 +21,8 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
         const name = member?.module === 'Stream' ? member.name : undefined;
         const [head, tail, options] = stage?.type === 'CallExpression' ? stage.arguments : [];
         const argument = prior === undefined ? tail : head;
-        const incoming = () => prior ?? completion(sourceCode, head === undefined ? [] : [head], active);
         const repeats = name === 'forever' || (name === 'repeat' && Members.is(sourceCode, Scopes.origin(sourceCode, argument), { Schedule: ['forever'] }));
-        const passes = name !== undefined && (PRESERVES_COMPLETION.has(name) || (name === 'take' && Scopes.value(sourceCode, argument)?.value === Infinity) || ((name === 'takeWhile' || name === 'takeUntil') && Nodes.isLiteral(Nodes.returned(argument), name === 'takeWhile')));
+        const passes = name !== undefined && (PRESERVES_COMPLETION.has(name) || name === 'repeat' || (name === 'take' && Scopes.value(sourceCode, argument)?.value === Infinity) || ((name === 'takeWhile' || name === 'takeUntil') && Nodes.isLiteral(Nodes.returned(argument), name === 'takeWhile')));
         const once = name === 'fromEventListener' ? Scopes.property(sourceCode, options, 'once') : undefined;
         const capture = name === 'fromEventListener' ? Scopes.value(sourceCode, options) : undefined;
         const listener = options === undefined || (capture !== undefined && (capture.value === undefined || typeof capture.value === 'boolean')) || once === null || Scopes.value(sourceCode, once)?.value === false;
@@ -34,8 +33,9 @@ const completion = (sourceCode: SourceCode, stages: readonly ESTree.Node[], seen
                 (name === 'fromEventListener' && tail !== undefined && listener) ||
                 (name === 'fromSchedule' && Members.is(sourceCode, Scopes.origin(sourceCode, head), { Schedule: ['forever'] })) ||
                 (name === 'range' && Number.isFinite(Scopes.value(sourceCode, head)?.value) && Scopes.value(sourceCode, tail)?.value === Infinity));
-        const repeated = repeats && incoming() !== 'unknown';
-        const preserved = passes ? incoming() : undefined;
+        const previous = passes || repeats ? (prior ?? completion(sourceCode, head === undefined ? [] : [head], active)) : undefined;
+        const repeated = repeats && previous !== undefined && previous !== 'unknown';
+        const preserved = name === 'repeat' && previous !== 'open' ? undefined : previous;
         const source = prior === undefined && (name === 'make' || name === 'succeed') ? 'finite' : 'unknown';
         return endless || repeated ? 'open' : (preserved ?? source);
     };
@@ -66,7 +66,7 @@ const noFoldOverRunCollect = Rule.make(import.meta.url, {
                 const steps = Pipes.steps(sourceCode, collected.parent);
                 const at = steps.indexOf(collected);
                 const argument = collected.type === 'CallExpression' ? collected.arguments.slice(0, 1) : [];
-                const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && Pipes.cancellation(sourceCode, collected) === undefined;
+                const noEnd = completion(sourceCode, at > 0 ? steps.slice(0, at) : argument) === 'open' && !Pipes.canCancel(sourceCode, collected);
                 const { parent } = Pipes.result(sourceCode, collected);
                 const consumer = parent?.type === 'YieldExpression' ? parent.parent : null;
                 const callee = consumer?.type === 'CallExpression' && consumer.arguments.length === 1 ? consumer.callee : undefined;

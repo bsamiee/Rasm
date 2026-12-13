@@ -34,6 +34,10 @@ public sealed class TransformsTests {
     public void ValidatedRejectsSingularMapsWithSingular(double[] x, double[] y, double[] z)
         => Expect.FailedReason(AffineMap.Validated(Vec(x), Vec(y), Vec(z), new(1d, 2d, 3d)), GeometryRule.Singular);
 
+    [Fact]
+    public void ValidatedRejectsMapsWithUnrepresentableInverseTranslation()
+        => Expect.FailedReason(AffineMap.Validated(new(1e-300, 0d, 0d), new(0d, 1d, 0d), new(0d, 0d, 1d), new(1e100, 0d, 0d)), GeometryRule.Singular);
+
     // --- [APPLICATION]
 
     [Fact]
@@ -44,9 +48,10 @@ public sealed class TransformsTests {
 
     [Fact]
     public void InverseRecoversOriginalPointForRotationScaleShearAndTranslation() {
-        AffineMap map = AffineMap.Validated(new(0d, -2d, 1d), new(3d, 0d, -1d), new(1d, 2d, 4d), new(-7d, 11d, 5d)).ThrowIfFail();
+        AffineMap map = AffineMap.Validated(new(0.1d, -2d, 1d), new(3d, 0.3d, -1d), new(1d, 2d, 4d), new(-7d, 11d, 5d)).ThrowIfFail();
         AffineMap inverse = map.Inverse();
         Vector3D<double> point = new(4.5d, -2.25d, 8.75d);
+        Assert.Equal(map, inverse.Inverse());
         Close(point, inverse.Apply(map.Apply(point)), 1e-12, "inverse(map(p))");
         Close(point, map.Apply(inverse.Apply(point)), 1e-12, "map(inverse(p))");
     }

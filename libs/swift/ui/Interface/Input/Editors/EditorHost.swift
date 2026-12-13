@@ -146,11 +146,11 @@ internal import os
     var leadingGutterView: NSView? {
         didSet {
             switch oldValue {
-            case let previous? where previous !== leadingGutterView && previous.superview === self: previous.removeFromSuperview()
+            case let previous? where previous !== leadingGutterView && (unsafe previous.superview) === self: previous.removeFromSuperview()
             default: break
             }
             switch leadingGutterView {
-            case let gutter? where gutter.superview !== self: addSubview(gutter)
+            case let gutter? where (unsafe gutter.superview) !== self: addSubview(gutter)
             default: break
             }
             tile()

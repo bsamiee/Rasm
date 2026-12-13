@@ -6,7 +6,7 @@ using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

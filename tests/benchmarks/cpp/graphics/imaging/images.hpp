@@ -18,6 +18,7 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "bench/oracle.hpp"
@@ -58,8 +59,8 @@ struct Extent {
 };
 
 struct Workload {
-    std::vector<std::vector<test::metal::Step>> frames;
-    Gpu_case::Output output;
+    std::vector<std::vector<std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy>>> frames;
+    std::variant<id<MTLBuffer>, id<MTLTexture>> output;
     std::size_t bytes;
     std::size_t complexity;
 };

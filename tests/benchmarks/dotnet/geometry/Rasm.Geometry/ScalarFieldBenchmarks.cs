@@ -59,7 +59,7 @@ public class ScalarFieldBenchmarks {
             from item in GeometryFixtures.Points(operands, min: -3d, max: 3d, seed: 47u).Index()
             let center = item.Item
             let radius = 0.5d + (item.Index % 5 * 0.15d)
-            select item.Index % 2 is 0
+            select int.IsEvenInteger(item.Index)
                 ? ((ScalarField)ScalarField.Ball.Validated(center, radius).ThrowIfFail(), (outside - center).Length() - radius)
                 : (new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), (outside - (center + half)).Length())).Strict();
         Seq<ScalarField> operandsInOrder = fields.Map(static operand => operand.Field).Strict();

@@ -77,7 +77,7 @@ const ARMS: Record.ReadonlyRecord<keyof typeof MESSAGES, (scope: Scope) => reado
                     Option.flatMap((owner) =>
                         Array.findFirst(
                             Sheet.related(owner)
-                                .enclosing.filter((outer) => Selector.descendsFrom(owner, outer) && !Selector.pseudos(outer).some((pseudo) => WORKAROUND_PSEUDOS.has(pseudo.value.toLowerCase())))
+                                .enclosing.filter((outer) => Selector.descendsFrom(owner, outer) && !Selector.of(outer).pseudos.some((pseudo) => WORKAROUND_PSEUDOS.has(pseudo.value.toLowerCase())))
                                 .flatMap(Sheet.declarations),
                             (outer) => isolates(outer, sheet),
                         ),

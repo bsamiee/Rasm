@@ -3,6 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { SearchError } from '@rasm/search/errors';
+import { SyntheticFont } from '@rasm/testing/typography/synthetic-font';
 import { TypographyError } from '@rasm/typography/errors';
 import { CharacterSets } from '@rasm/typography/font/character-sets';
 import { Face } from '@rasm/typography/font/face';
@@ -10,13 +11,11 @@ import { FontFallback } from '@rasm/typography/font/fallback';
 import { Paint } from '@rasm/typography/font/paint';
 import { FontStack } from '@rasm/typography/font/stack';
 import { Variations } from '@rasm/typography/font/variations';
-import { TypeScale } from '@rasm/typography/scale';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { Effect, ErrorReporter, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { tagFromString } from 'harfbuzzjs/constants';
 import { woff2Decode } from 'woff-lib/decode';
-import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -32,7 +31,7 @@ const BASE_GLYPHS = [
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontStack, Fallback, CharacterSets, and TypeScale', () => {
+describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontStack, Fallback, and CharacterSets', () => {
     it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and font services', (methods) => {
         methods.effect.each([
             { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
@@ -219,7 +218,26 @@ describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontSt
         methods.effect(
             'selects and mixes CPAL palettes and paints COLRv0 and gzipped SVG glyphs',
             Effect.fnUntraced(function* () {
-                const colorFace = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS, color: true }) }));
+                const colorFace = yield* Face.open(
+                    Face.Source.make({
+                        data: SyntheticFont.build({
+                            glyphs: BASE_GLYPHS,
+                            palettes: [
+                                ['#ff0000', '#0000ff'],
+                                ['#00ff00', '#ffff00'],
+                            ],
+                            layers: new Map([
+                                [
+                                    1,
+                                    [
+                                        { glyph: 1, paletteIndex: 0 },
+                                        { glyph: 2, paletteIndex: 1 },
+                                    ],
+                                ],
+                            ]),
+                        }),
+                    }),
+                );
                 assert.strictEqual(colorFace.palettes.palettes.length, 2);
                 const [firstEntry] = colorFace.palettes.select({ base: 0 });
                 const [mixedEntry] = colorFace.palettes.select({
@@ -246,7 +264,7 @@ describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontSt
         );
 
         methods.effect(
-            'matches CSS Fonts 4 FontStack families, solves FontFallback overrides, and evaluates CharacterSets and TypeScale',
+            'matches CSS Fonts 4 FontStack families, solves FontFallback overrides, and evaluates CharacterSets',
             Effect.fnUntraced(function* () {
                 const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
                 const probe = yield* Face.open(Face.Source.make({ data: SyntheticFont.build({ glyphs: BASE_GLYPHS }) }));
@@ -301,38 +319,6 @@ describe('@rasm/typography binary tables, names, Face, Variations, Paint, FontSt
                 const mainExemplars = exemplars.sets['main'];
                 assert.isDefined(mainExemplars);
                 assert.isTrue(mainExemplars.has('a'));
-
-                const scale = TypeScale.make({
-                    progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } },
-                    range: { negative: 1, positive: 2 },
-                    leading: [
-                        { size: 14, ratio: 1.6 },
-                        { size: 32, ratio: 1.2 },
-                    ],
-                    tracking: [
-                        { size: 14, em: 0.01 },
-                        { size: 32, em: -0.02 },
-                    ],
-                });
-                const steps = scale.steps();
-                assert.deepStrictEqual(
-                    steps.map(({ step, size }) => ({ step, size })),
-                    [
-                        { step: -1, size: { min: 13.3333, max: 16 } },
-                        { step: 0, size: { min: 16, max: 20 } },
-                        { step: 1, size: { min: 19.2, max: 25 } },
-                        { step: 2, size: { min: 23.04, max: 31.25 } },
-                    ],
-                );
-                const [below, base] = steps;
-                assert.isDefined(below);
-                assert.isDefined(base);
-                assert.strictEqual(below.leading.min, 1.6);
-                assert.strictEqual(below.tracking.min, 0.01);
-                assert.closeTo(base.leading.min, 1.5555555556, 1e-6);
-                assert.closeTo(base.leading.max, 1.4666666667, 1e-6);
-                assert.closeTo(base.tracking.min, 0.0066666667, 1e-6);
-                assert.closeTo(base.tracking.max, 0, 1e-6);
             }),
         );
     });

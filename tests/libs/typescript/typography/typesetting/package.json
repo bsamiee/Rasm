@@ -14,6 +14,7 @@
         "@rasm/color": "workspace:*",
         "@rasm/format": "workspace:*",
         "@rasm/search": "workspace:*",
+        "@rasm/testing": "workspace:*",
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",

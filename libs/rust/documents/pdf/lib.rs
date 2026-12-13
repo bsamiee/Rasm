@@ -336,14 +336,16 @@ fn edited_fields(structure: &lopdf::Document, sheet: &Dictionary, application: &
     Ok((!fields.is_empty() || pieces.is_some_and(|pieces| pieces.has(application))).then(|| {
         let mut pieces = pieces.cloned().unwrap_or_default();
         let stamp = Object::string_literal(modified.strftime("D:%Y%m%d%H%M%SZ").to_string());
-        match fields.is_empty() {
-            true => _ = pieces.remove(application),
-            false => pieces.set(application, dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() }),
+        if fields.is_empty() {
+            drop(pieces.remove(application));
+        } else {
+            pieces.set(application, dictionary! { LAST_MODIFIED => stamp.clone(), PRIVATE => fields.iter().map(|(key, value)| (key.as_bytes(), text_string(value))).collect::<Dictionary>() });
         }
         let mut updated = sheet.clone();
-        match pieces.is_empty() {
-            true => _ = updated.remove(PIECE_INFO),
-            false => updated.set(PIECE_INFO, pieces),
+        if pieces.is_empty() {
+            drop(updated.remove(PIECE_INFO));
+        } else {
+            updated.set(PIECE_INFO, pieces);
         }
         updated.set(LAST_MODIFIED, stamp);
         updated

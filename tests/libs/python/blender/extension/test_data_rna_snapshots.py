@@ -4,7 +4,7 @@ from typing import Annotated
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.data import assigned, BeforeAfter, Descriptor, id_path, Identity, Snapshot, stored, written
@@ -66,7 +66,7 @@ def test_descriptor_leading_order_gated_governors_and_no_ghost_idprops(registere
 def test_descriptor_float32_equality_and_string_nul_and_utf8_byte_bounds(scene: bpy.types.Scene) -> None:
     """Float comparison uses float32 bit patterns, out-of-range floats refuse `OUTSIDE`, and strings reject NUL and UTF-8 overflow."""
     gamma = Descriptor.of(bpy.types.ColorManagedViewSettings, ("gamma",), bpy.types.FloatProperty)
-    val = float(np.float32(1.2345679))
+    val = float(numpy.float32(1.2345679))
     assert gamma.equal(val, 1.2345679012345678)
     assert not gamma.equal(val, 1.2345)
     refused(Descriptor.quantized(gamma.prop, -10.0), Reason.OUTSIDE)

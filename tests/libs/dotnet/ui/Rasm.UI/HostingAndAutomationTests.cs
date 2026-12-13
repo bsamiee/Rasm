@@ -17,6 +17,8 @@ using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class HostingAndAutomationTests {

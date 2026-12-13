@@ -7,12 +7,22 @@ const RULE_NAME = 'taraz/no-raw-token-literals';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
 
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { tokenLayers: ['tokens', 'theme'], types: ['color', 'easing-function'], allowRelativeColors: true, ignoreColorSyntaxes: ['hex', 'named'] }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { ignoreColorSyntaxes: ['oklch'] }] }, { config: [true, { bogus: true }] }],
+testRule({
+    description: 'checks configured string tokens in substitution fallbacks',
+    config: [true, { types: ['string'] }],
+    accept: [{ code: '@layer components { .label { --title: var(--title-token); } }' }],
+    reject: [
+        {
+            description: 'reports the quoted fallback at its own source range',
+            code: '@layer components { .label { --title: var(--title-token, "Unavailable"); } }',
+            message: `Unexpected raw token literal ""Unavailable"" in custom property "--title" outside token layers (${RULE_NAME})`,
+            line: 1,
+            column: 58,
+            endLine: 1,
+            endColumn: 71,
+        },
+    ],
 });
 
 testRule({
@@ -147,6 +157,37 @@ testRule({
             column: 37,
             endLine: 1,
             endColumn: 58,
+        },
+    ],
+});
+
+testRule({
+    description: 'reports hex and named colors when loaded independently',
+    config: true,
+    reject: [
+        {
+            code: '.card{--fg:#abc;--bg:red;}',
+            warnings: [
+                { message: `Unexpected raw token literal "#abc" in custom property "--fg" outside token layers (${RULE_NAME})`, line: 1, column: 12, endLine: 1, endColumn: 16 },
+                { message: `Unexpected raw token literal "red" in custom property "--bg" outside token layers (${RULE_NAME})`, line: 1, column: 22, endLine: 1, endColumn: 25 },
+            ],
+        },
+    ],
+});
+
+testRule({
+    description: 'delegates ordinary spellings and retains escaped colors the native rules miss',
+    config: true,
+    extraRules: { 'color-no-hex': true, 'color-named': 'never' },
+    warningsFrom: [RULE_NAME],
+    reject: [
+        {
+            code: String.raw`.card{--fg:r\65 d;--bg:#abc;}`,
+            message: String.raw`Unexpected raw token literal "r\65 d" in custom property "--fg" outside token layers (${RULE_NAME})`,
+            line: 1,
+            column: 12,
+            endLine: 1,
+            endColumn: 18,
         },
     ],
 });

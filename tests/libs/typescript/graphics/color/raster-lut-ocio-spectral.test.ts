@@ -8,6 +8,7 @@ import { Pigment } from '@rasm/color/spectral/pigment';
 import { Spectrum } from '@rasm/color/spectral/spectrum';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Number, Record, Result } from 'effect';
+import { assertSamples } from '#/samples';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,8 +30,7 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
         });
         const mapped = raster.map(spaces.sRGB, (plain) => ({ ...plain, coords: [at(plain.coords, 0) * 2, at(plain.coords, 1) / 2, at(plain.coords, 2) - 0.1] }));
         assert.strictEqual(mapped.data[Symbol.toStringTag], data[Symbol.toStringTag]);
-        assert.strictEqual(mapped.data.length, expected.length);
-        Array.zip(mapped.data, expected).forEach(([got, want]) => assert.closeTo(got, want, 1e-3));
+        assertSamples(mapped.data, expected, { tolerance: 1e-3 });
     });
 
     it.effect(
@@ -121,15 +121,15 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
     it('an index-matched pigment surface has no Fresnel reflection', () => {
         const pigment = Pigment.fromReflectance(Spectrum.make({ start: 400, step: 20, values: [0.25, 0.5, 0.75] }));
         const coated = pigment.reflectance({ surface: { refractiveIndex: 1 } });
-        assert.strictEqual(coated.values.length, 3);
-        Array.zip(coated.values, [0.25, 0.5, 0.75]).forEach(([got, want]) => assert.closeTo(got, want, 1e-9));
+        assert.deepStrictEqual([coated.start, coated.step], [400, 20]);
+        assertSamples(coated.values, [0.25, 0.5, 0.75], { tolerance: 1e-9 });
     });
 
     it('resamples by linear interpolation and holds the endpoint beyond the original grid', () => {
         const spectrum = Spectrum.make({ start: 400, step: 20, values: [0.2, 0.8, 0.4] });
         const resampled = spectrum.resample({ start: 390, step: 10, count: 7 });
-        assert.strictEqual(resampled.values.length, 7);
-        Array.zip(resampled.values, [0.2, 0.2, 0.5, 0.8, 0.6, 0.4, 0.4]).forEach(([got, want]) => assert.closeTo(got, want, 1e-9));
+        assert.deepStrictEqual([resampled.start, resampled.step], [390, 10]);
+        assertSamples(resampled.values, [0.2, 0.2, 0.5, 0.8, 0.6, 0.4, 0.4], { tolerance: 1e-9 });
     });
 
     it.effect(
@@ -139,9 +139,8 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
             const tint = Spectrum.make({ start: 400, step: 20, values: [0.5, 0.75] });
             const white = Pigment.make({ absorption: Spectrum.make({ start: 400, step: 20, values: [0, 0] }), scattering: Spectrum.make({ start: 400, step: 20, values: [7, 7] }) });
             const calibrated = yield* Effect.fromResult(Pigment.calibrate(masstone, { reflectance: tint, concentration: 0.5 }, white));
-            assert.strictEqual(calibrated.scattering.values.length, 2);
-            Array.zip(calibrated.scattering.values, [2, 1.4]).forEach(([got, want]) => assert.closeTo(got, want, 1e-9));
-            Array.zip(calibrated.absorption.values, [2.25, 0.35]).forEach(([got, want]) => assert.closeTo(got, want, 1e-9));
+            assertSamples(calibrated.scattering.values, [2, 1.4], { tolerance: 1e-9 });
+            assertSamples(calibrated.absorption.values, [2.25, 0.35], { tolerance: 1e-9 });
         }),
     );
 
@@ -158,9 +157,7 @@ describe('@rasm/color raster, LUT, OCIO, and spectral pigments', () => {
 
             const pigmentFromRef = Pigment.fromReflectance(specA);
             const roundTripRef = pigmentFromRef.reflectance();
-            Array.zip(roundTripRef.values, specA.values).forEach(([got, want]) => {
-                assert.closeTo(got, want, 1e-6, 'Kubelka-Munk reflectance roundtrip');
-            });
+            assertSamples(roundTripRef.values, specA.values, { tolerance: 1e-6, label: 'Kubelka-Munk reflectance round trip' });
 
             const darkPigment = Pigment.fromColor(Color.of(spaces.sRGB, [0.05, 0.05, 0.05]));
             const matte = at(darkPigment.reflectance().values, 10);

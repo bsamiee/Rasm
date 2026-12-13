@@ -556,9 +556,18 @@ internal static class ShaderCalls {
                 select (Work)Kernel(new PixelKernel<Reference_scene>(ParameterMaps.Map(scene.Lighting)) { Taps = table.Width, Tables = [table] }, []),
             flare: static (owner, flare) =>
                 from visible in Visible(flare, owner.Extent)
+                let ramps = Seq<(ColorRamp Colors, Func<Flare_spectra, Flare_ramp, Flare_spectra> Place)>(
+                    (flare.Hotspot.Colors, static (held, ramp) => held with { hotspot = ramp }),
+                    (flare.Starburst.Colors, static (held, ramp) => held with { starburst = ramp }),
+                    (flare.Bar.Colors, static (held, ramp) => held with { bar = ramp }),
+                    (flare.Ring.Colors, static (held, ramp) => held with { ring = ramp }),
+                    (flare.Ghosts.Colors, static (held, ramp) => held with { ghosts = ramp }))
                 select (Work)Kernel(
                 new PixelKernel<Flare_layer>(new Flare_layer {
                     anchor = Anchored(flare.Anchor), streaks = flare.Starburst.Streaks.Parameters, iris = flare.Aperture.Parameters, field = flare.Field.Parameters, draws = flare.Draws.Parameters,
+                    spectra = ramps.Fold((Start: 0U, Spectra: default(Flare_spectra)), static (held, row) => (uint)row.Colors.Samples.Length switch {
+                        var count => (held.Start + count, row.Place(held.Spectra, new Flare_ramp { first = held.Start, count = count, offset = row.Colors.Sampling.Offset })),
+                    }).Spectra,
                     frame = flare.Frame, hotspot_gain = Gain(flare.Hotspot.Exposure), hotspot_size = flare.Hotspot.Size, hotspot_band = flare.Hotspot.Band,
                     starburst_gain = Gain(flare.Starburst.Exposure), starburst_length = flare.Starburst.Length, starburst_density = flare.Starburst.Density,
                     starburst_sharpness = flare.Starburst.Sharpness, shimmer = flare.Starburst.Shimmer, bar_gain = Gain(flare.Bar.Exposure), bar_length = flare.Bar.Length,
@@ -568,8 +577,7 @@ internal static class ShaderCalls {
                     ghost_last = flare.Ghosts.Last, ghost_variation = flare.Ghosts.Variation, ghost_softness = flare.Ghosts.Softness, ghost_count = flare.Ghosts.Count, fringe = flare.Fringe,
                 }) { Taps = flare.Ghosts.Exposure.IsSome ? 1L + int.Max(flare.Ghosts.Count, 0) : 1L },
                 [
-                    Table([.. flare.Hotspot.Colors.Samples, .. flare.Starburst.Colors.Samples, .. flare.Bar.Colors.Samples, .. flare.Ring.Colors.Samples, .. flare.Ghosts.Colors.Samples],
-                        flare.Encoding.Transfer),
+                    Table([.. ramps.Bind(static row => toSeq(row.Colors.Samples))], flare.Encoding.Transfer),
                     visible,
                 ]),
             rays: static (owner, rays) => Kernel(

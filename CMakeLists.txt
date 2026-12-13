@@ -40,6 +40,7 @@ enable_testing()
 
 add_subdirectory(libs/cpp/data/handles)
 
+add_subdirectory(libs/cpp/graphics/effects)
 add_subdirectory(libs/cpp/graphics/shading)
 add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/vector)

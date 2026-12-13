@@ -22,7 +22,7 @@ public sealed record ChartFit {
         return
             from solved in (Fault.Unless(source.Chart == target.Chart, ImagingReason.Mismatch, (source.Chart, target.Chart)), Fault.Unless(fitted.Rank is 3, ImagingReason.Degenerate, fitted.Rank))
                 .Apply((_, _) => fitted.Solve(Rows(target))).As()
-            let decomposed = solved.Svd()
+            let decomposed = solved.Svd(computeVectors: false)
             from transform in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank).Map(_ => new Matrix4x4(
                 (float)solved[0, 0], (float)solved[0, 1], (float)solved[0, 2], 0f, (float)solved[1, 0], (float)solved[1, 1], (float)solved[1, 2], 0f, (float)solved[2, 0], (float)solved[2, 1], (float)solved[2, 2], 0f, 0f, 0f, 0f, 1f))
             let neutrals = (Source: Neutral(source), Target: Neutral(target))

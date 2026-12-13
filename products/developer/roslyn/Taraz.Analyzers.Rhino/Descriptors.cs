@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
+using static Taraz.Analyzers.RulePages;
 
-namespace Taraz.Analyzers;
+namespace Taraz.Analyzers.Rhino;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -149,8 +150,8 @@ internal static class Descriptors {
 
     internal static readonly DiagnosticDescriptor s_mainThreadDispatch = new(
         "TRZ2024",
-        "Rhino main-frame state used to dispatch UI work",
-        "`{0}` is gated by `RhinoApp.InvokeRequired`, use `RhinoApp.IsOnMainThread` and dispatch through Eto when off the main thread",
+        "UI dispatch depends on the Rhino main frame",
+        "`{0}` depends on Rhino's main frame, test `RhinoApp.IsOnMainThread` and dispatch through Eto when off the main thread",
         Categories.RhinoCommon,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
@@ -165,6 +166,26 @@ internal static class Descriptors {
         DiagnosticSeverity.Error,
         isEnabledByDefault: true,
         "Rhino can run a batch with a main window and no user. Test `RhinoApp.IsRunningUnattended` before calling a modal API that requires dismissal.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_loadedPlugInId = new(
+        "TRZ2026",
+        "Successful plug-in load can return an empty ID",
+        "Validate `{0}` or recover it through `PlugIn.IdFromPath` because the path load can succeed with an empty ID",
+        Categories.RhinoCommon,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "A successful path load and a populated plug-in ID are separate facts. Resolve or reject an empty ID before treating the result as an installed identity.",
+        Link());
+
+    internal static readonly DiagnosticDescriptor s_renderChange = new(
+        "TRZ2027",
+        "Render change closes only through an effect finalizer",
+        "Register one `{1}` on the same receiver per `{0}` during acquisition in a bracketed resource scope",
+        Categories.RhinoCommon,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        "`IO.Finally` can omit its finalizer when the receiver is already failed and cancellation can skip evaluation. Register the counted Rhino release with resource acquisition.",
         Link());
 
     internal static readonly DiagnosticDescriptor s_cachedInstance = new(

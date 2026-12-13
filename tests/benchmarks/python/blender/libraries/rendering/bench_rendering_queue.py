@@ -9,7 +9,7 @@ import math
 from statistics import fmean
 
 import msgspec
-import numpy as np
+import numpy
 import pytest
 
 from rasm.rendering.batch.queue import FixedCamera, Forecast, Frames, FrameTime, Job, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
@@ -77,7 +77,7 @@ def test_render_queue_steps(benchmark: BenchmarkFixture, jobs: int, frames: int)
     run: Callable[[], tuple[tuple[int, int], ...]] = lambda: queue.steps
     steps = benchmark(run)
     assert steps == tuple((index, frame) for index in range(jobs) for frame in range(1, frames + 1))
-    benchmark.extra_info |= {"digest": digest_array(np.asarray(steps, dtype=np.int64)), **counted(run, calls=4)}
+    benchmark.extra_info |= {"digest": digest_array(numpy.asarray(steps, dtype=numpy.int64)), **counted(run, calls=4)}
 
 
 @pytest.mark.parametrize("jobs,frames", _JOBS)
@@ -94,4 +94,4 @@ def test_progress_forecast(benchmark: BenchmarkFixture, jobs: int, frames: int) 
     assert remaining == queue.steps[len(done) :]
     assert abs(forecast.left - datetime.timedelta(seconds=seconds)) <= datetime.timedelta(microseconds=1)
     assert forecast.finish.to_list() == [_NOW + forecast.left]
-    benchmark.extra_info |= {"digest": digest_array(np.asarray(remaining, dtype=np.int64)), **traced(run), **counted(run, calls=4)}
+    benchmark.extra_info |= {"digest": digest_array(numpy.asarray(remaining, dtype=numpy.int64)), **traced(run), **counted(run, calls=4)}

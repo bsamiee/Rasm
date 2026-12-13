@@ -7,8 +7,8 @@ from typing import Annotated, Final, get_args
 import bpy
 from expression import NOTHING, Ok, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import Identity, Key, Value
@@ -141,14 +141,14 @@ def colored(values: Mapping[Key, Value], current: Spectrum, /, *path: Step) -> O
     return chosen(values, _KINDS, *path, _COLOR).map(lambda kind: current if isinstance(current, kind) else kind()).bind(lambda case: decoded(case, values, item_key(path_key(*path), type(case))))
 
 
-def spectrum(identity: Identity, request: Spectrum, tones: npt.NDArray[np.float64], config: PyOpenColorIO.Config) -> Outcome[npt.NDArray[np.float64]]:
+def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config) -> Outcome[NDArray[numpy.float64]]:
     """Evaluates scene-linear RGB of linear tints, host ramps, or unit-luminance blackbodies integrated against the observer at each tone."""
     match request:
         case Tint(start=start, end=end):
-            return Ok((1.0 - tones[:, None]) * np.asarray(start[:3]) + tones[:, None] * np.asarray(end[:3]))
+            return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
         case Gradient(ramp=ramp):
             gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", W),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return sampled(identity, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(np.float64))
+            return sampled(identity, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
         case Incandescence(cool=cool, hot=hot):
             return colorimetry.rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
 

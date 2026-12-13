@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
@@ -13,6 +15,98 @@ using Microsoft.CodeAnalysis.Text;
 namespace Taraz.Analyzers.Code;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class IntegralParityAnalyzer() : RuleAnalyzer(Descriptors.s_integralParity) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? expression = types.Resolved(typeof(Expression<>));
+        INamedTypeSymbol? caller = types.Resolved(typeof(CallerArgumentExpressionAttribute));
+        ImmutableDictionary<(SpecialType Type, bool Even), IMethodSymbol> predicates =
+            (from primitive in new[] { SpecialType.System_Int32, SpecialType.System_UInt32, SpecialType.System_Int64, SpecialType.System_UInt64, SpecialType.System_IntPtr, SpecialType.System_UIntPtr }
+             let owner = compilation.GetSpecialType(primitive)
+             from member in Members(owner, "IsEvenInteger", "IsOddInteger")
+             where member is { IsStatic: true, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [var parameter] }
+                 && Same(parameter.Type, owner)
+             select (member, Key: (primitive, string.Equals(member.Name, "IsEvenInteger", StringComparison.Ordinal))))
+            .ToImmutableDictionary(static found => found.Key, static found => found.member);
+        return predicates.IsEmpty ? [] : [new SyntaxRule([SyntaxKind.ModuloExpression], (node, analysis) =>
+            node is BinaryExpressionSyntax {
+                Right: LiteralExpressionSyntax or ParenthesizedExpressionSyntax,
+                Parent: BinaryExpressionSyntax or IsPatternExpressionSyntax or ParenthesizedExpressionSyntax,
+            }
+            && analysis.SemanticModel.GetOperation(node, analysis.CancellationToken) is IBinaryOperation {
+                IsLifted: false, OperatorMethod: null, ConstantValue.HasValue: false, Type: { } integral, LeftOperand: var dividend, RightOperand: var divisor,
+            } arithmetic
+            && Stripped(divisor) is ILiteralOperation literal && Small(literal) is 2 && dividend.Syntax is ExpressionSyntax operand
+            && Chain<IOperation>(arithmetic, static held => held.Parent is IParenthesizedOperation or IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null).Last().Parent is { } test
+            && Test(test, arithmetic, 0) is { } even && Test(test, arithmetic, 1) is { } odd && even != odd
+            && (integral.SpecialType is SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr
+                || Stripped(dividend).Type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char
+                || Test(test, arithmetic, -1) == odd)
+            && predicates.TryGetValue((integral.SpecialType, even), out IMethodSymbol? target)
+            && test.Syntax is ExpressionSyntax { ContainsDirectives: false } syntax
+            && syntax.DescendantTrivia().All(trivia => operand.Span.Contains(trivia.Span) || trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
+            && Ancestor<IConversionOperation>(test, conversion => Same(conversion.Type, expression)) is null
+            && !CapturesText(test, caller)
+            && target.ContainingType.ToDisplayString(s_shown) is var type
+            && SyntaxFactory.InvocationExpression(
+                SyntaxFactory.MemberAccessExpression(SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParseExpression(type), SyntaxFactory.IdentifierName(target.Name)),
+                SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(operand.WithoutTrivia())))) is var replacement
+            && Same(analysis.SemanticModel.GetSpeculativeSymbolInfo(syntax.SpanStart, replacement, SpeculativeBindingOption.BindAsExpression).Symbol, target)
+                ? [Diagnostic.Create(Descriptors.s_integralParity, syntax.GetLocation(), [operand.GetLocation()],
+                    ImmutableDictionary<string, string?>.Empty.Add(nameof(IMethodSymbol.ContainingType), type).Add(nameof(IMethodSymbol.Name), target.Name), syntax, type, target.Name, operand)]
+                : [])];
+    }
+
+    private static int? Small(IOperation value) => Stripped(value).ConstantValue is { HasValue: true, Value: var constant } ? constant switch {
+        sbyte held => held,
+        byte held => held,
+        short held => held,
+        ushort held => held,
+        int held => held,
+        uint held when held <= int.MaxValue => (int)held,
+        long held when held is >= int.MinValue and <= int.MaxValue => (int)held,
+        ulong held when held <= int.MaxValue => (int)held,
+        _ => null,
+    } : null;
+
+    private static bool? Test(IOperation test, IOperation reduced, int value)
+        => test switch {
+            IIsPatternOperation matched => Pattern(matched.Pattern, value),
+            IBinaryOperation { IsLifted: false, OperatorMethod: null } comparison
+                when comparison.LeftOperand.Type?.SpecialType is SpecialType.System_Int32 or SpecialType.System_UInt32
+                    or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+                => comparison.LeftOperand.Syntax.Span.Contains(reduced.Syntax.Span)
+                    ? Compare(comparison.OperatorKind, value, Small(comparison.RightOperand))
+                    : Compare(comparison.OperatorKind, Small(comparison.LeftOperand), value),
+            _ => null,
+        };
+
+    private static bool? Compare(BinaryOperatorKind kind, int? left, int? right)
+        => (left, right) is (int first, int second) ? kind switch {
+            BinaryOperatorKind.Equals => first == second,
+            BinaryOperatorKind.NotEquals => first != second,
+            BinaryOperatorKind.LessThan => first < second,
+            BinaryOperatorKind.LessThanOrEqual => first <= second,
+            BinaryOperatorKind.GreaterThan => first > second,
+            BinaryOperatorKind.GreaterThanOrEqual => first >= second,
+            _ => null,
+        } : null;
+
+    private static bool? Pattern(IPatternOperation pattern, int value)
+        => pattern switch {
+            IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, value, Small(constant.Value)),
+            IRelationalPatternOperation compared => Compare(compared.OperatorKind, value, Small(compared.Value)),
+            INegatedPatternOperation negated => !Pattern(negated.Pattern, value),
+            IBinaryPatternOperation both when Pattern(both.LeftPattern, value) is bool left && Pattern(both.RightPattern, value) is bool right => both.OperatorKind switch {
+                BinaryOperatorKind.And => left && right,
+                BinaryOperatorKind.Or => left || right,
+                _ => null,
+            },
+            _ => null,
+        };
+}
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TypeParameterTestAnalyzer() : RuleAnalyzer(Descriptors.s_typeParameterTest) {
@@ -86,10 +180,12 @@ public sealed class EscapeCharacterAnalyzer() : RuleAnalyzer(Descriptors.s_escap
                         : []),
                 new Rule.Operations<IOperation>([OperationKind.Conversion, OperationKind.Invocation], (operation, _) =>
                     operation switch {
-                        IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: var code } => code,
-                        IInvocationOperation { Arguments: { Length: 1 } arguments } call when Among(call.TargetMethod, spellings) => Stripped(arguments[0].Value),
-                        _ => null,
-                    } is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } }
+                        IConversionOperation { IsImplicit: false, Type.SpecialType: SpecialType.System_Char, Operand: ILiteralOperation,
+                            ConstantValue: { HasValue: true, Value: '\e' } } => true,
+                        IInvocationOperation { Arguments: [var argument] } call when Among(call.TargetMethod, spellings) =>
+                            Stripped(argument.Value) is ILiteralOperation { ConstantValue: { HasValue: true, Value: 0x1B } },
+                        _ => false,
+                    }
                         ? [Diagnostic.Create(Descriptors.s_escapeCharacter, operation.Syntax.GetLocation(), operation.Syntax)]
                         : []),
                 ]
@@ -118,7 +214,9 @@ public sealed class TrailingCommaAnalyzer() : RuleAnalyzer(Descriptors.s_trailin
                 && (lines.GetLinePosition(opening.SpanStart).Line, lines.GetLinePosition(last.Span.End).Line, lines.GetLinePosition(closing.SpanStart).Line) is var (open, end, close)
                     ? (last.IsToken, open == close, end < close) switch {
                         (true, true, _) => [Diagnostic.Create(Descriptors.s_trailingComma, last.GetLocation(), closing, "single-line", "drop")],
-                        (false, false, true) => [Diagnostic.Create(Descriptors.s_trailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing, "multi-line", "add")],
+                        (false, false, true) when !node.DescendantTrivia(TextSpan.FromBounds(last.Span.End, closing.SpanStart)).Any(static trivia =>
+                            trivia.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia) =>
+                            [Diagnostic.Create(Descriptors.s_trailingComma, Location.Create(tree, new TextSpan(last.Span.End, 0)), closing, "multi-line", "add")],
                         _ => [],
                     }
                     : [])];
@@ -155,12 +253,15 @@ public sealed class QueryBindAnalyzer() : RuleAnalyzer(Descriptors.s_queryBind) 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FoldedSumAnalyzer() : RuleAnalyzer(Descriptors.s_foldedSum) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        INamedTypeSymbol? enumerable = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(Enumerable));
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? enumerable = types.Resolved(typeof(Enumerable));
+        INamedTypeSymbol? quoted = types.Resolved(typeof(Expression<>));
         ImmutableArray<IMethodSymbol> folds = [.. Members(enumerable, nameof(Enumerable.Aggregate)).Concat(LanguageExtTypes.For(compilation).Methods("Fold"))
             .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2))];
         return [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
             call.TargetMethod.Name is nameof(Enumerable.Aggregate) or "Fold"
             && Among(call.TargetMethod, folds)
+            && Ancestor<IConversionOperation>(call, conversion => Same(conversion.Type, quoted)) is null
             && call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access, ArgumentList: var arguments }
             && arguments.DescendantTrivia().All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia) || trivia.IsKind(SyntaxKind.EndOfLineTrivia))
             && Receiver(call) is { } receiver && receiver.Syntax == access.Expression

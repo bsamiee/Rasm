@@ -54,7 +54,7 @@ package enum ProcessSampler: Sendable {
             try HostingError.catching(at: reports) { try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true) }
             try await HostingError.catching(
                 as: { (error: ProcessError) in process.hasExited ? .system(.noSuchProcess) : .process(error) },
-                { () async throws(ProcessError) in
+                { () async throws(ProcessError) -> Void in
                     try await Subprocess.Configuration(
                         executable: .name(configuration.executableName),
                         arguments: [String(process.pid), String(max(1, Int((duration / .seconds(1)).rounded(.up)))), "-mayDie", "-file", report.path(percentEncoded: false)]

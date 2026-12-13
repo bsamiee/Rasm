@@ -93,6 +93,8 @@ internal sealed class LanguageExtTypes {
 
     internal static LanguageExtTypes For(Compilation compilation) => Known<LanguageExtTypes>.For(compilation, static types => new(types));
 
+    internal static INamedTypeSymbol? Module(INamedTypeSymbol? carrier) => carrier?.ContainingNamespace.GetTypeMembers(carrier.Name, 0).FirstOrDefault();
+
     internal ImmutableArray<IMethodSymbol> Methods(params ImmutableArray<string> names) => Root is { } root ? [.. root.GetTypeMembers().SelectMany(type => Members(type, names))] : [];
 
     internal bool Wrapper(ITypeSymbol? type) => Kind is not null && type is not null && (Same(type, Kind) || type.AllInterfaces.Any(face => Same(face, Kind)));

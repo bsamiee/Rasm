@@ -7,7 +7,7 @@ import { TypographyError } from '#/errors';
 import type { MathTable } from '#/font/math';
 import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
 
@@ -46,7 +46,7 @@ type Stretch = { readonly axis: 'vertical'; readonly ascent: number; readonly de
 type Scope = {
     readonly table: MathTable;
     readonly style: CharacterStyle;
-    readonly direction: Direction;
+    readonly direction: TextDirection;
     readonly size: number;
     readonly depth: number;
     readonly mathStyle: keyof typeof STYLES;
@@ -158,7 +158,7 @@ const centered = (laid: Laid, middle: number): Laid => {
     return Struct.evolve(laid, { ascent: Number.subtract(by), descent: Number.sum(by), glyphs: Array.map((glyph) => ({ ...glyph, y: glyph.y - by })) });
 };
 const assemble = (scope: Scope, parts: readonly { readonly laid: Laid; readonly x: number; readonly y: number }[], fields: Parameters<typeof blank>[0]) => {
-    const placed = parts.map((part) => ({ ...part, x: Direction.toVisual(scope.direction, part.x, fields.width - part.x - part.laid.width)[0] }));
+    const placed = parts.map((part) => ({ ...part, x: TextDirection.toVisual(scope.direction, part.x, fields.width - part.x - part.laid.width)[0] }));
     return blank({
         ascent: largest(placed.map(({ laid, y }) => y + laid.ascent)),
         descent: largest(placed.map(({ laid, y }) => laid.descent - y)),

@@ -150,7 +150,7 @@ Oxlint:
 
 Checks over more than one package:
 - `.config/knip.config.ts` derives entry files from manifests, Nx targets, and Vite configurations, and `treatConfigHintsAsErrors` fails a stale row
-- `publint` packs a publishable package and reads its archive, checking `publishConfig` as a consumer resolves it
+- `publint` reads the archive from the Nx `pack` target and checks the rewritten `exports`, `imports` and entry files a consumer resolves
 - Tests check rendered markup: `html-validate:recommended` over server output, `axe-core` over WCAG 2.2 AA tags in browser and end-to-end suites
 - `@rasm/vite/checks` fails a build on bundler warnings, cycles entering one bundle, and `hidden` source maps
 

@@ -12,7 +12,7 @@ internal import Testing
         let log = Mutex<[String]>([])
 
         let first = Task.immediate {
-            try await queue.perform(for: "alpha") {
+            try await queue.perform(for: "alpha") { () async throws(CancellationError) in
                 log.withLock { entries in entries.append("alpha-1-start") }
                 try await releaseFirst.wait()
                 log.withLock { entries in entries.append("alpha-1-end") }
@@ -34,7 +34,7 @@ internal import Testing
         let queue = TurnQueue<Int>()
         let releaseHolder = Deferred<Void>()
         let log = Mutex<[Int]>([])
-        let holder = Task.immediate { try await queue.perform(for: 1) { try await releaseHolder.wait() } }
+        let holder = Task.immediate { try await queue.perform(for: 1) { () async throws(CancellationError) in try await releaseHolder.wait() } }
         let waiting = (0..<5).map { value in
             Task.immediate { try await queue.perform(for: 1, cancelled: Refusal(field: "cancelled")) { () async throws(Refusal) in log.withLock { entries in entries.append(value) } } }
         }

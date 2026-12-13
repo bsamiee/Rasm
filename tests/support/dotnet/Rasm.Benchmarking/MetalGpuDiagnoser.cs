@@ -1,5 +1,4 @@
 using System.Diagnostics.Metrics;
-using System.Diagnostics.Tracing;
 using System.Globalization;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Running;
@@ -48,7 +47,7 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     private readonly CommandBuffers _buffers = MetalGpuDiagnoser.Active.Buffers;
     private (long Expected, long Failures) _base;
 
-    protected override Fin<long> Mark(EventOpcode edge) => _buffers.Expected;
+    protected override Fin<long> Mark() => _buffers.Expected;
 
     private protected override async ValueTask OpenedAsync(CancellationToken cancellationToken) {
         await _buffers.DrainedAsync(exact: false, cancellationToken).ConfigureAwait(false);
@@ -68,8 +67,8 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
         };
     }
 
-    private Seq<double> Windowed(Seq<(long Start, long Stop, long Operations)> windows, Seq<Completion> completions, Func<Completion, double> seconds) =>
-        windows.Map(window => completions.Skip((int)(window.Start - _base.Expected)).Take((int)(window.Stop - window.Start)).Sum(seconds) * 1e9d / window.Operations);
+    private Seq<double> Windowed(Seq<(long Start, long Stop, long Operations)> windows, Seq<Completion> completions, Func<Completion, double> seconds)
+        => windows.Map(window => completions.Skip((int)(window.Start - _base.Expected)).Take((int)(window.Stop - window.Start)).Sum(seconds) * 1e9d / window.Operations);
 }
 
 internal sealed class CommandBuffers : IDisposable {
@@ -111,6 +110,7 @@ internal sealed class CommandBuffers : IDisposable {
             _waiter = _completed < target ? (target, reached) : null;
             _ = _waiter is null && reached.TrySetResult();
         }
+
         try {
             await reached.Task.WaitAsync(s_drainTimeout, _clock, cancellationToken).ConfigureAwait(false);
         } catch (TimeoutException error) {
@@ -119,6 +119,7 @@ internal sealed class CommandBuffers : IDisposable {
             lock (_gate)
                 _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
         }
+
         _ = (exact, Completed) switch {
             (true, var completed) when completed != target => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
                 $"Metal completed {completed} command buffers where benchmarks expected {target}; a measured path commits without ExpectCommandBuffers.")),
@@ -169,8 +170,8 @@ internal sealed class CommandBuffers : IDisposable {
         return unit;
     }
 
-    private void Measured(string instrument, double seconds) =>
-        _ = instrument switch {
+    private void Measured(string instrument, double seconds)
+        => _ = instrument switch {
             GpuDuration => Held(seconds),
             ScheduleDuration => Recorded(new Completion(_gpuSeconds.Value, seconds)),
             _ => unit,
@@ -186,6 +187,7 @@ internal sealed class CommandBuffers : IDisposable {
             (_completions, _completed) = (_completions.Add(completion), _completed + 1L);
             _waiter = _waiter is { } pending && _completed >= pending.Target && pending.Reached.TrySetResult() ? null : _waiter;
         }
+
         return unit;
     }
 }

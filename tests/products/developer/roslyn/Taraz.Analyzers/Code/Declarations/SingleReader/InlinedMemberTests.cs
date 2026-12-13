@@ -10,6 +10,71 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 
 public sealed class InlinedMemberTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, SingleReaderCodeFix> {
     [Fact]
+    public Task PreservesCallerInformationOverflowContextAndValueCopies() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+
+        internal struct Cell {
+            internal int Value;
+        }
+
+        internal static class Readings {
+            private const int Limit = 5;
+
+            internal static string DescribeLimit() => Describe(Limit);
+
+            internal static string GetName() {
+                string readCaller = ReadCaller();
+                return readCaller;
+            }
+
+            internal static int Add(int value) {
+                checked {
+                    int twice = Twice(value);
+                    return twice;
+                }
+            }
+
+            internal static int UpdateCopy(Cell held) {
+                int updated = Updated(held);
+                return held.Value + updated;
+            }
+
+            private static string ReadCaller() => Caller();
+
+            private static int Twice(int value) => value + value;
+
+            private static int Updated(Cell held) => ++held.Value;
+
+            internal static string Caller([CallerMemberName] string name = "") => name;
+
+            internal static string Describe(int limit, [CallerArgumentExpression(nameof(limit))] string expression = "") => expression;
+        }
+        """);
+
+    [Fact]
+    public Task SubstitutesBothTheConstructedTypeAndItsArgumentWhenInlining() => VerifyCodeFixAsync(
+        """
+        internal static class Types {
+            internal static string IntType(int source) {
+                string described = {|#1:Described(source)|};
+                return described;
+            }
+
+            private static string {|#0:Described|}<T>(T value) => typeof(T).Name + value;
+        }
+        """,
+        [Diagnostic("TRZ3001").WithLocation(0).WithLocation(1).WithArguments("Described", "IntType")],
+        """
+        internal static class Types {
+            internal static string IntType(int source) {
+                string described = typeof(int).Name + source;
+                return described;
+            }
+        }
+        """);
+
+    [Fact]
     public Task InlinesMembersReadOnceIntoTheLocalOfTheirNameAndKeepsOneReadUnderAnotherName() => VerifyCodeFixAsync(
         """
         using System;

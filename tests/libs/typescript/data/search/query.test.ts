@@ -126,14 +126,20 @@ it.each([
 });
 
 it.prop(
-    'reconstructs any text through Query.segments with non-empty alternating matched segments',
+    'reconstructs any text through Query.segments and marks every covered code unit',
     {
         text: Schema.String,
         ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])),
     },
     ({ text, ranges }) => {
-        const segments = Query.segments(text, ranges);
+        const period = text.length + 2;
+        const spans = ranges.map(([start, end]) => [start % period, end % period] as const);
+        const segments = Query.segments(text, spans);
         assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
+        assert.deepStrictEqual(
+            segments.flatMap((segment) => Array.replicate(segment.matched, segment.text.length)),
+            text.length === 0 ? [] : Array.makeBy(text.length, (at) => spans.some(([start, end]) => start <= at && at < end)),
+        );
         segments.forEach((segment) => {
             assert.isTrue(segment.text.length > 0);
         });

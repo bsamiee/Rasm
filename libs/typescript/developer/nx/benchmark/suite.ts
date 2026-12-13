@@ -15,7 +15,7 @@ const FAULT_TOKENS = new Set(['error', 'errors', 'exception', 'exceptions', 'all
 const MetricPolarity = Schema.Literals(['lower', 'higher']);
 
 class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suite')({
-    schemaVersion: Schema.Literal(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1 as const))),
+    schemaVersion: Schema.tag(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1))),
     ecosystem: Schema.NonEmptyString,
     suite: Schema.NonEmptyString,
     host: Schema.optionalKey(

@@ -163,9 +163,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 Err(errors) => layers.map2(Validated::Fail(errors), |layers, ()| layers),
             }
         });
-        if let Some(name) = &name {
+        name.iter().for_each(|name| {
             chain.remove(name);
-        }
+        });
         layers
     }
     let attributed = |attribute: &AttributeEntity| Text {
@@ -240,10 +240,13 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             Some(table) => index.map_or((None, None, 1.0), |aci| (table.resolve_color(aci).map(OpaqueColor::new), table.resolve_lineweight(aci), table.resolve_screening(aci))),
         };
         let ink = plotted.unwrap_or(object);
-        (match screening {
-            1.0 => ink,
-            screened => OpaqueColor::WHITE.lerp_rect(ink, screened),
-        }, width.map(f64::from))
+        (
+            match screening {
+                1.0 => ink,
+                screened => OpaqueColor::WHITE.lerp_rect(ink, screened),
+            },
+            width.map(f64::from),
+        )
     };
 
     let drew = |document: &mut CadDocument,
@@ -308,17 +311,13 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         let name = Arc::<str>::from(layer.name.as_str());
         let print = if layer.is_plottable && !layer.name.eq_ignore_ascii_case("DEFPOINTS") { Visibility::Visible } else { Visibility::Hidden };
         let view = if layer.flags.off { Visibility::Hidden } else { Visibility::Visible };
-        let piece = |elements: Vec<Element>| vec![pages::Layer { name: Arc::clone(&name), print, view, elements }];
+        let piece = |elements| ControlFlow::Continue(vec![pages::Layer { name: Arc::clone(&name), print, view, elements }]);
         let refusing = |reason| CadError::Refused { subject: subject.clone(), reason };
         let misshapen = |source| CadError::Geometry { subject: subject.clone(), source };
         let inserted = |insert: &Insert| -> Result<Expansion, NEVec<CadError>> {
             let block_key = normalize_name(&insert.block_name);
-            let record = document
-                .block_records
-                .get(&insert.block_name)
-                .ok_or(Refusal::Undefined)
-                .and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle))
-                .map_err(refusing)?;
+            let record =
+                document.block_records.get(&insert.block_name).ok_or(Refusal::Undefined).and_then(|record| (!chain.contains(&block_key)).then_some(record).ok_or(Refusal::Cycle)).map_err(refusing)?;
             let base = match document.get_entity(record.block_entity_handle) {
                 Some(EntityType::Block(block)) => block.base_point,
                 _ => record.base_point,
@@ -348,8 +347,8 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             }
         };
         let penned = || Validated::from(plot_pen(common, &layer).map_err(refusing));
-        let stroked = |outline: Option<BezPath>| -> Result<Vec<pages::Layer>, NEVec<CadError>> {
-            outline.map_or(Ok(Vec::new()), |outline| {
+        let stroked = |outline: Option<BezPath>| -> Result<_, NEVec<CadError>> {
+            outline.map_or(Ok(ControlFlow::Continue(Vec::new())), |outline| {
                 Validated::from(Path::try_new(outline).map_err(|source| misshapen(LineworkError::from(source))))
                     .map3(penned(), Validated::from(linetype(common, &layer).map_err(refusing)), |path, pen, linetype| piece(vec![Element::Stroke { path, pen, linetype }]))
                     .ok()
@@ -377,7 +376,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
         };
         let hidden = layer.flags.frozen || common.invisible || context.viewport.is_some_and(|viewport| viewport.frozen_layers.contains(&layer.handle));
         match entity {
-            _ if hidden => Ok(Vec::new()),
+            _ if hidden => Ok(ControlFlow::Continue(Vec::new())),
             EntityType::Line(_) | EntityType::Arc(_) | EntityType::Circle(_) | EntityType::Ellipse(_) | EntityType::Spline(_) | EntityType::Helix(_) | EntityType::Face3D(_) => outlined(),
             EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Polyline(_) | EntityType::Polyline3D(_) => match curves::band(entity, frame, tolerance) {
                 Ok(Some(region)) => filled(region),
@@ -386,7 +385,7 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             },
             EntityType::Text(text) => lettered(Either::Left(text)),
             EntityType::MText(mtext) => lettered(Either::Right(&**mtext)),
-            EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(Vec::new()),
+            EntityType::AttributeEntity(attribute) if !attribute.is_visible() => Ok(ControlFlow::Continue(Vec::new())),
             EntityType::AttributeEntity(attribute) => attribute.embedded_mtext.as_deref().map_or_else(|| lettered(Either::Left(&attributed(attribute))), |mtext| lettered(Either::Right(mtext))),
             EntityType::AttributeDefinition(definition) => lettered(Either::Left(&attributed(&AttributeEntity::from_definition(definition, Some(definition.tag.clone()))))),
             EntityType::Hatch(hatch) if hatch.gradient_color.is_enabled() => Err(refusing(Refusal::Gradient).into()),
@@ -411,7 +410,10 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                         Validated::from(Placement::try_new(frame * curves::ocs(hatch.normal, hatch.elevation)).map_err(misshapen)),
                         hatch.pattern.lines.iter().enumerate().map(family).collect::<Validated<Vec<_>, _>>(),
                         |region, pen, placement, families| {
-                            NEVec::try_from_vec(families).map_or_default(|families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }]))
+                            NEVec::try_from_vec(families).map_or_else(
+                                || ControlFlow::Continue(Vec::new()),
+                                |families| piece(vec![Element::Hatch { region, pattern: Pattern { families, target: Target::Model }, placement, pen }]),
+                            )
                         },
                     )
                     .ok()
@@ -447,16 +449,18 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
                 WipeoutClipType::Polygonal => polygon(&wipeout.world_boundary_vertices(), frame),
             }
             .map(|region| {
-                mem::take(earlier)
-                    .into_iter()
-                    .map(|shown| pages::Layer { elements: vec![Element::Clip { region: region.clone(), keep: Side::Outside, elements: shown.elements.into() }], ..shown })
-                    .collect()
+                ControlFlow::Continue(
+                    mem::take(earlier)
+                        .into_iter()
+                        .map(|shown| pages::Layer { elements: vec![Element::Clip { region: region.clone(), keep: Side::Outside, elements: shown.elements.into() }], ..shown })
+                        .collect(),
+                )
             }),
-            EntityType::Insert(insert) => return inserted(insert).map(ControlFlow::Break),
+            EntityType::Insert(insert) => inserted(insert).map(ControlFlow::Break),
             EntityType::Dimension(dimension) if document.block_records.contains(&dimension.base().block_name) => {
                 let mut insert = Insert::new(dimension.base().block_name.clone(), Vector3::ZERO);
                 insert.common = dimension.base().common.clone();
-                return inserted(&insert).map(ControlFlow::Break);
+                inserted(&insert).map(ControlFlow::Break)
             }
             EntityType::Dimension(_)
             | EntityType::MLine(_)
@@ -471,9 +475,9 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             | EntityType::Body(_)
             | EntityType::Surface(_) => match document.explode_entity(entity) {
                 [] => Err(refusing(Refusal::Unsupported).into()),
-                parts => return Ok(ControlFlow::Break(Expansion { entities: parts, name: None })),
+                parts => Ok(ControlFlow::Break(Expansion { entities: parts, name: None })),
             },
-            EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(Vec::new()),
+            EntityType::Light(_) | EntityType::Viewport(_) | EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => Ok(ControlFlow::Continue(Vec::new())),
             EntityType::RasterImage(_)
             | EntityType::Underlay(_)
             | EntityType::Ole2Frame(_)
@@ -486,7 +490,6 @@ pub(crate) fn projected(drawing: &mut CadDocument, space: &str, context: &Contex
             | EntityType::Ray(_)
             | EntityType::XLine(_) => Err(refusing(Refusal::Unsupported).into()),
         }
-        .map(ControlFlow::Continue)
     };
 
     let space = Expansion { entities: ordered(drawing, space), name: Some(normalize_name(space)) };
@@ -568,10 +571,10 @@ fn entities(
     let mut lettered = |text: &rasm_drawing::Text, color: &rasm_drawing::Color, opacity: NormalizedF64| -> Result<Vec<EntityType>, NEVec<CadError>> {
         let (entity, style) = text::written(text, frame);
         let colored = dxf_color(color, opacity)?;
-        if !document.text_styles.contains(&style.name) {
+        (!document.text_styles.contains(&style.name)).then(|| {
             let handle = document.allocate_handle();
             document.text_styles.add_or_replace(TextStyle { handle, ..style });
-        }
+        });
         Ok(vec![styled(entity, colored, LineWeight::ByLayer, None)])
     };
     match element {

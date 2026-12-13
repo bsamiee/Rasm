@@ -1,13 +1,13 @@
 """Desired graph reconciliation onto node trees: owned groups, node change rows that write themselves, and write phases over them and the interface rows."""
 
-from collections import deque
+from collections import defaultdict
 from collections.abc import Mapping
-from functools import partial, reduce
+from functools import cache, partial, reduce
 from types import MappingProxyType
 from typing import override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -24,7 +24,7 @@ from ._addressing import InterfaceKeys, OwnedNodes
 from ._desired import Content, End, Graph, ItemContent, Link, Node
 from ._interface_changes import Declared, Placed, Restated, Withdrawn
 from ._interfaces import DesiredItem, Interface, InterfacePanel, Socket
-from ._trees import created, endpoints, group_set, group_tree, linked_sockets, links_of, new_group, ordered, socket_at
+from ._trees import created, endpoints, group_set, group_tree, linked_sockets, links_of, matched_items, new_group, ordered, socket_at
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -165,14 +165,10 @@ class Reordered(msgspec.Struct, frozen=True, kw_only=True):
         """Orders the owned links into the target by the sources' order."""
 
         def reordered(target: bpy.types.NodeSocket, sources: tuple[bpy.types.NodeSocket, ...]) -> Outcome[None]:
-            incoming: dict[bpy.types.NodeSocket, deque[bpy.types.NodeLink]] = {}
-            for link in links_of(target):
-                source, outlet, _, _ = endpoints(link)
-                if Mark.read(identity, source).is_some():
-                    incoming.setdefault(outlet, deque()).append(link)
-            return accumulated(
-                option.of_optional(incoming.get(source)).filter(bool).map(lambda links: links.popleft()).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member=source)) for source in sources
-            ).bind(lambda desired: ordered(target, desired))
+            matched = matched_items(((outlet, link) for link in links_of(target) for source, outlet, _, _ in (endpoints(link),) if Mark.read(identity, source).is_some()), sources)
+            return accumulated(Ok(link) if link is not None else Error(Fault.of(Reason.ABSENT, target, member=source)) for source, link in zip(sources, matched, strict=True)).bind(
+                lambda desired: ordered(target, desired)
+            )
 
         return paired(keyed.socket(self.target.node, self.target.socket, output=False), accumulated(keyed.socket(source.node, source.socket, output=True) for source in self.sources)).bind(
             lambda pair: reordered(*pair)
@@ -295,6 +291,7 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
     ) -> tuple[tuple[Removed, ...], tuple[Connected, ...], tuple[Reordered, ...], dict[Key, Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]]]:
         future_ids = {key: {output: frozenset(by_position.values()) for output, by_position in sides.items()} for key, sides in positions.items()}
 
+        @cache
         def addressed_end(endpoint: End, *, output: bool) -> End:
             match endpoint.socket:
                 case int(position) if endpoint.node in positions:
@@ -340,24 +337,20 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
         ends = {socket: End(node=key, socket=socket.identifier) for key, live in held.items() for socket in (*live.inputs, *live.outputs)}
         joined_ends = {link: (ends[outlet], ends[inlet]) for link in tree.links for source, outlet, target, inlet in (endpoints(link),) if source in owners and target in owners}
         existing = tuple(sorted(joined_ends, key=lambda link: link.multi_input_sort_id, reverse=True))
-        available: dict[tuple[End, End], deque[bpy.types.NodeLink]] = {}
-        present: dict[End, list[End]] = {}
-        for link in existing:
-            source, target = joined_ends[link]
-            present.setdefault(target, []).append(source)
-            if retained(source, output=True) and retained(target, output=False):
-                available.setdefault((source, target), deque()).append(link)
-        matched = tuple(
-            (link, option.of_optional(available.get((addressed_end(link.source, output=True), addressed_end(link.target, output=False)))).filter(bool).map(lambda candidates: candidates.popleft()))
-            for link in wanted
+        present: defaultdict[End, list[End]] = defaultdict(list)
+        for source, target in map(joined_ends.__getitem__, existing):
+            present[target].append(source)
+        matched = matched_items(
+            (((source, target), link) for link in existing for source, target in (joined_ends[link],) if retained(source, output=True) and retained(target, output=False)),
+            ((addressed_end(link.source, output=True), addressed_end(link.target, output=False)) for link in wanted),
         )
-        kept_links = frozenset(found for _, held_link in matched for found in held_link.to_list())
-        desired_links: dict[End, list[End]] = {}
+        kept_links = frozenset(matched)
+        desired_links: defaultdict[End, list[End]] = defaultdict(list)
         for declared in wanted:
-            desired_links.setdefault(declared.target, []).append(declared.source)
+            desired_links[declared.target].append(declared.source)
         return (
             tuple(Removed(item=link) for link in existing if link not in kept_links),
-            tuple(Connected(link=link) for link, found in reversed(matched) if found.is_none()),
+            tuple(Connected(link=link) for link, found in zip(reversed(wanted), reversed(matched), strict=True) if found is None),
             tuple(
                 Reordered(target=target, sources=tuple(sources))
                 for target, sources in desired_links.items()
@@ -377,7 +370,7 @@ def _read(graph: Graph, interface: Interface, keyed: OwnedNodes, identity: Ident
         }
         rewritten = frozenset(row.key for row in alterations if row.members or row.content.is_some())
         entries = {key: entry for key, entry, _, _ in walked}
-        surviving = {key: (address, entry[0].refined if isinstance(entry := entries[key], tuple) else bpy.types.NodeSocketBool) for key, address in addressed.retained(interface).items()}
+        surviving = {key: (address, bpy.types.NodeSocketBool if isinstance(entry := entries[key], InterfacePanel) else entry[0].refined) for key, address in addressed.retained(interface).items()}
         disconnected, connected, reordered, interfaces = linked(alterations, rewritten, surviving, positions)
         values = tuple(
             Valued(

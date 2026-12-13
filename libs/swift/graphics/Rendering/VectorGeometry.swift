@@ -332,8 +332,6 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    public static let defaultTileSize: UInt32 = Configuration.standard.tileSize
-
     // --- [SCENE_BUILDING]
 
     private struct PreparedGeometry: Sendable {
@@ -354,9 +352,8 @@ public enum VectorGeometry: Sendable {
     }
 
     public static func buildScene(
-        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32 = defaultTileSize, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard
+        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard
     ) -> VectorSceneData {
-        let effectiveTileSize = tileSize == defaultTileSize ? configuration.tileSize : tileSize
         let prepared =
             paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
         let built = prepared.reduce(into: (primitives: [VectorPrimitiveDescriptor](), molecules: [Point16](), cache: [UInt64: [(offset: UInt32, count: UInt32, extent: SIMD2<Float>)]]())) {
@@ -389,7 +386,7 @@ public enum VectorGeometry: Sendable {
         }
 
         return VectorSceneData(
-            viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(effectiveTileSize, 1), backgroundColor: backgroundColor, primitives: built.primitives,
+            viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(configuration.tileSize, 1), backgroundColor: backgroundColor, primitives: built.primitives,
             molecules: built.molecules, deduplicatedGeometryCount: built.cache.values.reduce(0) { sum, entries in sum + entries.count })
     }
 

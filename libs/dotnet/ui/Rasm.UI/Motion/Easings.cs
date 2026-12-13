@@ -2,6 +2,8 @@ using MathNet.Numerics.RootFinding;
 
 namespace Rasm.UI.Motion;
 
+using NodaTime;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]

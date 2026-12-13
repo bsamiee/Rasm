@@ -97,6 +97,7 @@ public sealed partial class HomogeneousGrid {
                     double ratio = k * step;
                     line[at] = double.FusedMultiplyAdd(span.End * ratio, line[at], double.FusedMultiplyAdd(span.Start * (1d - ratio), line[at + stride], constant));
                 }
+
                 line[last] = double.FusedMultiplyAdd(span.End, line[last], constant);
             }
         }
@@ -141,6 +142,7 @@ public sealed partial class BezierVolume {
                     ? Binomial.PMF(at, degree, term)
                     : double.CopySign(double.Exp(SpecialFunctions.BinomialLn(degree, term) + (term * logAt) + (rest * logRest)), int.IsEvenInteger(at < 0d ? term : rest) ? 1d : -1d);
             }
+
             return values;
         }
     }

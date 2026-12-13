@@ -8,6 +8,25 @@ namespace Taraz.Analyzers.Tests.Rhino.Eto;
 
 public sealed class CachedInstanceTests : CSharpAnalyzerVerifier<CachedInstanceAnalyzer> {
     [Fact]
+    public Task DoesNotTreatLocalsInsideTheAcquisitionCallbackAsOwnedResources() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using Eto.Drawing;
+
+        internal static class Labels {
+            internal static float Measure() {
+                using Font owned = Create(() => {
+                    Font borrowed = SystemFonts.Label();
+                    return new Font(borrowed.Family, borrowed.Size);
+                });
+                return owned.Size;
+            }
+
+            private static Font Create(Func<Font> acquire) => acquire();
+        }
+        """);
+
+    [Fact]
     public Task ReportsAllSixCachedEtoOwnersReachingDisposeUsingUseLiftOrPure() => VerifyAnalyzerAsync(
         """
         using System;

@@ -1,4 +1,4 @@
-import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Option, Predicate, Record, Result, Schema, type SchemaAST, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Effect, Function, Layer, Logger, Match, Predicate, Record, Result, Schema, type SchemaAST, UndefinedOr, pipe } from 'effect';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -77,25 +77,17 @@ class Endpoint<Rpcs extends Rpc.Any> {
     // --- [SPEC]
 
     openRpc(): OpenRpc.OpenRPCSpec {
-        return Option.fromUndefinedOr(this.#openRpc).pipe(
-            Option.getOrElse(() => {
-                const spec = OpenRpc.fromRpcGroup(this.group, { info: this.#info, servers: this.#servers });
-                const resolved =
-                    Context.getOrUndefined(this.group.annotations, OpenRpc.Errors) === undefined
-                        ? {
-                              ...spec,
-                              methods: spec.methods.map((method) =>
-                                  Option.fromUndefinedOr(this.group.requests.get(method.name)).pipe(
-                                      Option.filter((rpc) => Context.getOrUndefined(rpc.annotations, OpenRpc.Errors) === undefined && hasRpcError(Rpc.exitSchema(rpc).error.ast)),
-                                      Option.match({ onNone: () => method, onSome: () => ({ ...method, errors: Array.unionWith(method.errors ?? [], RpcError.openRpcErrors, (left, right) => left.code === right.code) }) }),
-                                  ),
-                              ),
-                          }
-                        : spec;
-                this.#openRpc = resolved;
-                return resolved;
-            }),
-        );
+        return (this.#openRpc ??= pipe(OpenRpc.fromRpcGroup(this.group, { info: this.#info, servers: this.#servers }), (spec) =>
+            Context.getOrUndefined(this.group.annotations, OpenRpc.Errors) === undefined
+                ? {
+                      ...spec,
+                      methods: spec.methods.map((method) => {
+                          const rpc = this.group.requests.get(method.name);
+                          return rpc !== undefined && Context.getOrUndefined(rpc.annotations, OpenRpc.Errors) === undefined && hasRpcError(Rpc.exitSchema(rpc).error.ast) ? { ...method, errors: Array.unionWith(method.errors ?? [], RpcError.openRpcErrors, (left, right) => left.code === right.code) } : method;
+                      }),
+                  }
+                : spec,
+        ));
     }
 
     // --- [SERVERS]

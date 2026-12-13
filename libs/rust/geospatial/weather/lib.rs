@@ -305,13 +305,13 @@ where S: Clone {
 
 fn instant<D>(run: &[Hour], node: impl Fn(&Hour) -> i128, gap: SignedDuration, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>) -> impl FnMut(i128) -> Option<Quantity<D, SI<f64>, f64>>
 where D: si::Dimension + ?Sized {
-    let mut following = run.iter().enumerate().filter_map(move |(index, hour)| field(hour).map(|quantity| (index, node(hour), quantity))).peekable();
-    let mut earlier = None;
+    let samples = run.iter().enumerate().filter_map(move |(index, hour)| field(hour).map(|quantity| (index, node(hour), quantity)));
+    let mut brackets = iter::once(None).chain(samples.map(Some)).chain(iter::once(None)).tuple_windows().peekable();
     let gap = gap.as_nanos() * 2;
     move |at| {
-        earlier = following.peeking_take_while(|&(_, time, _)| time < at).last().or(earlier);
+        _ = brackets.peeking_take_while(|&(_, next)| next.is_some_and(|(_, time, _)| time < at)).last();
         let near = |time: i128| (time - at).abs() <= gap;
-        match (earlier, following.peek().copied()) {
+        match brackets.peek().copied()? {
             (None, None) => None,
             (_, Some((_, time, later))) if time <= at => Some(later),
             (Some((before, earlier_time, earlier)), Some((after, later_time, later))) => (after == before + 1 || later_time - earlier_time <= gap).then(|| {

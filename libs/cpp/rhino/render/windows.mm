@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <utility>
 
 #include "rhino/core/boundary.hpp"
@@ -86,34 +87,36 @@ auto layout(const rasm_rhino_pixel_buffer& buffer, ON_2iSize extent, unsigned in
         });
 }
 
-auto read_pixels(const IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino_pixel_buffer& buffer, std::span<std::uint8_t> pixels) -> std::expected<void, Refusal> {
+template <typename Byte>
+auto transfer_pixels(auto& channel, const rasm_rhino_pixel_buffer& buffer, std::span<Byte> pixels) -> std::expected<void, Refusal> {
     return layout(buffer, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) {
         const auto [left, top, width, height] = buffer.region;
-        return require(channel.GetValueRect(left, top, width, height, stride, pixel_order(channel.Id()), pixels.data()), Refusal::declined);
+        const auto order = pixel_order(channel.Id());
+        if constexpr (std::is_const_v<Byte>) {
+            return require(channel.SetValueRect(left, top, width, height, stride, order, pixels.data()), Refusal::declined);
+        } else {
+            return require(channel.GetValueRect(left, top, width, height, stride, order, pixels.data()), Refusal::declined);
+        }
     });
 }
 
-auto read_pixels(const IRhRdkPostEffectPipeline::IChannel& channel, const rasm_rhino_pixel_buffer& buffer, std::span<std::uint8_t> pixels) -> std::expected<void, Refusal> {
-    return present(channel.CPU(), Refusal::unsupported).and_then([&](const IRhRdkRenderWindow::IChannelEx& cpu) { return read_pixels(cpu, buffer, pixels); });
-}
-
-auto read_channel(const auto* channel, const rasm_rhino_pixel_buffer* buffer, std::uint8_t* pixels) noexcept -> rasm_rhino_status {
-    return boundary([pixels](const auto& held,
-                        const rasm_rhino_pixel_buffer& output) { return elements_of(pixels, output.count).and_then([&](std::span<std::uint8_t> bytes) { return read_pixels(held, output, bytes); }); },
-        borrowed(channel),
-        borrowed(buffer));
-}
-
-auto write_pixels(IRhRdkRenderWindow::IChannelEx& channel, const rasm_rhino_pixel_buffer& buffer, std::span<const std::uint8_t> pixels) -> std::expected<void, Refusal> {
-    return layout(buffer, {channel.Width(), channel.Height()}, channel.PixelSize()).and_then([&](int stride) {
-        const auto [left, top, width, height] = buffer.region;
-        return require(channel.SetValueRect(left, top, width, height, stride, pixel_order(channel.Id()), pixels.data()), Refusal::declined);
-    });
+auto transfer_pixels(const IRhRdkPostEffectPipeline::IChannel& channel, const rasm_rhino_pixel_buffer& buffer, std::span<std::uint8_t> pixels) -> std::expected<void, Refusal> {
+    return present(channel.CPU(), Refusal::unsupported).and_then([&](const IRhRdkRenderWindow::IChannelEx& cpu) { return transfer_pixels(cpu, buffer, pixels); });
 }
 
 auto use_channel(IRhRdkRenderWindow& window, const ON_UUID& id, auto operate) -> std::expected<void, Refusal> {
     const auto held = std::unique_ptr<IRhRdkRenderWindow::IChannel, decltype([](IRhRdkRenderWindow::IChannel* opened) static { opened->Close(); })>{window.OpenChannel(id)};
-    return present(static_cast<IRhRdkRenderWindow::IChannelEx*>(held.get()), Refusal::missing).and_then(std::move(operate));
+    return present(dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get()), Refusal::missing).and_then(std::move(operate));
+}
+
+auto transfer_pixels(IRhRdkRenderWindow& window, const rasm_rhino_pixel_buffer& buffer, auto pixels, const ON_UUID& id) -> std::expected<void, Refusal> {
+    return use_channel(window, id, [&](IRhRdkRenderWindow::IChannelEx& held) { return transfer_pixels(held, buffer, pixels); });
+}
+
+auto transfer_channel(auto channel, std::optional<const rasm_rhino_pixel_buffer&> buffer, auto bytes_of, const auto... context) noexcept -> rasm_rhino_status {
+    return boundary([&](auto& target, const rasm_rhino_pixel_buffer& spec) { return bytes_of(spec.count).and_then([&](auto bytes) { return transfer_pixels(target, spec, bytes, context...); }); },
+        channel,
+        buffer);
 }
 
 auto copy_overlay(const CRhinoDib& dib, std::span<std::uint8_t> pixels, std::size_t stride, std::size_t components) -> void {
@@ -177,7 +180,7 @@ auto run_effects(IRhRdkRenderWindow& window, const rasm_rhino_effect_run& spec, 
             return present(pipeline.get(), Refusal::missing)
                 .and_then([&](IRhRdkPostEffectPipeline& held) { return require(held.Execute(region, spec.rendering, context, histograms), Refusal::declined); })
                 .and_then([&] { return present(pipeline->GetChannelForRead(result, 0U), Refusal::missing); })
-                .and_then([&](const IRhRdkPostEffectPipeline::IChannel& read) { return read_pixels(read, output, pixels); });
+                .and_then([&](const IRhRdkPostEffectPipeline::IChannel& read) { return transfer_pixels(read, output, pixels); });
         });
 }
 
@@ -231,36 +234,22 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_channel_add(void* window, 
 }
 
 extern "C" rasm_rhino_status rasm_rhino_render_window_channel_read(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
-    return boundary(
-        [id = std::bit_cast<ON_UUID>(channel), pixels](IRhRdkRenderWindow& target, const rasm_rhino_pixel_buffer& spec) {
-            return elements_of(pixels, spec.count).and_then([&](std::span<uint8_t> output) {
-                return use_channel(target, id, [&](const IRhRdkRenderWindow::IChannelEx& held) { return read_pixels(held, spec, output); });
-            });
-        },
-        borrowed(static_cast<IRhRdkRenderWindow*>(window)),
-        borrowed(buffer));
+    return transfer_channel(borrowed(static_cast<IRhRdkRenderWindow*>(window)), borrowed(buffer), std::bind_front(elements_of<std::uint8_t>, pixels), std::bit_cast<ON_UUID>(channel));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_render_window_channel_write(void* window, rasm_rhino_uuid channel, const rasm_rhino_pixel_buffer* buffer, const uint8_t* pixels) noexcept {
-    return boundary(
-        [id = std::bit_cast<ON_UUID>(channel), pixels](IRhRdkRenderWindow& target, const rasm_rhino_pixel_buffer& spec) {
-            return elements_of(pixels, spec.count).and_then([&](std::span<const uint8_t> input) {
-                return use_channel(target, id, [&](IRhRdkRenderWindow::IChannelEx& held) { return write_pixels(held, spec, input); });
-            });
-        },
-        borrowed(static_cast<IRhRdkRenderWindow*>(window)),
-        borrowed(buffer));
+    return transfer_channel(borrowed(static_cast<IRhRdkRenderWindow*>(window)), borrowed(buffer), std::bind_front(elements_of<const std::uint8_t>, pixels), std::bit_cast<ON_UUID>(channel));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_render_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
     const auto* const opened = static_cast<const IRhRdkRenderWindow::IChannel*>(channel);
-    return read_channel(static_cast<const IRhRdkRenderWindow::IChannelEx*>(opened), buffer, pixels);
+    return transfer_channel(borrowed(dynamic_cast<const IRhRdkRenderWindow::IChannelEx*>(opened)), borrowed(buffer), std::bind_front(elements_of<std::uint8_t>, pixels));
 }
 
 // --- [EFFECTS] -------------------------------------------------------------------------
 
 extern "C" rasm_rhino_status rasm_rhino_post_effect_channel_read(const void* channel, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {
-    return read_channel(static_cast<const IRhRdkPostEffectPipeline::IChannel*>(channel), buffer, pixels);
+    return transfer_channel(borrowed(static_cast<const IRhRdkPostEffectPipeline::IChannel*>(channel)), borrowed(buffer), std::bind_front(elements_of<std::uint8_t>, pixels));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_render_effects_run(void* window, const rasm_rhino_effect_run* run, const rasm_rhino_pixel_buffer* buffer, uint8_t* pixels) noexcept {

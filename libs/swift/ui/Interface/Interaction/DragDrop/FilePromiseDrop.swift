@@ -113,7 +113,12 @@ public final class FilePromise: NSFilePromiseProvider {
         case (false, _), (_, ""), (_, "."), (_, ".."): return nil
         case (_, let name) where name.contains("/") || name.utf8.contains(0): return nil
         default:
-            writer = Writer(fileName: fileName) { url in Result { () throws(Failure) in try write(url) }[case: \.failure] }
+            writer = Writer(fileName: fileName) { url in
+                do throws(Failure) {
+                    try write(url)
+                    return nil
+                } catch { return error }
+            }
             super.init()
             fileType = contentType.identifier
             delegate = writer

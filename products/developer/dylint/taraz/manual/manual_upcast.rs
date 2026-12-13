@@ -2,21 +2,30 @@ use core::iter;
 
 use clippy_utils::{peel_blocks, sym};
 use itertools::Itertools as _;
+use rustc_attr_ir::RustcVersion;
 use rustc_data_structures::fx::FxBuildHasher;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{TraitItem, TraitItemKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::adjustment::{Adjust, PointerCoercion};
-use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredicateStableCmpExt as _, Interner as _, Ty, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, CallerBoundsIterator as _, Clause, ExistentialPredicateStableCmpExt as _, Interner as _, Ty, TyCtxt, TypingEnv, Unnormalized};
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 use rustc_type_ir::elaborate::{elaborate, supertraits};
 
-use crate::{emit, expanded_externally, exported, parameter, pointee};
+use crate::{Gate, emit, expanded_externally, exported, parameter, pointee};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
+pub(crate) struct Pass {
+    dynamic: Gate,
+}
+
+lint!(Pass; MANUAL_UPCAST: "trait methods returning `self` as an object of a supertrait or of `Any`");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { dynamic: Gate::language(tcx, msrv, sym::trait_upcasting) } }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,7 +67,9 @@ fn upcast(cx: &LateContext<'_>, method: LocalDefId) -> Option<DefId> {
     let obligations = ObligationCtxt::new(&infcx);
     let cause = ObligationCause::dummy();
     let declared = obligations.normalize(&cause, param_env, Unnormalized::new(declared));
-    let ty::Dynamic(bounds, ..) = pointee(cx, declared.output()).kind() else { return None };
+    let ty::Dynamic(bounds, ..) = pointee(cx, declared.output()).kind() else {
+        return None;
+    };
     let supertrait = bounds.principal_def_id()?;
     let inherited = tcx.supertrait_def_ids(subtrait).any(|ancestor| ancestor == supertrait);
     let sized = tcx.generics_require_sized_self(method_id);
@@ -125,11 +136,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_trait_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx TraitItem<'tcx>) {
         if let TraitItemKind::Fn(signature, _) = item.kind
             && !expanded_externally(cx, item.span)
+            && let sized = cx.tcx.generics_require_sized_self(item.owner_id.to_def_id())
+            && (sized || self.dynamic.open())
             && let Some(upcast) = upcast(cx, item.owner_id.def_id)
         {
             let (method, subtrait) = (item.ident, cx.tcx.item_name(cx.tcx.parent(item.owner_id.to_def_id())));
             let supertrait = cx.tcx.item_name(upcast);
-            let (message, help) = if cx.tcx.generics_require_sized_self(item.owner_id.to_def_id()) {
+            let (message, help) = if sized {
                 (
                     format!("`{method}` returns `self` as `dyn {supertrait}`, which an unsizing coercion converts"),
                     format!("delete the method and coerce the receiver to `dyn {supertrait}` at each call site"),
@@ -137,7 +150,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             } else {
                 (
                     format!("`{method}` returns `self` as `dyn {supertrait}`, which trait upcasting converts from `dyn {subtrait}`"),
-                    format!("delete the method and coerce `dyn {subtrait}` to `dyn {supertrait}` at each call site"),
+                    format!("delete the method and coerce `dyn {subtrait}` to `dyn {supertrait}` at each call site{}", self.dynamic),
                 )
             };
             emit(cx, MANUAL_UPCAST, item.hir_id(), signature.decl.output.span(), message, |diag| _ = diag.help(help));

@@ -65,6 +65,15 @@ fn decoded(event: Event) -> String { event.service }
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 fn main() {
+    let outputs: [Option<u16>; 2] = [None, Some(128)]; //~ restated_constant infer the length
+    let borrowed: &[Option<u16>; 2] = &[Some(256), None]; //~ restated_constant infer the length
+    let repeated: [Option<u16>; 3] = [None; 3]; //~ restated_constant infer the length
+    let inferred: [Option<u16>; 3] = [None; _];
+    const WIDTH: usize = 3;
+    let named: [Option<u16>; WIDTH] = [None; WIDTH];
+    let selected: [Option<u16>; 4] = core::array::from_fn(|_| None);
+    black_box((outputs, borrowed, repeated, inferred, named, selected));
+
     let meter = NoopMeterProvider::new().meter("fixture");
     black_box((ENDPOINT_LABEL, endpoint(), attribute(), instrument(&meter), located(&expanded(), "service.version"), labelled("code.file.path")));
     black_box((moved(), unloaded(), worded(), derived(), decoded));

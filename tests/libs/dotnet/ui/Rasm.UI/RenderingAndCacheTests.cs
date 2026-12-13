@@ -14,6 +14,8 @@ using Xunit.Sdk;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class RenderingAndCacheTests {
@@ -72,6 +74,65 @@ public sealed class RenderingAndCacheTests {
         Fin<Unit> retained = cache.Retain(mounted.Scene, [], 1f);
         Assert.True(retained.IsSucc);
         Assert.True(cache.Art(mounted.Scene.Layout, art).IsSome);
+    }
+
+    [Fact]
+    public void PlotPaintCachesSeparateTheRampsOfIdenticalMarks() {
+        using Shaping shaping = new();
+        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
+        SKImageInfo info = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
+        using SKSurface surface = SKSurface.Create(info);
+        using PaintCache cache = new(info, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        Host host = CoreStateTests.DefaultHost(size: info.Size);
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size));
+        Context context = new(SKMatrix.Identity, cache.Palettes);
+        float[] values = [0f, 1f];
+        Figure.Field field = Figure.Field.Validated(2, 1, new Samples(values)).ThrowIfFail();
+        Figure.Points points = new([new Vector2(0.25f, 0.5f), new Vector2(0.75f, 0.5f)]) { Values = field.Values };
+
+        Assert.Equal((SKColors.Red, SKColors.Red), Render(SKColors.Red));
+        Assert.Equal((SKColors.Blue, SKColors.Blue), Render(SKColors.Blue));
+
+        (SKColor Field, SKColor Point) Render(SKColor rampColor) {
+            StyleSheet sheet = new(HashMap((StyleRole.Series, new ViewStyle {
+                Scale = new ColorRamp.Stepped([new Stop(new ColorValue.Fixed(((SKColorF)rampColor).ToUnicolour()), Fraction.MinValue)]),
+                Strokes = Seq(new Stroke(new ColorValue.Host(Token.CanvasText))),
+                Metrics = HashMap((Metric.Stroke, 12f)),
+            })));
+            return (Pixel(field), Pixel(points));
+
+            SKColor Pixel(Figure figure) {
+                Mount mount = Mount.Create(host, sheet, new View.Mark(figure) { Role = StyleRole.Series }, shaping).ThrowIfFail();
+                using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
+                surface.Canvas.Clear(SKColors.Transparent);
+                Marks.Mark(surface.Canvas, new Painter.Pass(cache, mount, [], Duration.Zero), mount.Scene.Layout, context, figure, frame);
+                using SKPixmap pixels = surface.PeekPixels();
+                return pixels.GetPixelColor(16, 32);
+            }
+        }
+    }
+
+    [Fact]
+    public void PathLabelCachePositionsSharedTypesettingAtEachOffset() {
+        using Shaping shaping = new();
+        SKImageInfo info = new(128, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using SKSurface surface = SKSurface.Create(info);
+        using PaintCache cache = new(info, new SKSurfaceProperties(SKPixelGeometry.Unknown), shaping, None);
+        Figure.Label label = new(new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]), ["Ink"]);
+        Mount mount = Mount.Create(CoreStateTests.DefaultHost(size: info.Size), StyleSheet.Base, new View.Mark(label) { Role = StyleRole.Label }, shaping).ThrowIfFail();
+        using Slot<OutlineKey, Outline> outlines = mount.Scene.Outlines;
+        LayoutNode.Text layout = Assert.IsType<LayoutNode.Text>(mount.Scene.Layout);
+        Context context = new(SKMatrix.Identity, cache.Palettes) { Plot = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size)) };
+        Painter.Pass pass = new(cache, mount, [], Duration.Zero);
+        const float advance = 40f;
+
+        Marks.Label(surface.Canvas, pass, layout, context, label, SKColors.Black);
+        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = advance }, SKColors.Black);
+        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = info.Width + advance }, SKColors.Black);
+
+        float[] left = [.. cache.Labels.Values.Somes().Map(static blob => blob.Bounds.Left).Order()];
+        Assert.Equal(2, left.Length);
+        Assert.Equal(advance, left[1] - left[0], tolerance: 0.25f);
     }
 
     // --- [CAPTURE]

@@ -8,7 +8,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
-using Rasm.Rhino.Persistence;
+using Rasm.RhinoCommon.Persistence;
 using Rhino.Render.PostEffects;
 using UnitsNet;
 using Xunit;

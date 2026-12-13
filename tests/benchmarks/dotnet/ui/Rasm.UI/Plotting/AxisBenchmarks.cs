@@ -1,5 +1,6 @@
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
+using NodaTime;
 using Rasm.Benchmarking;
 using Rasm.UI.Plotting;
 

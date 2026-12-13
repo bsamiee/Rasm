@@ -9,7 +9,6 @@ use parlance::{FontFamily, GenericFamily};
 use rasm_drafting::notation::{Decimal, Increment, Subdivision};
 use rasm_drafting::{Arrowhead, DraftingError, Head, IncludedAngle, IncludedAngleError, Lettering, Style, Terminator, Typesetter, leaders};
 use rasm_drawing::{Color, Element, GlyphRun, LineworkError, Path, Pen, PositiveLength, PositiveLengthError, Region, ResolutionError};
-use rust_decimal::Decimal as Dec;
 use typed_floats::tf64::PositiveFinite;
 use typed_floats::{InvalidNumber, as_const};
 use uom::si::angle::degree;
@@ -124,9 +123,12 @@ fn default_style() -> Result<Style, Failure> {
     let head = Head::Arrow { angle: IncludedAngle::try_new(Angle::new::<degree>(20.0))?, arrowhead: Arrowhead::Filled };
     let terminator = Terminator { size: as_const!(PositiveFinite, 2.5), head, pen: pen.clone() };
     let lettering = Lettering { family: FontFamily::Single(GenericFamily::SansSerif.into()), size: as_const!(StrictlyPositiveFinite, 2.5), color: pen.color.clone(), .. };
-    let linear =
-        rasm_drafting::notation::Linear::Decimal { unit: rasm_drafting::notation::Unit::<Length>::new::<millimeter>(), decimal: Decimal { increment: Increment::try_new(Dec::new(1, 1))?, .. }, .. };
-    let angular = rasm_drafting::notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: Decimal { increment: Increment::try_new(Dec::ONE)?, .. } };
+    let linear = rasm_drafting::notation::Linear::Decimal {
+        unit: rasm_drafting::notation::Unit::<Length>::new::<millimeter>(),
+        decimal: Decimal { increment: Increment::try_new(rust_decimal::Decimal::new(1, 1))?, .. },
+        ..
+    };
+    let angular = rasm_drafting::notation::Angular::Sexagesimal { subdivision: Subdivision::Minute, decimal: Decimal { increment: Increment::try_new(rust_decimal::Decimal::ONE)?, .. } };
     Ok(Style {
         pen,
         lettering,

@@ -1,7 +1,10 @@
 #![no_std]
-#![cfg_attr(dylint_lib = "taraz", allow(manual_retain_back, manual_vec_from_fn, single_reader, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
+#![cfg_attr(
+    dylint_lib = "taraz",
+    allow(manual_retain_back, manual_vec_from_fn, single_reader, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures")
+)]
 
-extern crate std as host;
+extern crate std as host; //~ needless_import_rename
 
 use core::hint::black_box;
 

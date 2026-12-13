@@ -1,23 +1,25 @@
-import { Match, Predicate, Schema } from 'effect';
+import { Predicate, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Aggregate = Schema.Struct({ errors: Schema.Array(Schema.Unknown) });
-const Filed = Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown]);
-const Caused = Schema.Struct({ cause: Schema.Unknown });
-const Stated = Schema.Struct({ message: Schema.String });
+const isAggregate = Schema.is(Schema.Struct({ errors: Schema.Array(Schema.Unknown) }));
+const isFiled = Schema.is(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown]));
+const isCaused = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
+const isStated = Schema.is(Schema.Struct({ message: Schema.String }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const raised = (value: unknown): readonly unknown[] =>
-    Match.value(value).pipe(
-        Match.when(Schema.is(Aggregate), ({ errors }) => errors.flatMap((entry) => raised(Schema.is(Filed)(entry) ? entry[1] : entry))),
-        Match.when(Schema.is(Caused), (error) => [error, ...raised(error.cause)]),
-        Match.when(Predicate.isObject, (error) => [error]),
-        Match.orElse(() => []),
-    );
-
-const refused = (refusal: RegExp | Schema.Constraint) => (error: unknown) => raised(error).some(Predicate.isRegExp(refusal) ? (each) => Schema.is(Stated)(each) && refusal.test(each.message) : Schema.is(refusal));
+const refused = (refusal: RegExp | Schema.Constraint) => {
+    const matches = Predicate.isRegExp(refusal) ? (error: unknown) => isStated(error) && error.message.search(refusal) !== -1 : Schema.is(refusal);
+    return (error: unknown): boolean => {
+        const seen = new WeakSet<object>();
+        const visit = (value: unknown): boolean => {
+            const marked = Predicate.isObject(value) && !seen.has(value) ? seen.add(value) : undefined;
+            return marked !== undefined && (isAggregate(value) ? value.errors.some((entry) => visit(isFiled(entry) ? entry[1] : entry)) : matches(value) || (isCaused(value) && visit(value.cause)));
+        };
+        return visit(error);
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

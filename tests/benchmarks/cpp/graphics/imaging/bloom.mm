@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
+#include <variant>
 #include <vector>
 
 #include "cases.hpp"
@@ -18,7 +19,6 @@ namespace {
 
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -63,7 +63,7 @@ auto planes_of(const Compute_harness& harness, std::span<const Extent> extents) 
                 const auto frame = [&](id<MTLTexture> source) {
                     const auto finer = [&](std::size_t at) { return at == 0U ? source : pyramid[at - 1U]; };
                     const auto blended = [&](std::size_t at) { return at == 0U ? target : at == levels ? pyramid[levels - 1U] : blends[at - 1U]; };
-                    return std::views::indices(2U * levels) | std::views::transform([&](std::size_t pass) -> Step {
+                    return std::views::indices(2U * levels) | std::views::transform([&](std::size_t pass) -> std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy> {
                         const auto at = pass < levels ? pass : 2U * levels - 1U - pass;
                         return pass < levels ? Dispatch{.entry = "bloom_downsample",
                                                    .grid = extents[at].size(),

@@ -10,8 +10,8 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
 
@@ -94,7 +94,7 @@ def widened(camera: bpy.types.Camera, factor: float) -> Option[Snapshot]:
     return Some(Snapshot.of(bpy.types.Camera, {**values, ("shift_x",): camera.shift_x / factor, ("shift_y",): camera.shift_y / factor}))
 
 
-def framed(item: bpy.types.Object, coordinates: npt.NDArray[np.float32], depsgraph: bpy.types.Depsgraph) -> Outcome[None]:
+def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgraph: bpy.types.Depsgraph) -> Outcome[None]:
     """Fits camera and clip planes to at least two finite world points, returning coordinate, native range, or host refusal faults."""
     matrix = item.matrix_world.copy()
     frame = matrix.normalized()
@@ -113,7 +113,10 @@ def framed(item: bpy.types.Object, coordinates: npt.NDArray[np.float32], depsgra
         scaled = camera.type == "ORTHO"
 
         def wrote() -> None:
-            camera.clip_start, camera.clip_end = (float(np.nextafter(np.float32(span[0]), np.float32(clips[0].hard_min))), float(np.nextafter(np.float32(span[1]), np.float32(clips[1].hard_max))))
+            camera.clip_start, camera.clip_end = (
+                float(numpy.nextafter(numpy.float32(span[0]), numpy.float32(clips[0].hard_min))),
+                float(numpy.nextafter(numpy.float32(span[1]), numpy.float32(clips[1].hard_max))),
+            )
             if scaled:
                 camera.ortho_scale = scale
 
@@ -126,15 +129,17 @@ def framed(item: bpy.types.Object, coordinates: npt.NDArray[np.float32], depsgra
         ).bind(lambda _: catch(wrote, exception=RuntimeError)().map_error(partial(Fault.of, Refusal.REFUSED, item)))
 
     def shifted(camera: bpy.types.Camera, points: tuple[Vector, ...], scale: float, view: Matrix) -> Outcome[None]:
-        axis = np.asarray(view, np.float64)[2, :3]
-        backward = np.asarray(frame)[:3, 2].astype(np.float64)
-        clearance = float(np.nextafter(np.float32(clips[0].hard_min), np.float32(np.inf)))
+        axis = numpy.asarray(view, numpy.float64)[2, :3]
+        backward = numpy.asarray(frame)[:3, 2].astype(numpy.float64)
+        clearance = float(numpy.nextafter(numpy.float32(clips[0].hard_min), numpy.float32(numpy.inf)))
         if displacement := max(0.0, clearance - min(-(view @ point).z for point in points)) / float(axis @ backward):
-            translated = np.asarray(matrix.translation, np.float64) + backward * displacement
-            matrix.translation = Vector(np.where(axis == 0.0, translated, np.nextafter(translated.astype(np.float32), np.copysign(np.float32(np.inf), axis).astype(np.float32))).tolist())
+            translated = numpy.asarray(matrix.translation, numpy.float64) + backward * displacement
+            matrix.translation = Vector(
+                numpy.where(axis == 0.0, translated, numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))).tolist()
+            )
         return clipped(camera, points, scale)
 
-    def fitted(camera: bpy.types.Camera, points: npt.NDArray[np.float32], fit: tuple[Vector, float]) -> Outcome[None]:
+    def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32], fit: tuple[Vector, float]) -> Outcome[None]:
         location, scale = fit
         matrix.translation = location
         return (
@@ -146,7 +151,7 @@ def framed(item: bpy.types.Object, coordinates: npt.NDArray[np.float32], depsgra
     points = (
         catch(coordinates.reshape, exception=ValueError)(-1, 3)
         .map_error(partial(Fault.of, Reason.OUTSIDE, f"{item!r} framing", member="triples of world coordinates"))
-        .filter_with(lambda points: len(points) > 1 and bool(np.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
+        .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
     return paired(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(
         lambda values: (
@@ -164,9 +169,9 @@ def camera_frame(scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.typ
         for corner in lens.view_frame(scene=scene)
     )
     return (
-        Some(np.asarray(tuple(point.to_tuple() for corner in corners for point in corner.to_list()), np.float64).reshape(-1, 2))
+        Some(numpy.asarray(tuple(point.to_tuple() for corner in corners for point in corner.to_list()), numpy.float64).reshape(-1, 2))
         .filter(lambda points: 0 < len(points) == len(corners))
-        .map(lambda points: (np.maximum(points.min(axis=0), (bounds.x, bounds.y)), np.minimum(points.max(axis=0), (bounds.x + bounds.width, bounds.y + bounds.height))))
+        .map(lambda points: (numpy.maximum(points.min(axis=0), (bounds.x, bounds.y)), numpy.minimum(points.max(axis=0), (bounds.x + bounds.width, bounds.y + bounds.height))))
         .map(lambda ends: Rect(x=float(ends[0][0]), y=float(ends[0][1]), width=float(ends[1][0] - ends[0][0]), height=float(ends[1][1] - ends[0][1])))
         .filter(lambda rect: rect.width > 0.0 and rect.height > 0.0)
     )

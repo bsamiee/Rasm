@@ -1,6 +1,6 @@
 #![no_std]
 
-extern crate self as std;
+extern crate self as std; //~ needless_import_rename
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

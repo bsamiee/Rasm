@@ -212,9 +212,7 @@ where R: Read + Seek + 'static {
     stream.rewind().map_err(unread)?;
     match signature {
         [b'A', b'C'] => default_encoding.into_iter().try_fold(DwgReader::from_stream_with_options(stream, options), DwgReader::with_r12_code_page).and_then(|mut reader| {
-            if let Some(progress) = progress {
-                reader.set_progress_callback(progress);
-            }
+            progress.into_iter().for_each(|progress| reader.set_progress_callback(progress));
             reader.read_with_stats()
         }),
         _ => DxfReader::from_reader(stream).and_then(|reader| reader.with_configuration(DxfReaderConfiguration { failsafe: options.failsafe, default_encoding }).read_with_stats()),

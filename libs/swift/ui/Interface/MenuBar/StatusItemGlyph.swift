@@ -40,8 +40,6 @@ private enum StatusItemGlyphMetrics {
 }
 
 public struct StatusItemGlyphSpec: Hashable, Sendable {
-    public static let defaultPointSize = StatusItemGlyphMetrics.defaultPointSize
-
     public let pointWidth: CGFloat
     public let pointHeight: CGFloat
     public let symbol: SystemSymbol?
@@ -61,9 +59,9 @@ public struct StatusItemGlyphSpec: Hashable, Sendable {
         pointSize: CGSize? = nil, symbolName: String? = nil, symbol: SystemSymbol? = nil, resource: ImageResource? = nil, baseImage: NSImage? = nil, badge: StatusItemGlyphBadge? = nil,
         hasStatusDot: Bool = false, stackedLines: StatusItemStackedLines? = nil, sparklineValues: [Double] = [], isTemplate: Bool = true
     ) {
-        let proposedSize = pointSize ?? Self.defaultPointSize
-        self.pointWidth = proposedSize.width.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.width) : Self.defaultPointSize.width
-        self.pointHeight = proposedSize.height.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.height) : Self.defaultPointSize.height
+        let proposedSize = pointSize ?? StatusItemGlyphMetrics.defaultPointSize
+        self.pointWidth = proposedSize.width.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.width) : StatusItemGlyphMetrics.defaultPointSize.width
+        self.pointHeight = proposedSize.height.isFinite ? max(StatusItemGlyphMetrics.minimumDimension, proposedSize.height) : StatusItemGlyphMetrics.defaultPointSize.height
         self.symbol = symbol ?? symbolName.map { SystemSymbol($0) }
         self.resource = resource
         self.baseImage = baseImage

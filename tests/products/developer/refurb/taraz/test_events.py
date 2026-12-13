@@ -5,7 +5,6 @@ from sys import getrecursionlimit
 from textwrap import dedent
 
 from mypy.nodes import ArgKind, CallExpr, MemberExpr, NameExpr, OpExpr, StrExpr
-import pytest
 from refurb_taraz.events import check, ErrorLostLogField
 from refurb_taraz.findings import fullname
 import structlog
@@ -31,6 +30,8 @@ CASES = frozendict(
             logger.bind(issued=issued)  # expect: TRZ103 `bind` "discards"
             logger.info("Queue sent", issued=issued)
             logger.bind(issued=issued).info("Queue sent")
+            logger.info("Queue" + " sent")
+            logger.info("Queue %s" % "sent")
     """),
     unpacked=LOGGER
     + dedent("""\
@@ -80,7 +81,6 @@ CASES = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["direct", "unpacked", "aliased", "rebound"])
 def test_a_log_field_lost_to_event_text_a_positional_value_or_a_discarded_binding_reports(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """f-string and `%` events report as formatted text, values past the event as positional arguments, and a discarded `bind` as discarded.
 

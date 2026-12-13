@@ -11,7 +11,7 @@ namespace Darkroom.Catalog;
 
 internal sealed record ParticleField(
     PointCells Cells, int Layers, Angle Heading, float Speed, NoiseBasis Basis, ShortSideLength Eddy, float Evolution, float Depth, float DepthVariation, float Focus, Iris Aperture,
-    float Fringe, Duration Shutter, float Fade, bool Covering, Seq<RampStop> Coating, Seq<RampStop> Colors, Blackbody Emission, float Incandescence,
+    float Fringe, NodaTime.Duration Shutter, float Fade, bool Covering, Seq<RampStop> Coating, Seq<RampStop> Colors, Blackbody Emission, float Incandescence,
     float Twinkle, float TwinkleRate, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<ParticleField> {
     public Option<ShortSideLength> Turbulence { get; init; }
     public Option<ShortSideLength> Defocus { get; init; }
@@ -20,7 +20,7 @@ internal sealed record ParticleField(
     public static ParticleField Default { get; } = new(
         new(ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f / 10f), 1f, 2f * 0.2f, 0.5f, 1f, 1f / 1.8f), 4, Angle.FromRadians(double.Atan2(0.5d, 0.4d)),
         24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * (ReferenceFrame.GreaterSide / 2f), NoiseBasis.Perlin.Default, ShortSideLength.Create(ReferenceFrame.GreaterSide / 2f / 1.6f),
-        1.6f * (24f * 0.05f * 0.5f) / 3200f, 4f, 1f, 1f, Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d), 0f, Duration.FromSeconds(0.5d / 24d), 0f, Covering: false, Presets.White,
+        1.6f * (24f * 0.05f * 0.5f) / 3200f, 4f, 1f, 1f, Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d), 0f, NodaTime.Duration.FromSeconds(0.5d / 24d), 0f, Covering: false, Presets.White,
         Presets.White, Blackbody.Default, 0f, 0f, 0f, GeneratedLayer.Added with { Exposure = 2f }, 0, Timing.Default) {
         Turbulence = ShortSideLength.Create(0.12f / 2f * (ReferenceFrame.GreaterSide / 2f)),
         Defocus = ShortSideLength.Create(0.01f * ReferenceFrame.GreaterSide),

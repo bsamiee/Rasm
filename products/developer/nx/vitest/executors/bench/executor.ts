@@ -13,7 +13,7 @@ import { Request } from '#/executors/run/request';
 
 const bench = executor(
     Schema.Struct({
-        ...Struct.omit(Request.Options.fields, ['benchmark']),
+        ...Struct.omit(Request.fields.group.value.fields.options.fields, ['benchmark']),
         outputDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Directory relative to the workspace root where benchmark JSON output is written' }),
         suiteArtifactsDir: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Dedicated directory of provider-written Suite JSON artifacts, cleared before each round and checked against measured task coverage' }),
         ecosystem: executor.defaulted(Schema.NonEmptyString, 'typescript', 'Ecosystem key under baselinesDir (typescript or metadata.host such as adobe)'),

@@ -2,7 +2,7 @@
 
 from functools import partial
 
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.data import filled, pixels
@@ -16,7 +16,7 @@ from rasm.testing.bench import BenchmarkFixture, counted
 
 pytestmark = (
     pytest.mark.usefixtures("release_benchmark_data"),
-    pytest.mark.parametrize(("height", "width"), [pytest.param(512, 512, id="size=512x512"), pytest.param(1080, 1920, id="size=1920x1080"), pytest.param(2160, 3840, id="size=3840x2160")]),
+    pytest.mark.parametrize("height,width", [pytest.param(512, 512, id="size=512x512"), pytest.param(1080, 1920, id="size=1920x1080"), pytest.param(2160, 3840, id="size=3840x2160")]),
 )
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -31,7 +31,7 @@ def test_pixels_read(benchmark: BenchmarkFixture, height: int, width: int) -> No
     read = partial(pixels, image)
 
     plane = settled(benchmark(read))
-    np.testing.assert_array_equal(plane, plate)
+    numpy.testing.assert_array_equal(plane, plate)
     assert datablock_counts() == before
     benchmark.extra_info |= {"digest": digest_array(plane), **counted(read, calls=4)}
 
@@ -45,6 +45,6 @@ def test_pixels_filled(benchmark: BenchmarkFixture, height: int, width: int) -> 
 
     settled(benchmark(fill))
     written = settled(pixels(image))
-    np.testing.assert_array_equal(written, plate[::-1])
+    numpy.testing.assert_array_equal(written, plate[::-1])
     assert datablock_counts() == before
     benchmark.extra_info |= {"digest": digest_array(written), **counted(fill, calls=4)}

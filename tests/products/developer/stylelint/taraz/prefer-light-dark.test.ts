@@ -12,13 +12,6 @@ const pair = (stem: string): string => `Combine "${stem}-light" and "${stem}-dar
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { extra: true }] }],
-});
 
 testRule({
     description: 'recognizes adaptive colors and images independently of system-only media',

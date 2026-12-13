@@ -71,14 +71,16 @@ public abstract partial record NameLayout {
                 .Select(slot => slot.Entry.Match(Some: entry => entry.PadRight(slot.Width, Pad), None: () => new string(Pad, slot.Width))));
         internal override Option<HashMap<NameField, string>> Split(Seq<NameField> fields, string text)
             => from sliced in fields.Init.FoldM(
-                    (Remaining: text, Slices: Seq<(NameField Field, string Value)>()),
-                    (state, field) => (state.Remaining, field.MaxWidth.IfNone(state.Remaining.Length)) switch {
-                        ("", _) => Some(state),
-                        var (rest, width) when rest.Length < width => None,
-                        var (rest, width) => Some((rest[width..], state.Slices.Add((field, rest[..width].TrimEnd(Pad))))),
+                    (Offset: 0, Entries: HashMap<NameField, string>()),
+                    (state, field) => field.MaxWidth.IfNone(text.Length - state.Offset) switch {
+                        _ when state.Offset == text.Length => Some(state),
+                        var width when width > text.Length - state.Offset => None,
+                        var width => text.AsSpan(state.Offset, width).TrimEnd(Pad) switch {
+                            var value => Some((state.Offset + width, value.IsEmpty ? state.Entries : state.Entries.Add(field, value.ToString()))),
+                        },
                     }).As()
                from last in fields.Last
-               select toHashMap(sliced.Slices.Add((last, sliced.Remaining)).Filter(static slice => slice.Value.Length > 0));
+               select sliced.Offset == text.Length ? sliced.Entries : sliced.Entries.Add(last, text[sliced.Offset..]);
     }
 }
 

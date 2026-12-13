@@ -843,7 +843,7 @@ const plugin = Plugin({
 
                           const syncGenerators = schemes.some((scheme) => scheme.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
                           const xcodeRun = { cache: xcodeCacheable, parallelism: false, ...(syncGenerators !== undefined && { syncGenerators }) };
-                          const maxTestResults = Math.max(defaults.length, ...Record.values(plans).map((rows) => rows.length));
+                          const maxTestResults = Record.reduce(plans, defaults.length, (maximum, { length }) => Math.max(maximum, length));
                           const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((packageName) => packageName !== name);
                           const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
                           const codegen = masters.map((folder) => ({

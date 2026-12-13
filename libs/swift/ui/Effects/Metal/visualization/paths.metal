@@ -8,14 +8,6 @@
 
 using namespace metal;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Path_vertex {
-    float4 position [[position]];
-    float2 at;
-    uint index [[flat]];
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto path_tip(const float2 at, const float2 end, const float2 prior, const float2 shape) -> float {
@@ -29,20 +21,17 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[vertex]] auto path_strip_vertex(const device float4* const paths [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint index [[instance_id]])
-    -> Path_vertex {
-    const float4 bounds = paths[index * 7U];
-    const float2 uv = float2(corner & 1U, corner >> 1U);
-    const float2 at = bounds.xy + uv * bounds.zw;
-    return {visualization_clip(at, extent), at, index};
+    -> Visualization_vertex {
+    return rectangle_corner(paths[index * 7U], extent, corner, index);
 }
 
-[[fragment]] auto stroke_draw(const Path_vertex input [[stage_in]],
+[[fragment]] auto stroke_draw(const Visualization_vertex input [[stage_in]],
     const device float4* const paths [[buffer(0)]],
     const device float4* const vertices [[buffer(2)]],
     const texture2d<float> substrate [[texture(0), function_constant(has_dry_substrate)]],
     const constant float4& substrate_bounds [[buffer(3), function_constant(has_dry_substrate)]],
     const constant float2& substrate_height [[buffer(4), function_constant(has_dry_substrate)]]) -> float4 {
-    const device float4* const path = paths + input.index * 7U;
+    const device float4* const path = paths + input.item * 7U;
     const uint2 limits = as_type<uint2>(path[1].xy);
     const float4 style = path[2];
     const float4 tint = path[3];
@@ -52,7 +41,7 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     const float length = vertices[limits.y - 1U].w;
     const float visible = link ? length : length * saturate(style.x);
     const auto threshold_at = [&]() {
-        const float2 page = input.at + path[6].xy;
+        const float2 page = input.local + path[6].xy;
         const float tooth = has_dry_substrate ? dry_tooth(page, substrate, substrate_bounds, substrate_height) : 0.0F;
         return dry_threshold(page, highlight.xy, path[5], path[6], as_type<uint>(style.w), tooth);
     };
@@ -65,8 +54,8 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
             const float fraction = saturate((visible - start.w) / max(end.w - start.w, FLT_MIN));
             const float4 tip = mix(start, end, fraction);
             const float2 offset = tip.xy - start.xy;
-            const float t = saturate(dot(input.at - start.xy, offset) / max(length_squared(offset), FLT_MIN));
-            const float d = field_capsule(input.at, start.xy, tip.xy, start.z, tip.z).distance;
+            const float t = saturate(dot(input.local - start.xy, offset) / max(length_squared(offset), FLT_MIN));
+            const float d = field_capsule(input.local, start.xy, tip.xy, start.z, tip.z).distance;
             const float along = mix(start.w, tip.w, t);
             const float pulse = abs(fract((along - style.w) / max(style.y, FLT_MIN) + 0.5F) - 0.5F) * style.y;
             const float pulse_distance = max(d, pulse - style.z * 0.5F);
@@ -77,14 +66,14 @@ static inline auto path_tip(const float2 at, const float2 end, const float2 prio
     };
     const auto dot_stroke = [&]() {
         const float3 pen = vertices[limits.x].xyz;
-        const float distance = fast::length(input.at - pen.xy) - pen.z;
+        const float distance = fast::length(input.local - pen.xy) - pen.z;
         return float4(distance, INFINITY, dry ? deposit_at(distance, pen.z) : 0.0F, 0.0F);
     };
     const float4 distances = limits.y == limits.x + 1U && style.x > 0.0F ? dot_stroke() : measures(measures, limits.x, float4(INFINITY, INFINITY, 0.0F, 0.0F));
     const auto arrow = [&]() {
         const float4 end = vertices[limits.y - 1U];
         const float4 prior = vertices[limits.y - 2U];
-        return path_tip(input.at, end.xy, prior.xy, float2(path[1].w, path[1].z));
+        return path_tip(input.local, end.xy, prior.xy, float2(path[1].w, path[1].z));
     };
     const float tip = link && limits.y > limits.x + 1U && path[1].z > 0.0F && path[1].w > 0.0F ? arrow() : INFINITY;
     const float4 base = premultiply(tint, dry ? distances.z : sdf_aa_fill(min(distances.x, tip), 1.0F));

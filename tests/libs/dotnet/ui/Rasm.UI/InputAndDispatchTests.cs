@@ -11,6 +11,8 @@ using SkiaSharp;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class InputAndDispatchTests {

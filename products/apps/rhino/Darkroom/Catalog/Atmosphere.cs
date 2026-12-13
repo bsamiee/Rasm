@@ -12,14 +12,14 @@ namespace Darkroom.Catalog;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Fog(NoiseSource Noise, float Variation, Length Start, float Amount, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Fog> {
-    public Option<Length> Attenuation { get; init; }
-    public Option<Length> Cutoff { get; init; }
+internal sealed record Fog(NoiseSource Noise, float Variation, UnitsNet.Length Start, float Amount, Seq<RampStop> Colors, GeneratedLayer Layer, int Seed, Timing Timing) : IPixelStage<Fog> {
+    public Option<UnitsNet.Length> Attenuation { get; init; }
+    public Option<UnitsNet.Length> Cutoff { get; init; }
     public Option<ShortSideLength> Diffusion { get; init; }
 
     public static Fog Default { get; } = new(
-        NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(4f, 0.2f, 2f), 0f, Fractal.Fbm, 0f, 1f)) }, 0f, Length.Zero, 1f,
-        [new(new Unicolour(ColourSpace.Rgb, 0.85098d, 0.85098d, 0.85098d), 0f)], GeneratedLayer.Default, 0, Timing.Default) { Attenuation = Length.FromFeet(100) };
+        NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(4f, 0.2f, 2f), 0f, Fractal.Fbm, 0f, 1f)) }, 0f, UnitsNet.Length.Zero, 1f,
+        [new(new Unicolour(ColourSpace.Rgb, 0.85098d, 0.85098d, 0.85098d), 0f)], GeneratedLayer.Default, 0, Timing.Default) { Attenuation = UnitsNet.Length.FromFeet(100) };
 
     public static Fog Haze { get; } = Default with {
         Attenuation = None,

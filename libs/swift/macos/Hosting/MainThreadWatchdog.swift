@@ -143,7 +143,7 @@ struct MainThreadWatchdog: Sendable {
                         var symbol = unsafe Dl_info()
                         _ = unsafe dladdr(pointer, &symbol)
                         return unsafe symbol
-                    } ?? unsafe Dl_info()
+                    } ?? (unsafe Dl_info())
                 return StackFrame(
                     address: address, symbol: unsafe info.dli_sname.map { name in unsafe String(cString: name) }, image: unsafe info.dli_fname.map { path in unsafe String(cString: path) },
                     offset: unsafe info.dli_saddr.map { start in address - min(address, UInt64(UInt(bitPattern: start))) } ?? 0)

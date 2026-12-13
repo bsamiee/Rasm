@@ -4,7 +4,9 @@
 
 ## [01]-[REASON]
 
-A declaration with one reader makes the reader jump to another line for a value it alone needs. Declarations stay when they carry more than placement: numbers, exports, recursive types, generic interfaces, interfaces using `this`, values with a type annotation or `satisfies`, test tables read by `each` or `for`, and arrays, objects, sets, and schemas read inside a function or loop, which would otherwise rebuild on each call.
+A declaration with one reader makes the reader jump to another line for a value it alone needs. A private type can move into an ordinary type position when its references keep their bindings. Interfaces in heritage clauses, merged declarations, recursive types, and generic conditional types retain their declaration.
+
+Moving an array, object, set, or schema into a function or loop can repeat its construction. Test tables read by `each` or `for`, named numeric constants, and annotated or checked configuration values keep their declarations.
 
 ## [02]-[REFUSED]
 

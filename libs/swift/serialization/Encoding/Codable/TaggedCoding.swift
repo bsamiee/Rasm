@@ -256,10 +256,10 @@ private func invalidPayload(_ value: Any, at path: [any CodingKey]) -> EncodingE
 }
 
 @attached(extension, conformances: Encodable, names: named(encode(to:))) public macro TaggedEncodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
-    #externalMacro(module: "EncodingMacros", type: "TaggedEncodableMacro")
+    #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
 @attached(extension, conformances: Decodable, names: named(init(from:))) public macro TaggedDecodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =
-    #externalMacro(module: "EncodingMacros", type: "TaggedDecodableMacro")
+    #externalMacro(module: "EncodingMacros", type: "TaggedCodableMacro")
 
 /// Encodes the discriminator and payload in one keyed object. Coder key strategies must preserve distinct keys in that object.
 @attached(extension, conformances: Codable, names: named(encode(to:)), named(init(from:))) public macro TaggedCodable(tag: StringCodingKey = .tag, cases: TagCasing = .declared) =

@@ -4,8 +4,8 @@ import itertools
 import pathlib
 
 from expression import NOTHING, Ok, option, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import psdtags
 import PyOpenColorIO
@@ -31,14 +31,14 @@ def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None
     """Dwa.margin follows the exact piecewise formula across level 50 and Storage clips HALF by margin."""
     assert tuple(images.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
 
-    extreme = np.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=np.float32)
+    extreme = numpy.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=numpy.float32)
     half_plain = settled(Storage(depth=Depth.HALF).stored(extreme))
-    np.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
+    numpy.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
 
     dwa50 = images.Dwa(level=50)
     half_dwa = settled(Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme))
     bound = 65504.0 - dwa50.margin
-    np.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
+    numpy.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
 
     assert settled(Storage(depth=Depth.FLOAT).stored(extreme)) is extreme
 
@@ -62,7 +62,7 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
 
 def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_and_codes(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
     """ImageFile writes CICP/colorInteropID tags, falls back via UNTAGGED roles, slices channels, and reads native codes."""
-    plane = np.array([[[0.2, 0.4, 0.6, 1.0], [0.5, 0.25, 0.125, 0.5]], [[0.8, 0.2, 0.1, 0.0], [1.0, 0.5, 0.0, 1.0]]], dtype=np.float32)
+    plane = numpy.array([[[0.2, 0.4, 0.6, 1.0], [0.5, 0.25, 0.125, 0.5]], [[0.8, 0.2, 0.1, 0.0], [1.0, 0.5, 0.0, 1.0]]], dtype=numpy.float32)
 
     png_path = tmp_path / "display.png"
     display_img = ImageFile(pixels=plane, colorspace="sRGB - Display")
@@ -76,18 +76,18 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
     for channels in ((), (2, 0)):
         swapped = settled(read_file(png_path, ocio_config, channels=Some(channels)))
         assert swapped.pixels.shape == (2, 2, len(channels))
-        np.testing.assert_allclose(swapped.pixels[0, 0], plane[0, 0, list(channels)], atol=1.0 / 255.0)
+        numpy.testing.assert_allclose(swapped.pixels[0, 0], plane[0, 0, list(channels)], atol=1.0 / 255.0)
 
     (codes,) = settled(read_codes(png_path)).to_list()
-    assert codes.dtype == np.uint8
-    np.testing.assert_array_equal(codes[1, 0], [204, 51, 26, 0])
+    assert codes.dtype == numpy.uint8
+    numpy.testing.assert_array_equal(codes[1, 0], [204, 51, 26, 0])
 
     exr_path = tmp_path / "scene.exr"
-    hdr_plane = np.full((3, 5, 3), (2.5, 0.18, 0.05), dtype=np.float32)
+    hdr_plane = numpy.full((3, 5, 3), (2.5, 0.18, 0.05), dtype=numpy.float32)
     settled(ImageFile(pixels=hdr_plane, colorspace=REC709_SCENE).written(exr_path, Storage(depth=Depth.FLOAT, compression=Some(Deflate())), {}, ocio_config))
     reloaded_exr = settled(read_file(exr_path, ocio_config))
     assert reloaded_exr.header.get_string_attribute("colorInteropID")
-    np.testing.assert_allclose(reloaded_exr.pixels, hdr_plane, atol=1e-6)
+    numpy.testing.assert_allclose(reloaded_exr.pixels, hdr_plane, atol=1e-6)
     assert settled(read_codes(exr_path)) is NOTHING
 
     untagged_cfg = PyOpenColorIO.Config()
@@ -105,13 +105,13 @@ def test_image_file_roundtrips_png_and_exr_with_tags_untagged_fallback_channels_
 
 def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> None:
     """Zero JPEG generations returns input unchanged; repeated low-quality cycles preserve shape and introduce loss."""
-    rng = np.random.default_rng(12)
-    rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=np.uint8)
-    np.testing.assert_array_equal(settled(images.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
+    rng = numpy.random.default_rng(12)
+    rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=numpy.uint8)
+    numpy.testing.assert_array_equal(settled(images.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
     degraded = settled(images.generations(rgb, quality=15, subsampling="4:2:0", count=4))
     assert degraded.shape == rgb.shape
-    assert degraded.dtype == np.uint8
-    assert not np.array_equal(degraded, rgb)
+    assert degraded.dtype == numpy.uint8
+    assert not numpy.array_equal(degraded, rgb)
 
 
 # --- [DOCUMENTS_AND_DNG]
@@ -120,10 +120,10 @@ def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> No
 def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
     """Layered TIFF round-trips composite, mask channel, nested group dividers, and Unicode layer names via psdtags."""
     h, w = 4, 6
-    color = np.full((h, w, 3), 200, dtype=np.uint8)
-    alpha = np.full((h, w), 255, dtype=np.uint8)
-    mask = np.full((h, w), 128, dtype=np.uint8)
-    composite = np.concatenate((color, alpha[..., None]), axis=-1)
+    color = numpy.full((h, w, 3), 200, dtype=numpy.uint8)
+    alpha = numpy.full((h, w), 255, dtype=numpy.uint8)
+    mask = numpy.full((h, w), 128, dtype=numpy.uint8)
+    composite = numpy.concatenate((color, alpha[..., None]), axis=-1)
 
     doc = Document(
         layers=(
@@ -140,7 +140,7 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
     with tifffile.TiffFile(out) as tif:
         page = tif.pages[0]
         assert isinstance(page, tifffile.TiffPage)
-        np.testing.assert_array_equal(page.asarray(), composite)
+        numpy.testing.assert_array_equal(page.asarray(), composite)
         source_tag = page.tags["ImageSourceData"].value
         parsed = psdtags.TiffImageSourceData.frombytes(source_tag)
         unicode_names = [next(item.value for item in layer.info if isinstance(item, psdtags.PsdString)) for layer in parsed.layers.layers]
@@ -152,7 +152,7 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
 def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
     """LinearRaw DNG writes DNGVersion, inverted ColorMatrix1, exposure, and optics tags, and refuses singular bases."""
     rec_basis = settled(basis(ocio_config, REC709_SCENE))
-    frame = np.full((4, 6, 3), 0.18, dtype=np.float32)
+    frame = numpy.full((4, 6, 3), 0.18, dtype=numpy.float32)
     raw = LinearRaw(make="Rasm", model="VirtualCam", exposure=1.5, optics=Some(Optics(focal_length=0.05, f_number=2.8)))
     dng_path = tmp_path / "frame.dng"
     assert settled(raw.written(dng_path, frame, rec_basis)) == dng_path
@@ -164,14 +164,14 @@ def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOp
         assert tags["Make"].value == "Rasm"
         assert tags["Model"].value == "VirtualCam"
         assert tuple(tags["DNGVersion"].value) == (1, 4, 0, 0)
-        cm = np.array([num / den for num, den in zip(tags["ColorMatrix1"].value[0::2], tags["ColorMatrix1"].value[1::2])]).reshape(3, 3)
-        np.testing.assert_allclose(cm, np.linalg.inv(rec_basis), atol=1e-5)
+        cm = numpy.array([num / den for num, den in zip(tags["ColorMatrix1"].value[0::2], tags["ColorMatrix1"].value[1::2])]).reshape(3, 3)
+        numpy.testing.assert_allclose(cm, numpy.linalg.inv(rec_basis), atol=1e-5)
         exp_num, exp_den = tags["BaselineExposure"].value
         assert exp_num / exp_den == pytest.approx(1.5, abs=1e-5)
         fl_num, fl_den = tags["FocalLength"].value
         assert fl_num / fl_den == pytest.approx(50.0, abs=1e-4)
 
-    assert len(refused(raw.written(tmp_path / "singular.dng", frame, np.zeros((3, 3), dtype=np.float64)), Reason.FAILED)) == 1
+    assert len(refused(raw.written(tmp_path / "singular.dng", frame, numpy.zeros((3, 3), dtype=numpy.float64)), Reason.FAILED)) == 1
 
 
 # --- [MULTILAYER_AND_CRYPTOMATTE]
@@ -182,8 +182,8 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     """Lossy DWA storage upgrades any part holding PassRole.DATA to lossless Deflate FLOAT while preserving beauty."""
     beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
     depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
-    beauty_pixels = np.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=np.float32)
-    depth_pixels = np.linspace(1.0, 48.0, 48, dtype=np.float32).reshape(6, 8, 1)
+    beauty_pixels = numpy.full((6, 8, 3), (0.5, 0.25, 0.125), dtype=numpy.float32)
+    depth_pixels = numpy.linspace(1.0, 48.0, 48, dtype=numpy.float32).reshape(6, 8, 1)
     planes = {beauty: beauty_pixels, depth: depth_pixels}
 
     path = tmp_path / "multi.exr"
@@ -195,7 +195,7 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     assert tuple(part.get_string_attribute("compression")[: len(codec)] for part, codec in zip(multi.parts.values(), expected, strict=True)) == expected
 
     recovered_z = settled(multi.picked(("Missing", "Depth"), ("Z",)))
-    np.testing.assert_array_equal(recovered_z, depth_pixels)
+    numpy.testing.assert_array_equal(recovered_z, depth_pixels)
 
     assert len(refused(multi.picked(("NoA", "NoB"), ("R",)), Reason.ABSENT)) == 1
 
@@ -215,10 +215,10 @@ def test_multilayer_fingerprint_filters_metadata_without_excluding_pixels(tmp_pa
     beauty = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
     depth = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
     storage = Storage(depth=Depth.FLOAT, compression=Some(Deflate()))
-    plane = np.full((2, 3, 3), 0.5, dtype=np.float32)
-    distances = np.ones((2, 3, 1), dtype=np.float32)
+    plane = numpy.full((2, 3, 3), 0.5, dtype=numpy.float32)
+    distances = numpy.ones((2, 3, 1), dtype=numpy.float32)
 
-    def written(name: str, volatile: str, stable: str, pixels: npt.NDArray[np.float32]) -> Multilayer:
+    def written(name: str, volatile: str, stable: str, pixels: NDArray[numpy.float32]) -> Multilayer:
         path = tmp_path / f"{name}.exr"
         planes = {beauty: pixels, depth: distances}
         settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (3, 2), {"volatile": volatile, "stable": stable}, lambda item: Ok(planes[item])))
@@ -242,9 +242,9 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     clamped_zero, clamped_max = 0x00923456, 0xFF654321
     manifest = '{"floor": "00123456", "hero": "ffe54321"}'
 
-    def rank_plane(id_bits: int, cov: float) -> npt.NDArray[np.float32]:
-        buf = np.zeros((2, 2, 4), dtype=np.float32)
-        buf.view(np.uint32)[0, 0, 0] = id_bits
+    def rank_plane(id_bits: int, cov: float) -> NDArray[numpy.float32]:
+        buf = numpy.zeros((2, 2, 4), dtype=numpy.float32)
+        buf.view(numpy.uint32)[0, 0, 0] = id_bits
         buf[0, 0, 1] = cov
         return buf
 
@@ -277,8 +277,8 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     assert cov[1, 1] == 0.0
     areas = settled(left_matte.areas())
     assert areas == pytest.approx({"floor": 0.75 / 4, "hero": 0.0})
-    filled = settled(left_matte.filled(frozenset({"floor"}), np.array([1.0, 0.5, 0.25])))
-    np.testing.assert_allclose(filled[0, 0], [0.75, 0.375, 0.1875, 0.75], atol=1e-6)
+    filled = settled(left_matte.filled(frozenset({"floor"}), numpy.array([1.0, 0.5, 0.25])))
+    numpy.testing.assert_allclose(filled[0, 0], [0.75, 0.375, 0.1875, 0.75], atol=1e-6)
 
     bad_header = OpenImageIO.ImageSpec(multi.parts[0])
     bad_header.attribute("cryptomatte/abc1234/manifest", '{"bad": "not8hex!"}')

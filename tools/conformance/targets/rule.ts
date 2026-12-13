@@ -5,17 +5,16 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { Ajv } from 'ajv';
 import { Array, Formatter, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import projectSchema from 'nx/schemas/project-schema.json' with { type: 'json' };
+import { parse as parseShell } from 'sh-syntax/sync';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const RELEASE_PUBLISH_EXECUTORS = new Set([`${NxWorkspace.library.name}:release-publish`, '@nx/js:release-publish']);
-const MULTI_COMMAND = /(?:\r?\n|&&|\|\||;)/u;
-const QUOTED_SEGMENT = /"(?:\\.|[^"\\])*"|'[^']*'|\\./gu;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const CommandBlock = Schema.Struct({
-    command: Schema.optionalKey(Schema.String),
+    command: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
     commands: Schema.Union([Schema.String, Schema.Struct({ command: Schema.optionalKey(Schema.String) })]).pipe(Schema.Array, Schema.optionalKey),
 });
 
@@ -88,31 +87,41 @@ const rule = createConformanceRule({
                 .filter(({ configuration }) => configuration.executor !== undefined || configuration.command !== undefined)
                 .flatMap(({ name, target, configuration }) =>
                     Array.filterMap([undefined, ...Record.keys(configuration.configurations ?? {})], (named) =>
-                        Result.try((): unknown => readTargetOptions({ project: name, target, ...(named !== undefined && { configuration: named }) }, executorContext)).pipe(
+                        Result.try((): unknown => readTargetOptions({ project: name, target, configuration: named ?? '' }, executorContext)).pipe(
                             Result.flip,
                             Result.map((cause) => ({ sourceProject: name, message: `${createTaskId(name, target, named)} ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` })),
                         ),
                     ),
                 ),
             ...targets
-                .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !(configuration.defaultConfiguration in (configuration.configurations ?? {})))
+                .filter(({ configuration }) => configuration.defaultConfiguration !== undefined && !Object.hasOwn(configuration.configurations ?? {}, configuration.defaultConfiguration))
                 .map(({ name, target, configuration }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} defaultConfiguration ${Formatter.formatJson(configuration.defaultConfiguration)} is not defined in configurations` })),
             ...dependsOnEntries
-                .filter(({ name, stated }) => stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => selected.target in (projectGraph.nodes[held]?.data.targets ?? {}))))
+                .filter(({ name, stated }) => stated.projects !== undefined && !normalizeDependencyConfigDefinition(stated, name, projectGraph, targetNames).some((selected) => selected.projects.some((held) => Object.hasOwn(projectGraph.nodes[held]?.data.targets ?? {}, selected.target))))
                 .map(({ name, target, entry }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} dependsOn ${Formatter.formatJson(entry)} names no target, name an existing one or drop it` })),
             ...targets
                 .filter(({ target, configuration }) => configuration.cache === true && (target === 'nx-release-publish' || (configuration.executor !== undefined && RELEASE_PUBLISH_EXECUTORS.has(configuration.executor))))
                 .map(({ name, target }) => ({ sourceProject: name, message: `${createTaskId(name, target, undefined)} is cached, drop cache on a release publish target` })),
-            ...declaredTargets
-                .filter(({ configuration }) =>
-                    Option.exists(decodeTargetCommands(configuration), (target) =>
-                        (Predicate.isString(target)
-                            ? [target]
-                            : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands = [] }) => [...Array.fromNullishOr(command), ...commands.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command)))])
-                        ).some((cmd) => MULTI_COMMAND.test(cmd.replaceAll(QUOTED_SEGMENT, ''))),
-                    ),
-                )
-                .map(({ name, file, prefix, targetName }) => ({ sourceProject: name, file, message: `${prefix}.${targetName} contains a multi-command shell string` })),
+            ...declaredTargets.flatMap(({ name, file, prefix, targetName, configuration }) =>
+                Option.toArray(decodeTargetCommands(configuration)).flatMap((target) => {
+                    const commands = Predicate.isString(target)
+                        ? [target]
+                        : [target, ...Array.fromNullishOr(target.options), ...Record.values(target.configurations ?? {})].flatMap(({ command, commands = [] }) => [
+                              ...Array.fromNullishOr(command).map((entry) => (Predicate.isString(entry) ? entry : entry.join(' '))),
+                              ...commands.flatMap((item) => (Predicate.isString(item) ? [item] : Array.fromNullishOr(item.command))),
+                          ]);
+                    return Array.dedupe(
+                        commands.flatMap((command) =>
+                            Result.try(() => parseShell(command)).pipe(
+                                Result.match({
+                                    onFailure: (cause) => [`does not parse as shell, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}`],
+                                    onSuccess: ({ stmts }) => (stmts.length > 1 || stmts.some(({ cmd }) => cmd?.type === 'BinaryCmd') ? ['contains a multi-command shell string'] : []),
+                                }),
+                            ),
+                        ),
+                    ).map((reason) => ({ sourceProject: name, file, message: `${prefix}.${targetName} ${reason}` }));
+                }),
+            ),
         ];
         return Promise.resolve({ severity: 'high', details: { violations } });
     },

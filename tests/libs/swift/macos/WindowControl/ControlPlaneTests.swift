@@ -83,7 +83,7 @@ private struct ScheduledClock: Clock {
         expectNoDifference(scheme?.actual, "other")
 
         let missingParam = #expect(throws: WindowControlError.self) { try router("custom-wm://zone") }
-        expectNoDifference(missingParam?.reason[case: \.missingQueryParameter], "index")
+        expectNoDifference(missingParam?.reason[case: \.missingQueryParameter], .index)
 
         let badTarget = #expect(throws: WindowControlError.self) { try router("custom-wm://maximize?target=window:abc") }
         expectNoDifference(badTarget?.reason[case: \.unknownTarget], "window:abc")
@@ -111,7 +111,7 @@ private struct ScheduledClock: Clock {
             switch effect {
             case .writeFrames(let requests): recordedFrames.withLock { frames in frames.append(contentsOf: requests) }
             case .flashToast(let title, _, _): recordedToasts.withLock { titles in titles.append(title) }
-            default: break
+            default: ()
             }
         }
         var policy = DesktopPolicy.standard
@@ -222,8 +222,8 @@ private struct ScheduledClock: Clock {
         let query = WindowCommandEntityQuery()
         let all = query.allEntities()
         let router = { (id: String) throws in try WindowControlRequest(#require(URL(string: "custom-wm://\(id)")), scheme: "custom-wm") }
-        let presets = PlacementPreset.allCases
-        expectNoDifference(presets.map { preset in all.first { entity in entity.id == preset.rawValue }?.command }, presets.map(\.command))
+        let presets = PlacementPreset.catalog
+        expectNoDifference(presets.map { entry in all.first { entity in entity.id == entry.id }?.command }, presets.map(\.preset.command))
         expectNoDifference(Set(all.map(\.id)).count, all.count)
 
         let matched = query.entities(matching: "Half")
@@ -236,14 +236,15 @@ private struct ScheduledClock: Clock {
 
     // --- [COMMANDS]
 
-    private static let namedPresetCases: [(PlacementPreset, CGRect)] = [
-        (.centerTwoThirds, CGRect(x: 120, y: 0, width: 480, height: 600)), (.topRightThird, CGRect(x: 240, y: 0, width: 480, height: 300)),
-        (.bottomCenterLeftEighth, CGRect(x: 180, y: 300, width: 180, height: 300)), (.middleCenterRightTwelfth, CGRect(x: 360, y: 200, width: 180, height: 200)),
-        (.lowerMiddleLeftSixteenth, CGRect(x: 0, y: 300, width: 180, height: 150))
+    private static let namedPresetCases: [(String, CGRect)] = [
+        ("center-two-thirds", CGRect(x: 120, y: 0, width: 480, height: 600)), ("top-right-third", CGRect(x: 240, y: 0, width: 480, height: 300)),
+        ("bottom-center-left-eighth", CGRect(x: 180, y: 300, width: 180, height: 300)), ("middle-center-right-twelfth", CGRect(x: 360, y: 200, width: 180, height: 200)),
+        ("lower-middle-left-sixteenth", CGRect(x: 0, y: 300, width: 180, height: 150))
     ]
 
-    @Test(arguments: Self.namedPresetCases) func namedPresetResolvesToItsDeclaredGridCell(preset: PlacementPreset, expected: CGRect) throws {
-        let placement = try #require(WindowPlacement.resolve(preset.action, in: CGRect(x: 0, y: 0, width: 720, height: 600)))
+    @Test(arguments: Self.namedPresetCases) func namedPresetResolvesToItsDeclaredGridCell(id: String, expected: CGRect) throws {
+        let entry = try #require(PlacementPreset.catalog.first { $0.id == id })
+        let placement = try #require(WindowPlacement.resolve(entry.preset.action, in: CGRect(x: 0, y: 0, width: 720, height: 600)))
         expectNoDifference(placement.frame, expected)
     }
 

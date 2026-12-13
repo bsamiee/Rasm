@@ -15,9 +15,10 @@ public sealed class CatchAllArmAnalyzer() : RuleAnalyzer(Descriptors.s_coveredCa
             Opened(top.Condition) is ( { } opened, _) && Exhaustible(opened.Type, compilation) is { } subject
             && !(top.Parent is IConditionalOperation outer && outer.WhenFalse == top && Retests(outer.Condition, opened))
             && !(Sibling(top, -1) is IConditionalOperation { WhenFalse: null } previous && Exits(previous.WhenTrue) && Retests(previous.Condition, opened))
-            && Chain(top, link => Successor(link) is IConditionalOperation next && Retests(next.Condition, opened) ? next : null).ToImmutableArray() is [_, .., var last] links
-            && Successor(last) is { } fallback
+            && Chain(top, link => Successor(link) is IConditionalOperation next && Retests(next.Condition, opened) ? next : null).ToImmutableArray() is var links
+            && Successor(links[^1]) is { } fallback
             && Unnamed(subject, [.. links.SelectMany(static link => Opened(link.Condition) is (_, var named) ? named : [])]) is { IsEmpty: false } unnamed
+            && (links.Length >= 2 || unnamed.Select(static member => member.ConstantValue).Distinct().Count() is 1)
                 ? [Diagnostic.Create(Descriptors.s_fallbackCatchAll, fallback.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))]
                 : []),
         new Rule.Operations<ISwitchExpressionOperation>([OperationKind.SwitchExpression], (switched, _) =>
@@ -68,7 +69,18 @@ public sealed class CatchAllArmAnalyzer() : RuleAnalyzer(Descriptors.s_coveredCa
         };
 
     private static bool Retests(IOperation condition, IOperation opened)
-        => Opened(condition) is ( { } held, _) && SymbolEqualityComparer.Default.Equals(held.Type, opened.Type) && held.Syntax.IsEquivalentTo(opened.Syntax);
+        => Opened(condition) is ( { } held, _) && Same(held.Type, opened.Type) && SameValue(held, opened);
+
+    private static bool SameValue(IOperation? left, IOperation? right)
+        => (left, right) switch {
+            (ILocalReferenceOperation { Local: { RefKind: RefKind.None } first }, ILocalReferenceOperation second) => Same(first, second.Local),
+            (IParameterReferenceOperation { Parameter: { RefKind: RefKind.None } first }, IParameterReferenceOperation second) => Same(first, second.Parameter),
+            (IFieldReferenceOperation { Field: { IsReadOnly: true } first, Instance: var receiver }, IFieldReferenceOperation second) =>
+                Same(first, second.Field) && SameValue(receiver, second.Instance),
+            (IInstanceReferenceOperation first, IInstanceReferenceOperation second) => first.ReferenceKind == second.ReferenceKind && Same(first.Type, second.Type),
+            (null, null) => true,
+            _ => false,
+        };
 
     private static ImmutableArray<object?> Disjunction(IPatternOperation pattern)
         => pattern switch {

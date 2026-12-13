@@ -49,7 +49,7 @@ const Timestamp = Schema.Union([
 ]);
 const AttributeValue = Schema.Union([Schema.Boolean, Integer, Text, Schema.Uint8Array, Schema.DateTimeUtc]);
 const attributes = {
-    specversion: Schema.Literal('1.0').pipe(Schema.withConstructorDefault(Effect.succeed('1.0'))),
+    specversion: Schema.tag('1.0'),
     id: NonEmptyString,
     source: UriReference,
     type: NonEmptyString,

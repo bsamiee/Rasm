@@ -7,7 +7,7 @@ import { execPath } from 'node:process';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Schema } from 'effect';
 import { build } from 'vite';
-import { assert, expect, it as base } from 'vitest';
+import { assert, expect, it } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ const SeaConfig = Schema.fromJsonString(Schema.Struct({ main: Schema.String, mai
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const it = base.extend('workspace', async ({}, { onCleanup }) => {
+const test = it.extend('workspace', async ({}, { onCleanup }) => {
     const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-sea-'));
     onCleanup(() => folder.remove());
     await mkdir(join(folder.path, 'assets'));
@@ -30,7 +30,7 @@ const it = base.extend('workspace', async ({}, { onCleanup }) => {
     return folder.path;
 });
 
-it('creates a VFS ZIP containing the sourcemap and referenced resource bytes only, with a matching module-mode SEA configuration', async ({ workspace }) => {
+test('creates a VFS ZIP containing the sourcemap and referenced resource bytes only, with a matching module-mode SEA configuration', async ({ workspace }) => {
     const result = await build({ configFile: false, root: workspace, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')], build: { write: false } });
 
     assert('output' in result);
@@ -60,7 +60,7 @@ it('creates a VFS ZIP containing the sourcemap and referenced resource bytes onl
     expect(execFileSync('unzip', ['-p', archive, 'assets/message.txt'], { encoding: 'utf-8' })).toBe('a packaged message');
 });
 
-it('builds an executable that reads its packaged resource without the source project', async ({ workspace }) => {
+test('builds an executable that reads its packaged resource without the source project', async ({ workspace }) => {
     await build({ configFile: false, root: workspace, logLevel: 'silent', plugins: [singleExecutable('main.js', 'greeting')] });
     using isolated = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-sea-run-'));
     const executable = `greeting${extname(execPath)}`;

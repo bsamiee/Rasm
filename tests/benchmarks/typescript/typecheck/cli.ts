@@ -5,11 +5,12 @@ import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
 import { BenchCli } from '@rasm/testing/bench/cli';
+import compiler from '@typescript/native/package.json' with { type: 'json' };
 import { Array, Effect, FileSystem, Option, Record, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TSC = join(dirname(fileURLToPath(import.meta.resolve('@typescript/native/package.json'))), 'bin/tsc.js');
+const TSC = fileURLToPath(new URL(compiler.bin.tsc, import.meta.resolve('@typescript/native/package.json')));
 const COUNTS = { type_instantiations: /^Instantiations:\s+(?<count>\d+)$/mu, type_count: /^Types:\s+(?<count>\d+)$/mu, symbol_count: /^Symbols:\s+(?<count>\d+)$/mu } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,8 +30,8 @@ runMain(
         measure: Effect.fnUntraced(function* ({ workspace }) {
             const fs = yield* FileSystem.FileSystem;
             const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-typecheck-' });
-            const configs = yield* fs.glob('libs/typescript/**/tsconfig*.json', { root: workspace });
-            const programs = yield* Effect.filter(configs.filter((config) => !config.includes('node_modules') && !config.includes('/dist/')).toSorted(), (config) => Effect.map(fs.readFileString(join(workspace, config)), (text) => Option.isNone(decodeSolution(text))));
+            const configs = yield* fs.glob(['libs/typescript/**/tsconfig*.json', '!**/{node_modules,dist}/**', '!**/tsconfig.base.json'], { root: workspace });
+            const programs = yield* Effect.filter(configs, (config) => Effect.map(fs.readFileString(join(workspace, config)), (text) => Option.isNone(decodeSolution(text))));
             return yield* Effect.forEach(programs, (config, index) =>
                 run([execPath, TSC, '-p', join(workspace, config), '--extendedDiagnostics', '--pretty', 'false', '--tsBuildInfoFile', join(scratch, `${index}.tsbuildinfo`), '--outDir', join(scratch, String(index))], { cwd: workspace }).pipe(
                     Effect.map(({ stdout }) => ({

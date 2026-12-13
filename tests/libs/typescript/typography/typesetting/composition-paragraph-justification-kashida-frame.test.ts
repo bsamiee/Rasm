@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { assert, describe, it } from '@effect/vitest';
+import { SyntheticFont } from '@rasm/testing/typography/synthetic-font';
 import { Caret } from '@rasm/typography/composition/caret';
 import { Decoration } from '@rasm/typography/composition/decoration';
 import { Formula } from '@rasm/typography/composition/formula';
@@ -23,7 +24,6 @@ import { Region } from '@rasm/vector/region';
 import { Array, Effect, Layer, Number, Option, Order, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { MathConstant } from 'harfbuzzjs/constants';
-import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

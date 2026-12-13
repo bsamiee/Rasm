@@ -25,8 +25,8 @@ Files of the Swift workspace and the change each owns:
 |  [15]   | `<App>.xcodeproj/xcshareddata/xcschemes/<App>.xcscheme`   | Launch and archive configurations of one app                                |
 |  [16]   | `<app folder>/icons/mark.svg`                             | Mark master `codegen` builds the app icon from                              |
 |  [17]   | `products/apps/adobe/atelier/Info.plist`                  | Atelier `AutomationServerClaim` and its Sparkle keys                        |
-|  [18]   | `libs/swift/developer/MetalShaderPlugin/`                 | Build tool plugin planning each target's `default.metallib`                 |
-|  [19]   | `libs/swift/developer/MetalCompiler/`                     | Executable compiling the metallib and decoding `MTL_*` rows                 |
+|  [18]   | `libs/swift/graphics/MetalShaderPlugin/`                  | Build tool plugin planning each target's `default.metallib`                 |
+|  [19]   | `libs/swift/graphics/MetalCompiler/`                      | Executable compiling the metallib and decoding `MTL_*` rows                 |
 |  [20]   | `tests/support/swift/TestSupport/`                        | Framework-free fixtures a benchmark can link                                |
 |  [21]   | `tests/support/swift/TestingSupport/`                     | Swift Testing traits and offscreen view rendering                           |
 |  [22]   | `tests/benchmarks/swift/{headless,metal}/Package.swift`   | Benchmark packages, each resolving into its own `Package.resolved`          |
@@ -69,18 +69,18 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]          | [HOLDS]                                                                                  |
-| :-----: | :------------------ | :--------------------------------------------------------------------------------------- |
-|  [01]   | `cLanguageStandard` | C standard of C targets and of the Clang importer                                        |
-|  [02]   | `swiftSettings`     | Swift language and diagnostic settings                                                   |
-|  [03]   | `linkerSettings`    | Linker settings of every linking target (suite, executable, macro, dynamic library)      |
-|  [04]   | `cSettings`         | Warning settings of C targets, which `PrivateSPI` repeats in `cxxSettings`               |
-|  [05]   | `suiteDependencies` | Fixtures, traits, and assertion packages every suite links                               |
-|  [06]   | `catalog`           | One `(.package(...), [products])` row per remote package, grouped by field dividers      |
-|  [07]   | `exported`          | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]`    |
-|  [08]   | `darwinExports`     | `DarwinExports`, published as the one `.dynamic` library                                 |
-|  [09]   | `plugins`           | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`                |
-|  [10]   | `unexported`        | `PrivateSPI`, `MetalCompiler`, macro `CodingMacros`, and `TestingSupport`                |
+| [INDEX] | [CONSTANT]          | [HOLDS]                                                                               |
+| :-----: | :------------------ | :------------------------------------------------------------------------------------ |
+|  [01]   | `cLanguageStandard` | C standard of C targets and of the Clang importer                                     |
+|  [02]   | `swiftSettings`     | Swift language and diagnostic settings                                                |
+|  [03]   | `linkerSettings`    | Linker settings of every linking target (suite, executable, macro, dynamic library)   |
+|  [04]   | `cSettings`         | Warning settings of C targets                                                         |
+|  [05]   | `suiteDependencies` | Fixtures, traits, and assertion packages every suite links                            |
+|  [06]   | `catalog`           | One `(.package(...), [products])` row per remote package, grouped by field dividers   |
+|  [07]   | `exported`          | `(target, suite)` rows under `[NATIVE]`, `[LIBRARIES]`, `[APPLICATIONS]`, `[SUPPORT]` |
+|  [08]   | `darwinExports`     | `DarwinExports`, published as the one `.dynamic` library                              |
+|  [09]   | `plugins`           | `MetalShaderPlugin`, a build tool depending on executable `MetalCompiler`             |
+|  [10]   | `unexported`        | Private system modules, tool targets, macros, and testing support                     |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -107,7 +107,7 @@ Each setting has one owning file:
 
 | [INDEX] | [SETTING]                                       | [FILE]                                                           |
 | :-----: | :---------------------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | Swift features and warnings of packages         | `swiftSettings` of every manifest                               |
+|  [01]   | Swift features and warnings of packages         | `swiftSettings` of every manifest                                |
 |  [02]   | Swift features and warnings of app targets      | `app.xcconfig` `[WARNINGS]` and `[SWIFT]`                        |
 |  [03]   | Linker warnings                                 | `linkerSettings` in manifests, `OTHER_LDFLAGS` for apps          |
 |  [04]   | C and C++ standards, C-family warnings          | `Package.swift` `cLanguageStandard`, `cSettings`, `cxxSettings`  |
@@ -135,12 +135,14 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [08]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
 |  [09]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
 |  [10]   | `.treatWarning(<group>, as: .error)`         | `SWIFT_WARNINGS_AS_ERRORS_GROUPS`                    | Off-by-default groups as errors   |
-|  [11]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Soft-deprecated SDK calls fail    |
+|  [11]   | `-warn-soft-deprecated`                      | `OTHER_SWIFT_FLAGS`                                  | Future SDK deprecation warnings   |
 |  [12]   | `-warn-long-expression-type-checking-scopes` | `OTHER_SWIFT_FLAGS`                                  | Slow type-check scopes fail       |
 |  [13]   | `-fatal_warnings`                            | `OTHER_LDFLAGS`                                      | Every linker warning fails        |
 |  [14]   | C `.treatAllWarnings(as: .error)`            | `GCC_TREAT_WARNINGS_AS_ERRORS`                       | Every C-family warning fails      |
 
 Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target.
+
+Targets with Swift Build resource accessors use `resourceSwiftSettings`, since the generated Foundation calls trigger future deprecations. `swiftSettings` adds `-warn-soft-deprecated` for the other targets.
 
 Package, build, and test settings in force:
 
@@ -303,7 +305,7 @@ Add a suite:
 
 Add a benchmark suite:
 1. Create `Benchmarks/<Suite>Benchmarks/` in `tests/benchmarks/swift/metal` for code linking Metal, else in `headless`
-2. Add `"<Suite>Benchmarks": ["Rasm": [<products>]]` to its `suites`
+2. Add the suite's local products under `workspaceIdentity` in the benchmark package
 3. Run `nx bench <Suite>Benchmarks -c update` to record its baseline
 
 ## [09]-[TRAPS]
@@ -317,7 +319,7 @@ Cases that cost sessions time:
 - Compilation cache missing every build -> build from one DerivedData path, as cache keys hold the build folder path
 - `LiteralExpressions` enabled -> keep it off while the selected Swift rejects string raw values under it
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in root `swiftSettings` and `app.xcconfig` beside `cLanguageStandard`
-- C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `PrivateSPI` `unsafeFlags`
+- C++ standard set through `cxxLanguageStandard` -> keep `-std=c++26` in `MacOSSPI` `unsafeFlags`
 - Metal flags in a response file or an input list -> set an `MTL_*` row or a `metal.cfg` line
 - `[target=<Name>]` row with no effect -> name the SwiftPM target (`Effects`), never a product or path
 - Shaders built by `swift build` -> compile under `metal.cfg` alone, so check `MTL_*` effects through Xcode targets

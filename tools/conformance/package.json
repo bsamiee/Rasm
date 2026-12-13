@@ -10,12 +10,14 @@
         "@effect/platform-node": "catalog:",
         "@nx/conformance": "catalog:",
         "@nx/devkit": "catalog:",
+        "@nx/js": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@typescript/native": "catalog:",
         "ajv": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:"
+        "nx": "catalog:",
+        "sh-syntax": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

@@ -4,8 +4,8 @@ from itertools import zip_longest
 from types import SimpleNamespace
 
 import bpy
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close
@@ -34,7 +34,7 @@ def test_preview_tiles(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, c
     records = tuple(render.Valued(structure=render.Entry(record=settled(effect.seeded(camera_scene)))) for effect in effects)
     side = bpy.app.render_preview_size
 
-    def batch() -> tuple[npt.NDArray[np.float32], ...]:
+    def batch() -> tuple[NDArray[numpy.float32], ...]:
         return tuple(settled(catalog.tiles.rendered(darkroom.identity, record, side, camera_scene)) for record in records)
 
     reference = batch()
@@ -45,4 +45,4 @@ def test_preview_tiles(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, c
             assert_non_black(tile, label=f"tile-{effect.record.__name__}")
             assert_pixels_close(tile, first, atol=1e-4, label=f"tile-{effect.record.__name__}-repeat")
         assert len(set(map(digest_array, rendered))) >= 2
-    benchmark.extra_info["digest"] = digest_array(np.stack(rendered))
+    benchmark.extra_info["digest"] = digest_array(numpy.stack(rendered))

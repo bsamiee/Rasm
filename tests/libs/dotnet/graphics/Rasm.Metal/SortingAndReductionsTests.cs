@@ -40,7 +40,7 @@ public sealed class SortingAndReductionsTests {
         Assert.IsTrue(GraphCache.Ordered([first, second], [first, first]).IsNone);
         Assert.IsTrue(GraphCache.Ordered([first, third], [first, second]).IsNone);
         Assert.IsTrue(GraphCache.Ordered([first], [first, second]).IsNone);
-        Assert.IsTrue(GraphCache.Ordered(null, [first, second]).IsNone);
+        Assert.IsTrue(GraphCache.Ordered(compiled: null, [first, second]).IsNone);
     }
 
     // --- [SORTING]

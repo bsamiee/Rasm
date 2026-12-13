@@ -5,7 +5,7 @@ from typing import Annotated
 
 import bpy
 from expression import Ok, Some
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.data import Animation, Callbacks, choices, conditions, Descriptor, Driven, Handler, Job, Keys, Modifier, Present, sampled, Setting
@@ -37,7 +37,7 @@ def test_choices_crc32_fits_float32_and_refuses_conflicts() -> None:
         assert isinstance(desc, str)
         assert icon == "NONE"
         assert 0 <= value < (1 << 24)
-        assert int(np.float32(value)) == value
+        assert int(numpy.float32(value)) == value
 
     host_prop = Descriptor.of(bpy.types.Light, ("type",), bpy.types.EnumProperty).prop
     host_items = choices(host_prop.enum_items)

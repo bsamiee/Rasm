@@ -11,12 +11,11 @@ use std::{io, process};
 use itertools::{Itertools as _, iproduct};
 use opentelemetry::logs::Severity;
 use opentelemetry::metrics::Histogram;
-use opentelemetry::propagation::{TextMapCompositePropagator, TextMapPropagator};
+use opentelemetry::propagation::TextMapCompositePropagator;
 use opentelemetry::{KeyValue, StringValue, global};
 use opentelemetry_otlp::LogExporter;
 use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
-use opentelemetry_proto::tonic::common::v1::KeyValue as Attribute;
-use opentelemetry_proto::tonic::common::v1::any_value::Value as Scalar;
+use opentelemetry_proto::tonic::common::v1::{self, any_value};
 use opentelemetry_proto::tonic::trace::v1::Span;
 use opentelemetry_proto::transform::common::tonic::ResourceAttributesWithSchema;
 use opentelemetry_proto::transform::trace::tonic::group_spans_by_resource_and_scope;
@@ -223,8 +222,7 @@ struct Requested {
 impl Requested {
     fn new(calls: u64) -> Self {
         let pipeline = Pipeline::new();
-        let propagators: [Box<dyn TextMapPropagator + Send + Sync>; 2] = [Box::new(TraceContextPropagator::new()), Box::new(BaggagePropagator::new())];
-        global::set_text_map_propagator(TextMapCompositePropagator::new(propagators.into()));
+        global::set_text_map_propagator(TextMapCompositePropagator::new(vec![Box::new(TraceContextPropagator::new()), Box::new(BaggagePropagator::new())]));
         pipeline.providers.meter.iter().cloned().for_each(global::set_meter_provider);
         let mut random = ChaCha8Rng::seed_from_u64(SEED);
         let parents = iter::repeat_with(|| (random.random_range(1..=u128::MAX), random.random_range(1..=u64::MAX))).take(must(usize::try_from(calls))).collect::<Vec<_>>();
@@ -239,11 +237,13 @@ impl Requested {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn attribute<'span>(attributes: &'span [Attribute], key: &str) -> Option<&'span Scalar> { attributes.iter().find(|entry| entry.key == key).and_then(|entry| entry.value.as_ref()?.value.as_ref()) }
+fn attribute<'span>(attributes: &'span [v1::KeyValue], key: &str) -> Option<&'span any_value::Value> {
+    attributes.iter().find(|entry| entry.key == key).and_then(|entry| entry.value.as_ref()?.value.as_ref())
+}
 
-fn integer(attributes: &[Attribute], key: &str) -> Option<u64> {
+fn integer(attributes: &[v1::KeyValue], key: &str) -> Option<u64> {
     match attribute(attributes, key) {
-        Some(&Scalar::IntValue(value)) => u64::try_from(value).ok(),
+        Some(&any_value::Value::IntValue(value)) => u64::try_from(value).ok(),
         _ => None,
     }
 }
@@ -265,7 +265,8 @@ fn exported_spans(batches: &[Vec<u8>]) -> Result<Vec<Span>, Refused> {
         .flatten_ok()
         .map(|resource| {
             resource.and_then(|resource| {
-                let described = resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(Scalar::StringValue(name)) if name == SERVICE));
+                let described =
+                    resource.resource.as_ref().is_some_and(|described| matches!(attribute(&described.attributes, SERVICE_NAME), Some(any_value::Value::StringValue(name)) if name == SERVICE));
                 Refused::unless(described, "service resource of each batch").map(|()| resource.scope_spans)
             })
         })
@@ -307,7 +308,7 @@ fn delivered(batched: &Batched, flushed: &Result<Vec<Vec<u8>>, OTelSdkError>) ->
         .iter()
         .map(|span| {
             Refused::unless(intact(span) && span.name == OPERATION, "span name, ids, times, and counts")?;
-            Refused::unless(matches!(attribute(&span.attributes, "route"), Some(Scalar::StringValue(route)) if route == ROUTE), "route attribute")?;
+            Refused::unless(matches!(attribute(&span.attributes, "route"), Some(any_value::Value::StringValue(route)) if route == ROUTE), "route attribute")?;
             let sequence = integer(&span.attributes, "sequence").or_refuse("sequence attribute")?;
             let events = span.events.iter().map(|event| (event.name.as_str(), integer(&event.attributes, "bytes"))).collect::<Vec<_>>();
             Refused::unless(events == batched.spans.events(sequence), "span events").map(|()| sequence)
@@ -318,8 +319,11 @@ fn delivered(batched: &Batched, flushed: &Result<Vec<Vec<u8>>, OTelSdkError>) ->
 
 fn request(requested: &Requested) -> Result<Vec<Vec<u8>>, OTelSdkError> {
     requested.pipeline.exported(&requested.carriers, |carrier| {
-        Call::start(tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty), Some(carrier), [KeyValue::new(RPC_METHOD, METHOD)])
-            .finish(&requested.duration, Some(StringValue::from(STATUS)), None)
+        Call::start(tracing::info_span!(target: SCOPE, METHOD, { RPC_RESPONSE_STATUS_CODE } = field::Empty, { ERROR_TYPE } = field::Empty), Some(carrier), [KeyValue::new(RPC_METHOD, METHOD)]).finish(
+            &requested.duration,
+            Some(StringValue::from(STATUS)),
+            None,
+        )
     })
 }
 
@@ -328,7 +332,8 @@ fn propagated(requested: &Requested, flushed: &Result<Vec<Vec<u8>>, OTelSdkError
         .into_iter()
         .map(|span| {
             Refused::unless(intact(&span) && span.name == METHOD, "span name, ids, times, and counts")?;
-            let answered = matches!(attribute(&span.attributes, RPC_RESPONSE_STATUS_CODE), Some(Scalar::StringValue(code)) if code == STATUS) && attribute(&span.attributes, ERROR_TYPE).is_none();
+            let answered =
+                matches!(attribute(&span.attributes, RPC_RESPONSE_STATUS_CODE), Some(any_value::Value::StringValue(code)) if code == STATUS) && attribute(&span.attributes, ERROR_TYPE).is_none();
             Refused::unless(answered, "response status and no error type").map(|()| (span.trace_id, span.parent_span_id))
         })
         .process_results(|parents| parents.sorted_unstable().collect::<Vec<_>>())?;
@@ -349,9 +354,17 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         .concurrent()
     });
     let batches = iproduct!(Spans::VARIANTS, SPANS).map(|(&spans, count)| {
-        Case::new(Id::new("otlp-batch", spans.into(), Size::new(count, "spans")), Throughput::Elements(count), move || Batched { pipeline: Pipeline::new(), spans, sequences: (0..count).collect() }, batch, delivered)
-            .pooled()
+        Case::new(
+            Id::new("otlp-batch", spans.into(), Size::new(count, "spans")),
+            Throughput::Elements(count),
+            move || Batched { pipeline: Pipeline::new(), spans, sequences: (0..count).collect() },
+            batch,
+            delivered,
+        )
+        .pooled()
     });
-    let requests = CALLS.into_iter().map(|calls| Case::new(Id::new("request-span", "default", Size::new(calls, "calls")), Throughput::Elements(calls), move || Requested::new(calls), request, propagated).pooled());
+    let requests = CALLS
+        .into_iter()
+        .map(|calls| Case::new(Id::new("request-span", "default", Size::new(calls, "calls")), Throughput::Elements(calls), move || Requested::new(calls), request, propagated).pooled());
     records.chain(batches).chain(requests)
 }

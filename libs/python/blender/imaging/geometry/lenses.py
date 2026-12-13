@@ -6,9 +6,9 @@ from typing import Annotated
 
 from expression import Option, Some
 import msgspec
-import numpy as np
+import numpy
 from numpy.polynomial import Polynomial
-import numpy.typing as npt
+from numpy.typing import NDArray
 from scipy.integrate import quad_vec
 
 from rasm.records import Bearing, Positive, Unit
@@ -71,13 +71,13 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
     def integral(self, softness: float, *, epsabs: float, epsrel: float) -> tuple[float, float]:
         """Estimates unit-profile area with exact piecewise-polynomial radial integrals."""
 
-        def radial_area(angle: float) -> npt.NDArray[np.float64]:
-            outside_radius, band = self.band(np.array((angle,)), np)
+        def radial_area(angle: float) -> NDArray[numpy.float64]:
+            outside_radius, band = self.band(numpy.array((angle,)), numpy)
             outer, thickness = float(outside_radius[0]), float(band[0])
             if softness == 0.0:
-                return np.array((thickness * (outer - thickness / 2.0),))
+                return numpy.array((thickness * (outer - thickness / 2.0),))
             if thickness == 0.0:
-                return np.zeros(1, dtype=np.float64)
+                return numpy.zeros(1, dtype=numpy.float64)
             cuts = sorted({0.0, 1.0, min(1.0, softness / thickness), max(0.0, 1.0 - softness / thickness)})
 
             def piece(first: float, last: float) -> float:
@@ -88,80 +88,80 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
                 primitive = ((outer - gap) * smoothstep(outside) * smoothstep(inside)).integ()
                 return thickness * span * float(primitive(1.0) - primitive(0.0))
 
-            return np.array((sum(itertools.starmap(piece, itertools.pairwise(cuts))),))
+            return numpy.array((sum(itertools.starmap(piece, itertools.pairwise(cuts))),))
 
-        area, error = quad_vec(radial_area, 0.0, math.tau, epsabs=epsabs, epsrel=epsrel, points=math.pi / 2.0 - self.rotation + self.sector * np.arange(self.blades))
+        area, error = quad_vec(radial_area, 0.0, math.tau, epsabs=epsabs, epsrel=epsrel, points=math.pi / 2.0 - self.rotation + self.sector * numpy.arange(self.blades))
         return float(area[0]), error
 
-    def coverage(self, xedges: npt.NDArray[np.float64], yedges: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def coverage(self, xedges: NDArray[numpy.float64], yedges: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Estimates pupil area fractions for Cartesian cells in circumradii."""
         sector = self.sector
-        x = np.stack((xedges[:-1], xedges[1:]))
-        y = np.stack((yedges[:-1], yedges[1:]))
+        x = numpy.stack((xedges[:-1], xedges[1:]))
+        y = numpy.stack((yedges[:-1], yedges[1:]))
         if self.obstruction == 1.0:
-            return np.zeros((y.shape[1], x.shape[1]), dtype=np.float64)
+            return numpy.zeros((y.shape[1], x.shape[1]), dtype=numpy.float64)
         half_edge = math.cos(sector / 2.0)
         polygon = 1.0 - self.roundness
         xc = x.mean(axis=0)[None, :]
         yc = y.mean(axis=0)[:, None]
-        radius = np.hypot(xc, yc)
-        local = np.remainder(np.arctan2(yc, xc) + self.rotation - math.pi / 2.0, sector) - sector / 2.0
-        bound = polygon * np.hypot(half_edge, radius * np.sin(local)) + self.roundness
+        radius = numpy.hypot(xc, yc)
+        local = numpy.remainder(numpy.arctan2(yc, xc) + self.rotation - math.pi / 2.0, sector) - sector / 2.0
+        bound = polygon * numpy.hypot(half_edge, radius * numpy.sin(local)) + self.roundness
         outer_distance = radius - bound
         inner_distance = radius - self.obstruction * bound
-        half_diagonal = np.hypot(np.diff(xedges)[None, :], np.diff(yedges)[:, None]) / 2.0
-        rows, columns = np.nonzero((np.abs(outer_distance) <= (1.0 + polygon) * half_diagonal) | (np.abs(inner_distance) <= (1.0 + self.obstruction * polygon) * half_diagonal))
-        result = np.asarray((outer_distance < 0.0) & (inner_distance > 0.0), dtype=np.float64)
+        half_diagonal = numpy.hypot(numpy.diff(xedges)[None, :], numpy.diff(yedges)[:, None]) / 2.0
+        rows, columns = numpy.nonzero((numpy.abs(outer_distance) <= (1.0 + polygon) * half_diagonal) | (numpy.abs(inner_distance) <= (1.0 + self.obstruction * polygon) * half_diagonal))
+        result = numpy.asarray((outer_distance < 0.0) & (inner_distance > 0.0), dtype=numpy.float64)
         if not len(rows):
             return result
         xmin = x.min(axis=0)[columns]
         xmax = x.max(axis=0)[columns]
         ymin = y.min(axis=0)[rows]
         ymax = y.max(axis=0)[rows]
-        center = np.arctan2(yc[rows, 0], xc[0, columns])
-        corners = np.arctan2(np.stack((ymin, ymin, ymax, ymax), axis=1), np.stack((xmin, xmax, xmin, xmax), axis=1))
+        center = numpy.arctan2(yc[rows, 0], xc[0, columns])
+        corners = numpy.arctan2(numpy.stack((ymin, ymin, ymax, ymax), axis=1), numpy.stack((xmin, xmax, xmin, xmax), axis=1))
         offsets = (corners - center[:, None] + math.pi) % math.tau - math.pi
         enclosing_origin = (xmin <= 0.0) & (xmax >= 0.0) & (ymin <= 0.0) & (ymax >= 0.0)
-        start = np.where(enclosing_origin, -math.pi, offsets.min(axis=1))
-        stop = np.where(enclosing_origin, math.pi, offsets.max(axis=1))
-        divisions = np.concatenate((math.pi / 2.0 - self.rotation + sector * np.arange(self.blades), math.pi / 2.0 * np.arange(4)))
+        start = numpy.where(enclosing_origin, -math.pi, offsets.min(axis=1))
+        stop = numpy.where(enclosing_origin, math.pi, offsets.max(axis=1))
+        divisions = numpy.concatenate((math.pi / 2.0 - self.rotation + sector * numpy.arange(self.blades), math.pi / 2.0 * numpy.arange(4)))
         divisions = (divisions[None, :] - center[:, None] + math.pi) % math.tau - math.pi
-        cuts: npt.NDArray[np.float64] = np.sort(np.clip(np.concatenate((offsets, divisions, start[:, None], stop[:, None]), axis=1), start[:, None], stop[:, None]), axis=1)
-        owners, intervals = np.nonzero(np.diff(cuts, axis=1) > 0.0)
+        cuts: NDArray[numpy.float64] = numpy.sort(numpy.clip(numpy.concatenate((offsets, divisions, start[:, None], stop[:, None]), axis=1), start[:, None], stop[:, None]), axis=1)
+        owners, intervals = numpy.nonzero(numpy.diff(cuts, axis=1) > 0.0)
         first = center[owners] + cuts[owners, intervals]
         span = cuts[owners, intervals + 1] - cuts[owners, intervals]
-        limits = np.stack((np.stack((xmin[owners], ymin[owners])), np.stack((xmax[owners], ymax[owners]))))
+        limits = numpy.stack((numpy.stack((xmin[owners], ymin[owners])), numpy.stack((xmax[owners], ymax[owners]))))
         parallel_inside = (limits[0] <= 0.0) & (limits[1] >= 0.0)
 
-        def area(position: float) -> npt.NDArray[np.float64]:
+        def area(position: float) -> NDArray[numpy.float64]:
             angle = first + span * position
-            band: tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]] = self.band(angle, np)
+            band: tuple[NDArray[numpy.float64], NDArray[numpy.float64]] = self.band(angle, numpy)
             outer, thickness = band
             width = thickness / (1.0 - self.obstruction)
-            direction = np.stack((np.cos(angle), np.sin(angle)))
+            direction = numpy.stack((numpy.cos(angle), numpy.sin(angle)))
             transverse = direction != 0.0
-            entering = np.full(direction.shape, np.inf, dtype=np.float64)
-            entering[parallel_inside] = -np.inf
+            entering = numpy.full(direction.shape, numpy.inf, dtype=numpy.float64)
+            entering[parallel_inside] = -numpy.inf
             leaving = -entering
-            np.divide(np.where(direction >= 0.0, limits[0], limits[1]), direction, out=entering, where=transverse)
-            np.divide(np.where(direction >= 0.0, limits[1], limits[0]), direction, out=leaving, where=transverse)
+            numpy.divide(numpy.where(direction >= 0.0, limits[0], limits[1]), direction, out=entering, where=transverse)
+            numpy.divide(numpy.where(direction >= 0.0, limits[1], limits[0]), direction, out=leaving, where=transverse)
             lower = entering.max(axis=0)
             upper = leaving.min(axis=0)
-            near = np.clip((outer - upper) / thickness, 0.0, 1.0)
-            far = np.clip((outer - lower) / thickness, 0.0, 1.0)
-            return np.asarray(span * width * np.clip(far - near, 0.0, None) * (outer - thickness * (far + near) / 2.0), dtype=np.float64)
+            near = numpy.clip((outer - upper) / thickness, 0.0, 1.0)
+            far = numpy.clip((outer - lower) / thickness, 0.0, 1.0)
+            return numpy.asarray(span * width * numpy.clip(far - near, 0.0, None) * (outer - thickness * (far + near) / 2.0), dtype=numpy.float64)
 
         integrated, _ = quad_vec(area, 0.0, 1.0)
-        result[rows, columns] = np.bincount(owners, weights=integrated, minlength=len(rows)) * (1.0 - self.obstruction) / ((xmax - xmin) * (ymax - ymin))
+        result[rows, columns] = numpy.bincount(owners, weights=integrated, minlength=len(rows)) * (1.0 - self.obstruction) / ((xmax - xmin) * (ymax - ymin))
         return result
 
-    def kernel(self, radius: float, /) -> Option[npt.NDArray[np.float64]]:
+    def kernel(self, radius: float, /) -> Option[NDArray[numpy.float64]]:
         """Returns the coverage kernel at circumradius `radius` pixels, odd sided with unit sum, a single tap at zero radius, absent for a closed iris."""
-        edges = (np.arange(2 * math.ceil(radius) + 2, dtype=np.float64) - math.ceil(radius) - 0.5) / (radius or 1.0)
+        edges = (numpy.arange(2 * math.ceil(radius) + 2, dtype=numpy.float64) - math.ceil(radius) - 0.5) / (radius or 1.0)
         return (
             Some(self)
             .filter(lambda iris: iris.obstruction < 1.0)
-            .map(lambda iris: iris.coverage(edges, -edges) if radius > 0.0 else np.ones((1, 1), dtype=np.float64))
+            .map(lambda iris: iris.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64))
             .map(lambda covered: covered / covered.sum())
         )
 

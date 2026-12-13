@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import bpy
 import gpu
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry
@@ -76,13 +76,13 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
             assert bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1) == {"FINISHED"}
 
-    def captured() -> Generator[float, None, npt.NDArray[np.uint8]]:
-        held: list[npt.NDArray[np.uint8]] = []
+    def captured() -> Generator[float, None, NDArray[numpy.uint8]]:
+        held: list[NDArray[numpy.uint8]] = []
 
         def read() -> None:
             if not held and bpy.context.region == region:
                 x, y, width, height = gpu.state.viewport_get()
-                held.append(np.asarray(gpu.state.active_framebuffer_get().read_color(x, y, width, height, 4, 0, "UBYTE").to_list(), dtype=np.uint8).reshape(height, width, 4))
+                held.append(numpy.asarray(gpu.state.active_framebuffer_get().read_color(x, y, width, height, 4, 0, "UBYTE").to_list(), dtype=numpy.uint8).reshape(height, width, 4))
 
         handler = bpy.types.SpaceView3D.draw_handler_add(read, (), "WINDOW", "POST_PIXEL")
         try:
@@ -102,6 +102,6 @@ def test_eevee_viewport(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, 
     composited = yield from captured()
     space.shading.use_compositor = "DISABLED"
     raw = yield from captured()
-    assert float(np.std(composited[..., :3])) > 0.0
-    assert not np.array_equal(composited, raw)
+    assert float(numpy.std(composited[..., :3])) > 0.0
+    assert not numpy.array_equal(composited, raw)
     benchmark.extra_info["digest"] = digest_scene_geometry(camera_scene)

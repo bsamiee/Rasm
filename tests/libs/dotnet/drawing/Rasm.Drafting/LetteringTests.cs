@@ -2,6 +2,8 @@ using Xunit;
 
 namespace Rasm.Drafting.Tests;
 
+using UnitsNet;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LetteringTests {

@@ -5,9 +5,6 @@ using Grasshopper2.Extensions;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
-using Rasm.Rhino;
-using Rasm.Rhino.Commands;
-using Rasm.Rhino.Persistence;
 using Rasm.Telemetry;
 
 namespace Rasm.Grasshopper.UI;

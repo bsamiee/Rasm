@@ -76,6 +76,10 @@ Checks:
     - -misc-multiple-inheritance
     # `custom-leading-return` exempts C declarations
     - -modernize-use-trailing-return-type
+    # The native alias checks own these declarations
+    - -misc-unused-alias-decls
+    - -modernize-use-using
+    - -readability-redundant-qualified-alias
     # `custom-const-cast` exempts a cast passed straight to a function or member a system header declares
     - -cppcoreguidelines-pro-type-const-cast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
@@ -123,9 +127,6 @@ CheckOptions:
     # Records, enumerations, typedefs, and Objective-C classes and protocols take their name rule from `custom-type-name`, as no option here reads a declaration's language or names an Objective-C class
     readability-identifier-naming.EnumConstantCase: lower_case
     readability-identifier-naming.ConceptCase: Leading_upper_snake_case
-    # std::iterator_traits reads these member names directly
-    readability-identifier-naming.TypeAliasIgnoredRegexp: '^(difference_type|value_type|iterator_concept|iterator_category|pointer|reference)$'
-    readability-identifier-naming.TypeAliasCase: Leading_upper_snake_case
     readability-identifier-naming.TemplateParameterCase: CamelCase
     readability-identifier-naming.NamespaceCase: lower_case
     readability-identifier-naming.MethodCase: lower_case
@@ -276,6 +277,36 @@ CustomChecks:
       Diagnostic:
           - BindName: sequence
             Message: 'Pack expanded through an index sequence, index the pack or bind a structured binding pack'
+    - Name: value-alias
+      Query: |-
+          let authored varDecl(unless(isImplicit()), unless(isExpansionInSystemHeader()))
+          let variable declRefExpr(to(varDecl()), hasType(qualType(hasCanonicalType(qualType().bind("referent")))))
+          let scalar type(anyOf(builtinType(), enumType()))
+          let source anyOf(enumConstantDecl(), varDecl(isConstexpr()))
+          let constant declRefExpr(to(source), hasType(qualType(hasCanonicalType(qualType(hasUnqualifiedDesugaredType(scalar.bind("value")))))))
+          let copied varDecl(authored, isConstexpr(), anyOf(isInAnonymousNamespace(), unless(hasExternalFormalLinkage())), hasInitializer(ignoringParenImpCasts(constant)), hasType(qualType(hasCanonicalType(qualType(hasUnqualifiedDesugaredType(type(equalsBoundNode("value")))))))).bind("alias")
+          let identity declRefExpr(to(varDecl(equalsBoundNode("alias"))), unless(hasParent(implicitCastExpr(hasCastKind("CK_LValueToRValue")))))
+          match varDecl(authored, hasLocalStorage(), unless(decompositionDecl()), hasInitializer(ignoringParenImpCasts(variable)), hasType(lValueReferenceType(pointee(qualType(hasCanonicalType(qualType(equalsBoundNode("referent")))))))).bind("alias")
+          match varDecl(copied, unless(hasAncestor(translationUnitDecl(hasDescendant(identity)))))
+      Diagnostic:
+          - BindName: alias
+            Message: 'This declaration gives an existing value a second name, read the original declaration directly'
+    - Name: sdk-enum-cast
+      Query: |-
+          let target enumDecl(unless(isExpansionInSystemHeader()))
+          let sdk enumDecl(isExpansionInSystemHeader(), unless(isInStdNamespace())).bind("sdk")
+          let native ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(sdk)))))))
+          let bound ignoringParenImpCasts(expr(hasType(qualType(hasCanonicalType(enumType(hasDeclaration(enumDecl(equalsBoundNode("sdk")))))))))
+          let limited callExpr(callee(functionDecl(hasName("::std::clamp"))), hasArgument(0, native), hasArgument(1, bound), hasArgument(2, bound))
+          let ordinal callExpr(callee(functionDecl(hasName("::std::to_underlying"))), hasArgument(0, native))
+          let converted implicitCastExpr(hasCastKind("CK_IntegralCast"), hasSourceExpression(native))
+          let numeric explicitCastExpr(hasDestinationType(qualType(isInteger())), anyOf(allOf(hasCastKind("CK_IntegralCast"), hasSourceExpression(native)), allOf(hasCastKind("CK_NoOp"), hasSourceExpression(ignoringParens(converted)))))
+          let mapped qualType(hasCanonicalType(enumType(hasDeclaration(target))))
+          match explicitCastExpr(anyOf(cxxStaticCastExpr(), cxxFunctionalCastExpr()), hasDestinationType(mapped), hasSourceExpression(ignoringParenImpCasts(expr(anyOf(native, limited, ordinal, numeric))))).bind("cast")
+          match callExpr(callee(functionDecl(hasName("::std::bit_cast"))), hasType(mapped), hasArgument(0, native)).bind("cast")
+      Diagnostic:
+          - BindName: cast
+            Message: 'SDK enumeration cast to a separate set of cases, map the named SDK values and handle new SDK cases'
     - Name: leading-return
       Query: |-
           let c anyOf(allOf(hasAncestor(linkageSpecDecl()), unless(hasAncestor(functionDecl()))), hasAncestor(translationUnitDecl(unless(has(typedefDecl(hasType(hasDeclaration(cxxRecordDecl()))))))))

@@ -4,7 +4,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

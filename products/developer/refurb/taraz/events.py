@@ -10,7 +10,7 @@ from typing import get_protocol_members
 
 from expression import NOTHING, Some
 from expression.collections import Seq
-from mypy.nodes import ArgKind, CallExpr, Expression, ExpressionStmt, FUNC_NO_INFO, FuncDef, get_func_def, ListExpr, MemberExpr, OpExpr, RefExpr, StarExpr, TupleExpr, Var
+from mypy.nodes import ArgKind, CallExpr, Expression, ExpressionStmt, FUNC_NO_INFO, FuncDef, get_func_def, ListExpr, MemberExpr, OpExpr, RefExpr, StarExpr, StrExpr, TupleExpr, Var
 from mypy.types import CallableType, find_unpack_in_list, get_proper_type, TupleType, Type, TypeVarTupleType, UnpackType
 from refurb.checks.common import get_mypy_type, is_subclass
 from refurb.error import Error
@@ -119,6 +119,8 @@ def check(node: CallExpr | ExpressionStmt, errors: list[Error]) -> None:
 
     def formatted(event: Expression) -> bool:
         match event:
+            case OpExpr(op="%" | "+", left=StrExpr(), right=StrExpr()):
+                return False
             case OpExpr(op="%" | "+") | CallExpr(callee=RefExpr(fullname="builtins.str" | "builtins.repr" | "builtins.format")):
                 return True
             case CallExpr(callee=MemberExpr(name="format" | "join", expr=receiver)):

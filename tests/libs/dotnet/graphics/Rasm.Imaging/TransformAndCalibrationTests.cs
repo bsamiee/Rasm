@@ -118,6 +118,7 @@ public sealed class TransformAndCalibrationTests {
 
         ChartSamples degenerate = ChartSamples.Validated(ColorChart.ColorCheckerClassic, Gamut.StandardRgb, target.Patches.Map(static p => new Vector3(p.X, p.X, p.X))).ThrowIfFail();
         _ = Expect.FailedReason(ChartFit.Solve(degenerate, target), ImagingReason.Degenerate);
+        _ = Expect.FailedReason(ChartFit.Solve(source, degenerate), ImagingReason.Degenerate);
         _ = Expect.FailedReason(ChartFit.Solve(source, ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)), ImagingReason.Mismatch);
     }
 }

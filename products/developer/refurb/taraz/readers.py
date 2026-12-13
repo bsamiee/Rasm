@@ -158,16 +158,18 @@ def _index(_builtins: MypyFile | None, roots: tuple[Path, ...], mypy_args: tuple
     paths = {source.module: source.path for source in sources if source.path is not None}
     trees = {module: ast.parse(Path(path).read_bytes()) for module, path in paths.items()}
     nodes = {module: tuple(ast.walk(tree)) for module, tree in trees.items()}
+
+    def export_list(statement: ast.stmt) -> tuple[ast.expr, ...]:
+        match statement:
+            case ast.Assign(targets=targets, value=ast.List(elts=items) | ast.Tuple(elts=items)) if any(isinstance(target, ast.Name) and target.id == "__all__" for target in targets):
+                return tuple(items)
+            case ast.AnnAssign(target=ast.Name(id="__all__"), value=ast.List(elts=items) | ast.Tuple(elts=items)):
+                return tuple(items)
+            case _:
+                return ()
+
     exports = {
-        module: tuple(
-            item.value
-            for statement in tree.body
-            if isinstance(statement, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "__all__" for target in statement.targets)
-            if isinstance(value := statement.value, ast.List | ast.Tuple)
-            for item in value.elts
-            if isinstance(item, ast.Constant) and isinstance(item.value, str)
-        )
-        for module, tree in trees.items()
+        module: tuple(item.value for statement in tree.body for item in export_list(statement) if isinstance(item, ast.Constant) and isinstance(item.value, str)) for module, tree in trees.items()
     }
     imports = tuple(
         (module, source, alias.name)
@@ -207,6 +209,19 @@ def _index(_builtins: MypyFile | None, roots: tuple[Path, ...], mypy_args: tuple
         if isinstance(statement, ast.ClassDef)
         for use in chain.from_iterable(map(loads, statement.body))
     )
+    own_receivers = frozenset(
+        read
+        for found in nodes.values()
+        for owner in found
+        if isinstance(owner, ast.ClassDef)
+        for method in owner.body
+        if isinstance(method, ast.FunctionDef | ast.AsyncFunctionDef)
+        if not any(isinstance(decorator, ast.Name) and decorator.id == "staticmethod" for decorator in method.decorator_list)
+        if (receiver := next(iter((*method.args.posonlyargs, *method.args.args)), None)) is not None
+        for statement in method.body
+        for read in ast.walk(statement)
+        if isinstance(read, ast.Attribute) and isinstance(read.value, ast.Name) and read.value.id == receiver.arg
+    )
     manifests = frozenset(manifest for root in roots if (manifest := next(filter(Path.is_file, (path / "pyproject.toml" for path in (root, *root.parents))), None)) is not None)
     return _Index(
         modules=frozenset(trees),
@@ -243,7 +258,12 @@ def _index(_builtins: MypyFile | None, roots: tuple[Path, ...], mypy_args: tuple
         members=MappingProxyType({
             name: frozenset(module for _, module in group)
             for name, group in groupby(
-                sorted((read.attr, module) for module, found in nodes.items() for read in found if isinstance(read, ast.Attribute) and read.attr.startswith("_") and not read.attr.endswith("_")),
+                sorted(
+                    (read.attr, module)
+                    for module, found in nodes.items()
+                    for read in found
+                    if isinstance(read, ast.Attribute) and read not in own_receivers and read.attr.startswith("_") and not read.attr.endswith("_")
+                ),
                 key=lambda entry: entry[0],
             )
         }),

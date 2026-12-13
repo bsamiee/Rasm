@@ -7,10 +7,10 @@ using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
-using BenchmarkDotNet.Validators;
-using ValidationError = BenchmarkDotNet.Validators.ValidationError;
 
 namespace Rasm.Benchmarking;
+
+using BenchmarkDotNet.Validators;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

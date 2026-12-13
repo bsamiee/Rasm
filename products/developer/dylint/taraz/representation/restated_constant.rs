@@ -1,21 +1,22 @@
 use core::cell::OnceCell;
 
 use clippy_utils::consts::{Constant, mir_to_const};
-use clippy_utils::fn_def_id;
 use clippy_utils::paths::PathNS;
+use clippy_utils::{fn_def_id, sym};
 use itertools::{Either, Itertools as _};
 use rustc_ast::LitKind;
+use rustc_attr_ir::RustcVersion;
 use rustc_crate_store::ExternCrate;
 use rustc_data_structures::fx::{FxBuildHasher, FxHashMap, FxHashSet};
 use rustc_errors::Applicability;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, ExprKind, HirId, Node, Pat, PatExpr, PatExprKind, PatKind};
+use rustc_hir::{ConstArgKind, Expr, ExprKind, HirId, LetStmt, Node, Pat, PatExpr, PatExprKind, PatKind, TyKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{AdtDef, Ty, TyCtxt};
 use rustc_span::{Span, Symbol};
 
-use crate::{emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
+use crate::{Gate, emit, expanded_externally, generated, impl_owner, path, paths, signature, suggest};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,14 +36,15 @@ pub(crate) struct Pass {
     instruments: FxHashSet<DefId>,
     attribute_names: Option<DefId>,
     metric_names: Option<DefId>,
+    inferred_length: Gate,
     variables: OnceCell<FxHashMap<Symbol, Vec<DefId>>>,
     values: FxHashMap<DefId, Option<Symbol>>,
 }
 
-lint!(Pass; RESTATED_CONSTANT: "standard environment names and OpenTelemetry identifiers spelled in their owning API instead of naming the dependency constant");
+lint!(Pass; RESTATED_CONSTANT: "literals that repeat a constant or a length the initializer determines");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
         let visible = |module| path(tcx, PathNS::Type, module).filter(|module| tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct));
         Self {
             environment: paths(tcx, PathNS::Value, &["std::env::var", "std::env::var_os", "std::env::set_var", "std::env::remove_var"]),
@@ -52,6 +54,7 @@ impl Pass {
             instruments: paths(tcx, PathNS::Type, &["opentelemetry::metrics::InstrumentBuilder", "opentelemetry::metrics::AsyncInstrumentBuilder", "opentelemetry::metrics::HistogramBuilder"]),
             attribute_names: visible("opentelemetry_semantic_conventions::attribute"),
             metric_names: visible("opentelemetry_semantic_conventions::metric"),
+            inferred_length: Gate::language(tcx, msrv, sym::generic_arg_infer),
             variables: OnceCell::new(),
             values: FxHashMap::default(),
         }
@@ -120,6 +123,31 @@ impl Pass {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
+    fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {
+        if self.inferred_length.open()
+            && let Some((annotation, initializer)) = local.ty.zip(local.init)
+            && let (TyKind::Array(_, length), value) = match (annotation.kind, initializer.kind) {
+                (TyKind::Ref(_, inner, _), ExprKind::AddrOf(_, _, value)) => (inner.kind, value),
+                _ => (annotation.kind, initializer),
+            }
+            && (matches!(value.kind, ExprKind::Array(_)) || matches!(value.kind, ExprKind::Repeat(_, repeat) if !matches!(repeat.kind, ConstArgKind::Infer(()))))
+            && let Some(site) = match length.kind {
+                ConstArgKind::Literal { lit: LitKind::Int(..), negated: false } => Some(length.span),
+                ConstArgKind::Anon(operand) => match cx.tcx.hir_body_owned_by(operand.def_id).value.kind {
+                    ExprKind::Lit(literal) if matches!(literal.node, LitKind::Int(..)) => Some(literal.span),
+                    _ => None,
+                },
+                _ => None,
+            }
+            && !site.from_expansion()
+            && !generated(cx, local.hir_id)
+        {
+            emit(cx, RESTATED_CONSTANT, local.hir_id, site, "this length repeats the array initializer's element count", |diag| {
+                suggest(cx, local.hir_id, diag, site, "infer the length from the initializer", "_", Applicability::MachineApplicable);
+            });
+        }
+    }
+
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let (arguments, associated) = match expr.kind {
             ExprKind::Call(_, arguments) => (arguments, true),

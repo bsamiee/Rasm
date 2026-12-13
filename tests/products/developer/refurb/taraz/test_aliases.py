@@ -1,0 +1,64 @@
+"""Module binding diagnostics follow resolved declarations and preserved ownership."""
+
+from textwrap import dedent
+
+from refurb_taraz.aliases import ErrorAliasedBinding
+
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+RULES = (ErrorAliasedBinding,)
+CASES = frozendict(
+    relays=dedent("""
+        import math
+        from pathlib import Path
+        from typing import Final
+
+        Filename = Path  # expect: TRZ115 `Filename` `Path`
+        down = math.floor  # expect: TRZ115 `down` `math.floor`
+        first = second = math.ceil  # expect: TRZ115 `first` `math.ceil`; TRZ115 `second` `math.ceil`
+        round_down, [rounded] = (math.floor, [math.trunc])  # expect: TRZ115 `round_down` `math.floor`; TRZ115 `rounded` `math.trunc`
+
+        LEVEL: Final = 4
+        LIMIT = LEVEL  # expect: TRZ115 `LIMIT` `LEVEL`
+    """),
+    owner=dedent("""
+        from pathlib import Path
+        from typing import Annotated
+
+        class Reader:
+            def read(self) -> str:
+                return "result"
+
+        reader = Reader()
+        read = reader.read
+        filename = Path("in.txt")
+
+        def original(value: str) -> str:
+            return value.strip()
+
+        def replacement(value: str) -> str:
+            return value.lower()
+
+        operation = original
+        operation = replacement
+
+        arrivals = (replacement, replacement)
+        signalled = original
+        signalled, _ = arrivals
+
+        def before_move(value: Path) -> tuple[Path, Path]:
+            copy = value
+            value = value.with_suffix(".old")
+            return copy, value
+
+        type Fields = Annotated[tuple[str, int], "wire"]
+        type Input = str | bytes
+    """),
+)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def test_only_bindings_relaying_an_existing_declaration_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+    """Reports each relay and accepts ownership, deferred types, and snapshots."""
+    assert unmatched[case] == ((), ())

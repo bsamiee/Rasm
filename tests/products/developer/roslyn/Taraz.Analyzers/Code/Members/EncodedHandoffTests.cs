@@ -65,6 +65,26 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
                 return new System.Drawing.Bitmap(stream);
             }
 
+            internal static System.Drawing.Bitmap UnknownReplacement(System.Drawing.Bitmap bitmap, byte[] file) {
+                using MemoryStream stream = new();
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                stream.Position = 0;
+                stream.Write(file);
+                stream.Position = 0;
+                return new System.Drawing.Bitmap(stream);
+            }
+
+            internal static System.Drawing.Bitmap ConditionalReplacement(System.Drawing.Bitmap bitmap, byte[] file, bool replace) {
+                using MemoryStream stream = new();
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                if (replace) {
+                    stream.SetLength(0);
+                    stream.Write(file);
+                }
+                stream.Position = 0;
+                return {|#6:new System.Drawing.Bitmap(stream)|};
+            }
+
             internal static System.Drawing.Bitmap ReadAlias(System.Drawing.Bitmap bitmap) {
                 using MemoryStream stream = new();
                 Stream alias = stream;
@@ -84,5 +104,6 @@ public sealed class EncodedHandoffTests : CSharpAnalyzerVerifier<EncodedHandoffA
         Diagnostic().WithLocation(2).WithArguments("new Bitmap", "Bitmap.ToByteArray"),
         Diagnostic().WithLocation(3).WithArguments("new Bitmap", "Image.Save"),
         Diagnostic().WithLocation(4).WithArguments("new Bitmap", "Image.Save"),
-        Diagnostic().WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"));
+        Diagnostic().WithLocation(5).WithArguments("SKImage.FromEncodedData", "SKImage.Encode"),
+        Diagnostic().WithLocation(6).WithArguments("new Bitmap", "Image.Save"));
 }

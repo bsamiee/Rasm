@@ -10,14 +10,29 @@ type Step = { readonly node: ESTree.Node; readonly callee: ESTree.Node; readonly
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TIMEOUTS = new Set(['timeout', 'timeoutOption', 'timeoutOrElse']);
+const RACES = { Effect: ['race', 'raceFirst'] };
+const FAILS = { Effect: ['die', 'fail', 'failCause', 'interrupt'] };
 const COMPOSES_EFFECT = new Set(['andThen', 'as', 'asVoid', 'catch', 'catchCause', 'catchTag', 'ensuring', 'flatMap', 'map', 'mapBoth', 'mapError', 'onExit', 'provide', 'scoped', 'tap', 'tapError', 'withSpan']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const step = (node: ESTree.Node, subject: ESTree.Node): Step => (node.type === 'CallExpression' ? { node, callee: node.callee, subject, rest: node.arguments } : { node, callee: node, subject, rest: [] });
 
+const curried = (node: ESTree.CallExpression): Step | undefined => {
+    const {
+        callee,
+        arguments: [subject],
+    } = node;
+    return callee.type === 'CallExpression' && node.arguments.length === 1 && subject !== undefined && subject.type !== 'SpreadElement' ? { node, callee: callee.callee, subject, rest: callee.arguments } : undefined;
+};
+
 const native = (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Step | undefined =>
     node?.type === 'CallExpression' && node.callee.type === 'MemberExpression' && Nodes.key(node.callee) !== 'pipe' && Members.of(sourceCode, node.callee) === undefined ? { node, callee: node.callee, subject: node.callee.object, rest: node.arguments } : undefined;
+
+const indefinite = (sourceCode: SourceCode, duration: ESTree.Node | null | undefined): boolean => {
+    const value = Scopes.value(sourceCode, duration)?.value;
+    return value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,8 +47,9 @@ const Pipes = {
         const node = Nodes.call(callee) ?? callee;
         const steps = Pipes.steps(sourceCode, node.parent);
         const subject = steps[steps.indexOf(node) - 1];
+        const invocation = node.type === 'CallExpression' && node.arguments.length === 1 ? Nodes.call(node) : undefined;
         const direct = node.type === 'CallExpression' ? { node, callee, subject: node.arguments[0], rest: node.arguments.slice(1) } : undefined;
-        return subject === undefined ? direct : step(node, subject);
+        return subject === undefined ? ((invocation === undefined ? undefined : curried(invocation)) ?? direct) : step(node, subject);
     },
     method: (sourceCode: SourceCode, node: ESTree.Node, names: ReadonlySet<string>): Step | undefined => {
         const called = native(sourceCode, node);
@@ -46,22 +62,26 @@ const Pipes = {
         const position = steps.indexOf(node);
         const following = position === -1 ? undefined : steps[position + 1];
         const method = isObject ? native(sourceCode, Nodes.call(parent)) : undefined;
-        const direct = parent?.type === 'CallExpression' && parent.arguments[0] === node ? { node: parent, callee: parent.callee, subject: node, rest: parent.arguments.slice(1) } : method;
+        const direct = parent?.type === 'CallExpression' && parent.arguments[0] === node ? (curried(parent) ?? { node: parent, callee: parent.callee, subject: node, rest: parent.arguments.slice(1) }) : method;
         const chained = position !== -1 && following === undefined && parent !== null ? Pipes.next(sourceCode, parent) : direct;
         return following === undefined ? chained : step(following, node);
     },
-    cancellation: (sourceCode: SourceCode, node: ESTree.Node): 'timeout' | 'race' | undefined => {
-        const next = Pipes.next(sourceCode, node);
+    canCancel: (sourceCode: SourceCode, node: ESTree.Node): boolean => {
+        const result = Pipes.result(sourceCode, node);
+        const { parent } = result;
+        const reversed = parent?.type === 'CallExpression' && parent.arguments[1] === result && Members.is(sourceCode, Scopes.origin(sourceCode, parent.callee), RACES) ? { node: parent, callee: parent.callee, rest: parent.arguments.slice(0, 1) } : undefined;
+        const next = Pipes.next(sourceCode, node) ?? reversed;
         const callee = Scopes.origin(sourceCode, next?.callee);
         const operation = Members.of(sourceCode, Nodes.head(callee));
         const name = operation?.module === 'Effect' ? operation.name : '';
         const option = callee?.type === 'CallExpression' ? callee.arguments[0] : next?.rest[0];
         const duration = name === 'timeoutOrElse' ? Scopes.property(sourceCode, option, 'duration') : option;
-        const value = Scopes.value(sourceCode, duration)?.value;
-        const indefinite = value === Infinity || value === 'Infinity' || Members.is(sourceCode, Scopes.origin(sourceCode, duration), { Duration: ['infinity'] });
-        const timed = TIMEOUTS.has(name) && !indefinite ? 'timeout' : undefined;
-        const raced = (name === 'race' || name === 'raceFirst') && !Members.is(sourceCode, Scopes.origin(sourceCode, option), { Effect: ['never'] }) ? 'race' : undefined;
-        return timed ?? raced ?? (next !== undefined && (TIMEOUTS.has(name) || COMPOSES_EFFECT.has(name)) ? Pipes.cancellation(sourceCode, next.node) : undefined);
+        const peer = Scopes.origin(sourceCode, option);
+        const head = Nodes.head(peer);
+        const staysOpen = Members.is(sourceCode, head, { Effect: ['never'] }) || (peer?.type === 'CallExpression' && Members.is(sourceCode, head, { Effect: ['sleep'] }) && indefinite(sourceCode, peer.arguments[0]));
+        const cannotWin = staysOpen || (name === 'race' && Members.is(sourceCode, head, FAILS));
+        const races = Members.is(sourceCode, Nodes.head(callee), RACES);
+        return (TIMEOUTS.has(name) && !indefinite(sourceCode, duration)) || (races && peer !== undefined && !cannotWin) || (next !== undefined && (TIMEOUTS.has(name) || races || COMPOSES_EFFECT.has(name)) && Pipes.canCancel(sourceCode, next.node));
     },
 } as const;
 

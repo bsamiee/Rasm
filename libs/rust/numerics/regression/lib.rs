@@ -248,7 +248,13 @@ fn scaled(matrix: &DMatrix<f64>, scales: &DVector<f64>) -> DMatrix<f64> {
     DMatrix::from_iterator(matrix.nrows(), matrix.ncols(), iter::zip(matrix.iter(), scales.iter().cycle()).map(|(entry, scale)| entry * scale))
 }
 
-fn estimate(design: &DMatrix<f64>, target: &DMatrix<f64>, regularization: Regularization, solved: Option<&DVector<f64>>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, RegressionError> {
+fn estimate(
+    design: &DMatrix<f64>,
+    target: &DMatrix<f64>,
+    regularization: Regularization,
+    solved: Option<&DVector<f64>>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Estimate, RegressionError> {
     let spectrum = {
         let (rows, columns) = design.shape();
         let svd = MatRef::from_column_major_slice(design.as_slice(), rows, columns).thin_svd().map_err(|SvdError::NoConvergence| AnalysisError::NoConvergence)?;
@@ -341,7 +347,12 @@ fn reweight(loss: Loss, residual: f64) -> f64 {
     function.evaluate((residual / scale).powi(2)).first_derivative.sqrt()
 }
 
-fn robust(design: &DMatrix<f64>, target: &DMatrix<f64>, options: Options, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, RegressionError> {
+fn robust(
+    design: &DMatrix<f64>,
+    target: &DMatrix<f64>,
+    options: Options,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Estimate, RegressionError> {
     let first = estimate(design, target, options.regularization, None, hooks)?;
     match options.loss {
         Loss::Squared => Ok(first),
@@ -369,7 +380,12 @@ pub fn total_degree(dimensions: usize, degree: u8) -> DMatrix<u8> {
     DMatrix::from_iterator(dimensions, terms, monomials.flat_map(|monomial| (1..=dimensions).map(move |symbol| monomial.iter().filter(|&&index| index == symbol).fold(0_u8, |count, _| count + 1))))
 }
 
-pub fn fit(observations: &Observations, exponents: DMatrix<u8>, options: Options, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<(Polynomial, Estimate), NEVec<RegressionError>> {
+pub fn fit(
+    observations: &Observations,
+    exponents: DMatrix<u8>,
+    options: Options,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<(Polynomial, Estimate), NEVec<RegressionError>> {
     let Observations { sites, values, .. } = observations;
     let (dimensions, points) = sites.shape();
     let terms = exponents.ncols();
@@ -535,8 +551,17 @@ where
     }
 }
 
-fn linearized<M>(model: &M, observations: &Observations, scales: &DVector<f64>, options: Options, point: &DVector<f64>, hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>)) -> Result<Estimate, NEVec<RegressionError>>
-where M: Model {
+fn linearized<M>(
+    model: &M,
+    observations: &Observations,
+    scales: &DVector<f64>,
+    options: Options,
+    point: &DVector<f64>,
+    hooks: (Option<&basin::CancellationToken>, Option<&(dyn Fn() -> (Box<dyn FnMut(&basin::PointState<f64>, &basin::Brent, basin::ObservationEvent<'_>)>, basin::ObserverMode) + Sync)>),
+) -> Result<Estimate, NEVec<RegressionError>>
+where
+    M: Model,
+{
     let (weighted, slopes) = jacobian(|parameters: DVector<DualDVec64>| DVector::from_iterator(scales.len(), residuals(model, observations, scales, parameters.as_view())), point);
     weighted.iter().positions(|residual| !residual.is_finite()).map(|index| Err(RegressionError::Model { point: index })).chain(refused_slopes(&slopes)).collect::<Validated<(), _>>().ok()?;
     let reweights = weighted.map(|residual| reweight(options.loss, residual));
@@ -716,9 +741,8 @@ where M: Model {
     let freedom = estimate.freedom();
     let (function, scale) = rho(loss);
     let count = parameters.len();
-    let (value, curvature) = izip!(observations.sites.column_iter(), observations.values.column_iter(), weights.iter()).fold(
-        (0.0, DMatrix::<f64>::zeros(count, count)),
-        |(value, curvature), (site, observed, &weight)| {
+    let (value, curvature) =
+        izip!(observations.sites.column_iter(), observations.values.column_iter(), weights.iter()).fold((0.0, DMatrix::<f64>::zeros(count, count)), |(value, curvature), (site, observed, &weight)| {
             let (residual, slope, bend) = hessian(
                 |point: DVector<Dual2DVec64>| {
                     model.evaluate(site.map(Dual2DVec64::from_re).as_view(), point.as_view()).mul_add(Dual2DVec64::from_re(weight), Dual2DVec64::from_re(-observed[0] * weight))
@@ -727,8 +751,7 @@ where M: Model {
             );
             let term = function.evaluate_scaled(residual, scale);
             (2.0_f64.mul_add(term.value, value), curvature + (&slope * slope.transpose() * term.second_derivative + bend * term.first_derivative) * 2.0)
-        },
-    );
+        });
     (value.is_finite() && curvature.iter().all(|entry| entry.is_finite())).ok_or_else(|| RegressionError::Overflow { parameters: estimate.parameters.clone(), residual: value })?;
     let noise = value / freedom;
     let spectrum = MatRef::from_column_major_slice(curvature.as_slice(), count, count)

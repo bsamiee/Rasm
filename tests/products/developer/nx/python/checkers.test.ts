@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import python from '@rasm/nx-python';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
@@ -80,13 +81,21 @@ describe('checker targets', () => {
         expect([passed, installed.has('ty'), installed.has('iniconfig')]).toStrictEqual([true, true, false]);
     });
 
-    test('gives the root uv owner check--python running ty over every member, and no member its own ty check', async ({ workspace, check }) => {
+    test('fails the root ty check for a type error in a member with no check target', async ({ workspace }) => {
         uv.lock(workspace, { ...uv.workspace(['ty']), ...uv.application });
-
         const graph = await workspace.graph(python);
-        const passed = await check({ graph, project: 'uv-tutorial', target: 'check--python' });
+        const task = { graph, project: 'uv-tutorial', target: 'check--python' };
 
-        expect([passed, 'check--python' in (graph.nodes['uv-tutorial']?.data.targets ?? {}), 'check' in (graph.nodes['library']?.data.targets ?? {}), 'check' in (graph.nodes['application']?.data.targets ?? {})]).toStrictEqual([true, true, false, false]);
+        await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
+        expect(graph.nodes['library']?.data.targets).not.toHaveProperty('check');
+        expect(graph.nodes['application']?.data.targets).not.toHaveProperty('check');
+
+        workspace.write({ 'proj/application/src/application/result.py': 'def label() -> str:\n    return 12\n' });
+        const subject: unknown = expect.stringContaining('ty check');
+
+        await expect(workspace.execute(runCommands, task)).rejects.toMatchObject({
+            errors: [{ subject, reason: { _tag: 'Exited', code: 1 } }],
+        });
     });
 
     test('keeps the Refurb mypy build cache under .cache/refurb, apart from the mypy cache', async ({ workspace, check }) => {

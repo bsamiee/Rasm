@@ -4,8 +4,8 @@ from collections.abc import Callable
 from contextvars import Context
 from functools import partial
 
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
@@ -30,22 +30,22 @@ _NATIVE_CACHES = (
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _edited(reference: npt.NDArray[np.float32], /) -> npt.NDArray[np.float32]:
-    return reference * np.where((np.arange(reference.shape[1]) >= reference.shape[1] // 2)[:, None] & (np.arange(3) == 0), np.float32(0.9), np.float32(1.0))
+def _edited(reference: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    return reference * numpy.where((numpy.arange(reference.shape[1]) >= reference.shape[1] // 2)[:, None] & (numpy.arange(3) == 0), numpy.float32(0.9), numpy.float32(1.0))
 
 
-def _compared(config: PyOpenColorIO.Config, space: str, reference: npt.NDArray[np.float32], test: npt.NDArray[np.float32], /) -> Comparison:
+def _compared(config: PyOpenColorIO.Config, space: str, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> Comparison:
     return settled(Comparison.of(reference, test, config, space, data_range=1.0))
 
 
-def _measured(benchmark: BenchmarkFixture, run: Callable[[], Comparison], reference: npt.NDArray[np.float32], test: npt.NDArray[np.float32], /) -> None:
+def _measured(benchmark: BenchmarkFixture, run: Callable[[], Comparison], reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> None:
     measured = benchmark(run)
     unchanged = reference.shape[1] // 4
     assert measured.perceptual.shape == (*reference.shape[:2], 1)
     assert 0.0 < measured.measures[Metric.FLIP] < 1.0
     assert 0.0 < measured.measures[Metric.SSIM] < 1.0
     assert float(measured.perceptual[:, :unchanged].max()) < 1e-6 < float(measured.perceptual[:, -unchanged:].mean())
-    np.testing.assert_array_equal(measured.difference, np.abs(reference - test))
+    numpy.testing.assert_array_equal(measured.difference, numpy.abs(reference - test))
     benchmark.extra_info |= {"digest": digest_array(measured.perceptual), **counted(run, calls=4)}
 
 

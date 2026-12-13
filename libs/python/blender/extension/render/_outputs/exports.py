@@ -12,8 +12,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import basis, captured_scene_source, converted, converted_image, DisplayView
@@ -294,8 +294,8 @@ def proxied(image: bpy.types.Image, identity: Identity, downscale: Scaled | Long
     key = identity.identifier("proxy")
     source = Path(option.of_optional(try_downcast(str, image.get(key))).default_with(lambda: bpy.path.abspath(image.filepath, library=image.library)))
 
-    def linear(file: ImageFile, width: int, height: int) -> Outcome[npt.NDArray[np.float32]]:
-        def moved(values: npt.NDArray[np.float32], direction: PyOpenColorIO.TransformDirection) -> Outcome[npt.NDArray[np.float32]]:
+    def linear(file: ImageFile, width: int, height: int) -> Outcome[NDArray[numpy.float32]]:
+        def moved(values: NDArray[numpy.float32], direction: PyOpenColorIO.TransformDirection) -> Outcome[NDArray[numpy.float32]]:
             transform = PyOpenColorIO.ColorSpaceTransform(src=file.colorspace, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, direction=direction)
             return converted(config, transform, values) if values.shape[2] in {3, 4} else Ok(values)
 

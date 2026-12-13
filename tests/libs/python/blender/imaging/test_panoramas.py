@@ -4,7 +4,7 @@ import math
 
 from expression import NOTHING
 from hypothesis import given, strategies
-import numpy as np
+import numpy
 import pytest
 from scipy.spatial.transform import RigidTransform, Rotation
 
@@ -49,18 +49,18 @@ ALL_PANORAMAS: tuple[Panoramas, ...] = (
 @given(az=strategies.floats(min_value=-0.45, max_value=0.45, allow_nan=False), el=strategies.floats(min_value=-0.35, max_value=0.35, allow_nan=False))
 def test_all_projections_invert_ray_to_image_and_back_to_unit_ray(projection: Panoramas, az: float, el: float) -> None:
     """Every panorama projection round-trips covered forward unit rays to image coordinates and back."""
-    ray = (np.array([math.cos(el) * math.sin(az)]), np.array([math.sin(el)]), np.array([-math.cos(el) * math.cos(az)]), np.ones(1))
-    image = projection.to_image(ray, np)
-    np.testing.assert_array_equal(image[2], [1.0])
-    np.testing.assert_allclose(projection.to_ray(image, np), ray, atol=1e-11)
+    ray = (numpy.array([math.cos(el) * math.sin(az)]), numpy.array([math.sin(el)]), numpy.array([-math.cos(el) * math.cos(az)]), numpy.ones(1))
+    image = projection.to_image(ray, numpy)
+    numpy.testing.assert_array_equal(image[2], [1.0])
+    numpy.testing.assert_allclose(projection.to_ray(image, numpy), ray, atol=1e-11)
 
 
 @pytest.mark.parametrize("projection", [p for p in ALL_PANORAMAS if not isinstance(p, (MirrorBall, Stereographic))], ids=lambda p: type(p).__name__)
 def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projection: Panoramas) -> None:
     """Projections defined over unnormalized rays map any positive scalar multiple identically."""
-    unit = (np.array([0.2]), np.array([-0.15]), np.array([-0.9682458365518543]), np.array([1.0]))
+    unit = (numpy.array([0.2]), numpy.array([-0.15]), numpy.array([-0.9682458365518543]), numpy.array([1.0]))
     scaled = (unit[0] * 3.7, unit[1] * 3.7, unit[2] * 3.7, unit[3])
-    np.testing.assert_allclose(projection.to_image(scaled, np), projection.to_image(unit, np), atol=1e-12)
+    numpy.testing.assert_allclose(projection.to_image(scaled, numpy), projection.to_image(unit, numpy), atol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -81,7 +81,7 @@ def test_homogeneous_projections_are_invariant_to_positive_ray_scaling(projectio
 def test_invalid_rays_have_no_image_coverage(projection: Panoramas, ray: tuple[float, float, float, float]) -> None:
     """Zero and rear rays, poles, and degenerate cylindrical spans are uncovered."""
     x, y, z, cov = ray
-    np.testing.assert_array_equal(projection.to_image((np.array([x]), np.array([y]), np.array([z]), np.array([cov])), np)[2], 0.0)
+    numpy.testing.assert_array_equal(projection.to_image((numpy.array([x]), numpy.array([y]), numpy.array([z]), numpy.array([cov])), numpy)[2], 0.0)
 
 
 @pytest.mark.parametrize(
@@ -89,13 +89,13 @@ def test_invalid_rays_have_no_image_coverage(projection: Panoramas, ray: tuple[f
 )
 def test_invalid_uv_has_no_ray_coverage(projection: Panoramas, s: float) -> None:
     """Image coordinates outside each projection's inverse domain are uncovered."""
-    np.testing.assert_array_equal(projection.to_ray((np.array([s]), np.zeros(1), np.ones(1)), np)[3], 0.0)
+    numpy.testing.assert_array_equal(projection.to_ray((numpy.array([s]), numpy.zeros(1), numpy.ones(1)), numpy)[3], 0.0)
 
 
 def test_rectilinear_falloff_obeys_cosine_fourth_law() -> None:
     """Chief-ray falloff equals 1 at the optical axis and cos^4(theta) at corners."""
     lens = Rectilinear(aspect=1.0, field_of_view=math.pi / 2.0, shift=(0.1, -0.2))
-    np.testing.assert_allclose(lens.falloff((np.array([0.4, 0.9]), np.array([0.7, 1.2]), np.ones(2)), np), [1.0, 1 / 9], atol=1e-12)
+    numpy.testing.assert_allclose(lens.falloff((numpy.array([0.4, 0.9]), numpy.array([0.7, 1.2]), numpy.ones(2)), numpy), [1.0, 1 / 9], atol=1e-12)
 
 
 # --- [CAMERAS_AND_VIEWS]
@@ -103,27 +103,27 @@ def test_rectilinear_falloff_obeys_cosine_fourth_law() -> None:
 
 def test_camera_to_screen_and_to_world_roundtrip_and_reject_rear_points() -> None:
     """Arbitrary rigid camera placement round-trips points ahead and masks points behind."""
-    pose = RigidTransform.from_components(np.array([3.0, -2.0, 5.0]), Rotation.from_euler("YXZ", [0.4, -0.25, 0.15]))
+    pose = RigidTransform.from_components(numpy.array([3.0, -2.0, 5.0]), Rotation.from_euler("YXZ", [0.4, -0.25, 0.15]))
     camera = Camera(placement=pose, lens=Rectilinear(aspect=1.5, field_of_view=math.radians(70.0), shift=(0.05, -0.03)))
-    local_ahead = np.array([[0.4, -0.2, -3.5], [-0.8, 0.6, -7.2]], dtype=np.float64)
+    local_ahead = numpy.array([[0.4, -0.2, -3.5], [-0.8, 0.6, -7.2]], dtype=numpy.float64)
     world_ahead = pose.apply(local_ahead)
     screen = camera.to_screen(world_ahead)
-    np.testing.assert_array_equal(screen[:, 3], [1.0, 1.0])
-    np.testing.assert_allclose(screen[:, 2], [3.5, 7.2], atol=1e-12)
-    np.testing.assert_allclose(camera.to_world(screen[:, :3]), world_ahead, atol=1e-12)
+    numpy.testing.assert_array_equal(screen[:, 3], [1.0, 1.0])
+    numpy.testing.assert_allclose(screen[:, 2], [3.5, 7.2], atol=1e-12)
+    numpy.testing.assert_allclose(camera.to_world(screen[:, :3]), world_ahead, atol=1e-12)
 
-    world_behind = pose.apply(np.array([[0.0, 0.0, 2.0], [0.1, 0.2, 0.0]], dtype=np.float64))
-    assert np.all(camera.to_screen(world_behind)[:, 3] == 0.0)
+    world_behind = pose.apply(numpy.array([[0.0, 0.0, 2.0], [0.1, 0.2, 0.0]], dtype=numpy.float64))
+    assert numpy.all(camera.to_screen(world_behind)[:, 3] == 0.0)
 
 
 @pytest.mark.parametrize("source", [Equirectangular(), Stereographic(field_of_view=math.radians(200.0)), Panini(field_of_view=math.radians(100.0))])
 def test_panorama_view_roundtrips_across_source_projections(source: Panoramas) -> None:
     """Oriented views invert between panorama and view coordinates and frame target quads cleanly."""
     view = PanoramaView(source=source, view=Rectilinear(aspect=1.5, field_of_view=math.radians(60.0)), heading=0.3, elevation=-0.15, roll=0.2)
-    samples = np.array([[0.3, 0.4, 1.0], [0.7, 0.6, 1.0], [0.5, 0.5, 1.0]], dtype=np.float64)
+    samples = numpy.array([[0.3, 0.4, 1.0], [0.7, 0.6, 1.0], [0.5, 0.5, 1.0]], dtype=numpy.float64)
     pano = view.to_panorama(samples)
-    np.testing.assert_array_equal(pano[:, 2], [1.0, 1.0, 1.0])
-    np.testing.assert_allclose(view.to_view(pano), samples, atol=1e-11)
+    numpy.testing.assert_array_equal(pano[:, 2], [1.0, 1.0, 1.0])
+    numpy.testing.assert_allclose(view.to_view(pano), samples, atol=1e-11)
 
 
 def test_panorama_frames_quads_at_requested_share() -> None:
@@ -131,8 +131,8 @@ def test_panorama_frames_quads_at_requested_share() -> None:
     quad = Quad(corners=((0.42, 0.62), (0.58, 0.60), (0.59, 0.44), (0.43, 0.45)))
     (framed,) = PanoramaView(source=Equirectangular(), view=Rectilinear(aspect=1.5)).framing(quad, 0.75).to_list()
     projected = framed.to_view(quad.samples)
-    np.testing.assert_array_equal(projected[:, 2], 1.0)
-    assert np.ptp(projected[:, :2], axis=0).max() == pytest.approx(0.75, abs=1e-6)
+    numpy.testing.assert_array_equal(projected[:, 2], 1.0)
+    assert numpy.ptp(projected[:, :2], axis=0).max() == pytest.approx(0.75, abs=1e-6)
 
     degenerate = Quad(corners=((0.5, 0.5), (0.5, 0.5), (0.5, 0.5), (0.5, 0.5)))
     assert PanoramaView(source=Equirectangular()).framing(degenerate, 0.8) is NOTHING
@@ -148,36 +148,36 @@ def test_folded_exhibits_dihedral_symmetry_and_scales_radius_by_inverse_zoom() -
     mirrors, angle, zoom = 6, 0.2, 2.5
     wedge = math.pi / mirrors
     r = 1.8
-    theta = angle + (2 * np.arange(mirrors)[:, None] + np.array([-0.3, 0.3])) * wedge
-    x, y = folded(r * np.cos(theta), r * np.sin(theta), mirrors=mirrors, angle=angle, zoom=zoom, ns=np)
-    np.testing.assert_allclose(np.hypot(x, y), r / zoom, atol=1e-12)
-    np.testing.assert_allclose(np.arctan2(y, x), angle + 0.3 * wedge, atol=1e-12)
+    theta = angle + (2 * numpy.arange(mirrors)[:, None] + numpy.array([-0.3, 0.3])) * wedge
+    x, y = folded(r * numpy.cos(theta), r * numpy.sin(theta), mirrors=mirrors, angle=angle, zoom=zoom, ns=numpy)
+    numpy.testing.assert_allclose(numpy.hypot(x, y), r / zoom, atol=1e-12)
+    numpy.testing.assert_allclose(numpy.arctan2(y, x), angle + 0.3 * wedge, atol=1e-12)
 
 
 @given(s=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False), t=strategies.floats(min_value=1e-4, max_value=1.0 - 1e-4, allow_nan=False))
 def test_polar_transforms_invert_each_other_on_inscribed_disc(s: float, t: float) -> None:
     """to_polar and from_polar are exact inverses over the interior of the unit disc."""
-    pt = (np.array([s]), np.array([t]), np.array([1.0]))
-    np.testing.assert_allclose(to_polar(from_polar(pt, np), np), pt, atol=1e-12)
+    pt = (numpy.array([s]), numpy.array([t]), numpy.array([1.0]))
+    numpy.testing.assert_allclose(to_polar(from_polar(pt, numpy), numpy), pt, atol=1e-12)
 
 
 @pytest.mark.parametrize("profile, expected", [("SIN", [0.0, 0.5, 1.0, 0.5]), ("SAW", [0.0, 0.25, 0.5, 0.75]), ("TRI", [0.0, 0.5, 1.0, 0.5])])
 def test_periodic_profiles_satisfy_periodicity_range_and_quarter_cycle_values(profile: WaveProfile, expected: list[float]) -> None:
     """All three wave profiles stay in [0, 1], match quarter-cycle values, and repeat with period 1."""
-    quarters = np.array([0.0, 0.25, 0.5, 0.75], dtype=np.float64)
-    np.testing.assert_allclose(periodic(profile, quarters + np.array([0.0, 3.0, -2.0])[:, None], np), np.tile(expected, (3, 1)), atol=1e-12)
+    quarters = numpy.array([0.0, 0.25, 0.5, 0.75], dtype=numpy.float64)
+    numpy.testing.assert_allclose(periodic(profile, quarters + numpy.array([0.0, 3.0, -2.0])[:, None], numpy), numpy.tile(expected, (3, 1)), atol=1e-12)
 
 
 def test_gaussian_is_finite_at_zero_and_rotates_with_angle_and_smoothstep_is_symmetric() -> None:
     """Box-Muller stays finite at radius 0 and 1, rotates orthogonally by 1/4 turn, and smoothstep obeys s(1-x)=1-s(x)."""
-    assert np.isfinite(gaussian(np.array([0.0, 0.5, 1.0]), np.array([0.0, 0.25, 0.5]), np)).all()
-    gx, gy = gaussian(np.array([0.37, 0.37]), np.array([0.15, 0.40]), np)
-    np.testing.assert_allclose([gx[1], gy[1]], [-gy[0], gx[0]], atol=1e-12)
+    assert numpy.isfinite(gaussian(numpy.array([0.0, 0.5, 1.0]), numpy.array([0.0, 0.25, 0.5]), numpy)).all()
+    gx, gy = gaussian(numpy.array([0.37, 0.37]), numpy.array([0.15, 0.40]), numpy)
+    numpy.testing.assert_allclose([gx[1], gy[1]], [-gy[0], gx[0]], atol=1e-12)
 
-    xs = np.linspace(0.0, 1.0, 21)
+    xs = numpy.linspace(0.0, 1.0, 21)
     ys = smoothstep(xs)
-    np.testing.assert_allclose(ys[[0, 10, -1]], [0.0, 0.5, 1.0], atol=1e-12)
-    np.testing.assert_allclose(ys + smoothstep(1.0 - xs), 1.0, atol=1e-12)
+    numpy.testing.assert_allclose(ys[[0, 10, -1]], [0.0, 0.5, 1.0], atol=1e-12)
+    numpy.testing.assert_allclose(ys + smoothstep(1.0 - xs), 1.0, atol=1e-12)
     eps = 1e-6
-    endpoints = smoothstep(np.array([[0.0, eps], [1.0 - eps, 1.0]]))
-    np.testing.assert_allclose(np.diff(endpoints, axis=1) / eps, 0.0, atol=1e-5)
+    endpoints = smoothstep(numpy.array([[0.0, eps], [1.0 - eps, 1.0]]))
+    numpy.testing.assert_allclose(numpy.diff(endpoints, axis=1) / eps, 0.0, atol=1e-5)

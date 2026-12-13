@@ -1,12 +1,12 @@
 import { posix } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
-import { joinPathFragments, parseJson, readNxJson } from '@nx/devkit';
+import { joinPathFragments, type NxJsonConfiguration, parseJson, readNxJson } from '@nx/devkit';
 import { readNxMigrateConfig } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Ajv } from 'ajv';
-import { Array, Cause, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Formatter, Option, Predicate, pipe, Record, Result, Schema, Struct } from 'effect';
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
@@ -22,7 +22,7 @@ const PackageCollections = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema
 
 const CollectionManifest = Schema.Struct(Struct.Record(COLLECTION_FIELDS, Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown))));
 
-const CollectionEntry = Schema.Struct({ schema: Schema.String });
+const CollectionEntry = Schema.Struct({ schema: Schema.NonEmptyString });
 
 const Metadata = Schema.Struct({
     platforms: Schema.NonEmptyArray(NxWorkspace.Platform).check(Schema.isUnique()).pipe(Schema.optionalKey),
@@ -53,13 +53,22 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
     implementation: ({ tree, projectGraph, fileMapCache, ruleOptions }) =>
         Effect.gen(function* () {
             const allowedTags = new Set(ruleOptions?.allowedTags ?? DEFAULT_ALLOWED_TAGS);
-            const nxJson = readNxJson(tree) ?? {};
-            const [{ error, nxReleaseConfig }, ignoredTracked] = yield* Effect.all(
+            const read = Result.try((): NxJsonConfiguration => readNxJson(tree) ?? {});
+            const nxJson = Result.getOrElse(read, (): NxJsonConfiguration => ({}));
+            const schemaViolations = Result.match(read, {
+                onFailure: (cause) => [{ file: 'nx.json', message: `does not parse as Nx configuration, ${Error.isError(cause) ? cause.message : Formatter.format(cause)}` }],
+                onSuccess: (config) => (VALIDATE_NX(config) ? [] : [{ file: 'nx.json', message: NX_VALIDATOR.errorsText(VALIDATE_NX.errors, { dataVar: 'nx.json' }) }]),
+            });
+            const nodes = Record.values(projectGraph.nodes);
+            const releaseProjects = nodes.filter(({ data: { release = {} } }) => Record.values<string, unknown>(release).some(Predicate.isNotUndefined));
+            const [release, ignoredTracked] = yield* Effect.all(
                 [
-                    Effect.tryPromise({
-                        try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release),
-                        catch: (cause) => new Cause.UnknownError(cause, 'Failed to resolve nx.json release configuration'),
-                    }),
+                    Result.isSuccess(read) && (nxJson.release !== undefined || releaseProjects.length > 0) && VALIDATE_NX({ release: nxJson.release })
+                        ? Effect.tryPromise({
+                              try: () => createNxReleaseConfig(projectGraph, fileMapCache.fileMap.projectFileMap, nxJson.release),
+                              catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)),
+                          }).pipe(Effect.result, Effect.asSome)
+                        : Effect.succeedNone,
                     tree.exists('.git')
                         ? run(['git', 'ls-files', '-s', '-i', '--exclude-standard', '-c', '-z'], { cwd: tree.root }).pipe(
                               Effect.map(({ stdout }) =>
@@ -73,8 +82,6 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 ],
                 { concurrency: 'unbounded' },
             );
-            const nodes = Record.values(projectGraph.nodes);
-            const selected = new Set(Record.values(nxReleaseConfig?.groups ?? {}).flatMap(({ projects }) => projects));
             const installed = pipe(
                 Record.values(projectGraph.externalNodes ?? {}),
                 Array.filter(({ type, data }) => type === 'npm' && ALIGNED_PACKAGES.has(data.packageName)),
@@ -89,7 +96,7 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                 ),
             );
             const violations: ConformanceViolation[] = [
-                ...(VALIDATE_NX(nxJson) ? [] : [{ file: 'nx.json', message: NX_VALIDATOR.errorsText(VALIDATE_NX.errors, { dataVar: 'nx.json' }) }]),
+                ...schemaViolations,
                 ...(installed.length > 1 ? [{ workspaceViolation: true, message: `Installs nx and its migration group at ${installed.join('; ')}, move each to one version` }] : []),
                 ...nodes.flatMap(({ name, data: { tags = [] } }) => tags.filter((tag) => !allowedTags.has(tag)).map((tag) => ({ sourceProject: name, message: `carries unapproved tag ${tag}, use an allowed tag or project metadata instead` }))),
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
@@ -100,18 +107,31 @@ const rule = createConformanceRule<{ readonly allowedTags?: readonly string[] } 
                         Result.match({
                             onFailure: (message) => [{ sourceProject: name, file, message }],
                             onSuccess: (parsed) =>
-                                Record.collect(
-                                    Record.filterMap(parsed[field] ?? {}, (entry) => decodeCollectionEntry(entry)),
-                                    (entry, { schema }) => ({ entry, schema: joinPathFragments(posix.dirname(file), schema) }),
-                                )
-                                    .filter(({ schema }) => !tree.exists(schema))
-                                    .map(({ entry, schema }) => ({ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${schema}` })),
+                                Record.toEntries(parsed[field] ?? {}).flatMap(([entry, value]) =>
+                                    Predicate.isString(value)
+                                        ? []
+                                        : Result.match(decodeCollectionEntry(value), {
+                                              onFailure: ({ message }) => [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} has invalid options schema, ${message}` }],
+                                              onSuccess: ({ schema }) => {
+                                                  const path = joinPathFragments(posix.dirname(file), schema);
+                                                  return tree.isFile(path) ? [] : [{ sourceProject: name, file, message: `entry ${Formatter.formatJson(entry)} names missing schema ${path}` }];
+                                              },
+                                          }),
+                                ),
                         }),
                     ),
                 ),
-                ...(error === null
-                    ? nodes.filter(({ name, data: { release = {} } }) => !selected.has(name) && Record.values<string, unknown>(release).some(Predicate.isNotUndefined)).map(({ name }) => ({ sourceProject: name, message: 'holds release configuration outside nx.json release projects, select the project or drop it' }))
-                    : [{ file: 'nx.json', message: `release ${error.code} ${Formatter.format(error.data)}` }]),
+                ...Option.toArray(release).flatMap(
+                    Result.match({
+                        onFailure: (reason): ConformanceViolation[] => [{ file: 'nx.json', message: `does not resolve release configuration, ${reason}` }],
+                        onSuccess: ({ error, nxReleaseConfig }) => {
+                            const selected = new Set(Record.values(nxReleaseConfig?.groups ?? {}).flatMap(({ projects }) => projects));
+                            return error === null
+                                ? releaseProjects.filter(({ name }) => !selected.has(name)).map(({ name }) => ({ sourceProject: name, message: 'holds release configuration outside nx.json release projects, select the project or drop it' }))
+                                : [{ file: 'nx.json', message: `release ${error.code} ${Formatter.format(error.data)}` }];
+                        },
+                    }),
+                ),
                 ...ignoredTracked.map((file) => ({ file, message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' })),
             ];
             return { severity: 'high' as const, details: { violations } };

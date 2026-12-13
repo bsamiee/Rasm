@@ -3,7 +3,7 @@ import { CloudEvent } from '@rasm/cloudevents/event';
 import { AvroFormat } from '@rasm/cloudevents/formats/avro';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { CloudEvent as CncfEvent, HTTP } from 'cloudevents';
+import cloudevents, { HTTP } from 'cloudevents';
 import { DateTime, Effect, Option, Result, Schema, Stream } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -22,7 +22,7 @@ it.prop(
     { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000 })), active: Schema.Boolean },
     ({ count, active }) => {
         const payload = { count, active };
-        const reference = new CncfEvent({ ...context, datacontenttype: 'application/json', comexampleextension1: 'value', data: payload });
+        const reference = new cloudevents.CloudEvent({ ...context, datacontenttype: 'application/json', comexampleextension1: 'value', data: payload });
         const wire = Schema.decodeUnknownSync(Schema.String)(HTTP.structured(reference).body);
         const event = Result.getOrThrow(JsonFormat.event.decode(wire));
         assert.deepStrictEqual(event.data, Option.some(payload));

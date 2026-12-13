@@ -83,9 +83,6 @@ struct Copy {
     id<MTLBuffer> _Nonnull destination;
 };
 
-using Step = std::variant<Dispatch, Fill, Copy>;
-using Command = std::variant<Kernel, Fill, Copy>;
-
 struct Gpu_interval {
     double start;
     double end;
@@ -159,9 +156,9 @@ public:
 
     // --- [SUBMISSION]
 
-    auto compile(std::span<const Step> steps) const -> std::expected<std::vector<Command>, Compute_error>;
-    auto commit(std::span<const Command> commands) const -> std::expected<Gpu_commit, Compute_error>;
-    auto run(std::span<const Step> steps) const -> std::expected<Gpu_interval, Compute_error>;
+    auto compile(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy>>, Compute_error>;
+    auto commit(std::span<const std::variant<Kernel, Fill, Copy>> commands) const -> std::expected<Gpu_commit, Compute_error>;
+    auto run(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<Gpu_interval, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
 
@@ -182,10 +179,10 @@ public:
 
     template <typename T>
         requires std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>)
-    auto read_texture(id<MTLTexture> _Nullable texture, MTLPixelFormat format) const -> std::expected<std::vector<T>, Compute_error> {
-        const auto layout = footprint(MTLSizeMake(texture.width, texture.height, 1), format);
-        const bool valid = texture != nil && texture.pixelFormat == format && texture.device == device() && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D
-                           && !texture.framebufferOnly && layout && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
+    auto read_texture(id<MTLTexture> _Nullable texture) const -> std::expected<std::vector<T>, Compute_error> {
+        const auto layout = footprint(MTLSizeMake(texture.width, texture.height, 1), texture.pixelFormat);
+        const bool valid = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D && !texture.framebufferOnly && layout
+                           && (std::same_as<T, std::byte> || pixel_matches(std::type_identity<T>{}, *layout));
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
             @autoreleasepool {
                 std::vector<T> output(layout->required_bytes / sizeof(T));

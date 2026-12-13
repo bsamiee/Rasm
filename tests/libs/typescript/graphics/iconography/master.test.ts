@@ -1,10 +1,11 @@
+import { join } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { Master } from '@rasm/iconography/source/master';
 import { MasterFile } from '@rasm/iconography/source/master-file';
-import { Path as VectorPath } from '@rasm/vector/path';
+import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, FileSystem, Layer, Option, Path, Schema } from 'effect';
+import { Effect, FileSystem, Layer, Option, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Xml } from 'effect/encoding';
 
@@ -109,7 +110,7 @@ it.layer(BASE_LAYER)('Master & MasterFile', (suite) => {
             assert.strictEqual(Option.getOrThrow(keptTitle.title), 'Star');
             assert.isTrue(Option.isNone(strippedTitle.title));
             const pathData = Option.getOrThrow(Option.fromUndefinedOr(Master.descendants(keptTitle.root).find(({ localName }) => localName === 'path')?.attributes['d']));
-            const path = yield* Schema.decodeEffect(VectorPath.Svg)(pathData);
+            const path = yield* Schema.decodeEffect(Path.Svg)(pathData);
             const bounds = Option.getOrThrow(path.bounds());
             assert.closeTo(bounds.x, 1.2, 1e-9);
             assert.closeTo(bounds.y, 2.3, 1e-9);
@@ -126,10 +127,10 @@ it.layer(BASE_LAYER)('Master & MasterFile', (suite) => {
 
     suite.effect('reads masters from disk and rejects malformed XML, invalid UTF-8, and bad attributes', () =>
         Effect.gen(function* () {
-            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const fs = yield* FileSystem.FileSystem;
             const dir = yield* fs.makeTempDirectoryScoped();
-            const svgPath = path.join(dir, 'badge-24.svg');
-            const badUtf8Path = path.join(dir, 'bad.svg');
+            const svgPath = join(dir, 'badge-24.svg');
+            const badUtf8Path = join(dir, 'bad.svg');
             yield* fs.writeFileString(svgPath, CLEAN_SVG);
             yield* fs.writeFile(badUtf8Path, Uint8Array.from([0xff, 0xfe, 0xfd]));
 

@@ -42,6 +42,16 @@ public static class ProceduralFixtures {
         "ایوان", "حیاط", "ستون", "پلان", "برش", "نما", "طراحی", "هندسه",
     ];
 
+    // --- [STREAMS]
+
+    extension(RecyclableMemoryStream stream) {
+        public long Rewritten(Func<Stream, IO<Unit>> write) {
+            stream.SetLength(0L);
+            write(stream).Run();
+            return stream.Length;
+        }
+    }
+
     // --- [IMAGES]
 
     public static Vector4[] CreateHdrPlate(int width, int height, uint seed = DefaultSeed) {

@@ -8,8 +8,8 @@ from typing import Annotated, Final, Self
 
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.imaging.color.calibration import Colors
 from rasm.imaging.sampling.tiles import rng, Seed, SEED_BOUND
@@ -138,53 +138,53 @@ class ReferenceImage(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [DRAWING]
 
-    def plane(self, size: int) -> Outcome[npt.NDArray[np.float32]]:
+    def plane(self, size: int) -> Outcome[NDArray[numpy.float32]]:
         """Returns unclipped float32 RGB of square image."""
 
         @catch(exception=FloatingPointError)
-        @np.errstate(over="raise", divide="raise", invalid="raise")
-        def formed() -> npt.NDArray[np.float32]:
-            @np.errstate(over="ignore", under="ignore")
-            def glow(x: float, y: float, sharpness: float) -> npt.NDArray[np.float64]:
+        @numpy.errstate(over="raise", divide="raise", invalid="raise")
+        def formed() -> NDArray[numpy.float32]:
+            @numpy.errstate(over="ignore", under="ignore")
+            def glow(x: float, y: float, sharpness: float) -> NDArray[numpy.float64]:
                 if sharpness == 0.0:
-                    return np.ones_like(reach)
-                distance = np.hypot(across - x, along - y)
-                np.multiply(distance, math.sqrt(sharpness), out=distance)
-                np.square(distance, out=distance)
-                np.multiply(distance, -4.0, out=distance)
-                np.exp(distance, out=distance)
+                    return numpy.ones_like(reach)
+                distance = numpy.hypot(across - x, along - y)
+                numpy.multiply(distance, math.sqrt(sharpness), out=distance)
+                numpy.square(distance, out=distance)
+                numpy.multiply(distance, -4.0, out=distance)
+                numpy.exp(distance, out=distance)
                 return distance
 
-            centers = (np.arange(size, dtype=np.float64) + 0.5 - size / 2.0) / (size / 2.0)
-            xs, ys = np.meshgrid(centers, -centers, sparse=True)
+            centers = (numpy.arange(size, dtype=numpy.float64) + 0.5 - size / 2.0) / (size / 2.0)
+            xs, ys = numpy.meshgrid(centers, -centers, sparse=True)
             across, along = (xs + 1.0) / 2.0, (ys + 1.0) / 2.0
-            reach, tint = np.hypot(xs, ys), np.array(self.tint)
-            lit = self.level * tint + np.maximum(self.gradient[0] * across + self.gradient[1] * along, 0.0)[..., None] * tint
+            reach, tint = numpy.hypot(xs, ys), numpy.array(self.tint)
+            lit = self.level * tint + numpy.maximum(self.gradient[0] * across + self.gradient[1] * along, 0.0)[..., None] * tint
             for spot in self.highlights:
                 envelope = glow(*spot.position, spot.sharpness)[..., None]
-                np.multiply(envelope, spot.intensity, out=envelope)
-                np.add(lit, envelope * spot.color, out=lit)
+                numpy.multiply(envelope, spot.intensity, out=envelope)
+                numpy.add(lit, envelope * spot.color, out=lit)
             if (dapple := self.dapple) is not None:
                 for x, y, sharpness, intensity in rng(content_hash(Dapple), dapple.seed).random((dapple.count, 4)):
                     envelope = glow(x, y, dapple.sharpness)[..., None]
-                    np.multiply(envelope, glow(x, y, float(sharpness * dapple.sharpness_spread))[..., None], out=envelope)
-                    np.add(lit, dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint, out=lit)
+                    numpy.multiply(envelope, glow(x, y, float(sharpness * dapple.sharpness_spread))[..., None], out=envelope)
+                    numpy.add(lit, dapple.intensity * envelope * tint + float(intensity) * dapple.intensity_spread * envelope * tint, out=lit)
             if (blinds := self.blinds) is not None:
-                rows = size - 2.0 * np.arange(size) - 1.0
-                phase = np.remainder((np.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
-                np.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
+                rows = size - 2.0 * numpy.arange(size) - 1.0
+                phase = numpy.remainder((numpy.remainder(blinds.cycles, 2.0 * size) / size) * rows, 2.0)
+                numpy.multiply(lit, (blinds.shade + (1.0 - blinds.shade) * ((phase > 0.0) & (phase < 1.0)))[:, None, None], out=lit)
             if (rim := self.rim) is not None and rim.amount != 0.0:
                 radial = reach - rim.radius
-                np.maximum(radial, 0.0, out=radial)
-                np.power(radial, rim.falloff, out=radial)
-                np.multiply(radial, rim.amount, out=radial)
-                np.add(lit, radial[..., None] * rim.color, out=lit)
-            np.square(reach, out=reach)
-            np.minimum(reach, 1.0, out=reach)
-            np.multiply(reach, self.vignette, out=reach)
-            np.subtract(1.0, reach, out=reach)
-            np.multiply(lit, reach[..., None], out=lit)
-            return np.ascontiguousarray(lit, dtype=np.float32)
+                numpy.maximum(radial, 0.0, out=radial)
+                numpy.power(radial, rim.falloff, out=radial)
+                numpy.multiply(radial, rim.amount, out=radial)
+                numpy.add(lit, radial[..., None] * rim.color, out=lit)
+            numpy.square(reach, out=reach)
+            numpy.minimum(reach, 1.0, out=reach)
+            numpy.multiply(reach, self.vignette, out=reach)
+            numpy.subtract(1.0, reach, out=reach)
+            numpy.multiply(lit, reach[..., None], out=lit)
+            return numpy.ascontiguousarray(lit, dtype=numpy.float32)
 
         return formed().map_error(partial(Fault.of, Reason.FAILED, self))
 
@@ -196,7 +196,7 @@ class _Scattered(msgspec.Struct, frozen=True, kw_only=True):
     horizontal: tuple[float, float]
     vertical: tuple[float, float]
 
-    def slots(self, generator: np.random.Generator, colors: Colors) -> tuple[tuple[tuple[float, float], Rgb], ...]:
+    def slots(self, generator: numpy.random.Generator, colors: Colors) -> tuple[tuple[tuple[float, float], Rgb], ...]:
         """Returns a drawn count of frame positions over the whole frame, each with a drawn color."""
         return tuple(
             (((float(generator.uniform(*self.horizontal)) + 1.0) / 2.0, (float(generator.uniform(*self.vertical)) + 1.0) / 2.0), colors[int(generator.integers(len(colors)))])
@@ -211,7 +211,7 @@ class _Slotted(msgspec.Struct, frozen=True, kw_only=True):
     spreads: tuple[tuple[tuple[int, ...], ...], ...]
     jitter: float
 
-    def slots(self, generator: np.random.Generator, colors: Colors) -> tuple[tuple[tuple[float, float], Rgb], ...]:
+    def slots(self, generator: numpy.random.Generator, colors: Colors) -> tuple[tuple[tuple[float, float], Rgb], ...]:
         """Returns the jittered positions of one drawn slot group, each with the color at its slot index."""
         spread = self.spreads[int(generator.integers(len(self.spreads)))]
         return tuple(

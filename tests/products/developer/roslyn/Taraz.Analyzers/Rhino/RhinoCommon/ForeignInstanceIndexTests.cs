@@ -28,7 +28,9 @@ public sealed class ForeignInstanceIndexTests : CSharpAnalyzerVerifier<ForeignIn
 
             internal static Guid Guarded(RhinoDoc source, RhinoDoc destination) {
                 InstanceDefinition definition = source.InstanceDefinitions[1];
-                return source.RuntimeSerialNumber == destination.RuntimeSerialNumber
+                uint sourceSerial = source.RuntimeSerialNumber;
+                uint destinationSerial = destination.RuntimeSerialNumber;
+                return sourceSerial == destinationSerial
                     ? Guid.Empty
                     : {|#1:destination.Objects.AddInstanceObject(definition.Index, Transform.Identity)|};
             }

@@ -32,6 +32,7 @@
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "typescript": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {

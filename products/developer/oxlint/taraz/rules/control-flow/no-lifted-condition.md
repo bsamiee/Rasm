@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. A caller that only runs the effect can choose the effect or `Effect.void` directly. A filtering predicate that ignores its input and returns a stable flag can choose on that flag once. Preserve eager evaluation of any input expression and the scope of deferred predicates.
+`Effect.when(run, Effect.succeed(ready))` wraps the result in an `Option`. A caller that only runs the effect can choose the effect or `Effect.void` directly. An applied filter can choose once on a stable flag its predicate reads independently of each item. A deferred predicate can read a binding initialized later, and a general iterable can perform work while it is consumed.
 
 ## [02]-[REFUSED]
 

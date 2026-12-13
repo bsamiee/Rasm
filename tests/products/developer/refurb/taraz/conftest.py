@@ -1,10 +1,9 @@
 """Findings of the Taraz rules a test module names over its case table, from one refurb build per module and Python version, against the `# expect:` markers each case source carries."""
 
-from contextlib import chdir
-from dataclasses import replace
+from collections.abc import Callable
 from functools import reduce
 from io import StringIO
-from itertools import starmap
+from pathlib import Path
 import re
 import sys
 from tokenize import COMMENT, generate_tokens
@@ -16,13 +15,18 @@ lazy from refurb.settings import load_settings
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_MARKER = re.compile(r"#\s*expect:\s*(?P<items>.+)$")
-_LINE = re.compile(r"(?:{0})(?:\s*;\s*(?:{0}))*".format(r'(?:\d+\.\d+\s+)?[A-Z]+\d+(?:\s+(?:`[^`]+`|"[^"]+"))*'))
-_ITEM = re.compile(r'(?:(?P<version>\d+\.\d+)\s+)?(?P<code>[A-Z]+\d+)(?P<parts>(?:\s+(?:`[^`]+`|"[^"]+"))*)')
+_MARKER = re.compile(r"#\s*expect:\s*(?P<items>.*)$")
+_ITEM = re.compile(r'(?:(?P<version>\d+\.\d+)\s+)?(?P<code>[A-Z]+\d+)(?:\s+@(?P<column>\d+))?(?P<parts>(?:\s+(?:`[^`]+`|"[^"]+"))*)\s*(?:;\s*|$)')
 _SPAN = re.compile(r"`([^`]+)`")
 _PHRASE = re.compile(r'"([^"]+)"')
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Collect each source as its own pytest case."""
+    if "case" in metafunc.fixturenames and metafunc.module is not None:
+        metafunc.parametrize("case", tuple(metafunc.module.CASES))
 
 
 @pytest.fixture(scope="module")
@@ -32,37 +36,43 @@ def version() -> str:
 
 
 @pytest.fixture(scope="module")
-def findings(request: pytest.FixtureRequest, version: str, tmp_path_factory: pytest.TempPathFactory) -> frozendict[str, tuple[Error, ...]]:
-    """Builds every source of the module's `CASES` as a module named by its case inside one folder, runs the module's `RULES` alone from that folder as the member's own entry runs from its root, and keys each finding by its case.
+def check_sources(version: str) -> Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]:
+    """Run the selected installed Refurb checks and surface compiler failures before assertions."""
 
-    A compiler failure fails the test with its messages.
+    def run(folder: Path, files: tuple[Path, ...], rules: tuple[type[Error], ...]) -> tuple[Error, ...]:
+        enabled = tuple(str(ErrorCode.from_error(rule)) for rule in rules)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.chdir(folder)
+            patch.setattr(sys, "path", sys.path.copy())
+            settings = load_settings(["--python-version", version, "--disable-all", *(arg for code in enabled for arg in ("--enable", code)), *map(str, files), "--", "-n0"])
+            found = run_refurb(settings)
+        failures = tuple(error for error in found if isinstance(error, str))
+        if failures:
+            pytest.fail("\n".join(failures), pytrace=False)
+        return tuple(error for error in found if isinstance(error, Error))
 
-    Returns:
-        Findings of each case, in source order.
-    """
+    return run
+
+
+@pytest.fixture(scope="module")
+def findings(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, check_sources: Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]
+) -> frozendict[str, tuple[Error, ...]]:
+    """Build all source cases together so cross-module rules can see their imports."""
     folder = tmp_path_factory.mktemp("refurb")
+    files = frozendict({case: folder / f"{case}.py" for case in request.module.CASES})
 
-    def write_case(case: str, source: str, /) -> str:
-        path = folder / f"{case}.py"
-        path.write_text(source, encoding="utf-8")
-        return str(path)
-
-    with chdir(folder):
-        settings = load_settings(["--python-version", version])
-        found = run_refurb(
-            replace(settings, files=sorted(starmap(write_case, request.module.CASES.items())), enable_all=False, disable_all=True, enable=set(map(ErrorCode.from_error, request.module.RULES)))
-        )
-    match tuple(error for error in found if isinstance(error, str)):
-        case (_, *_) as messages:
-            pytest.fail("\n".join(messages), pytrace=False)
-        case _:
-            pass
-    return frozendict({case: tuple(error for error in found if isinstance(error, Error) and error.filename == str(folder / f"{case}.py")) for case in request.module.CASES})
+    for case, path in files.items():
+        path.write_text(request.module.CASES[case], encoding="utf-8")
+    found = check_sources(folder, tuple(sorted(files.values())), request.module.RULES)
+    paths = frozenset(map(str, files.values()))
+    assert tuple(str(error) for error in found if error.filename not in paths) == ()
+    return frozendict({case: tuple(error for error in found if error.filename == str(path)) for case, path in files.items()})
 
 
 @pytest.fixture(scope="module")
 def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict[str, tuple[Error, ...]]) -> frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
-    """Pairs each `# expect: [<version>] <code> <`span`|"phrase">...` item a comment token of a case states, for every version or the one it names, `;` separating items of one line, with an unpaired finding on its line and code.
+    """Pairs each `# expect: [<version>] <code> [@<column>] <`span`|"phrase">...` item with an unpaired finding on its line and code, optionally at a one-based column.
 
     A finding meets an item when its message names the item's backticked spans in the item's order, a subject before the name it moves to, and holds each quoted phrase in its prose, the phrase telling one kind of message of a code from another.
     A marker off that form stays as its own text, which no finding meets.
@@ -76,36 +86,43 @@ def unmatched(request: pytest.FixtureRequest, version: str, findings: frozendict
         return all(span in named for span in spans) and all(phrase in _SPAN.sub("", message) for phrase in phrases)
 
     def paired(source: str, found: tuple[Error, ...], /) -> tuple[tuple[str, ...], tuple[str, ...]]:
-        def met(state: tuple[tuple[Error, ...], tuple[str, ...]], entry: tuple[int, str, tuple[str, ...], tuple[str, ...]], /) -> tuple[tuple[Error, ...], tuple[str, ...]]:
+        def met(state: tuple[tuple[Error, ...], tuple[str, ...]], entry: tuple[int, int | None, str, tuple[str, ...], tuple[str, ...]], /) -> tuple[tuple[Error, ...], tuple[str, ...]]:
             pending, missing = state
-            line, code, spans, phrases = entry
-            match next((error for error in pending if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and said(error.msg, spans, phrases)), None):
-                case None:
-                    return pending, (*missing, "".join((f"{line} {code}", *(f" `{span}`" for span in spans), *(f' "{phrase}"' for phrase in phrases))))
-                case error:
+            line, column, code, spans, phrases = entry
+            match tuple(
+                error
+                for error in found
+                if (error.line, str(ErrorCode.from_error(type(error)))) == (line, code) and (column is None or error.column + 1 == column) and said(error.msg, spans, phrases)
+            ):
+                case (error,) if any(held is error for held in pending):
                     return tuple(held for held in pending if held is not error), missing
+                case (first, second, *rest):
+                    columns = ", ".join(str(error.column + 1) for error in (first, second, *rest))
+                    return pending, (*missing, f"{line} {code} matches columns {columns}, specify an @column")
+                case _:
+                    location = f"{line}:{column}" if column is not None else str(line)
+                    return pending, (*missing, "".join((f"{location} {code}", *(f" `{span}`" for span in spans), *(f' "{phrase}"' for phrase in phrases))))
+
+        def expectations(line: int, items: str) -> tuple[tuple[int, int | None, str, tuple[str, ...], tuple[str, ...]], ...]:
+            parsed = tuple(_ITEM.finditer(items))
+            if not parsed or "".join(item[0] for item in parsed) != items:
+                pytest.fail(f"{line}: invalid expectation marker {items!r}", pytrace=False)
+            return tuple(
+                (line, int(column) if (column := item["column"]) is not None else None, item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
+                for item in parsed
+                if item["version"] in {None, version}
+            )
 
         pending, missing = reduce(
             met,
-            sorted(
-                (
-                    entry
-                    for token in generate_tokens(StringIO(source).readline)
-                    if token.type == COMMENT and (marker := _MARKER.match(token.string))
-                    for entry in (
-                        ((token.start[0], marker["items"], (), ()),)
-                        if _LINE.fullmatch(marker["items"].strip()) is None
-                        else (
-                            (token.start[0], item["code"], tuple(_SPAN.findall(item["parts"])), tuple(_PHRASE.findall(_SPAN.sub("", item["parts"]))))
-                            for item in _ITEM.finditer(marker["items"])
-                            if item["version"] in {None, version}
-                        )
-                    )
-                ),
-                key=lambda entry: (entry[0], entry[1], -len(entry[2]) - len(entry[3])),
+            (
+                entry
+                for token in generate_tokens(StringIO(source).readline)
+                if token.type == COMMENT and (marker := _MARKER.match(token.string))
+                for entry in expectations(token.start[0], marker["items"].strip())
             ),
             (found, ()),
         )
-        return missing, tuple(f"{error.line} {ErrorCode.from_error(type(error))} {error.msg}" for error in pending)
+        return missing, tuple(f"{error.line}:{error.column + 1} {ErrorCode.from_error(type(error))} {error.msg}" for error in pending)
 
     return frozendict({case: paired(source, findings[case]) for case, source in request.module.CASES.items()})

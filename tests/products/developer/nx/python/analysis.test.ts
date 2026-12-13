@@ -106,7 +106,7 @@ describe('uv workspace metadata', () => {
         const graphed = workspace.graph(python);
 
         await expect(graphed).rejects.toSatisfy(refused(/^uv --color never workspace metadata .*exited 2: error: Failed to parse: `?pyproject\.toml/u));
-        await expect(graphed).rejects.toHaveProperty(['partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
+        await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 
     test('isolates each uv workspace even when UV_PROJECT points to another workspace', async ({ workspace }) => {

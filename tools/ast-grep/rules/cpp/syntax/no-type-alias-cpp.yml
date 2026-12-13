@@ -1,11 +1,44 @@
+id: no-type-alias-cpp
 language: cpp
 severity: error
 rule:
-    kind: alias_declaration
-    has: { field: name, kind: type_identifier, pattern: $ALIAS }
+    any:
+        - kind: alias_declaration
+          not:
+              all:
+                  - has: { field: name, regex: '^(difference_type|value_type|iterator_concept|iterator_category|pointer|reference)$' }
+                  - inside:
+                        kind: field_declaration_list
+                        all:
+                            - has: { stopBy: &declarator { not: { kind: 'field_declaration, function_definition, reference_declarator, function_declarator' } }, kind: operator_name, regex: '^operator\s*\*\s*$' }
+                            - has: { stopBy: *declarator, kind: operator_name, regex: '^operator\s*\+\+\s*$' }
+        - kind: namespace_alias_definition
+        - kind: declaration
+          has: { field: type, regex: '^compatibility_alias$' }
+          follows: { kind: ERROR, regex: '^@$' }
+        - kind: identifier
+          regex: '^compatibility_alias$'
+          follows: { kind: ERROR, regex: '^@$' }
+        - kind: preproc_def
+          has:
+              field: value
+              regex: '^(?:[_\p{XID_Start}][_\p{XID_Continue}]*)?::[_\p{XID_Start}][_\p{XID_Continue}]*(?:::[_\p{XID_Start}][_\p{XID_Continue}]*)*(?:[ \t]*//[^\r\n]*)?[ \t]*$'
+        - kind: preproc_def, preproc_function_def
+          has: { field: value, regex: '^(?:(?:using|namespace)\s+[_A-Za-z]\w*\s*=|typedef\s+[_A-Za-z]\w*(?:::[_A-Za-z]\w*)*\s+[_A-Za-z]\w*\s*;?\s*$)' }
+message: 'Use the original name directly or declare a type that owns a distinct contract'
+---
+id: no-redundant-native-typedef
+language: cpp
+severity: error
+files: ['**/*.{cc,cpp,cppm,cxx,hh,hpp,hxx,m,mm,metal}']
+rule:
+    kind: type_definition
     not:
-        inside:
-            stopBy: { kind: 'class_specifier, struct_specifier, translation_unit, compound_statement' }
-            kind: class_specifier, struct_specifier
-message: '`using $ALIAS` names a type that has a name, write the type at each use or derive a struct from it'
-note: 'Member aliases a standard or SDK trait reads (`value_type`, `iterator_category`) stay in their class'
+        all:
+            - not: { has: { regex: '^,$' } }
+            - any:
+                  - has: { field: type, kind: 'enum_specifier, struct_specifier, union_specifier', has: { field: body, regex: '.' }, not: { has: { field: name, kind: type_identifier } } }
+                  - all:
+                        - has: { field: declarator, kind: type_identifier, pattern: $TAG }
+                        - has: { field: type, kind: 'enum_specifier, struct_specifier, union_specifier', has: { field: name, pattern: $TAG } }
+message: 'Use the original type directly'

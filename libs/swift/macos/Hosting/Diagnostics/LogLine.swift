@@ -106,8 +106,8 @@ extension LogLine {
         return try HostingError.catching(at: file) {
             try modified.map { modified in
                 try file.ifPresent { try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec) }.map { descriptor in
-                    try descriptor.closing {
-                        let stat = try descriptor.stat()
+                    try OwnedFileDescriptor(descriptor).closing(file) { descriptor throws(FileError) in
+                        let stat = try FileError.catching(as: FileError.system(file.filePath)) { () throws(Errno) in try descriptor.stat() }
                         let bufferSize = max(Int(stat.preferredIOBlockSize), minimumBufferSize)
                         let newline = UInt8(ascii: "\n")
                         let chunks = sequence(state: (end: stat.size, carried: [Data]())) { state -> Result<Data, Errno>? in
@@ -155,19 +155,21 @@ extension LogLine {
                                 }
                             }
                         }
-                        return try withoutActuallyEscaping(matching) { matches in
-                            let recent = records.prefix { read in
-                                switch read {
-                                case .success(let entry): entry.at >= floor
-                                case .failure: true
+                        return try FileError.catching {
+                            try withoutActuallyEscaping(matching) { matches in
+                                let recent = records.prefix { read in
+                                    switch read {
+                                    case .success(let entry): entry.at >= floor
+                                    case .failure: true
+                                    }
                                 }
+                                return try recent.lazy.filter { read in
+                                    switch read {
+                                    case .success(let entry): matches(entry.line)
+                                    case .failure: true
+                                    }
+                                }.prefix(limit).map { read in try read.get() }
                             }
-                            return try recent.lazy.filter { read in
-                                switch read {
-                                case .success(let entry): matches(entry.line)
-                                case .failure: true
-                                }
-                            }.prefix(limit).map { read in try read.get() }
                         }
                     }
                 } ?? []

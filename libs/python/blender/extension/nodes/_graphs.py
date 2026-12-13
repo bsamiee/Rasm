@@ -368,19 +368,16 @@ def transform(component: Literal["Translation", "Rotation", "Scale"], value: Exp
     return Expr(kind=bpy.types.FunctionNodeCombineTransform, inputs=((component, value),), socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
 
 
-def transformed(point: Term, source: Expr, /) -> Expr:
-    """Point transformed by a matrix term."""
-    return Expr(kind=bpy.types.FunctionNodeTransformPoint, inputs=(("Vector", point), ("Transform", source)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
-
-
-def directed(direction: Term, source: Expr, /) -> Expr:
-    """Direction transformed by a matrix term, translation left out."""
-    return Expr(kind=bpy.types.FunctionNodeTransformDirection, inputs=(("Direction", direction), ("Transform", source)), socket="Direction", socket_type=bpy.types.NodeSocketVector)
-
-
-def projected(point: Term, source: Expr, /) -> Expr:
-    """Point projected through a matrix term with perspective division."""
-    return Expr(kind=bpy.types.FunctionNodeProjectPoint, inputs=(("Vector", point), ("Transform", source)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+def transformed(
+    value: Term,
+    source: Expr,
+    /,
+    *,
+    kind: type[bpy.types.FunctionNodeTransformPoint | bpy.types.FunctionNodeTransformDirection | bpy.types.FunctionNodeProjectPoint] = bpy.types.FunctionNodeTransformPoint,
+) -> Expr:
+    """Applies a matrix to a point, a direction without translation, or a point with perspective division according to the native node kind."""
+    socket = "Direction" if kind is bpy.types.FunctionNodeTransformDirection else "Vector"
+    return Expr(kind=kind, inputs=((socket, value), ("Transform", source)), socket=socket, socket_type=bpy.types.NodeSocketVector)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -392,7 +389,6 @@ __all__ = [
     "Term",
     "cell",
     "composed",
-    "directed",
     "equal",
     "group_input",
     "inverted",
@@ -401,7 +397,6 @@ __all__ = [
     "menu",
     "menus",
     "mixed",
-    "projected",
     "rgba",
     "switched",
     "transform",

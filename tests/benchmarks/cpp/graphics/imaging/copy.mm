@@ -15,7 +15,6 @@ namespace {
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Copy;
-using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,7 +40,7 @@ auto words_of(const Compute_harness& harness, std::size_t bytes, std::uint32_t f
         return joined(harness.buffer(NSUInteger{bytes}), words_of(harness, bytes, 0U), words_of(harness, bytes, 1U)).transform([&](const auto& held) {
             const auto& [destination, first, second] = held;
             return Workload{
-                .frames = {std::vector<Step>{Copy{.source = first, .destination = destination}}, std::vector<Step>{Copy{.source = second, .destination = destination}}},
+                .frames = {{Copy{.source = first, .destination = destination}}, {Copy{.source = second, .destination = destination}}},
                 .output = destination,
                 .bytes = bytes * 2U,
                 .complexity = bytes,

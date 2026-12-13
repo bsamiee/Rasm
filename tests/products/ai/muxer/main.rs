@@ -13,7 +13,7 @@ use backon::{ConstantBuilder, Retryable as _};
 use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, future, stream};
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
-use rasm_testing::{Scope, scoped as scoped_folder};
+use rasm_testing::Scope;
 use rmcp::model::{
     CallToolRequest, CallToolRequestParams, CallToolResult, ClientCapabilities, ClientConfig, ClientRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ErrorCode, ErrorData,
     Implementation, JsonObject, ProgressNotificationParam, ProtocolVersion,
@@ -138,9 +138,7 @@ impl Daemon {
         Ok(daemon)
     }
 
-    async fn state(&self) -> Result<Vec<Value>, TestError> {
-        Ok(reqwest::get(self.origin.clone()).await?.error_for_status()?.json::<Snapshot>().await?.servers)
-    }
+    async fn state(&self) -> Result<Vec<Value>, TestError> { Ok(reqwest::get(self.origin.clone()).await?.error_for_status()?.json::<Snapshot>().await?.servers) }
 
     async fn calls(&self, expected: u64) -> Result<(), TestError> {
         let polled = async || {
@@ -163,7 +161,7 @@ impl Daemon {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn scoped(test: impl AsyncFnOnce(&Path) -> Result<(), TestError>) -> Result<(), Scope> {
-    scoped_folder(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), TestError> {
+    rasm_testing::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |folder: &Path| -> Result<(), TestError> {
         let root = fs_err::tokio::canonicalize(folder).await?;
         let outcome = AssertUnwindSafe(test(&root)).catch_unwind().await;
         let ended = move || -> Result<usize, sysinfo::Error> {
@@ -274,25 +272,27 @@ async fn sessions_of_either_lifecycle_reach_servers_of_either_lifecycle() -> Res
         let daemon = Daemon::started(root, &[], &[]).await?;
         let rows =
             [([].as_slice(), ProtocolVersion::LATEST, Ok("new".to_owned())), (["--speaks", "legacy"].as_slice(), ProtocolVersion::LATEST_WITH_INITIALIZE, Err(Some(ErrorCode::METHOD_NOT_FOUND)))];
-        stream::iter(rows).map(Ok).try_for_each(async |(arguments, protocol, answered)| {
-            let modern = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: None };
-            let old = Agent { marker: "old", ..Agent::default() };
-            let legacy = daemon.opened(old.clone(), arguments, &[], ClientLifecycleMode::Initialize).await?;
-            let current = daemon.opened(Agent { marker: "new", ..Agent::default() }, arguments, &[], modern).await?;
-            assert_eq!(legacy.server().await?, current.server().await?, "{protocol} server: sessions of both lifecycles share one process");
-            assert_eq!(legacy.called("ask", object!({ "question": "who" })).await?, "old", "{protocol} server: the initialize session answers its own question");
-            let asked = current.called("ask", object!({ "question": "who" })).await.map_err(|error| match error {
-                ServiceError::McpError(refused) => Some(refused.code),
-                _ => None,
-            });
-            assert_eq!(asked, answered, "{protocol} server: the discover session answers an input-required result, and a server request finds no session to ask");
-            drop(legacy.called("slow", object!({ "millis": 100, "steps": 2 })).await?);
-            reported(&old, 2.0).await?;
-            let spoken = daemon.state().await?.iter().filter(|served| served["arguments"] == json!(arguments)).map(|served| served["protocol"].clone()).collect_vec();
-            assert_eq!(spoken, [json!(protocol)], "the state report names the protocol the server speaks");
-            Ok::<_, TestError>(())
-        })
-        .await
+        stream::iter(rows)
+            .map(Ok)
+            .try_for_each(async |(arguments, protocol, answered)| {
+                let modern = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::LATEST], legacy_version: None };
+                let old = Agent { marker: "old", ..Agent::default() };
+                let legacy = daemon.opened(old.clone(), arguments, &[], ClientLifecycleMode::Initialize).await?;
+                let current = daemon.opened(Agent { marker: "new", ..Agent::default() }, arguments, &[], modern).await?;
+                assert_eq!(legacy.server().await?, current.server().await?, "{protocol} server: sessions of both lifecycles share one process");
+                assert_eq!(legacy.called("ask", object!({ "question": "who" })).await?, "old", "{protocol} server: the initialize session answers its own question");
+                let asked = current.called("ask", object!({ "question": "who" })).await.map_err(|error| match error {
+                    ServiceError::McpError(refused) => Some(refused.code),
+                    _ => None,
+                });
+                assert_eq!(asked, answered, "{protocol} server: the discover session answers an input-required result, and a server request finds no session to ask");
+                drop(legacy.called("slow", object!({ "millis": 100, "steps": 2 })).await?);
+                reported(&old, 2.0).await?;
+                let spoken = daemon.state().await?.iter().filter(|served| served["arguments"] == json!(arguments)).map(|served| served["protocol"].clone()).collect_vec();
+                assert_eq!(spoken, [json!(protocol)], "the state report names the protocol the server speaks");
+                Ok::<_, TestError>(())
+            })
+            .await
     })
     .await
 }

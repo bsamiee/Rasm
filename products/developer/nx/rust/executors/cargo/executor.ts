@@ -79,9 +79,12 @@ const runCargo = executor.batch(
                     tasks.map(({ id, project, options }) => ({ ...options, id, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
-                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__ } = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
+                        const first = planned.reduce(Order.max(Order.mapInput(Order.Number, (task) => task.commands.length)), yield* Effect.fromOption(Array.head(planned)));
+                        const { cwd, batchGroup, moduleFilesEnvPrefixes, commands, __unparsed__ } = first;
                         const command = Array.headNonEmpty(commands);
-                        const [group, others] = Array.partition(planned, (task) => (Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__]) ? Result.succeed(task) : Result.fail(task)));
+                        const [group, others] = Array.partition(planned, (task) =>
+                            (command.args[0] === 'test' ? task === first : Equal.equals([task.cwd, task.batchGroup, task.moduleFilesEnvPrefixes, task.commands[0], task.__unparsed__], [cwd, batchGroup, moduleFilesEnvPrefixes, command, __unparsed__])) ? Result.succeed(task) : Result.fail(task),
+                        );
                         const folders = Record.map(Record.fromEntries(group.flatMap(({ packages }) => Record.toEntries(packages))), (folder) => resolve(root, folder));
                         const startTime = clock.currentTimeMillisUnsafe();
                         const handle = yield* ChildProcess.make(

@@ -8,6 +8,8 @@ using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
+using NodaTime;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal)]

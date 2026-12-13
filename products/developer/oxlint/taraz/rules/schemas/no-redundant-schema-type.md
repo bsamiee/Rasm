@@ -1,10 +1,10 @@
 # [NO_REDUNDANT_SCHEMA_TYPE]
 
-`taraz/no-redundant-schema-type` reports a private alias used at most once for a struct's decoded type and an empty class that only forwards a struct to its owner.
+`taraz/no-redundant-schema-type` reports a one-reader alias for a decoded schema type and an empty opaque class that only forwards a struct to its owner.
 
 ## [01]-[REASON]
 
-Read the decoded type from its schema at the point of use. Public type contracts and repeated local type references can use a name. A recursive schema, a branded class, a class with behavior, and a schema read by the owner's base class retain their declarations.
+Read the decoded type from its schema or its derived case or field. Public contracts, heritage clauses, and readers where another binding shadows the schema retain the type declaration. A class merge preserves construction order and bindings, and keeps recursive, branded, and behavioral classes.
 
 ## [02]-[REFUSED]
 

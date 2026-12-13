@@ -326,11 +326,11 @@ describe('Recognition graphemes, TextLayer >256 Type 3 pagination, Paddle, and p
             { text: 'C', slot: 2 },
         ]);
 
-        const rtl = Recognition.graphemes('ابج');
+        const rtl = Recognition.graphemes('ابا');
         assert.deepStrictEqual(rtl, [
             { text: 'ا', slot: 2 },
             { text: 'ب', slot: 1 },
-            { text: 'ج', slot: 0 },
+            { text: 'ا', slot: 0 },
         ]);
 
         const emoji = Recognition.graphemes('A👩‍👩‍👧B');

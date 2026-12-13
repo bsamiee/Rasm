@@ -1,25 +1,37 @@
 use clippy_utils::higher::{Range, RangeTy};
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::{MaybeDef as _, MaybeTypeckRes as _};
 use clippy_utils::source::snippet;
 use clippy_utils::ty::get_iterator_item_ty;
 use clippy_utils::{is_integer_literal, sym};
+use rustc_attr_ir::RustcVersion;
 use rustc_errors::Applicability;
 use rustc_hir::{Expr, ExprKind, PatKind, PathSegment};
 use rustc_lint::{LateContext, LateLintPass, std_or_core};
+use rustc_middle::ty::TyCtxt;
 use rustc_span::Ident;
 
 use super::{collects_vec, iterator_method};
-use crate::{emit, expanded_externally, suggest};
+use crate::{Gate, emit, expanded_externally, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(MANUAL_VEC_FROM_FN: "`(0..n).map(f).collect::<Vec<_>>()` building a `Vec` from each index");
+pub(crate) struct Pass {
+    build: Gate,
+}
+
+lint!(Pass; MANUAL_VEC_FROM_FN: "`(0..n).map(f).collect::<Vec<_>>()` building a `Vec` from each index");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { build: Gate::item(tcx, msrv, path(tcx, PathNS::Value, "alloc::vec::Vec::from_fn")) } }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let ExprKind::MethodCall(_, mapped, [], _) = expr.kind
+        if self.build.open()
+            && let ExprKind::MethodCall(_, mapped, [], _) = expr.kind
             && cx.ty_based_def(expr).is_diag_item(cx, sym::iterator_collect_fn)
             && let typeck = cx.typeck_results()
             && typeck.expr_ty(expr).is_diag_item(cx, sym::Vec)

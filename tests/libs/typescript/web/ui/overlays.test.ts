@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertValidHtml } from '@rasm/testing/web/html';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Effect, Fiber, Function, Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -12,10 +12,10 @@ import { describe } from 'vitest';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const DialogFixture = Html.component({ name: 'DialogFixture', props: Dialog.props, model: Schema.Null, message: Dialog.events, events: Dialog.events }).make({
+const DialogFixture = Html.component({ name: 'DialogFixture', props: OverlayDialog.props, model: Schema.Null, message: OverlayDialog.events, events: OverlayDialog.events }).make({
     init: () => null,
     update: ($, message) => $.emit(message),
-    view: (h) => Dialog(h, { props: h.props, onEmit: Function.identity, slots: { body: h.p('Export controls') } }),
+    view: (h) => OverlayDialog(h, { props: h.props, onEmit: Function.identity, slots: { body: h.p('Export controls') } }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

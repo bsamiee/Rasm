@@ -6,7 +6,7 @@ import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Chunk, Clock, Deferred, Effect, Fiber, Formatter, MutableRef, Scheduler, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
-import { HttpClient, HttpClientResponse } from 'effect/http';
+import { HttpClient, type HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 import { describe, expect, vi } from 'vitest';
 
@@ -35,9 +35,13 @@ const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
 const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
 const ROOT_API = `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}`;
 const MEDIA_API = `https://chromewebstore.googleapis.com/upload/v2/publishers/publisher-7/items/${ITEM}`;
-const STATUS_CALL = `GET ${ROOT_API}:fetchStatus Bearer access-9`;
-const UPLOAD_CALL = `POST ${MEDIA_API}:upload Bearer access-9`;
-const PUBLISH_CALL = `POST ${ROOT_API}:publish Bearer access-9`;
+const ACCESS_TOKEN = 'access-9';
+const STATUS = ['GET', `${ROOT_API}:fetchStatus`] as const;
+const UPLOAD = ['POST', `${MEDIA_API}:upload`] as const;
+const PUBLISH = ['POST', `${ROOT_API}:publish`] as const;
+const STATUS_CALL = `${STATUS.join(' ')} Bearer ${ACCESS_TOKEN}`;
+const UPLOAD_CALL = `${UPLOAD.join(' ')} Bearer ${ACCESS_TOKEN}`;
+const PUBLISH_CALL = `${PUBLISH.join(' ')} Bearer ${ACCESS_TOKEN}`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,17 +69,18 @@ const test = Workspace.it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({ onTestFinished }) => {
         const asked = MutableRef.make(Chunk.empty<string>());
-        const requests = new Map<string, number>();
-        const answers = new Map<string, readonly Response[]>();
+        const routes = new Map<string, Map<HttpClientRequest.HttpClientRequest['method'], { readonly count: number; readonly responses: readonly Response[] }>>();
+        const methods = (url: string) => routes.getOrInsertComputed(url, () => new Map());
         const waiters = new Map<number, Deferred.Deferred<void>>();
         transport.client = HttpClient.make((request, url) =>
             Effect.sync(() => {
                 const said = `${request.method} ${url.href}`;
                 const seen = MutableRef.updateAndGet(asked, Chunk.append([said, request.headers['authorization'] ?? ''].join(' ').trim()));
-                const count = (requests.get(said) ?? 0) + 1;
-                requests.set(said, count);
-                const queue = answers.get(said) ?? [];
-                const picked = queue.at(Math.min(count, queue.length) - 1);
+                const declared = methods(url.href);
+                const { count = 0, responses = [] } = declared.get(request.method) ?? {};
+                const next = count + 1;
+                declared.set(request.method, { count: next, responses });
+                const picked = responses.at(Math.min(next, responses.length) - 1);
                 Deferred.doneUnsafe(
                     waiters.getOrInsertComputed(seen.length, () => Deferred.makeUnsafe<void>()),
                     Effect.void,
@@ -91,11 +96,14 @@ const test = Workspace.it
         return {
             asked: () => MutableRef.get(asked).pipe(Chunk.toReadonlyArray),
             awaitRequest: (count: number) => waiters.getOrInsertComputed(count, () => Deferred.makeUnsafe<void>()),
-            answer: (said: string, ...responses: readonly Response[]) => answers.set(said, responses),
+            answer: (method: HttpClientRequest.HttpClientRequest['method'], url: string, ...responses: readonly Response[]) => {
+                const declared = methods(url);
+                declared.set(method, { count: declared.get(method)?.count ?? 0, responses });
+            },
         };
     })
     .extend('credentials', { auto: true }, ({}) => {
-        vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
+        vi.stubEnv('CHROME_WEB_STORE_TOKEN', ACCESS_TOKEN);
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
     });
 
@@ -116,9 +124,9 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
         { held: { submittedItemRevisionStatus: revision('REJECTED', '1.2.3') }, asked: [STATUS_CALL, UPLOAD_CALL, PUBLISH_CALL] },
     ])('uploads then submits for review unless a live revision holds the version, here $held', async ({ held, asked }, { workspace, store }) => {
         const graph = await prepareClipper(workspace, { item: ITEM }, 'clipper@1.2.3');
-        store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM, ...held }));
-        store.answer(`POST ${MEDIA_API}:upload`, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
-        store.answer(`POST ${ROOT_API}:publish`, Response.json({ itemId: ITEM, state: 'PENDING_REVIEW' }));
+        store.answer(...STATUS, Response.json({ itemId: ITEM, ...held }));
+        store.answer(...UPLOAD, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }));
+        store.answer(...PUBLISH, Response.json({ itemId: ITEM, state: 'PENDING_REVIEW' }));
 
         await workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' });
 
@@ -127,9 +135,9 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
 
     test('polls fetchStatus across spaced intervals while uploadState stays IN_PROGRESS, then submits for review once SUCCEEDED', async ({ workspace, store }) => {
         const graph = await prepareClipper(workspace, { item: ITEM }, 'clipper@1.2.3');
-        store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM }), Response.json({ itemId: ITEM, lastAsyncUploadState: 'IN_PROGRESS' }), Response.json({ itemId: ITEM, lastAsyncUploadState: 'SUCCEEDED' }));
-        store.answer(`POST ${MEDIA_API}:upload`, Response.json({ itemId: ITEM, uploadState: 'IN_PROGRESS' }));
-        store.answer(`POST ${ROOT_API}:publish`, Response.json({ itemId: ITEM, state: 'PENDING_REVIEW' }));
+        store.answer(...STATUS, Response.json({ itemId: ITEM }), Response.json({ itemId: ITEM, lastAsyncUploadState: 'IN_PROGRESS' }), Response.json({ itemId: ITEM, lastAsyncUploadState: 'SUCCEEDED' }));
+        store.answer(...UPLOAD, Response.json({ itemId: ITEM, uploadState: 'IN_PROGRESS' }));
+        store.answer(...PUBLISH, Response.json({ itemId: ITEM, state: 'PENDING_REVIEW' }));
         const thirdRequest = store.awaitRequest(3);
 
         await Effect.gen(function* () {
@@ -151,8 +159,8 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
 
     test('fails naming the upload state when the store refuses the zip, submitting nothing', async ({ workspace, store }) => {
         const graph = await prepareClipper(workspace, { item: ITEM }, 'clipper@1.2.3');
-        store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM }));
-        store.answer(`POST ${MEDIA_API}:upload`, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'FAILED' }));
+        store.answer(...STATUS, Response.json({ itemId: ITEM }));
+        store.answer(...UPLOAD, Response.json({ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'FAILED' }));
 
         await expect(workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' })).rejects.toThrow(/clipper\.zip upload: refused \(FAILED\)/u);
         expect(store.asked()).not.toContain(PUBLISH_CALL);
@@ -160,7 +168,7 @@ describe('@rasm/nx-chrome publish to Chrome Web Store', () => {
 
     test('gates nx-release-publish on HEAD tag, credentials, and dryRun', async ({ workspace, store, log }) => {
         const graph = await prepareClipper(workspace, { item: ITEM });
-        store.answer(`GET ${ROOT_API}:fetchStatus`, Response.json({ itemId: ITEM }));
+        store.answer(...STATUS, Response.json({ itemId: ITEM }));
 
         await workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' });
 

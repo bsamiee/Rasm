@@ -29,6 +29,37 @@ const checked = reported(loaded.data.ruleModule, undefined);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('tasks', () => {
+    it('treats an exclusion-only output list as a workspace-wide write', async () => {
+        await expect(
+            checked({
+                files: IGNORED,
+                projects: { lib: { targets: { bundle: run({ cache: true, outputs: ['!{workspaceRoot}/.artifacts/**'] }) } } },
+            }),
+        ).resolves.toStrictEqual([{ sourceProject: 'lib', message: 'lib:bundle writes ., which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' }]);
+    });
+
+    it('rejects files hashed from a cached output selected only in a nondefault configuration', async () => {
+        const violations = await checked({
+            files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
+            projects: {
+                lib: {
+                    targets: {
+                        bundle: run({
+                            cache: true,
+                            inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }],
+                            outputs: ['{projectRoot}/{options.out}'],
+                            options: { out: '.artifacts/base' },
+                            configurations: { release: { out: 'dist' } },
+                        }),
+                    },
+                    projectFiles: ['entry.ts'],
+                },
+            },
+        });
+
+        expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:bundle:release hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' }]);
+    });
+
     it('accepts ignored cached outputs apart under every configuration, a merged clean target, a cached task hashing its workspace executor, timestamps and machine folder names inside relative paths, and machine paths in projects no cached task hashes or in inputs of uncached targets', async () => {
         vi.stubEnv('RASM_CONFORMANCE_MODE', 'ci');
         const lib = {
@@ -55,10 +86,9 @@ describe('tasks', () => {
         await expect(checked({ files: IGNORED, projects: { lib } })).resolves.toStrictEqual([]);
     });
 
-    it('reports two cached targets writing one folder as each holding the other, and a cached target writing the workspace root as holding every other cached output inside the workspace', async () => {
+    it('reports one collision for targets writing the same folder and checks every output under a workspace-wide write', async () => {
         const expected = [
             { sourceProject: 'lib', message: 'lib:build writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib of lib:check' },
-            { sourceProject: 'lib', message: 'lib:check writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib of lib:build' },
             { sourceProject: 'root', message: 'root:build writes ., which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
             { sourceProject: 'root', message: 'root:build writes ., which holds .artifacts/tsc/lib of lib:build' },
             { sourceProject: 'root', message: 'root:build writes ., which holds .artifacts/tsc/lib of lib:check' },
@@ -84,14 +114,14 @@ describe('tasks', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
-    it('reports cached outputs git tracks under a configuration or where only .nxignore ignores them, cached outputs holding another cached output from the literal folder of each glob, and an output outside the workspace', async () => {
+    it('reports unsafe output folders and distinguishes a real glob overlap from a common prefix', async () => {
         const expected = [
             { sourceProject: 'lib', message: 'lib:build:inplace writes libs/lib/src, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
             { sourceProject: 'lib', message: 'lib:codegen writes libs/lib/generated, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder' },
             { sourceProject: 'lib', message: 'lib:build writes ../escaped outside the workspace, write it under an ignored folder inside' },
             { sourceProject: 'lib', message: 'lib:build:inplace writes ../escaped outside the workspace, write it under an ignored folder inside' },
             { sourceProject: 'lib', message: 'lib:check writes .artifacts/tsc/lib, which holds .artifacts/tsc/lib/packed of lib:pack' },
-            { sourceProject: 'lib', message: 'lib:emit writes .artifacts/emit, which holds .artifacts/emit/docs of lib:docs' },
+            { sourceProject: 'lib', message: 'lib:emit writes .artifacts/emit, which holds .artifacts/emit/lib1/types of lib:types' },
             { sourceProject: 'lib', message: 'lib:absolute writes / outside the workspace, write it under an ignored folder inside' },
         ];
         const lib = {
@@ -102,6 +132,7 @@ describe('tasks', () => {
                 codegen: run({ cache: true, outputs: ['{projectRoot}/generated'] }),
                 emit: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
                 docs: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/docs'] }),
+                types: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib1/types'] }),
                 absolute: run({ cache: true, options: { outputPath: '/*/external' } }),
             }),
             projectFiles: ['src/index.ts'],
@@ -179,12 +210,12 @@ describe('tasks', () => {
         expect(violations).toHaveLength(expected.length);
     });
 
-    it('reports Windows drive and UNC paths, per-command cwd outside the workspace, and cached tasks hashing files inside their own outputs', async () => {
+    it('reports Windows drive and UNC paths, working directories outside the workspace, and cached tasks hashing their own outputs', async () => {
         const expected = [
             { sourceProject: 'lib', message: String.raw`lib:build hashes D:\external\** outside the workspace, move it inside` },
             { sourceProject: 'lib', message: String.raw`lib:build hashes \\server\share\** outside the workspace, move it inside` },
             { sourceProject: 'lib', message: 'lib:build runs in ../outside outside the workspace, run it inside' },
-            { sourceProject: 'lib', message: String.raw`lib:build runs in C:\temp outside the workspace, run it inside` },
+            { sourceProject: 'lib', message: String.raw`lib:build:windows runs in C:\temp outside the workspace, run it inside` },
             { sourceProject: 'lib', message: 'lib:self hashes .artifacts/tsc/self/**/* inside its own output .artifacts/tsc/self, exclude outputs from its inputs' },
             { sourceProject: 'lib', message: 'lib:ignored-self hashes libs/lib/dist/stale.js inside its own output libs/lib/dist, exclude outputs from its inputs' },
         ];
@@ -195,13 +226,8 @@ describe('tasks', () => {
                     cache: true,
                     inputs: ['{projectRoot}/src/**/*', String.raw`{workspaceRoot}/D:\external\**`, String.raw`{workspaceRoot}/\\server\share\**`],
                     outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
-                    options: {
-                        commands: [
-                            { command: 'echo ok', cwd: '{projectRoot}' },
-                            { command: 'echo bad', cwd: '{workspaceRoot}/../outside' },
-                            { command: 'echo drive', cwd: String.raw`C:\temp` },
-                        ],
-                    },
+                    options: { command: 'echo test', cwd: '{workspaceRoot}/../outside' },
+                    configurations: { windows: { cwd: String.raw`C:\temp` } },
                 },
                 self: run({ cache: true, inputs: ['{projectRoot}/src/**/*', '{workspaceRoot}/.artifacts/tsc/self/**/*'], outputs: ['{workspaceRoot}/.artifacts/tsc/self'] }),
                 'ignored-self': run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/dist'] }),

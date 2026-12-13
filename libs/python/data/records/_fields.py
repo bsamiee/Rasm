@@ -11,7 +11,7 @@ from typing import Annotated, Self
 
 from expression import identity, NOTHING, Option, Some
 import msgspec
-import numpy as np
+import numpy
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -40,7 +40,7 @@ class Frozen(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Marks every array field read-only."""
         for name in self.__struct_fields__:
             value = getattr(self, name)
-            if isinstance(array := value.some if isinstance(value, Some) else value, np.ndarray):
+            if isinstance(array := value.some if isinstance(value, Some) else value, numpy.ndarray):
                 array.setflags(write=False)
 
 

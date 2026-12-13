@@ -2,7 +2,7 @@ import { Array, Effect, Number, Option, Record, Schema, Struct } from 'effect';
 import { defaultBreakOptions, defaultBuildOptions } from 'justif/core';
 import { Tag } from '#/font/tag';
 import { initial } from '#/style/initial';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -12,7 +12,6 @@ const TEX = { ...defaultBuildOptions, ...defaultBreakOptions };
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const Rank = Schema.Natural;
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'left', 'right', 'justified']);
@@ -30,7 +29,7 @@ const Spacing = Schema.Struct(
             .pipe(Schema.withConstructorDefault(Effect.succeed(range))),
     ),
 ).check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }));
-const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Rank.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
+const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
 const Groups = Schema.Struct({
     groups: Schema.Array(Schema.String),
     except: Schema.Boolean.pipe(initial(Effect.succeed(false))),
@@ -38,7 +37,7 @@ const Groups = Schema.Struct({
 const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
 const Next = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } });
 const Place = Schema.Struct({
-    rank: Rank,
+    rank: Schema.Natural,
     stage: Schema.Literals(['text', 'line']).pipe(initial(Effect.succeed('line'))),
     script: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     ...Struct.Record(['before', 'after'], Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone))),
@@ -72,7 +71,7 @@ const Elongated = {
         ),
     ),
     limit: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    words: Schema.OptionFromOptionalKey(Rank).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    words: Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 };
 const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
     .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { expected: 'lower <= upper' }))
@@ -156,7 +155,7 @@ const WritingMode = Schema.Literals(['horizontal-tb', 'vertical-rl', 'vertical-l
 const Ligatures = Schema.Array(Tag).check(Schema.isUnique());
 
 class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: unique symbol }>('ParagraphStyle')({
-    direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    direction: Schema.OptionFromOptionalKey(TextDirection).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     writingMode: WritingMode.pipe(Schema.withConstructorDefault(Effect.succeed('horizontal-tb'))),
     alignment: Alignment.pipe(Schema.withConstructorDefault(Effect.succeed(Alignment.cases.Aligned.make({ side: 'start' })))),
     spacing: Spacing.pipe(Schema.withConstructorDefault(Effect.succeed(Spacing.make({})))),
@@ -177,7 +176,7 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     grid: Grid.pipe(Schema.withConstructorDefault(Effect.succeed('none'))),
 }) {
     static readonly Partial = Schema.Struct({
-        direction: Schema.OptionFromNullOr(Direction),
+        direction: Schema.OptionFromNullOr(TextDirection),
         writingMode: WritingMode,
         alignment: Alignment,
         spacing: Schema.Struct(Record.map(Spacing.fields, (range) => Schema.optionalKey(range.schema.mapFields(Struct.map(Schema.optionalKey))))),
@@ -219,8 +218,8 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
             Justified: () => this,
         });
     }
-    lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: Direction }) {
-        const [left, right] = Direction.toVisual(line.direction, 'start' as const, 'end' as const);
+    lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: TextDirection }) {
+        const [left, right] = TextDirection.toVisual(line.direction, 'start' as const, 'end' as const);
         const sides = { start: 'start', center: 'center', end: 'end', left, right, justified: 'justified' } as const;
         return sides[
             Alignment.match(this.alignment, {

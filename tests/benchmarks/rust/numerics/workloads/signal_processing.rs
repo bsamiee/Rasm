@@ -269,7 +269,7 @@ fn excitation(length: usize) -> Series {
 
 fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
     let count = length as f64;
-    let tones: [(usize, f64, f64); 3] = [(3, 0.75, 0.25), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
+    let tones = [(3, 0.75, 0.25_f64), (17, -0.5, 0.125), (length / 3, 0.25, -0.375)];
     let impulses = [(length / 7, 0.75), (length / 2, -1.25), (length - 1, 0.375)];
     let phase = |bin: usize, index: usize| TAU * ((bin * index) % length) as f64 / count;
     let input = Array1::from_shape_fn(length, |index| {

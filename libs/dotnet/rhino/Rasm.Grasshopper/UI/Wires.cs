@@ -6,7 +6,6 @@ using Grasshopper2.Parameters;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
-using Rasm.Rhino;
 using SuperLinq;
 
 namespace Rasm.Grasshopper.UI;

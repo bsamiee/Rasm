@@ -45,9 +45,12 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
                 return false;
             }
             internal static bool Wrapped(Error error) => Seq(error).Exists(static item => {|#0:item is Expected|});
+            internal static bool Replaced(Error leaves, Error replacement) =>
+                leaves.AsIterable().Select(_ => replacement).Any(static item => {|#1:item is Expected|});
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("item is Expected", "item", "Expected"));
+        Diagnostic().WithLocation(0).WithArguments("item is Expected", "item", "Expected"),
+        Diagnostic().WithLocation(1).WithArguments("item is Expected", "item", "Expected"));
 
     [Fact]
     public Task ReportsSwitchArmsBeforeAManyErrorsArmAndIgnoresArmsAfterIt() => VerifyAnalyzerAsync(
@@ -57,6 +60,8 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
         internal static class Dispatched {
             internal static int Aggregated(Error error) => error switch { ManyErrors => 0, Expected => 1, _ => 2 };
             internal static int Leading(Error error) => error switch { {|#0:Expected|} => 1, ManyErrors => 0, _ => 2 };
+            internal static int Guarded(Error error, bool skip) =>
+                error switch { ManyErrors when skip => 0, {|#2:Expected|} => 1, _ => 2 };
             internal static int Labelled(Error error) {
                 switch (error) {
                     case {|#1:Expected|}:
@@ -70,5 +75,6 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestAna
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("Expected", "error", "Expected"),
-        Diagnostic().WithLocation(1).WithArguments("Expected", "error", "Expected"));
+        Diagnostic().WithLocation(1).WithArguments("Expected", "error", "Expected"),
+        Diagnostic().WithLocation(2).WithArguments("Expected", "error", "Expected"));
 }

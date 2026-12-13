@@ -1,11 +1,13 @@
+using System.Collections.Generic;
 using System.Globalization;
 using Grasshopper2.Bake;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Parameters.Special;
+using Grasshopper2.Types.Assistant;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Data;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -43,6 +45,35 @@ public sealed class BakeTests {
     }
 
     // --- [FILE_DOCUMENTS]
+
+    [Fact]
+    public Task FileBakeKeepsOriginalSlotsWhenTheFileTableRefusesTheReplacement()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            using File3dm target = new();
+            using Light light = new() { LightStyle = LightStyle.WorldPoint, Location = Point3d.Origin };
+            Assert.True(TypeAssistantServer.Register(new LightAssistant()));
+            Guid process = Guid.NewGuid();
+            Seq<Guid> originals = Bakes.Reconcile(target, "span", process, Points(3, 7), StashOverwriteMode.Overwrite).Run();
+            Fin<Seq<Guid>> refused = Bakes.Reconcile(target, "span", process, Garden.TreeFromList<Light>([light]), StashOverwriteMode.Overwrite).RunSafe();
+
+            Assert.True(Assert.IsType<Fin<Seq<Guid>>.Fail>(refused).Error.HasException<NotSupportedException>());
+            Assert.Equal(2, target.Objects.Count);
+            Assert.Equal(Seq(3d, 7d), originals.Map(id => Assert.IsType<Point>(target.Objects.FindId(id).Geometry).Location.X));
+        }).OnUiThread());
+
+    [Fact]
+    public Task AnUnkeyedBakeAddsObjectsAndLeavesTheCallerAttributesUntouched()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            using File3dm target = new();
+            using ObjectAttributes attributes = new() { Name = "source" };
+            UserPattern user = new() { Name = "baked" };
+            Guid prior = Assert.Single(Bakes.Reconcile(target, "first", Guid.Empty, Points(3), StashOverwriteMode.Overwrite, user, attributes: Some(attributes)).Run());
+            Guid added = Assert.Single(Bakes.Reconcile(target, "second", Guid.Empty, Points(7), StashOverwriteMode.Overwrite, user, attributes: Some(attributes)).Run());
+            Assert.Equal("source", attributes.Name);
+            Assert.Equal("baked", target.Objects.FindId(added).Attributes.Name);
+            Assert.Equal(3d, Assert.IsType<Point>(target.Objects.FindId(prior).Geometry).Location.X);
+            Assert.Equal(7d, Assert.IsType<Point>(target.Objects.FindId(added).Geometry).Location.X);
+        }).OnUiThread());
 
     [Theory]
     [InlineData(StashOverwriteMode.Overwrite, 1, new[] { 31d }, new[] { BakeDataState.Valid })]
@@ -92,6 +123,14 @@ public sealed class BakeTests {
     }
 
     // --- [INPUTS]
+
+    private sealed class LightAssistant() : TypeAssistant<Light>("light") {
+        public override Light Copy(Light instance) => Assert.IsType<Light>(instance.Duplicate());
+
+        public override string DescribePrimary(Pear<Light> pear) => Name;
+
+        public override IEnumerable<GeometryBase> ToGeometry(Pear<Light> pear) => Optional(pear.Item).ToSeq();
+    }
 
     private static Tree<Point3d> Points(params double[] xs) => Garden.TreeFromList(xs.Select(static x => new Point3d(x, 0, 0)));
 

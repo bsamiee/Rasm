@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import bpy
 from expression import Some
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender_host.bench.devices import configure_cycles_cpu
@@ -91,10 +91,10 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         delivered = read_exr(blender_artifacts / "sparse" / source.stem / "v002" / rel)
         reference = read_exr(blender_artifacts / "dense" / source.stem / "v002" / rel)
         base = read_exr(blender_artifacts / "sparse" / source.stem / "v001" / rel)
-        assert np.isfinite(delivered).all()
-        assert np.isfinite(reference).all()
+        assert numpy.isfinite(delivered).all()
+        assert numpy.isfinite(reference).all()
         assert_pixels_close(delivered, reference, rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label=f"{name}-{suffix}-{frame}")
-        changed |= not np.allclose(delivered, base, rtol=0.0, atol=0.004)
+        changed |= not numpy.allclose(delivered, base, rtol=0.0, atol=0.004)
         if frame == middle:
             footprints.add((delivered[..., 3] > 0.5).tobytes())
 

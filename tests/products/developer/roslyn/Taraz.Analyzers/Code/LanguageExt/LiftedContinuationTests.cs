@@ -113,45 +113,55 @@ public sealed class LiftedContinuationTests : CSharpCodeFixVerifier<LiftedContin
         """);
 
     [Fact]
-    public Task LiftsTheValueOfAFinOrEitherThunkAndOfAThunkReturningAnEvaluatedFin() => VerifyCodeFixAsync(
+    public Task LiftsStableResultsInsideContinuationsAndPreservesDeferredFailureAndReads() => VerifyCodeFixAsync(
         """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class Evaluated {
-            internal static IO<int> Parsed(IO<string> source) => source.Bind(static text => {|#0:IO.lift(() => Parse(text))|});
-            internal static IO<int> Split(IO<string> source) => source.Bind(static text => {|#1:IO.lift(() => Halve(text))|});
-            internal static IO<int> Queried(IO<string> source) =>
-                from text in source
-                from parsed in {|#2:IO.lift(() => Parse(text))|}
-                select parsed;
-            internal static IO<int> Rebound(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => {|#3:IO.lift(() => parsed)|});
+            internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => {|#0:IO.lift(() => parsed)|});
+            internal static IO<int> Nested(IO<Either<Error, int>> source) =>
+                from encoded in source
+                from value in {|#1:IO.lift(() => encoded)|}
+                select value + 1;
+            internal static IO<int> Parsed(IO<string> source) => source.Bind(static text => IO.lift(() => Parse(text)));
+            internal static IO<int> Deferred(Fin<int> result, IO<Unit> close) => IO.lift(() => result).Finally(close);
+            internal static IO<int> Named(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift<int>(f: () => parsed));
+
+            internal static IO<int> Changed(Fin<int> result) {
+                IO<int> read = IO.pure(0).Bind(_ => IO.lift(() => result));
+                result = 1;
+                return read;
+            }
 
             private static Fin<int> Parse(string text) => text.Length;
-            private static Either<Error, int> Halve(string text) => text.Length / 2;
         }
         """,
         [
-            Diagnostic().WithLocation(0).WithArguments("Bind", "IO.lift(() => Parse(text))", "IO.lift(Parse(text))"),
-            Diagnostic().WithLocation(1).WithArguments("Bind", "IO.lift(() => Halve(text))", "IO.lift(Halve(text))"),
-            Diagnostic().WithLocation(2).WithArguments("SelectMany", "IO.lift(() => Parse(text))", "IO.lift(Parse(text))"),
-            Diagnostic().WithLocation(3).WithArguments("parsed", "IO.lift(() => parsed)", "IO.lift(parsed)"),
+            Diagnostic().WithLocation(0).WithArguments("Bind", "IO.lift(() => parsed)", "IO.lift(parsed)"),
+            Diagnostic().WithLocation(1).WithArguments("SelectMany", "IO.lift(() => encoded)", "IO.lift(encoded)"),
         ],
         """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class Evaluated {
-            internal static IO<int> Parsed(IO<string> source) => source.Bind(static text => IO.lift(Parse(text)));
-            internal static IO<int> Split(IO<string> source) => source.Bind(static text => IO.lift(Halve(text)));
-            internal static IO<int> Queried(IO<string> source) =>
-                from text in source
-                from parsed in IO.lift(Parse(text))
-                select parsed;
-            internal static IO<int> Rebound(string text) => IO.lift<Fin<int>>(() => Parse(text)).Bind(static parsed => IO.lift(parsed));
+            internal static IO<int> Rebound(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift(parsed));
+            internal static IO<int> Nested(IO<Either<Error, int>> source) =>
+                from encoded in source
+                from value in IO.lift(encoded)
+                select value + 1;
+            internal static IO<int> Parsed(IO<string> source) => source.Bind(static text => IO.lift(() => Parse(text)));
+            internal static IO<int> Deferred(Fin<int> result, IO<Unit> close) => IO.lift(() => result).Finally(close);
+            internal static IO<int> Named(IO<Fin<int>> source) => source.Bind(static parsed => IO.lift<int>(f: () => parsed));
+
+            internal static IO<int> Changed(Fin<int> result) {
+                IO<int> read = IO.pure(0).Bind(_ => IO.lift(() => result));
+                result = 1;
+                return read;
+            }
 
             private static Fin<int> Parse(string text) => text.Length;
-            private static Either<Error, int> Halve(string text) => text.Length / 2;
         }
         """);
 }

@@ -11,8 +11,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import Acquisitions, Handle, Identity, Key, Resource, root_in
@@ -54,9 +54,9 @@ class _Request(msgspec.Struct, frozen=True, kw_only=True):
     content: tuple[Option[ContentHash], ...]
 
     @property
-    def centers(self) -> npt.NDArray[np.float32]:
+    def centers(self) -> NDArray[numpy.float32]:
         """Plot fractions at the center of each column."""
-        return np.linspace(0.5 / self.columns, 1.0 - 0.5 / self.columns, self.columns, dtype=np.float32)
+        return numpy.linspace(0.5 / self.columns, 1.0 - 0.5 / self.columns, self.columns, dtype=numpy.float32)
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -108,7 +108,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
         def requested(
             scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], sizes: tuple[int, ...], window: tuple[float, float], guide: PyOpenColorIO.Processor
         ) -> Outcome[tuple[tuple[Job, ...], ...]]:
-            codes = tuple(map(float, applied(guide.getDefaultCPUProcessor(), np.repeat(np.asarray(self.levels, dtype=np.float32)[:, None], 3, axis=1)).mean(axis=1)))
+            codes = tuple(map(float, applied(guide.getDefaultCPUProcessor(), numpy.repeat(numpy.asarray(self.levels, dtype=numpy.float32)[:, None], 3, axis=1)).mean(axis=1)))
             source, names, view, frame = Handle.of(scene), tuple(entry.name for entry in entries), closing(identity, scene, entries), (scene.frame_current_final, rate(scene))
             return fingerprinted(entries).bind(
                 lambda content: accumulated(
@@ -162,15 +162,15 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
     def rendered(signal: Signal, identity: Identity, request: _Request, token: object) -> Outcome[None]:
         """Samples the request's levels through its entries and publishes the response while the request stays wanted."""
         low, high = request.window
-        levels = (GRAY * np.exp2(low + (high - low) * request.centers)).astype(np.float32)
+        levels = (GRAY * numpy.exp2(low + (high - low) * request.centers)).astype(numpy.float32)
 
-        def plotted(values: npt.NDArray[np.float32]) -> Chart:
+        def plotted(values: NDArray[numpy.float32]) -> Chart:
             return Chart(
                 width=float(request.columns),
                 height=request.columns * 0.5,
                 layers=(
                     Layer.of("LINES", ruled((), request.codes), GRID),
-                    Layer.of("LINE_STRIP", np.column_stack((request.centers, values[0, :, :3].mean(axis=1))), TRACE, blend="ADDITIVE", width=1.5),
+                    Layer.of("LINE_STRIP", numpy.column_stack((request.centers, values[0, :, :3].mean(axis=1))), TRACE, blend="ADDITIVE", width=1.5),
                 ),
                 labels=tuple(Label(text=f"{level:.2%}", x=0.0, y=code) for level, code in zip(ToneResponse.levels, request.codes)),
                 caption=(bpy.path.display_name(ToneResponse.key),),
@@ -178,7 +178,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True):
 
         return (
             PreviewScene()
-            .sampled_from(identity, request.scene, request.entries, np.repeat(levels[None, :, None], 3, axis=2))
+            .sampled_from(identity, request.scene, request.entries, numpy.repeat(levels[None, :, None], 3, axis=2))
             .bind(lambda values: request.view.map(lambda view: view.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values)))
             .map(plotted)
             .bind(lambda chart: signal.fired() if _LATEST[identity].published((request.scene.uid, request.columns), token, chart) else Ok(None))

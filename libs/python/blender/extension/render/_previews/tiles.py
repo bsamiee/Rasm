@@ -10,8 +10,8 @@ from typing import Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import converted_image, DisplayView
@@ -152,8 +152,6 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member=name))
                 through = frozenset(itertools.islice(scene.compositor_effects, position + 1))
                 return offered((), tuple(item for item in routed if item.entry in through))
-            case tuple(entries):
-                return offered(entries, ())
             case Valued(structure=structure, values=values, prefix=prefix, enables=enables):
                 match structure:
                     case LayerStack():
@@ -165,12 +163,16 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                             for index, entry in enumerate(layer.effects, 1)
                         )
                         return offered(layered, tuple(item for item in routed if stacked_by(identity, item.entry.node_group).is_none()))
-                    case Entry(record=effect):
-                        replaced = next((item for item in routed if rival(effect, item)), None)
+                    case Entry() as entry:
+                        replaced = next((item for item in routed if rival(entry.record, item)), None)
                         kept = tuple(item for item in routed if item is not replaced)
-                        return offered((Valued(structure=structure, values=values, prefix=prefix, enables=enables),), kept)
+                        return offered((Valued(structure=entry, values=values, prefix=prefix, enables=enables),), kept)
+                    case unknown:
+                        return Error(Fault.of(Reason.OUTSIDE, unknown, member=Tiled))
+            case entries:
+                return offered(entries, ())
 
-    def rendered(self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene) -> Outcome[npt.NDArray[np.float32]]:
+    def rendered(self, identity: Identity, record: Tiled, side: int, scene: bpy.types.Scene) -> Outcome[NDArray[numpy.float32]]:
         """Renders a tiled record over the render proxy fitted to `side`, over the preview surface without a proxy, the source's updates during the render marked as its own."""
         lighting = PreviewLighting()
         return paired(self._planned(identity, scene, record, self.routed(identity, scene)), lighting.prepared()).bind(
@@ -186,8 +188,8 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         proxy: Option[_Proxy],
         lighting: PreviewLighting,
         world: Graph,
-    ) -> Outcome[npt.NDArray[np.float32]]:
-        def staged(plane: Option[tuple[_Proxy, ImageFile]]) -> Outcome[npt.NDArray[np.float32]]:
+    ) -> Outcome[NDArray[numpy.float32]]:
+        def staged(plane: Option[tuple[_Proxy, ImageFile]]) -> Outcome[NDArray[numpy.float32]]:
             staging = Staging(
                 source=scene,
                 input=plane.map(lambda held: held[1].pixels).default_value((side, side)),
@@ -254,7 +256,7 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         ) -> tuple[Job, ...]:
             shown = PreviewKey.read(demand, side)
 
-            def published(plane: npt.NDArray[np.float32]) -> Outcome[Option[int]]:
+            def published(plane: NDArray[numpy.float32]) -> Outcome[Option[int]]:
                 return (
                     previews.written((self.states, slot), shown, Some(shown.checkered(plane))) if (state := sources.get(slot[0])) is not None and state.demands.holds(slot[1], demand) else Ok(NOTHING)
                 )

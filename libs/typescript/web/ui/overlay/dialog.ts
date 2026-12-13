@@ -1,7 +1,7 @@
 import { Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Button, DialogDismissReason, DialogProps, Dialog as KitDialog } from 'effect/ui/kit';
+import { Button, DialogDismissReason, DialogProps, Dialog } from 'effect/ui/kit';
 import { Messages } from '#/messages';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -14,7 +14,7 @@ const Events = UiSchema.TaggedEnum({ RequestedClose: { reason: DialogDismissReas
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Dialog = Object.assign(
+const OverlayDialog = Object.assign(
     Html.component({
         name: 'OverlayDialog',
         props: Schema.Struct({
@@ -37,7 +37,7 @@ const Dialog = Object.assign(
             const { title, description, refusal, presentation = 'modal', surface = 'elevated' } = h.props;
             const status = h.id('refusal');
             const closeLabel = Messages.builtin(h.reads.locale).close;
-            return KitDialog(h, {
+            return Dialog(h, {
                 props: Struct.pick(h.props, Struct.keys(DialogProps.fields)),
                 onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },
                 view: (dialog) =>
@@ -71,4 +71,4 @@ const Dialog = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Dialog };
+export { OverlayDialog };

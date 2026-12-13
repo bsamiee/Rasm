@@ -1,8 +1,11 @@
 use core::cell::RefCell;
 use core::hint::black_box;
 use core::{iter, slice};
+use std::alloc::System;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, DefaultHasher};
+
+use itertools::Itertools as _;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,23 +79,44 @@ impl Drop for ObservedHasher<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn owned(left: Vec<u32>, right: Vec<u32>) -> Vec<u32> { left.into_iter().chain(right).collect() } //~ explicit_iter_chain_zip
+fn owned(left: Vec<u32>, right: Vec<u32>) -> Vec<u32> { left.into_iter().chain(right).collect() } //~ chained_vec_allocation
 
-fn borrowed(values: &[u32], weights: &[u32]) -> u32 { values.iter().zip(weights).map(|(value, weight)| value.strict_mul(*weight)).sum() } //~ explicit_iter_chain_zip
+fn collected(left: Vec<u32>, suffix: u32) -> [Vec<u32>; 4] {
+    [
+        iter::chain(left.clone(), Some(suffix)).collect(),             //~ chained_vec_allocation
+        Vec::from_iter(iter::chain(left.clone(), iter::once(suffix))), //~ chained_vec_allocation
+        itertools::chain(left.clone(), [suffix]).collect_vec(),        //~ chained_vec_allocation
+        iter::chain(left.into_iter(), [suffix]).collect(),             //~ chained_vec_allocation
+    ]
+}
+
+fn reused(mut left: Vec<u32>, right: [u32; 1]) -> Vec<u32> {
+    left.extend(right);
+    left
+}
+
+fn other_collections(input: Vec<u32>) -> (Vec<()>, Vec<u64>, Vec<u32>) {
+    (iter::chain(vec![()], [()]).collect(), iter::chain(input.clone(), [2]).map(u64::from).collect(), iter::chain(input, iter::repeat_n(2, 1)).collect())
+}
+
+fn borrowed(values: &[u32], weights: &[u32]) -> u32 { values.iter().zip(weights).map(|(value, weight)| value.strict_mul(*weight)).sum() }
+//~^ explicit_iter_chain_zip suggest ["values.iter().zip(weights)", "iter::zip(values, weights)"]
 
 fn bound(weights: &[u32]) -> u32 {
     let values = vec![1_u32, 2];
-    //~v explicit_iter_chain_zip
+    //~v explicit_iter_chain_zip suggest ["values.iter().zip(weights)", "iter::zip(&values, weights)"]
     values.iter().zip(weights).map(|(value, weight)| value.strict_add(*weight)).sum()
 }
 
 fn scaled(weights: &[u32]) -> Vec<u32> {
     let mut values = vec![1_u32, 2];
-    values.iter_mut().zip(weights).for_each(|(value, weight)| *value = value.strict_mul(*weight)); //~ explicit_iter_chain_zip
+    //~v explicit_iter_chain_zip suggest ["values.iter_mut().zip(weights)", "iter::zip(&mut values, weights)"]
+    values.iter_mut().zip(weights).for_each(|(value, weight)| *value = value.strict_mul(*weight));
     values
 }
 
-fn keyed(map: &BTreeMap<u32, u32>, extra: &[(u32, u32)]) -> usize { map.iter().chain(extra.iter().map(|(key, value)| (key, value))).count() } //~ explicit_iter_chain_zip
+//~v explicit_iter_chain_zip suggest ["map.iter().chain(extra.iter().map(|(key, value)| (key, value)))", "iter::chain(map, extra.iter().map(|(key, value)| (key, value)))"]
+fn keyed(map: &BTreeMap<u32, u32>, extra: &[(u32, u32)]) -> usize { map.iter().chain(extra.iter().map(|(key, value)| (key, value))).count() }
 
 fn ring(ring: &Ring, other: &[u32]) -> usize { ring.iter().zip(other).count() }
 
@@ -133,6 +157,9 @@ fn main() {
     black_box(&(
         turned.iter().count(),
         owned(vec![1], vec![2]),
+        collected(vec![1], 2),
+        reused(vec![1], [2]),
+        other_collections(vec![1]),
         borrowed(&[1], &[2]),
         bound(&[3, 4]),
         scaled(&[5, 6]),
@@ -143,6 +170,8 @@ fn main() {
     ));
     black_box(partial(&Partial { values: vec![1, 2] }, &[3]));
     black_box(dereferenced(&Dereferenced(vec![1, 2]), &[3]));
+    black_box(iter::chain(Vec::new(), [2]).collect::<Vec<_>>());
+    black_box(iter::chain(Vec::with_capacity_in(2, System), [2]).collect::<Vec<_>>());
     let events = RefCell::new(Vec::new());
     black_box((ordered_conversion(&events), events.into_inner()));
     let events = RefCell::new(Vec::new());

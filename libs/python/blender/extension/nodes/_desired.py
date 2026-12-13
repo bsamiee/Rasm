@@ -142,7 +142,8 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
             case Error(errors):
                 return Error(errors)
         bindings, inventory, inputs, outputs = self._bound(switch, identity)
-        removed, matched = matched_items(inventory, {identifier: row["request"] for identifier, row in bindings.items()}, (item.name for item in self.items))
+        matched = matched_items(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), (item.name for item in self.items))
+        retained_ids = frozenset(matched)
         names = {identifier: item.name for identifier, item in inventory.items()}
         selected = next((index for index, item in enumerate(self.items) if item == self.selected), None)
         selection = None if self.selected is None else self.selected.name
@@ -151,7 +152,7 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
         answers: list[Outcome[object]] = []
         refused = partial(Fault.of, Refusal.REFUSED, switch)
         try:
-            for index in reversed(removed):
+            for index in reversed(tuple(index for index, identifier in enumerate(inventory) if identifier not in retained_ids)):
                 switch.enum_items.remove(switch.enum_items[index])
             for index, (wanted, retained) in enumerate(zip(self.items, matched)):
                 item = switch.enum_items[names[retained]] if retained is not None else switch.enum_items.new(wanted.name)
@@ -199,7 +200,7 @@ class MenuItems(ItemContent, frozen=True, kw_only=True):
                 bindings, inventory, inputs, outputs = self._bound(switch, identity)
             case _:
                 return {False: dict[int, str](), True: dict[int, str]()}
-        _, matched = matched_items(inventory, {identifier: row["request"] for identifier, row in bindings.items()}, (item.name for item in self.items))
+        matched = matched_items(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), (item.name for item in self.items))
         return {
             output: {
                 index: identifier

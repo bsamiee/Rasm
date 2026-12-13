@@ -4,7 +4,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Rhino.Document.Files;
+using Rasm.RhinoCommon.Document.Files;
 using Xunit;
 
 namespace Darkroom.Tests;

@@ -283,7 +283,9 @@ struct WindowServerSession: Sendable {
             let tabs: [AXUIElement] = (group.elements(.tabs).elements ?? []).map(worker.timed)
             let windows: Set<CGWindowID> = Set(
                 tabs.compactMap { (tab: AXUIElement) -> CGWindowID? in
-                    (tab.elements(.linkedUIElements).elements ?? []).lazy.map(worker.timed).first { linked in linked.role == .window }?.drawingWindowID ?? tab.drawingWindowID
+                    let linked: [AXUIElement] = tab.elements(.linkedUIElements).elements ?? []
+                    let window = linked.lazy.map { element in worker.timed(element) }.first { child in child.role == .window }
+                    return window?.drawingWindowID ?? tab.drawingWindowID
                 })
             let members: Set<CGWindowID> = windows.union([id])
             return switch (windows.count == tabs.count && windows.contains(id), members.count > 1) {
@@ -370,7 +372,8 @@ struct WindowServerSession: Sendable {
             }
             let animated: Set<CGWindowID> = Set(transitions.map(\.request.windowID))
             let immediate = await apply(requests.filter { request in !animated.contains(request.windowID) })
-            let ticks: AsyncStream<FrameTiming> = (transitions.isEmpty ? FrameMotionPolicy.instant : timing).timings(clock: clock)
+            let cadence = transitions.isEmpty ? FrameMotionPolicy.instant : timing
+            let ticks = cadence.timings(clock: self.clock)
             let failures: [WindowServerError] = await ticks.prefix(while: { (tick: FrameTiming) in !tick.isFinal }).reduce(into: immediate.failures) {
                 (failures: inout [WindowServerError], tick: FrameTiming) in
                 failures += await apply(
@@ -431,7 +434,7 @@ extension WorkspaceLaunchTarget {
             }.process
         case (let executable?, _):
             switch FilePath(executable) {
-            case let path?: return try ApplicationError.catching { () throws(ProcessError) in try ProcessInstance.spawn(executable: path, arguments: arguments) }
+            case let path?: return try ApplicationError.catching { try ProcessInstance.spawn(executable: path, arguments: arguments) }
             case nil: throw .init(.noExecutable)
             }
         case (nil, _):

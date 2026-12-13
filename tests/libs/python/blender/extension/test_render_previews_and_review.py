@@ -5,8 +5,8 @@ from pathlib import Path
 
 import bpy
 from expression import Error, NOTHING, Ok, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -25,7 +25,7 @@ from rasm.testing.arrays import uniform_rgba
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _write_multilayer_exr(path: Path, rgb: npt.NDArray[np.float32]) -> Multilayer:
+def _write_multilayer_exr(path: Path, rgb: NDArray[numpy.float32]) -> Multilayer:
     height, width = rgb.shape[:2]
     spec = OpenImageIO.ImageSpec(width, height, 4, OpenImageIO.FLOAT)
     spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
@@ -78,9 +78,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     assert t1 != t2
 
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
-    img.pixels.foreach_set(np.full(16, 0.25, dtype=np.float32))
+    img.pixels.foreach_set(numpy.full(16, 0.25, dtype=numpy.float32))
     i1 = settled(fingerprinted(img))
-    img.pixels.foreach_set(np.full(16, 0.75, dtype=np.float32))
+    img.pixels.foreach_set(numpy.full(16, 0.75, dtype=numpy.float32))
     i2 = settled(fingerprinted(img))
     assert i1.is_some()
     assert i2.is_some()
@@ -142,8 +142,8 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     placement = Charting.centered(chart, 1.5)
     ref_colors = settled(chart.values(ocio_config, linear))
 
-    true_matrix = np.array([[1.15, -0.08, 0.02], [0.05, 0.92, -0.04], [-0.02, 0.06, 1.08]], dtype=np.float64)
-    synth_src = tuple((float(r), float(g), float(b)) for r, g, b in np.asarray(ref_colors, dtype=np.float64) @ true_matrix.T)
+    true_matrix = numpy.array([[1.15, -0.08, 0.02], [0.05, 0.92, -0.04], [-0.02, 0.06, 1.08]], dtype=numpy.float64)
+    synth_src = tuple((float(r), float(g), float(b)) for r, g, b in numpy.asarray(ref_colors, dtype=numpy.float64) @ true_matrix.T)
 
     placed = PlacedChart(placement=placement, samples=synth_src, colorspace=linear)
     moved = placed.positioned(Charting.centered(chart, 2.0))
@@ -164,7 +164,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal.gain = True
 
     fitted = settled(calibration.calibrated(active, cal))
-    np.testing.assert_allclose(fitted.calibration.matrix @ true_matrix, np.eye(3), atol=1e-3)
+    numpy.testing.assert_allclose(fitted.calibration.matrix @ true_matrix, numpy.eye(3), atol=1e-3)
 
     cal.target = Aim.IMAGE.name
     cal.image = other_img

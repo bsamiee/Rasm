@@ -12,8 +12,8 @@ from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -151,7 +151,7 @@ def _layered(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
         .bind(lambda text: catch(int, exception=ValueError)(text).map_error(partial(Fault.of, Refusal.REFUSED, frame.path)))
     )
 
-    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued: Callable[[Key], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, npt.NDArray[np.float32]]]:
+    def read_tree(tree: bpy.types.NodeTree, record: LayerStack, at: int, valued: Callable[[Key], Outcome[Value]]) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
         shown = frozenset(layer.key for layer, _ in record.composited())
         nodes = owned(tree, identity)
         path = (
@@ -163,16 +163,16 @@ def _layered(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
             .to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=bpy.types.CompositorNodeOutputFile))
         )
 
-        def planes(file: Multilayer) -> Outcome[tuple[DocumentLayers, npt.NDArray[np.float32]]]:
+        def planes(file: Multilayer) -> Outcome[tuple[DocumentLayers, NDArray[numpy.float32]]]:
             layers: dict[str, Layer] = {}
             for layer in file.layers:
                 layers.setdefault(layer.name, layer)
 
-            def raw(name: str) -> Outcome[npt.NDArray[np.float32]]:
+            def raw(name: str) -> Outcome[NDArray[numpy.float32]]:
                 found = option.of_optional(layers.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, file.path, member=name))
                 return found.bind(lambda layer: file.plane(layer, layer.channels))
 
-            def color(name: str) -> Outcome[tuple[npt.NDArray[Coded], npt.NDArray[Coded]]]:
+            def color(name: str) -> Outcome[tuple[NDArray[Coded], NDArray[Coded]]]:
                 return raw(name).bind(lambda pixels: view.form(config, pixels)).map(unassociated).bind(lambda pixels: paired(depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def blend(layer: StackLayer) -> Outcome[tuple[object, float]]:

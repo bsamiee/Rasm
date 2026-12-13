@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Record } from 'effect';
+import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/fixtures';
 import { uv } from '#/uv';
@@ -12,6 +12,24 @@ import { uv } from '#/uv';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('pytest and benchmark targets', () => {
+    test('updates the test target when the first test is added and the last is removed', async ({ workspace }) => {
+        const file = 'proj/library/tests/test_library.py';
+        uv.lock(workspace, uv.workspace([], [], ['pytest>=8']));
+        const empty = await workspace.graph(python);
+
+        expect(empty.nodes['library']?.data.targets).not.toHaveProperty('test');
+
+        const populated = await workspace.write({ [file]: uv.tested[file] }).graph(python);
+        const result = await workspace.run({ graph: populated, project: 'library', target: 'test' });
+
+        expect(result.success).toBe(true);
+        expect(result.terminalOutput).toContain('1 passed');
+
+        const removed = await workspace.remove(file).graph(python);
+
+        expect(removed.nodes['library']?.data.targets).not.toHaveProperty('test');
+    });
+
     test.for([
         { case: 'test group installs workspace package only', dev: [], testing: ['helper'], source: uv.tested['proj/library/tests/test_library.py'] },
         {
@@ -35,9 +53,21 @@ describe('pytest and benchmark targets', () => {
 
     test('rejects a stale workspace lock before executing tests', async ({ workspace }) => {
         const files = uv.workspace([], [], ['pytest>=8']);
-        uv.lock(workspace, { ...files, ...uv.application, ...uv.tested });
+        const collected = 'pytest-collected';
+        uv.lock(workspace, {
+            ...files,
+            ...uv.application,
+            ...uv.tested,
+            'proj/library/tests/conftest.py': `from pathlib import Path\n\nPath('${collected}').touch()\n`,
+        });
         const graph = await workspace.graph(python);
         const before = await workspace.hashed({ graph, project: 'library', target: 'test' });
+        const control = await workspace.run({ graph, project: 'library', target: 'test' });
+
+        expect(control.success).toBe(true);
+        expect(control.terminalOutput).toContain('1 passed');
+
+        workspace.remove(collected);
 
         const edited = await workspace.write({ 'proj/application/pyproject.toml': uv.application['proj/application/pyproject.toml'].replace('["library"]', '["library", "packaging"]') }).graph(python);
         const after = await workspace.hashed({ graph: edited, project: 'library', target: 'test' });
@@ -46,6 +76,7 @@ describe('pytest and benchmark targets', () => {
         expect(after).not.toBe(before);
         expect(result.terminalOutput).toContain('lockfile');
         expect(result.success).toBe(false);
+        expect(existsSync(join(workspace.root, collected))).toBe(false);
     });
 
     test.for(['.', 'nested'])('infers uncached bench under benchmarkPath, excludes hosted blender members from pytest targets, and separates tests from benchmarks with a uv root at %s', { timeout: 120_000 }, async (folder, { workspace }) => {
@@ -92,6 +123,7 @@ def test_bench(benchmark, bench_probe) -> None:
         const tested = await workspace.run({ graph, project: 'library', target: 'test' });
         const smoked = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
         const timed = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'update' });
+        const { ecosystem, suite, host } = Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, benchOptions.outputDir, 'library.suite.json'), 'utf-8'));
 
         expect({
             benchExecutor: benchTarget?.executor,
@@ -106,7 +138,7 @@ def test_bench(benchmark, bench_probe) -> None:
             hostedTargets: ['test' in hostedTargets, 'bench' in hostedTargets, 'check' in hostedTargets],
             testPassed: tested.success && tested.terminalOutput.includes('1 passed'),
             benchPassed: smoked.success && timed.success,
-            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem: 'python', suite: 'library' })),
+            recordedBaseline: existsSync(Suite.resolvePath({ directory: join(workspace.root, 'tests/benchmarks/baselines'), ecosystem, suite, ...host })),
             artifactsWritten: [existsSync(join(workspace.root, '.artifacts/pytest-benchmark/library')), existsSync(join(workspace.root, folder, '.benchmarks'))],
         }).toStrictEqual({
             benchExecutor: '@rasm/nx-python:bench',

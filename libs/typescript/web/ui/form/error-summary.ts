@@ -2,7 +2,7 @@ import { Array, Equal, Function, Option, Predicate, Schema, SchemaIssue, Struct 
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
-import { Field } from '#/form/field';
+import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,9 +13,9 @@ const Root = Html.ref('ErrorSummary', 'div');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Field.Path } });
+const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: FormField.Path } });
 
-const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: Field.Path } });
+const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: FormField.Path } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

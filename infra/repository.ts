@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 import { getZeroTrustOrganizationOutput, R2Bucket, R2CustomDomain, ZeroTrustAccessIdentityProvider, ZeroTrustOrganization } from '@pulumi/cloudflare';
-import { Config as DopplerConfig, Environment, getSecretsOutput, Project, Secret, SecretsSyncGithubActions, type SecretsSyncGithubActionsArgs, ServiceToken, Webhook } from '@pulumi/doppler';
+import type { SecretsSyncGithubActionsArgs } from '@pulumi/doppler';
 import github from '@pulumi/github';
 import { getVaultOutput, Item, type ItemArgs } from '@pulumi/onepassword';
 import { type Input, interpolate, jsonStringify, secret } from '@pulumi/pulumi';
@@ -65,10 +65,11 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
 
     // --- [REPOSITORIES]
 
-    const pins = getSecretsOutput({ project: platform.doppler.project, config: 'ci' }).map.apply(decodePins);
-    const openConfig = (project: string, doppler: Input<string>, slug: string) => new Environment(`${project}-${slug}`, { project: doppler, slug, name: slug }, { protect: true }).slug;
+    const provider = yield* Effect.promise(() => import('@pulumi/doppler'));
+    const pins = provider.getSecretsOutput({ project: platform.doppler.project, config: 'ci' }).map.apply(decodePins);
+    const openConfig = (project: string, doppler: Input<string>, slug: string) => new provider.Environment(`${project}-${slug}`, { project: doppler, slug, name: slug }, { protect: true }).slug;
     const sync = (key: string, args: Pick<SecretsSyncGithubActionsArgs, 'project' | 'config' | 'repoName' | 'environmentName'>) =>
-        new SecretsSyncGithubActions(key, { integration: integration.slug, syncTarget: 'repo', deleteBehavior: 'delete_from_target', ...args }, { aliases: [{ type: 'doppler:secretsSync/githubActions:GithubActions' }] });
+        new provider.SecretsSyncGithubActions(key, { integration: integration.slug, syncTarget: 'repo', deleteBehavior: 'delete_from_target', ...args }, { aliases: [{ type: 'doppler:secretsSync/githubActions:GithubActions' }] });
     const managed = Record.map(fleet.repositories, ({ doppler: { project, config }, environments, ciCache }, key) => {
         const isHome = key === name;
         const options = { protect: true, ignoreChanges: isHome ? [] : ['description'] };
@@ -92,7 +93,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
             },
             options,
         );
-        const doppler = new Project(project, { name: project, ...stated }, options).name;
+        const doppler = new provider.Project(project, { name: project, ...stated }, options).name;
         const configs = { dev: openConfig(project, doppler, 'dev'), ci: openConfig(project, doppler, 'ci') };
         const deployed = Record.map(environments, (policy, environment) => {
             const { environment: created } = new github.RepositoryEnvironment(`${key}-${environment}`, { repository, environment, deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true } });
@@ -108,7 +109,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
             ci: key === fleet.platform ? [] : [sync(`${project}-ci`, { project: doppler, config: configs.ci, repoName: repository })],
             branches: Record.map(
                 Record.filter(configs, (_, slug) => config.startsWith(`${slug}_`)),
-                (environment) => new DopplerConfig(`${project}-${config}`, { project: doppler, environment, name: config }, { protect: true, aliases: [{ type: 'doppler:index/branchConfig:BranchConfig' }] }),
+                (environment) => new provider.Config(`${project}-${config}`, { project: doppler, environment, name: config }, { protect: true, aliases: [{ type: 'doppler:index/branchConfig:BranchConfig' }] }),
             ),
             secrets: Record.map({ NIX_CACHE_R2_ACCESS_KEY: stores.nixCache.accessKeyId, NIX_CACHE_R2_SECRET_KEY: stores.nixCache.secretAccessKey, NIX_CACHE_SIGNING_KEY: secret(NIX_CACHE_SIGNING_KEY) }, (value, secretName) => new github.ActionsSecret(`${project}-${secretName}`, { repository, secretName, value })),
             pins: Option.map(Record.get(deployed, 'pins'), (environment) => Record.map(Pins.fields, (_, secretName) => new github.ActionsEnvironmentSecret(`${project}-pins-${secretName}`, { repository, environment, secretName, value: secret(pins.apply(Struct.get(secretName))) }))),
@@ -124,7 +125,7 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
             permissions: new github.WorkflowRepositoryPermissions(`${key}-workflow-permissions`, { repository, defaultWorkflowPermissions: 'read', canApprovePullRequestReviews: true }),
             cargo: ciCache
                 ? {
-                      secrets: Record.map({ AWS_ACCESS_KEY_ID: stores.ciCache.accessKeyId, AWS_SECRET_ACCESS_KEY: stores.ciCache.secretAccessKey }, (value, secretName) => new Secret(`${project}-ci-cache-${secretName}`, { project: doppler, config: configs.ci, name: secretName, value })),
+                      secrets: Record.map({ AWS_ACCESS_KEY_ID: stores.ciCache.accessKeyId, AWS_SECRET_ACCESS_KEY: stores.ciCache.secretAccessKey }, (value, secretName) => new provider.Secret(`${project}-ci-cache-${secretName}`, { project: doppler, config: configs.ci, name: secretName, value })),
                       variables: setVariables(`${key}-cargo`, repository, { RUNS_ON_S3_BUCKET_CACHE: buckets.ciCache, RUNS_ON_S3_BUCKET_ENDPOINT: stores.ciCache.endpoint.origin, RUNS_ON_S3_FORCE_PATH_STYLE: 'true', AWS_REGION: 'auto' }),
                   }
                 : {},
@@ -167,18 +168,18 @@ const Repository = Effect.fnUntraced(function* ({ description, account, name, cl
         federation: federation.impersonation.members,
         release: {
             sync: sync(`${home.project}-release`, { project: home.doppler, config: configs.release, repoName: home.repository, environmentName: release }).config,
-            secrets: Record.collect({ RCLONE_S3_ACCESS_KEY_ID: published.accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: published.secretAccessKey }, (secretName, value) => new Secret(`${name}-updates-${secretName}`, { project: home.doppler, config: configs.release, name: secretName, value }).name),
+            secrets: Record.collect({ RCLONE_S3_ACCESS_KEY_ID: published.accessKeyId, RCLONE_S3_SECRET_ACCESS_KEY: published.secretAccessKey }, (secretName, value) => new provider.Secret(`${name}-updates-${secretName}`, { project: home.doppler, config: configs.release, name: secretName, value }).name),
             feed: new R2CustomDomain(feed, { accountId, bucketName: updates.name, domain: feed, enabled: true, zoneId }).domain,
         },
         deploy: {
-            receiver: new Secret(`${home.project}-deploy-${secrets.TAILSCALE_WEBHOOK_SECRET.item}`, { project: home.doppler, config: configs.deploy, name: secrets.TAILSCALE_WEBHOOK_SECRET.item, value: events.secret }).name,
+            receiver: new provider.Secret(`${home.project}-deploy-${secrets.TAILSCALE_WEBHOOK_SECRET.item}`, { project: home.doppler, config: configs.deploy, name: secrets.TAILSCALE_WEBHOOK_SECRET.item, value: events.secret }).name,
             reader: new github.ActionsEnvironmentSecret(`${name}-deploy-DOPPLER_TOKEN`, {
                 repository: home.repository,
                 environment: deploy,
                 secretName: 'DOPPLER_TOKEN',
-                value: new ServiceToken(`${home.project}-deploy-github`, { project: home.doppler, config: configs.deploy, name: 'github-actions', access: 'read' }).key,
+                value: new provider.ServiceToken(`${home.project}-deploy-github`, { project: home.doppler, config: configs.deploy, name: 'github-actions', access: 'read' }).key,
             }).secretName,
-            dispatch: new Webhook(`${home.project}-deploy`, {
+            dispatch: new provider.Webhook(`${home.project}-deploy`, {
                 project: home.doppler,
                 url: interpolate`https://api.github.com/repos/${home.fullName}/dispatches`,
                 authentication: { type: 'Bearer', token: secret(GITHUB_TOKEN) },

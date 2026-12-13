@@ -29,9 +29,10 @@ from mypy.nodes import (
     Statement,
     StrExpr,
     SuperExpr,
+    TypeAlias,
     Var,
 )
-from mypy.types import flatten_nested_unions, get_proper_type, Instance, OVERRIDE_DECORATOR_NAMES
+from mypy.types import get_proper_type, Instance, OVERRIDE_DECORATOR_NAMES, TupleType, Type, TypeAliasType, UnionType, UnpackType
 from refurb.checks.common import is_equivalent
 from refurb.error import Error
 
@@ -145,7 +146,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def forwarding(statement: Statement) -> tuple[tuple[Node, str, Expression, tuple[Decorator, ...]], ...]:
         """The property a class body statement declares forwarding a member: a decorated getter alone or with plain accessors, or a property call of a forwarding getter and its docstring."""
         match statement, accessor(statement):
-            case _, (Decorator(func=function, original_decorators=decorators) as site, others) if (
+            case _, (Decorator(func=function, original_decorators=decorators), others) if (
                 len(function.arguments) == 1
                 and all(isinstance(decorator, RefExpr) and (decorator.fullname in _PROPERTIES or decorator.fullname in OVERRIDE_DECORATOR_NAMES) for decorator in decorators)
                 and len(steps := _steps(function)) == 1
@@ -154,7 +155,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 and _forwarded(returned.expr, function.arguments[0].variable.name, cached=any(isinstance(decorator, RefExpr) and decorator.fullname == _CACHED for decorator in decorators))
                 and (not function.is_explicit_override or (isinstance(returned.expr, SuperExpr) and returned.expr.name == function.name))
             ):
-                return ((site, function.name, returned.expr, others),)
+                return ((function, function.name, returned.expr, others),)
             case AssignmentStmt(lvalues=[NameExpr(name=name)], rvalue=CallExpr(callee=RefExpr(fullname=callee), args=arguments, arg_kinds=kinds, arg_names=keywords)), _ if (
                 callee in _PROPERTIES
                 and all((index == 0 and kind is ArgKind.ARG_POS) or keyword in {"fget", "doc"} for index, (kind, keyword) in enumerate(zip(kinds, keywords)))
@@ -177,6 +178,19 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def properties(definition: ClassDef) -> tuple[tuple[Node, str, Expression], ...]:
         return tuple((site, name, read) for statement in definition.defs.body for site, name, read, others in forwarding(statement) if all(plain(read, other) for other in others))
 
+    def mutable(part: Type, /, *within: TypeAlias) -> bool:
+        match part:
+            case TypeAliasType(alias=alias) if alias is not None and alias not in within:
+                return mutable(get_proper_type(part), *within, alias)
+            case Instance(type=info, args=args):
+                return any(info.has_base(base) for base in _MUTABLE) or any(mutable(arg, *within) for arg in args)
+            case TupleType(items=items) | UnionType(items=items):
+                return any(mutable(item, *within) for item in items)
+            case UnpackType(type=item):
+                return mutable(item, *within)
+            case _:
+                return False
+
     def structs(definition: ClassDef) -> tuple[tuple[Node, str], ...]:
         """A mutable `msgspec.Struct` class, or each mutable collection field of a frozen one, frozen being the `frozen` option the first class in its resolution order sets."""
         info = definition.info
@@ -184,28 +198,21 @@ def check(node: MypyFile, errors: list[Error]) -> None:
         return (
             ()
             if not info.has_base(_STRUCT) or info.fullname == _STRUCT
-            else ((definition, definition.name),)
+            else ((definition, f"`{definition.name}` leaves a `msgspec.Struct` record mutable, declare `frozen=True` or hold changing state in a slotted class"),)
             if not frozen
             else tuple(
-                (statement, spelled(node, statement))
+                (statement, f"`{spelled(node, statement)}` leaves a field of a frozen `msgspec.Struct` mutable, use `tuple`, `frozenset`, or `Mapping` for collection values")
                 for statement in definition.defs.body
                 if isinstance(statement, AssignmentStmt) and statement.type is not None
                 for target in statement.lvalues
                 if isinstance(target, NameExpr) and isinstance(target.node, Var) and not target.node.is_classvar
-                if any(isinstance(member, Instance) and any(member.type.has_base(base) for base in _MUTABLE) for member in map(get_proper_type, flatten_nested_unions([statement.type])))
+                if mutable(statement.type)
             )
         )
 
     classes = tuple(found for found in Collected(node, (ClassDef,)).nodes if isinstance(found, ClassDef))
     errors.extend((
-        *(
-            ErrorClassMember.from_node(
-                site,
-                f"`{named}` leaves a `msgspec.Struct` record mutable, declare `frozen=True` with `tuple`, `frozenset`, or `Mapping` fields, and hold changing state in a slotted class owning its release",
-            )
-            for definition in classes
-            for site, named in structs(definition)
-        ),
+        *(ErrorClassMember.from_node(site, message) for definition in classes for site, message in structs(definition)),
         *(
             ErrorClassMember.from_node(
                 site,

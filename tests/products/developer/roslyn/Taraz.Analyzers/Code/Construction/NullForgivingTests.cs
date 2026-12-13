@@ -55,6 +55,8 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingAna
 
             string Label();
 
+            string? OptionalName();
+
             string ExplicitName();
 
             bool Find(out string name);
@@ -67,11 +69,13 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingAna
 
             private static string Known() => "known";
 
-            public string Name() => Found()!;
+            public string Name() => ((Found()!));
 
             public string Label() {
                 return Found()!;
             }
+
+            public string? OptionalName() => {|#1:Found()!|};
 
             string INamed.ExplicitName() => Found()!;
 
@@ -92,5 +96,6 @@ public sealed class NullForgivingTests : CSharpAnalyzerVerifier<NullForgivingAna
             internal static string Read() => Known()!;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Found()!"));
+        Diagnostic().WithLocation(0).WithArguments("Found()!"),
+        Diagnostic().WithLocation(1).WithArguments("Found()!"));
 }

@@ -215,8 +215,8 @@ private struct ValueScrubbingModifier: ViewModifier {
             }.task(id: handoff) {
                 switch handoff {
                 case let expected?:
-                    let delay = WheelSequence<WheelAnchor>.handoffDelay
-                    switch await Result({ () async throws(CancellationError) in try await Task.sleep(for: delay) }) {
+                    let delay = await Result(catching: { () async throws(any Error) in try await Task.sleep(for: WheelSequence<WheelAnchor>.handoffDelay) })
+                    switch delay {
                     case .success where !Task.isCancelled && wheel?.sequence == expected: finishWheel()
                     case .success, .failure: break
                     }

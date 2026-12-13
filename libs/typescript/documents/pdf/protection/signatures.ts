@@ -1,4 +1,4 @@
-import type { PDF, SignOptions, SignResult, SubFilter as Format, TimestampOptions, ValidationDataOptions } from '@libpdf/core';
+import type { PDF, SignOptions, SignResult, SubFilter, TimestampOptions, ValidationDataOptions } from '@libpdf/core';
 import { Array, Bytes, Cause, DateTime, Effect, Equal, Function, flow, HashSet, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import { Hex } from 'effect/encoding';
 import type { PDFDocument, PDFObject } from 'mupdf';
@@ -17,7 +17,7 @@ const STAMPS = {
     'adbe.pkcs7.detached': 'attribute',
     'ETSI.CAdES.detached': 'attribute',
     'ETSI.RFC3161': 'contents',
-} as const satisfies Record<string, string | undefined> & Record<Format, string>;
+} as const satisfies Record<string, string | undefined> & Record<SubFilter, string>;
 const PERMISSIONS = [1, 2, 3] as const satisfies readonly NonNullable<SignOptions['certification']>['permissions'][];
 const DOC_MDP = { method: 'DocMDP', permissions: 2 } as const;
 const SHORT_NAMES: Readonly<Record<string, string>> = { '2.5.4.3': 'CN', '2.5.4.7': 'L', '2.5.4.8': 'ST', '2.5.4.10': 'O', '2.5.4.11': 'OU', '2.5.4.6': 'C', '2.5.4.9': 'STREET', '0.9.2342.19200300.100.1.25': 'DC', '0.9.2342.19200300.100.1.1': 'UID' };
@@ -31,10 +31,8 @@ const PKIJS = { _tag: 'Engine', engine: 'pkijs' } as const satisfies PdfError['r
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
-const SubFilter = Schema.Literals(Struct.keys(STAMPS));
-
 const Dictionary = Schema.Struct({
-    subFilter: SubFilter,
+    subFilter: Schema.Literals(Struct.keys(STAMPS)),
     byteRange: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural, Schema.Natural]),
     contents: Schema.Uint8Array,
     certification: Schema.Option(Schema.Literals(PERMISSIONS)),
@@ -157,7 +155,6 @@ const write = Effect.fnUntraced(function* (bytes: Uint8Array, subject: string, r
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Signatures = {
-    SubFilter,
     Field,
     History,
     Verification,

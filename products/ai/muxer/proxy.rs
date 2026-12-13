@@ -6,7 +6,7 @@ use core::ops::ControlFlow;
 use core::pin::pin;
 use core::time::Duration;
 use core::{fmt, iter};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::error::Report;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
@@ -306,7 +306,7 @@ impl Proxy {
                 let spawned = try bikeshed Result<_, LaunchError> { rasm_process::spawn(prepared?, BUFFER, GRACE)? };
                 let (mut child, reader, writer) = spawned.map_err(|error| Cause::Exited(Exit { status: Report::new(&error).to_string().into(), stderr: Vec::new() }))?;
                 relay.launch.with_mut(|held| held.pid = child.id());
-                let (mut tail, stderr) = (Vec::new(), child.stderr().take());
+                let (mut tail, stderr) = (VecDeque::new(), child.stderr().take());
                 let mut session = pin!(maybe_done(async {
                     let _ended = stop.drop_guard_ref();
                     self.session(started, stop.clone(), (reader, writer)).await
@@ -314,8 +314,8 @@ impl Proxy {
                 let lines = stderr.map(|stderr| {
                     rasm_process::lines(stderr, LINE, |line| {
                         tracing::debug!(line, "server stderr");
-                        tail.push(Box::from(line));
-                        tail.drain(..tail.len().saturating_sub(TAIL));
+                        tail.retain_back(TAIL - 1);
+                        tail.push_back(Box::from(line));
                     })
                 });
                 let lists = SubscriptionFilter::builder().tools_list_changed().prompts_list_changed().resources_list_changed().build();
@@ -323,7 +323,7 @@ impl Proxy {
                 let reaped = rasm_process::reap(child, GRACE, stop.cancelled().map(|()| GRACE), attached).await;
                 relay.launch.with_mut(|held| held.pid = None);
                 let status = reaped.map_or_else(|error| Report::new(&error).to_string(), |(status, _)| status.to_string());
-                let exit = Exit { status: status.into(), stderr: tail };
+                let exit = Exit { status: status.into(), stderr: tail.into() };
                 tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(&exit), "server stopped");
                 match session.as_mut().take_output() {
                     Some(Ok(())) => Ok(()),

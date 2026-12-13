@@ -160,10 +160,15 @@ extension AppleEventValue: Codable {
     }
 
     private static func tagged(_ tag: Tag, _ fields: KeyValuePairs<Key, (any Encodable)?>, to encoder: any Encoder) throws(EncodingError) {
-        try EncodingError.converting(tag, at: encoder.codingPath) {
+        try EncodingError.converting(tag, at: encoder.codingPath) { () throws(any Error) in
             var container = encoder.container(keyedBy: Key.self)
             try container.encode(tag, forKey: .tag)
-            try fields.compactMap { key, value in value.map { present in (key, present) } }.forEach { key, value in try container.encode(value, forKey: key) }
+            try fields.forEach { key, value in
+                switch value {
+                case let value?: try container.encode(value, forKey: key)
+                case nil: ()
+                }
+            }
         }
     }
 }

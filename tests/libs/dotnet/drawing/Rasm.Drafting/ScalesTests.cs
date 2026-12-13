@@ -1,11 +1,12 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
-using UnitsNet;
 using Xunit;
 using Xunit.Sdk;
 
 namespace Rasm.Drafting.Tests;
+
+using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

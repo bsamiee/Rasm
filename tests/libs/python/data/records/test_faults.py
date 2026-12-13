@@ -7,7 +7,7 @@ from typing import final
 
 from expression import Error, Ok
 from hypothesis import example, given, strategies
-import numpy as np
+import numpy
 import pytest
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, shown, typed
@@ -98,7 +98,7 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
         (_sample_function, "_sample_function"),
         (date(2025, 3, 14), "2025-03-14"),
         (datetime(2025, 3, 14, 9, 26, 53, tzinfo=UTC), "2025-03-14 09:26:53+00:00"),
-        (np.array([1, 2, 3]), "[1 2 3]"),
+        (numpy.array([1, 2, 3]), "[1 2 3]"),
     ],
 )
 def test_shown_dispatches_each_registered_kind_without_truncating_strings(value: object, expected: str) -> None:

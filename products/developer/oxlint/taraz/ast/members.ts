@@ -5,36 +5,12 @@ import { Nodes } from '#/ast/nodes';
 
 type Member = { readonly module: string; readonly name: string; readonly source: string };
 type Selector = Readonly<Record<string, readonly string[] | RegExp>>;
-type Guard = { readonly node: ESTree.CallExpression; readonly member: Member; readonly subject: ESTree.Node; readonly field: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FAMILY = /^(?:effect|@effect\/[^/]+)(?:\/|$)/u;
 const MODULE = /^[A-Z]/u;
 const CARRIERS = new Set(['Cache', 'Channel', 'Deferred', 'Effect', 'Fiber', 'FiberHandle', 'FiberMap', 'FiberSet', 'Layer', 'Pool', 'PubSub', 'Queue', 'RcMap', 'Ref', 'Request', 'RequestResolver', 'Resource', 'Schedule', 'ScopedCache', 'Sink', 'Stream', 'SubscriptionRef', 'SynchronizedRef', 'TxRef']);
-const GUARDS: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
-    [
-        'Option',
-        new Map([
-            ['isSome', 'value'],
-            ['isNone', 'value'],
-        ]),
-    ],
-    [
-        'Result',
-        new Map([
-            ['isSuccess', 'success'],
-            ['isFailure', 'failure'],
-        ]),
-    ],
-    [
-        'Exit',
-        new Map([
-            ['isSuccess', 'value'],
-            ['isFailure', 'cause'],
-        ]),
-    ],
-]);
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Member>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -90,21 +66,15 @@ const Members = {
     },
     imported: (sourceCode: SourceCode): boolean => index(sourceCode).size > 0,
     is: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, selector: Selector): boolean => isSelected(Members.of(sourceCode, node), selector),
+    isCore: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, selector: Selector): boolean => {
+        const member = Members.of(sourceCode, node);
+        return member !== undefined && (member.source === 'effect' || member.source === `effect/${member.module}`) && isSelected(member, selector);
+    },
     uses: (sourceCode: SourceCode, selector: Selector): readonly ESTree.Node[] =>
         index(sourceCode)
             .entries()
             .filter(([, member]) => isSelected(member, selector))
             .map(([node]) => node)
-            .toArray(),
-    guards: (sourceCode: SourceCode): readonly Guard[] =>
-        index(sourceCode)
-            .entries()
-            .flatMap(([node, member]): readonly Guard[] => {
-                const field = GUARDS.get(member.module)?.get(member.name);
-                const call = Nodes.call(node);
-                const subject = call?.arguments[0];
-                return field === undefined || call === undefined || subject === undefined || subject.type === 'SpreadElement' ? [] : [{ node: call, member, subject, field }];
-            })
             .toArray(),
 } as const;
 

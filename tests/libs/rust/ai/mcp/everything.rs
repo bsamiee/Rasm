@@ -276,7 +276,9 @@ impl Everything {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn asked(context: RequestContext<RoleServer>, message: &str, schema: &str) -> Result<String, ErrorData> {
-    let requested_schema = serde_json::from_str(schema).map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    let mut decoder = serde_json::Deserializer::from_str(schema);
+    let requested_schema = serde_path_to_error::deserialize(&mut decoder).map_err(rasm_mcp::fail)?;
+    decoder.end().map_err(rasm_mcp::fail)?;
     let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
     let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
     Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))

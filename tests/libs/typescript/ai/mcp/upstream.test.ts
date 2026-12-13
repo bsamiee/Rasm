@@ -5,7 +5,6 @@ import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROTOCOL = McpProtocol.v2025_11_25;
 const CHANGED = ['notifications/tools/list_changed', 'notifications/resources/list_changed', 'notifications/prompts/list_changed'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,7 +50,7 @@ describe('upstream session', () => {
     it.live(
         'forwards static and templated resource reads under their requested URI',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(PROTOCOL);
+            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
             const read = yield* Effect.forEach(['upstream://note', 'upstream://items/apple', 'upstream://files/docs/guide.md'], (uri) => client.readResource({ uri }));
             assert.deepStrictEqual(
                 Array.map(Array.flatMap(read, Struct.get('contents')), (content) => [content.uri, 'text' in content ? content.text : undefined]),
@@ -68,7 +67,7 @@ describe('upstream session', () => {
         'prefixes tool and prompt names, filters non-tool entries, and invokes the selected upstream hook before each call',
         Effect.fnUntraced(function* () {
             const calls = yield* Ref.make(0);
-            const { client } = yield* Fixtures.proxied(PROTOCOL, {
+            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, {
                 prefix: 'remote_',
                 filters: { tools: { deny: ['secret'] }, resources: { deny: ['upstream://extra-note'] }, templates: { deny: ['upstream://files/{+path}'] }, prompts: { deny: ['farewell'] } },
                 onCall: Ref.update(calls, Number.increment),
@@ -98,7 +97,7 @@ describe('upstream session', () => {
     ] as const)(
         'lists only the upstream tools its filter admits under $label, and refuses a call to another',
         Effect.fnUntraced(function* ({ filter }) {
-            const { client } = yield* Fixtures.proxied(PROTOCOL, { filters: { tools: filter } });
+            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, { filters: { tools: filter } });
             const shown = yield* Fixtures.names(client);
             const refused = yield* Effect.flip(client.callTool({ name: 'secret', arguments: {} }));
             assert.deepStrictEqual([Array.filter(shown, (name) => name === 'echo' || name === 'secret'), refused.code], [['echo'], -32_602]);
@@ -108,7 +107,7 @@ describe('upstream session', () => {
     it.live(
         'answers a tool sharing a name with a tool of the server from the server, never the upstream',
         Effect.fnUntraced(function* () {
-            const { client } = yield* Fixtures.proxied(PROTOCOL);
+            const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
             assert.deepStrictEqual(Array.last(Fixtures.lines(yield* client.callTool({ name: 'test_simple_text', arguments: {} }))), Option.some(Fixtures.TEXT));
         }),
     );
@@ -119,7 +118,7 @@ describe('upstream session', () => {
             const diagnostics = yield* FiberDiagnostics.make();
             yield* Effect.gen(function* () {
                 const present = yield* SubscriptionRef.make(true);
-                const { client } = yield* Fixtures.proxied(PROTOCOL, { presence: SubscriptionRef.changes(present) });
+                const { client } = yield* Fixtures.proxied(McpProtocol.v2025_11_25, { presence: SubscriptionRef.changes(present) });
                 assert.deepStrictEqual(yield* listed(client), [true, true, true, true]);
                 yield* FiberDiagnostics.settle(diagnostics);
                 yield* heard(client);
@@ -137,7 +136,7 @@ describe('upstream session', () => {
     it.live(
         'reconnects with the current header and answers the call when the upstream refuses the old token with 401',
         Effect.fnUntraced(function* () {
-            const { client, token, rejected } = yield* Fixtures.proxied(PROTOCOL);
+            const { client, token, rejected } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
             MutableRef.set(token, 'second');
             const called = yield* client.callTool({ name: 'echo', arguments: { value: 'again' } });
             assert.deepStrictEqual([echoed(called), MutableRef.get(rejected) > 0], [Option.some({ echoed: 'again' }), true]);
@@ -147,7 +146,7 @@ describe('upstream session', () => {
     it.live(
         'opens a new session and answers the call when the upstream restarted and no longer holds its session',
         Effect.fnUntraced(function* () {
-            const { client, restart, stale } = yield* Fixtures.proxied(PROTOCOL);
+            const { client, restart, stale } = yield* Fixtures.proxied(McpProtocol.v2025_11_25);
             yield* restart;
             assert.deepStrictEqual([echoed(yield* client.callTool({ name: 'echo', arguments: { value: 'after' } })), MutableRef.get(stale)], [Option.some({ echoed: 'after' }), true]);
         }),

@@ -6,11 +6,10 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@fontsource-variable/inter": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
-        "@types/opentype.js": "catalog:",
         "effect": "catalog:",
         "harfbuzzjs": "catalog:",
-        "opentype.js": "catalog:",
         "vitest": "catalog:",
         "woff-lib": "catalog:"
     }

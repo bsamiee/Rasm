@@ -21,7 +21,7 @@ it('keeps the host page layout stable during open, step, and dismiss', async ({ 
     });
 });
 
-it('animates only compositor properties while stepping cards', async ({ page, context, fixtures, openSite, openOverlay }) => {
+it('animates only compositor properties while stepping cards', async ({ page, fixtures, openSite, openOverlay }) => {
     await openSite('https://anim-1.example/', 'Anim One');
     await openSite('https://anim-2.example/', 'Anim Two');
     await openSite('https://anim-3.example/', 'Anim Three');
@@ -31,14 +31,7 @@ it('animates only compositor properties while stepping cards', async ({ page, co
     const panel = await openOverlay(page, 'action');
     await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBe(0);
 
-    const session = await context.newCDPSession(panel);
-    await session.send('Animation.setPlaybackRate', { playbackRate: 0.05 });
-    await page.keyboard.press('ArrowRight');
-    await expect.poll(() => panel.evaluate(() => document.getAnimations().length)).toBeGreaterThan(0);
-
-    await Budgets.assertCompositorOnly(panel);
-    await session.send('Animation.setPlaybackRate', { playbackRate: 1 });
-    await session.detach();
+    await Budgets.assertCompositorOnly(panel, () => page.keyboard.press('ArrowRight'));
 });
 
 it('leaks zero DOM nodes, frames, listeners, or unbounded heap across 20 cycles', async ({ page, fixtures, extension, openSite }) => {

@@ -8,7 +8,7 @@
             "description": "Runs a dotnet verb, or the MSBuild target -t names, over batched projects of one command in one MSBuild run, each decided by the binary log"
         },
         "test": {
-            "implementation": "./dist/executors/test/executor#test",
+            "implementation": "./dist/executors/test/executor#runTests",
             "schema": "./executors/test/schema.json",
             "description": "Runs the project's tests, validates every TRX report, and cleans passing run directories"
         },

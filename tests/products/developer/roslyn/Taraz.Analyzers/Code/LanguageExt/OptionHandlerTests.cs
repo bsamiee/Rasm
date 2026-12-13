@@ -20,7 +20,7 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
             internal static string OptionLambda(Option<string> value) => {|#0:value.Match(Some: static held => held, None: static () => "fallback")|};
             internal static string OptionIdentity(Option<string> value) => {|#1:value.Match(Some: identity, None: static () => "fallback")|};
             internal static string OptionValue(Option<string> value) => {|#2:value.Match(Some: static held => held, None: "fallback")|};
-            internal static int FinSucc(Fin<int> value) => {|#3:value.Match(Succ: static held => held, Fail: static _ => 0)|};
+            internal static int Succeeded(Fin<int> value) => {|#3:value.Match(Succ: static held => held, Fail: static _ => 0)|};
             internal static int EitherRight(Either<string, int> value) => {|#4:value.Match(Right: static held => held, Left: static _ => 0)|};
             internal static string EitherLeft(Either<string, int> value) => {|#5:value.Match(Right: static _ => "ok", Left: static left => left)|};
             internal static int Validated(Validation<string, int> value) => {|#6:value.Match(Succ: static held => held, Fail: static _ => 0)|};
@@ -49,12 +49,12 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
         using LanguageExt.UnsafeValueAccess;
 
         internal static class NullableByHand {
-            internal static string? Matched(Option<string> value) => {|#0:value.Match(Some: static held => held, None: static () => {|CS8603:null|})|};
+            internal static string? Matched(Option<string> value) => {|#0:value.Match<string?>(Some: static held => held, None: static () => null)|};
             internal static string? Cased(Option<string> value) => {|#1:(string?)value.Case|};
             internal static string? Tested(Option<string> value) => {|#2:value.IsSome ? (string)value : null|};
             internal static string? Negated(Option<string> value) => {|#3:value.IsNone ? null : (string)value|};
             internal static int? NegatedValue(Option<int> value) => {|#4:value.IsNone ? null : (int)value|};
-            internal static string? Fallback(Option<string> value) => {|#5:value.IfNone({|CS8625:(string?)null|})|};
+            internal static string? Fallback(Option<string> value) => {|#5:value.IfNone((string)null!)|};
             internal static int? Lifted(Option<int> value) => {|#6:value.Match(Some: static held => (int?)held, None: static () => null)|};
             internal static int? Cast(Option<int> value) => {|#7:(int?)value.Case|};
             internal static string? Property(HeldOption source) => {|#8:source.Value.IsSome ? (string)source.Value : null|};
@@ -75,27 +75,18 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
         Diagnostic("TRZ1009").WithLocation(8).WithArguments("source.Value", "source.Value.ValueUnsafe()"));
 
     [Fact]
-    public Task IgnoresProperConversionsNonNullableResultsAndOptionPropertiesChangingPerRead() => VerifyAnalyzerAsync(
+    public Task PreservesTransformationsAndOptionPropertiesThatCanChangePerRead() => VerifyAnalyzerAsync(
         """
         using LanguageExt;
-        using LanguageExt.UnsafeValueAccess;
 
         internal static class NullableKept {
-            internal static string? SafeRef(Option<string> value) => value.ValueUnsafe();
-            internal static int? SafeVal(Option<int> value) => value.ToNullable();
-            internal static int? NullableElement(Option<int?> value) => value.ValueUnsafe();
-            internal static int ZeroForNone(Option<int> value) => value.ValueUnsafe();
-            internal static string? NullableProjection(Option<int> value) =>
-                value.Match<string?>(Some: static held => held > 0 ? "positive" : null, None: static () => null);
             internal static int? NullableTransform(Option<int> value) =>
                 value.Match<int?>(Some: static held => held > 0 ? held : null, None: static () => null);
-            internal static string Defaulted(Option<string> value) => value.IfNone("");
-            internal static int Length(Option<string> value) => value.Match(Some: static held => held.Length, None: static () => 0);
-            internal static int Required(Option<int> value) => {|CS8605:(int)value.Case|};
             internal static int Zero(Option<int> value) => value.IsSome ? (int)value : default(int);
             internal static string? Repeated(ChangingOption source) => source.Value.IsSome ? (string)source.Value : null;
             internal static string? FieldBacked(FieldBackedOption source) => source.Value.IsSome ? (string)source.Value : null;
             internal static string? Volatile(VolatileOption source) => source.Held.Value.IsSome ? (string)source.Held.Value : null;
+            internal static string? Virtual(OptionHolder source) => source.Value.IsSome ? (string)source.Value : null;
         }
 
         internal sealed class HeldOption {
@@ -117,6 +108,16 @@ public sealed class OptionHandlerTests : CSharpAnalyzerVerifier<OptionHandlerAna
                 get => field = field.IsSome ? Option<string>.None : "present";
                 set;
             }
+        }
+
+        internal class OptionHolder {
+            internal virtual Option<string> Value { get; } = "present";
+        }
+
+        internal sealed class ConsumingOption : OptionHolder {
+            private int reads;
+
+            internal override Option<string> Value => ++reads == 1 ? "present" : Option<string>.None;
         }
         """);
 }

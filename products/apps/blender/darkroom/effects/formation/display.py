@@ -8,8 +8,8 @@ from typing import Final, override
 import bpy
 from expression import Ok, Option, option, Some, try_downcast
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Operator, Unchanged
@@ -133,7 +133,7 @@ def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayV
     return formed_view(identity, scene).map(lambda found: found.default_with(lambda: viewed(scene)))
 
 
-def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: npt.NDArray[np.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
+def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
     """Returns display values of a written frame: a formation entry's frame tagged with its view's colorspace, else formed through the scene view."""
 
     def tagged(view: DisplayView) -> Outcome[ImageFile]:
@@ -157,8 +157,8 @@ def encoding(identity: Identity, scene: bpy.types.Scene, config: PyOpenColorIO.C
 def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[DisplayView], DisplayView], unformed: Callable[[], Outcome[bool]]) -> Outcome[bool]:
     """Writes a changed view into the earliest formation entry, else the scene view settings, answering whether either changed."""
     return (
-        formation
-        .earliest(identity, scene)
+        option
+        .of_optional(next(formation.entries(identity, scene), None))
         .map(lambda entry: formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))), form=Formation))
         .default_with(unformed)
     )

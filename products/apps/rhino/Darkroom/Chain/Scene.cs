@@ -5,8 +5,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Rhino;
-using Rasm.Rhino.Document.Units;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -29,8 +29,8 @@ internal sealed record ChainScene {
     public Option<Camera> Camera { get; init; }
     public Option<SceneLights> Lights { get; init; }
     public Option<float> Meters { get; init; }
-    public Option<Duration> Time { get; init; }
-    public Option<Length> FocalLength { get; init; }
+    public Option<NodaTime.Duration> Time { get; init; }
+    public Option<UnitsNet.Length> FocalLength { get; init; }
 
     // --- [CONTEXT]
 
@@ -40,7 +40,7 @@ internal sealed record ChainScene {
 
     // --- [HOSTS]
 
-    public static IO<ChainScene> Sourced(RhinoDoc doc, PixelExtent extent, Option<Duration> time)
+    public static IO<ChainScene> Sourced(RhinoDoc doc, PixelExtent extent, Option<NodaTime.Duration> time)
         => (from source in use(() => new Rhino.Render.RenderSourceView(doc))
             from view in use(Products.Of(source.GetViewInfo))
             from meters in IO.lift(() => Quantities.From(1d, doc.ModelUnits).Meters.ToDouble())
@@ -48,7 +48,7 @@ internal sealed record ChainScene {
             from sun in use(() => doc.Lights.Sun)
             from scene in IO.lift((Viewed(view, viewport, meters, extent), Lit(doc, sun.Enabled ? Some(-sun.Vector) : None, meters)).Apply((camera, lights) => new ChainScene {
                 Camera = Some(camera), Lights = Some(lights), Meters = Some((float)meters), Time = time,
-                FocalLength = viewport.IsParallelProjection ? None : Some(Length.FromMillimeters(viewport.Camera35mmLensLength)),
+                FocalLength = viewport.IsParallelProjection ? None : Some(UnitsNet.Length.FromMillimeters(viewport.Camera35mmLensLength)),
             }).As())
             select scene).Bracket();
 
@@ -58,7 +58,7 @@ internal sealed record ChainScene {
                 pose,
                 viewport.IsParallelProjection ? new Projection.Orthographic(extent, window) : new Projection.Rectilinear(extent, window),
                 view.FocalBlurMode is ViewInfoFocalBlurModes.Manual && !viewport.IsParallelProjection
-                    ? LensFocus.Validated(Length.FromMillimeters(viewport.Camera35mmLensLength), Length.FromMeters(view.FocalBlurDistance * meters), view.FocalBlurAperture).ToOption()
+                    ? LensFocus.Validated(UnitsNet.Length.FromMillimeters(viewport.Camera35mmLensLength), UnitsNet.Length.FromMeters(view.FocalBlurDistance * meters), view.FocalBlurAperture).ToOption()
                     : None))
             .As();
 

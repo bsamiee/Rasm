@@ -2,7 +2,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
 import { fcnnlsVector } from 'ml-fcnnls';
 import { levenbergMarquardt } from 'ml-levenberg-marquardt';
-import { Color as SpectralColor } from 'spectral.js';
+import spectral from 'spectral.js';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import { Spectrum } from '#/spectral/spectrum';
@@ -28,7 +28,7 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
 
     static readonly fromColor = (color: Color, { tinting }: { readonly tinting?: number | undefined } = {}): Pigment => {
         const reflectance = Spectrum.fromColor(color);
-        const paint = new SpectralColor(reflectance.values);
+        const paint = new spectral.Color(reflectance.values);
         return Pigment.#scattered(reflectance, (tinting ?? paint.tintingStrength) ** 2 * paint.luminance);
     };
 

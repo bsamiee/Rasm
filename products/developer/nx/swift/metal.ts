@@ -128,7 +128,14 @@ const Metal = {
                     const modules = ordered([target, ...reached, ...reached.flatMap(walk)]);
                     const publicRoots = modules.flatMap((dependency) => Array.fromNullishOr(headerRoots.get(dependency.name)));
                     const includeRoots = [...sourceFiles.map(dirname), ...publicRoots, ...imported.map(metalRoot)];
-                    const search = modules.flatMap(({ name }) => searchPaths.get(name) ?? []);
+                    const search = ordered([
+                        ...modules.flatMap(({ name }) => searchPaths.get(name) ?? []),
+                        ...native(modules).flatMap((dependency) => {
+                            const dir = absolute(pathOf(dependency));
+                            const manifest = join(dir, 'CMakeLists.txt');
+                            return existsSync(manifest) ? [...readFileSync(manifest, 'utf-8').matchAll(/\bBASE_DIRS\s+(?<base>[^\s)]+)/gu)].map(({ groups }) => relative(workspace, resolve(dir, (groups?.['base'] ?? '').replaceAll(/^"|"$/gu, '')))).filter(isDirectory) : [];
+                        }),
+                    ]);
                     const owned = ordered([root, ...includeRoots]);
                     const headers = [...owned.map((at) => join(at, '**/*')), ...search.filter((at) => !owned.includes(at)).map((at) => join(at, owned.some((child) => under(child, at)) ? '*' : '**/*'))];
                     return { name: target.name, root: pathOf(target), units, includes: ordered([...Array.filter([root], isDirectory), ...includeRoots, ...search]), headers: ordered(headers) };

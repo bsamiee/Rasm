@@ -65,7 +65,9 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
     }
 
     let module = |item: LocalDefId| tcx.parent_module_from_def_id(item);
-    let Some(declaration) = tcx.trait_item_of(function).filter(|declaration| declaration.as_local().is_none_or(|declaration| module(declaration) == module(function))) else { return false };
+    let Some(declaration) = tcx.trait_item_of(function).filter(|declaration| declaration.as_local().is_none_or(|declaration| module(declaration) == module(function))) else {
+        return false;
+    };
     let implementation = tcx.parent(function.to_def_id());
     let implemented = tcx.parent(declaration);
     let header = tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization();
@@ -74,7 +76,9 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> bool {
         .iter()
         .map(|argument| iter::zip(header.args, declared).find_map(|(held, target)| (held == argument).then_some(target)))
         .collect::<Option<Vec<_>>>();
-    let Some(inherited) = inherited else { return false };
+    let Some(inherited) = inherited else {
+        return false;
+    };
     let arguments = declared.rebase_onto(tcx, implemented, tcx.mk_args(&inherited));
     let original_owner = header.self_ty();
     let owner = tcx.type_of(implementation).instantiate(tcx, arguments).skip_normalization();
@@ -204,14 +208,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             });
             for (duplicate, kept) in pairs {
                 let [duplicate_path, kept_path] = [duplicate, kept].map(|function| item_path(cx, function.to_def_id()));
-                emit(
-                    cx,
-                    DUPLICATE_BODY,
-                    tcx.local_def_id_to_hir_id(duplicate),
-                    tcx.def_span(duplicate),
-                    format!("`{duplicate_path}` repeats the body and signature of `{kept_path}`"),
-                    |diag| _ = diag.span_note(tcx.def_span(kept), format!("`{kept_path}` declared here")).help(format!("delete `{duplicate_path}` and call `{kept_path}` at each call site")),
-                );
+                emit(cx, DUPLICATE_BODY, tcx.local_def_id_to_hir_id(duplicate), tcx.def_span(duplicate), format!("`{duplicate_path}` repeats the body and signature of `{kept_path}`"), |diag| {
+                    _ = diag.span_note(tcx.def_span(kept), format!("`{kept_path}` declared here")).help(format!("delete `{duplicate_path}` and call `{kept_path}` at each call site"))
+                });
             }
             let forwarded = group.iter().all(|&function| match peel_hir_expr_refs(value(tcx, function)).0.kind {
                 ExprKind::Field(base, _) => parameter(tcx.hir_body_owned_by(function), base) == Some(0),
@@ -219,7 +218,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     callee.res(tcx.typeck(function)).opt_def_id().is_some_and(|called| tcx.inherent_impl_of_assoc(called).is_some() && impl_owner(tcx, called) == owner(tcx, function)),
                 _ => false,
             });
-            let Some(declaration) = tcx.trait_item_of(*first).filter(|&declaration| !forwarded && rest.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration))) else { return };
+            let Some(declaration) = tcx.trait_item_of(*first).filter(|&declaration| !forwarded && rest.iter().all(|&function| tcx.trait_item_of(function) == Some(declaration))) else {
+                return;
+            };
             let implemented = tcx.parent(declaration);
             let [method, name] = [declaration, implemented].map(|item| tcx.item_name(item));
             let defaultable = declaration.as_local().filter(|_| !tcx.defaultness(declaration).has_value() && group.iter().all(|&function| bound_to_trait(tcx, function)));

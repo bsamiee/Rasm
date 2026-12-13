@@ -22,10 +22,6 @@ using Grasshopper2.UI.Toolbar;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Widgets;
-using Rasm.Rhino;
-using Rasm.Rhino.Document.Units;
-using Rasm.Rhino.Persistence;
-using Rasm.Rhino.Widgets;
 using Rhino;
 
 namespace Rasm.Grasshopper.Components;
@@ -224,7 +220,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<IDataAccess, Fin<Tree<T>>> Tree<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
         => Read<Tree<T>>(Input(parameter, Access.Tree, parameter.Requirement, None, modularity), static (access, at) => access.GetTree(at, out Tree<T> tree) ? tree : Garden.TreeEmpty<T>());
 
-    public Func<IDataAccess, Fin<Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
+    public Func<IDataAccess, Fin<UnitsNet.Length>> Length(Parameter<double> parameter, Option<double> initial = default, Option<Modularity> modularity = default) {
         Func<IDataAccess, Fin<double>> read = Item(parameter, initial, modularity);
         Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
         return access => read(access).Map(value => UnitsNet.Length.FromMeters(Quantities.Exact(value / scale(access))));
@@ -253,7 +249,7 @@ public sealed class Ports<TSelf> where TSelf : Component<TSelf>, IComponentDefin
     public Func<IDataAccess, Tree<T>, Unit> OutputTree<T>(Parameter<T> parameter, Option<Modularity> modularity = default) where T : notnull
         => Write<T, Tree<T>>(parameter, Access.Tree, modularity, static (access, at, tree) => access.SetTree(at, tree));
 
-    public Func<IDataAccess, Length, Unit> OutputLength(Parameter<double> parameter, Option<Modularity> modularity = default) {
+    public Func<IDataAccess, UnitsNet.Length, Unit> OutputLength(Parameter<double> parameter, Option<Modularity> modularity = default) {
         Func<IDataAccess, double, Unit> write = Output(parameter, modularity);
         Func<IDataAccess, double> scale = Units(UnitSystem.Meters);
         return (access, length) => write(access, length.Meters.ToDouble() * scale(access));

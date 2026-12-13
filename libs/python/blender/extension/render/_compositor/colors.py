@@ -14,7 +14,7 @@ from rasm.records import Fault, Outcome, paired, Reason
 
 from ...data._lifecycle.identity import Key
 from ...nodes import functions
-from ...nodes._graphs import Component, composed, directed, equal, Expr, group_input, inverted, math, matrix, mixed, rgba, Term, transform, vector, where, xyz
+from ...nodes._graphs import Component, composed, equal, Expr, group_input, inverted, math, matrix, mixed, rgba, Term, transform, transformed, vector, where, xyz
 from ...nodes._interfaces import Interface, Socket
 from ...nodes.changes import NodeGroup
 
@@ -185,7 +185,7 @@ def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
         for column, point in enumerate(points, 1)
         for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
     })
-    return composed(columns, transform("Scale", directed(white, inverted(columns))))
+    return composed(columns, transform("Scale", transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
 
 
 # --- [CHANNELS]

@@ -9,9 +9,9 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal;
-using Rasm.Rhino.Document;
-using Rasm.Rhino.Persistence;
-using Rasm.Rhino.Render.Effects;
+using Rasm.RhinoCommon.Document;
+using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.Render.Effects;
 using Rhino;
 using Rhino.Render.PostEffects;
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -13,14 +14,13 @@ internal static class Program {
 
     public static int Main(string[] args)
         => args is [var project, var plugIn, var rui, var references]
-            ? Reported(project, Try.lift(() => new PlugInContext(toSeq(File.ReadLines(references))).Run(plugIn, rui)).Run()
-                .IfFail(error => Seq(Diagnostic(Fault.Of(RuiReason.Unloadable, Path.GetFileName(plugIn), inner: error)))))
-            : Reported(AppDomain.CurrentDomain.FriendlyName, Seq(Diagnostic(Fault.Of(RuiReason.Malformed, string.Join(' ', args)))));
+            ? Reported(project, Try.lift(() => new PlugInContext(File.ReadLines(references)).Run(plugIn, rui)).Run()
+                .IfFail(error => [(RuiReason.UnloadableCode, $"{Path.GetFileName(plugIn)} {RuiReason.UnloadableMessage}: {error.Message.ReplaceLineEndings(": ")}")]))
+            : Reported(AppDomain.CurrentDomain.FriendlyName, [("RUI0001", "Expected <project> <plug-in> <toolbar file> <references>")]);
 
-    private static int Reported(string origin, Seq<(string Code, string Message)> found)
-        => found.Traverse(diagnostic => IO.lift(() => Console.Error.WriteLine($"{origin} : error {diagnostic.Code} : {diagnostic.Message}"))).As()
-            .Map(_ => found.IsEmpty ? 0 : 1)
-            .Run();
+    private static int Reported(string origin, (string Code, string Message)[] found)
+        => found is [] ? 0 : IO.lift(() => Console.Error.Write(string.Concat(found.Select(diagnostic =>
+            $"{origin} : error {diagnostic.Code} : {diagnostic.Message}{Environment.NewLine}")))).Map(static _ => 1).Run();
 
     // --- [OUTPUT]
 
@@ -33,22 +33,21 @@ internal static class Program {
 
     // --- [LOADING]
 
-    private sealed class PlugInContext(Seq<string> references) : AssemblyLoadContext(nameof(PlugInContext)) {
+    private sealed class PlugInContext(IEnumerable<string> references) : AssemblyLoadContext(nameof(PlugInContext)) {
         private static readonly FrozenSet<string> s_shared =
             Directory.EnumerateFiles(RuntimeEnvironment.GetRuntimeDirectory(), "*.dll").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         private static readonly Func<string, string, (string Code, string Message)[]> s_run = Program.Run;
 
         private readonly FrozenDictionary<string, string> _located =
-            (references + toSeq(Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")))
-                .Map(static path => (Name: Path.GetFileNameWithoutExtension(path), Path: path))
+            references.Select(static path => (Name: Path.GetFileNameWithoutExtension(path), Path: path))
                 .DistinctBy(static held => held.Name, StringComparer.OrdinalIgnoreCase)
                 .ToFrozenDictionary(static held => held.Name, static held => held.Path, StringComparer.OrdinalIgnoreCase);
 
-        public Seq<(string Code, string Message)> Run(string plugIn, string rui)
+        public (string Code, string Message)[] Run(string plugIn, string rui)
             => LoadFromAssemblyPath(s_run.Method.Module.Assembly.Location).ManifestModule.ResolveMethod(s_run.Method.MetadataToken) switch {
-                MethodInfo run => toSeq(run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui)),
-                _ => Seq(Diagnostic(Fault.Of(RuiReason.Unloadable, s_run.Method.Name))),
+                MethodInfo run => run.CreateDelegate<Func<string, string, (string Code, string Message)[]>>()(plugIn, rui),
+                _ => [(RuiReason.UnloadableCode, $"{s_run.Method.Name} {RuiReason.UnloadableMessage}")],
             };
 
         protected override Assembly? Load(AssemblyName assemblyName)

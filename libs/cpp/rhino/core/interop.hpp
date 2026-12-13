@@ -102,9 +102,9 @@ template <typename Unit, typename Code>
 auto transcoded(
     int (&convert)(int, const Unit* _Null_unspecified, int, Code* _Null_unspecified, int, unsigned int* _Null_unspecified, unsigned int, ON__UINT32, const Unit* _Null_unspecified* _Null_unspecified),
     std::type_identity_t<std::span<const Unit>> units) -> std::vector<Code> {
-    const auto into = [&convert, units, &masked = ON_UnicodeErrorParameters::MaskErrors](std::span<Code> codes) {
-        return static_cast<std::size_t>(
-            std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, masked.m_error_mask, masked.m_error_code_point, nullptr), 0));
+    const auto into = [&convert, units](std::span<Code> codes) {
+        const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
+        return static_cast<std::size_t>(std::max(convert(0, units.data(), static_cast<int>(units.size()), codes.data(), static_cast<int>(codes.size()), nullptr, mask, replacement, nullptr), 0));
     };
     std::vector<Code> codes(into({}));
     codes.resize(into(codes));

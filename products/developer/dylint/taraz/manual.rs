@@ -20,7 +20,7 @@ fn iterator_method(cx: &LateContext<'_>, call: &Expr<'_>) -> bool {
     matches!(fn_def_id(cx, call).and_then(|method| associated_trait(cx.tcx, method)).opt_diag_name(cx), Some(sym::Iterator | sym::DoubleEndedIterator))
 }
 
-fn uses_global_allocator<'tcx>(cx: &LateContext<'tcx>, owner: AdtDef<'tcx>, arguments: GenericArgs<'tcx>) -> bool {
+pub(super) fn uses_global_allocator<'tcx>(cx: &LateContext<'tcx>, owner: AdtDef<'tcx>, arguments: GenericArgs<'tcx>) -> bool {
     iter::zip(&cx.tcx.generics_of(owner.did()).own_params, arguments).any(|(parameter, argument)| {
         if let ty::GenericParamDefKind::Type { has_default: true, .. } = parameter.kind {
             let declared = cx.tcx.type_of(parameter.def_id).instantiate_identity().skip_normalization();

@@ -1,7 +1,7 @@
 import { strictEqual } from 'node:assert/strict';
-import { once } from 'node:events';
+import { on } from 'node:events';
 import { Worker } from 'node:worker_threads';
-import { Array, Effect, Option, Schedule, Schema, Struct, Tuple } from 'effect';
+import { Array, Effect, Option, Schedule, Schema, Struct } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const RUNTIMES = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Runtime = Schema.Literals(Struct.keys(RUNTIMES));
-const Loaded = Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), proof: Schema.NonEmptyString })]);
+const decodeLoaded = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)), proof: Schema.NonEmptyString })]));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,15 +44,13 @@ const Wasm = {
     Runtime,
     probe: (runtime: typeof Runtime.Type) => Effect.promise(RUNTIMES[runtime]),
     cold: (runtime: typeof Runtime.Type) =>
-        Effect.acquireRelease(
-            Effect.sync(() => new Worker(new URL('./cold-load.worker.ts', import.meta.url), { workerData: runtime, execArgv: [] })),
-            (worker) => Effect.promise(() => worker.terminate()),
-        ).pipe(
-            Effect.flatMap((worker) => Effect.promise(() => once(worker, 'message'))),
-            Effect.flatMap(Schema.decodeUnknownEffect(Loaded)),
-            Effect.map(Tuple.get(0)),
-            Effect.scoped,
-        ),
+        Effect.promise(async (signal) => {
+            await using worker = new Worker(new URL('./cold-load.worker.ts', import.meta.url), { workerData: runtime, execArgv: [] });
+            await using replies = on(worker, 'message', { close: ['exit'], signal });
+            const reply = await replies.next();
+            strictEqual(reply.done, false, `${runtime} worker exited before reporting its load`);
+            return Array.headNonEmpty(decodeLoaded(reply.value));
+        }),
     load: Effect.fnUntraced(function* <A>(importModule: () => Promise<A>) {
         const original = WebAssembly.instantiate;
         const memories = new Set<WebAssembly.Memory>();

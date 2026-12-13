@@ -22,10 +22,12 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
     public Option<double> Value { get; init; }
     public Option<Vector2> LabelAt { get; init; }
 
-    public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges)
-        => Fault.Unless(edges.Count >= 2 && edges.AsIterable().Window(2).All(static pair => pair[0] < pair[1]), UIReason.Order, edges)
-            .Bind(_ => Binned(samples, edges))
+    public static Fin<Plotted> Histogram(Key key, string label, Samples samples, Seq<float> edges) {
+        Seq<(float From, float To)> bins = toSeq(edges.Window(2, static pair => (pair[0], pair[1]))).Strict();
+        return Fault.Unless(!bins.IsEmpty && bins.ForAll(static bin => bin.From < bin.To), UIReason.Order, edges)
+            .Bind(_ => Binned(samples, bins))
             .Map(figure => new Plotted(key, label, figure));
+    }
 
     public static Fin<Plotted> Density(Key key, string label, Samples samples, Factor bandwidth, AxisRange domain, int count) {
         double[] data = [.. samples.Finite.Select(static value => (double)value)];
@@ -46,17 +48,18 @@ public sealed record Plotted(Key Key, string Label, Figure Figure) {
 
     public static Plotted Arranged(Arranged arranged, string label) => new(arranged.Key, label, arranged.Figure) { Value = (double)arranged.Weight, LabelAt = arranged.At };
 
-    private static Fin<Figure> Binned(Samples samples, Seq<float> edges) {
-        Seq<(float From, float To)> bins = toSeq(edges.AsIterable().Window(2).Select(static pair => (pair[0], pair[1]))).Strict();
+    private static Fin<Figure> Binned(Samples samples, Seq<(float From, float To)> bins) {
+        (float first, float second) = bins[0];
+        float last = bins[^1].To;
         Histogram histogram = new();
         bins.Iter(bin => histogram.AddBucket(new Bucket(bin.From, bin.To)));
-        histogram.AddData(samples.Finite.Where(value => value >= edges[0] && value <= edges[^1]).Select(static value => (double)value));
+        histogram.AddData(samples.Finite.Where(value => value >= first && value <= last).Select(static value => (double)value));
         float[] counts = [.. Enumerable.Range(0, histogram.BucketCount).Select(index => (float)histogram[index].Count)];
-        float width = edges[1] - edges[0];
-        float center = edges[0] + (width / 2f);
+        float width = second - first;
+        float center = first + (width / 2f);
         return bins.ForAll(bin => Precision.AlmostEqualRelative(bin.To - bin.From, width))
             ? AxisRange.Validated(center, center + (width * int.Max(1, bins.Count - 1))).Map(domain => (Figure)new Figure.Bars(domain, new Samples(counts)))
-            : new Figure.Path(new Vector2(edges[0], 0f).Cons(bins.Map((bin, index) => Seq(new Vector2(bin.From, counts[index]), new Vector2(bin.To, counts[index]))).Bind(static steps => steps)).Add(new Vector2(edges[^1], 0f))) { Closed = true };
+            : new Figure.Path(new Vector2(first, 0f).Cons(bins.Map((bin, index) => Seq(new Vector2(bin.From, counts[index]), new Vector2(bin.To, counts[index]))).Bind(static steps => steps)).Add(new Vector2(last, 0f))) { Closed = true };
     }
 }
 

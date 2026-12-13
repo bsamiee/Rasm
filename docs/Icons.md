@@ -23,7 +23,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - Build theming writes each host tone over `currentColor` and part classes as a stylesheet both CLIs read, for all hosts but Grasshopper 2
 - `@rasm/iconography` loads `Master`/`Icon`, styles `Theme`/`Frame`, and renders `@rasm/color/image/raster` via `ResvgRenderer`
 - `@rasm/iconography` writes `Ico`, `Icns`, `IconFont` (`containers/*`), and `SpriteSheet` (`sprite/sheet`)
-- Tones come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.Rhino.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
+- Tones come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `WebIcons` (`@rasm/iconography/platforms/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size
@@ -31,15 +31,15 @@ Builds derive every host form from masters into build output, and no painted or 
 
 Each host form, its build owner, and files it writes:
 
-| [INDEX] | [HOST]        | [OWNER]                                         | [WRITES]                                               |
-| :-----: | :------------ | :---------------------------------------------- | :----------------------------------------------------- |
-|  [01]   | Apple         | `@rasm/nx-swift:codegen`, `actool`              | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
-|  [02]   | Adobe UXP     | `@rasm/uxp/vite.node`                           | Plugin and panel PNGs per theme and scale              |
-|  [03]   | Rhino         | `Rasm.Rhino.targets`, `Rasm.Rhino.Rui.targets`  | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
-|  [04]   | Grasshopper 2 | `Rasm.Grasshopper.targets`                      | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
-|  [05]   | Blender       | `rasm.blender.ui` at load and draw              | Previews tinted per place, turned variants             |
-|  [06]   | Chrome        | `@rasm/web-extension/vite.node`                 | Manifest PNG sizes                                     |
-|  [07]   | Web           | `@rasm/web-hosting/vite/site-assets.node`       | ICO, adaptive SVG, touch and manifest PNGs, links      |
+| [INDEX] | [HOST]        | [OWNER]                                              | [WRITES]                                               |
+| :-----: | :------------ | :--------------------------------------------------- | :----------------------------------------------------- |
+|   [01]  | Apple         | `@rasm/nx-swift:codegen`, `actool`                   | `AppIcon.icon`, `Assets.car`, `.icns`, `ImageResource` |
+|   [02]  | Adobe UXP     | `@rasm/uxp/vite.node`                                | Plugin and panel PNGs per theme and scale              |
+|   [03]  | Rhino         | `Rasm.RhinoCommon.targets`, `Rasm.Rhino.Rui.targets` | Theme pairs, `PlugIn.ico`, `icon.png`, `.rui`          |
+|   [04]  | Grasshopper 2 | `Rasm.Grasshopper.targets`                           | Embedded `<TypeName>.ghicon` and `mark.ghicon`         |
+|   [05]  | Blender       | `rasm.blender.ui` at load and draw                   | Previews tinted per place, turned variants             |
+|   [06]  | Chrome        | `@rasm/web-extension/vite.node`                      | Manifest PNG sizes                                     |
+|   [07]  | Web           | `@rasm/web-hosting/vite/site-assets.node`            | ICO, adaptive SVG, touch and manifest PNGs, links      |
 
 ## [03]-[APPLE]
 

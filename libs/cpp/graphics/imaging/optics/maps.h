@@ -248,8 +248,8 @@ inline auto displaced(const float2 offset, const Turbulence_parameters turbulenc
 }
 
 inline auto displaced(const float2 offset, const Kaleidoscope_parameters kaleidoscope) -> float2 {
-    const float axis = kaleidoscope.rotation + M_PI_F / float(kaleidoscope.count);
-    const float period = 2.0F * M_PI_F / float(kaleidoscope.count);
+    const float period = math_tau / float(kaleidoscope.count);
+    const float axis = kaleidoscope.rotation + period / 2.0F;
     const float angle = metal::precise::atan2(-offset.y, offset.x) - axis;
     const float folded_angle = axis - metal::abs(angle - period * metal::rint(angle / period));
     return bearing(-folded_angle) * metal::length(offset) / kaleidoscope.zoom;
@@ -325,7 +325,7 @@ inline auto traced(const device uchar* const record, const float3 at, const floa
         const float2 center = float2(polar.center) * source;
         const float2 offset = (at.xy - center) / side;
         const float phase = 2.0F * at.x / source.x;
-        return {polar.inverse != 0 ? float2((M_PI_F + metal::precise::atan2(-offset.x, offset.y)) / (2.0F * M_PI_F), 2.0F * metal::length(offset)) * source
+        return {polar.inverse != 0 ? float2((M_PI_F + metal::precise::atan2(-offset.x, offset.y)) / math_tau, 2.0F * metal::length(offset)) * source
                                    : center + float2(metal::sinpi(phase), -metal::cospi(phase)) * side * at.y / (2.0F * source.y),
             at.z,
             map};

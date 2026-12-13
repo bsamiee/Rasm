@@ -9,15 +9,15 @@ namespace Darkroom.Catalog;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record DamageMark(float Likelihood, Hold Hold, float White) {
-    public static DamageMark Default { get; } = new(0f, Hold.Create(Duration.FromSeconds(6d / 24d)), 0f);
+    public static DamageMark Default { get; } = new(0f, Hold.Create(NodaTime.Duration.FromSeconds(6d / 24d)), 0f);
 
-    public FilmMark Marked(Duration time, int seed) => new(Likelihood, White, NoiseStream.FilmMarks.Seed(seed, Hold.Period(time)));
+    public FilmMark Marked(NodaTime.Duration time, int seed) => new(Likelihood, White, NoiseStream.FilmMarks.Seed(seed, Hold.Period(time)));
 }
 
 internal sealed record FilmSpots(DamageMark Mark, PointCells Cells) {
     public static FilmSpots Default { get; } = new(DamageMark.Default, new(ShortSideLength.Create(0.02f * ReferenceFrame.GreaterSide), 0.02f, 2f * 0.2f, 1f, 0f, 0.3f));
 
-    public SpotMarks Marked(Duration time, int seed) => new(Mark.Marked(time, seed), Cells);
+    public SpotMarks Marked(NodaTime.Duration time, int seed) => new(Mark.Marked(time, seed), Cells);
 }
 
 internal sealed record FilmDamage(
@@ -33,14 +33,14 @@ internal sealed record FilmDamage(
     public Option<ShortSideLength> WeaveY { get; init; }
 
     public static Fin<Option<PixelPass>> Pass(FilmDamage state, PixelPass input, PassContext context) {
-        Duration time = state.Timing.At(context);
+        NodaTime.Duration time = state.Timing.At(context);
         Option<PixelPass> marked = Seq(state.Specks.Mark, state.Dirt.Mark, state.Blotches.Mark, state.Scratches, state.Hairs).Exists(static mark => mark.Likelihood > 0f)
             ? Some<PixelPass>(state.Marked(input, time, context.Extent))
             : None;
         return state.WeaveX.IsNone && state.WeaveY.IsNone ? marked : state.Weave((float)time.TotalSeconds).Map(weave => Some(marked.IfNone(input).Through(weave)));
     }
 
-    private PixelPass.Generated Marked(PixelPass input, Duration time, PixelExtent extent)
+    private PixelPass.Generated Marked(PixelPass input, NodaTime.Duration time, PixelExtent extent)
         => ((float)time.TotalSeconds, (float)HairLength.Pixels(extent)) switch {
             var (clock, length) => new(extent, new ProceduralField.FilmDamage(
                 input, Specks.Marked(time, Seed), Dirt.Marked(time, Seed), Blotches.Marked(time, Seed), Scratches.Marked(time, Seed), ScratchCount, (float)ScratchWidth.Pixels(extent),

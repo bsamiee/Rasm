@@ -5,8 +5,8 @@ import datetime
 from functools import partial
 import math
 
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.rendering.lighting.solar import Daylight, Site, SolarDay, SunPaths, SunPosition
@@ -26,7 +26,7 @@ _YEARS = (pytest.param(_SITE, 2026, id="site=golden-year=2026"), pytest.param(_S
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _apparent(site: Site, seconds: npt.NDArray[np.float64], /) -> npt.NDArray[np.float64]:
+def _apparent(site: Site, seconds: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
     return SunPosition.at(site, seconds).apparent().vectors
 
 
@@ -38,13 +38,13 @@ def _apparent(site: Site, seconds: npt.NDArray[np.float64], /) -> npt.NDArray[np
 @pytest.mark.parametrize("samples", _SAMPLES)
 def test_sun_position_at(benchmark: BenchmarkFixture, samples: int) -> None:
     """Measures refracted NREL SPA sun vectors over one day and one year of minutes."""
-    seconds = _START + 60.0 * np.arange(samples, dtype=np.float64)
-    run: Callable[[], npt.NDArray[np.float64]] = partial(_apparent, _SITE, seconds)
+    seconds = _START + 60.0 * numpy.arange(samples, dtype=numpy.float64)
+    run: Callable[[], NDArray[numpy.float64]] = partial(_apparent, _SITE, seconds)
     vectors = benchmark(run)
     elevation = SunPosition.at(_SITE, seconds).apparent().elevation
     assert vectors.shape == (samples, 3)
-    np.testing.assert_allclose(np.linalg.norm(vectors, axis=-1), 1.0, atol=1e-10)
-    np.testing.assert_allclose(vectors[:, 2], np.sin(elevation), atol=1e-10)
+    numpy.testing.assert_allclose(numpy.linalg.norm(vectors, axis=-1), 1.0, atol=1e-10)
+    numpy.testing.assert_allclose(vectors[:, 2], numpy.sin(elevation), atol=1e-10)
     benchmark.extra_info |= {"digest": digest_array(vectors), **counted(run, calls=8), **traced(run)}
 
 
@@ -58,7 +58,7 @@ def test_solar_day_of(benchmark: BenchmarkFixture, site: Site, date: datetime.da
             assert sunrise < day.noon < sunset
         case polar:
             assert site is _ARCTIC, polar
-    benchmark.extra_info["digest"] = digest_array(np.asarray((day.noon.timestamp(),), dtype=np.float64))
+    benchmark.extra_info["digest"] = digest_array(numpy.asarray((day.noon.timestamp(),), dtype=numpy.float64))
 
 
 @pytest.mark.parametrize("site,year", _YEARS)
@@ -67,7 +67,7 @@ def test_sun_paths_of(benchmark: BenchmarkFixture, site: Site, year: int) -> Non
     run: Callable[[], SunPaths] = partial(SunPaths.of, site, year)
     paths = benchmark(run)
     assert paths.analemmas.shape == (24, 365 + (year % 4 == 0), 3)
-    np.testing.assert_allclose(np.linalg.norm(paths.analemmas, axis=-1), 1.0, atol=1e-10)
-    np.testing.assert_allclose(np.linalg.norm(paths.sky_band, axis=-1), 1.0, atol=1e-10)
+    numpy.testing.assert_allclose(numpy.linalg.norm(paths.analemmas, axis=-1), 1.0, atol=1e-10)
+    numpy.testing.assert_allclose(numpy.linalg.norm(paths.sky_band, axis=-1), 1.0, atol=1e-10)
     assert paths.faces.max() < math.prod(paths.sky_band.shape[:2])
     benchmark.extra_info |= {"digest": digest_array(paths.analemmas), **counted(run, calls=4)}

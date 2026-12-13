@@ -8,7 +8,7 @@ from typing import override
 
 from expression import NOTHING, Some
 from expression.collections import Seq
-from mypy.nodes import Expression, Node, OpExpr, TemplateStrExpr, TypeFormExpr
+from mypy.nodes import Expression, FuncDef, GeneratorExpr, LambdaExpr, ListComprehension, Node, OpExpr, SetComprehension, TemplateStrExpr, TypeFormExpr
 from refurb.error import Error
 from refurb.settings import Settings
 from refurb.visitor import RefurbVisitor, TraverserVisitor
@@ -48,6 +48,25 @@ class Collected(RefurbVisitor, Traverser):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def evaluated(root: Node, /, *kinds: type[Node]) -> tuple[Node, ...]:
+    """Nodes evaluated in the root's frame, including defaults and the first iterable of a deferred generator."""
+    nodes = Collected(root, (*kinds, FuncDef, LambdaExpr, GeneratorExpr, ListComprehension, SetComprehension)).nodes
+    inlined = frozenset(found.generator for found in nodes if isinstance(found, ListComprehension | SetComprehension))
+    deferred = (
+        part
+        for found in nodes
+        for part in (
+            (found.body,)
+            if isinstance(found, FuncDef | LambdaExpr)
+            else (found.left_expr, *found.sequences[1:], *chain.from_iterable(found.condlists))
+            if isinstance(found, GeneratorExpr) and found not in inlined
+            else ()
+        )
+    )
+    skipped = frozenset(chain.from_iterable(Collected(part, kinds).nodes for part in deferred))
+    return tuple(found for found in nodes if isinstance(found, kinds) and found not in skipped)
+
+
 def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
     """Yields the roots, then the children each level yields, level by level, at any depth without recursion."""
     return chain.from_iterable(Seq.unfold(lambda level: Some((level, tuple(chain.from_iterable(map(children, level))))) if level else NOTHING, tuple(roots)))
@@ -81,4 +100,4 @@ def _absent(node: None, visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Collected", "Traverser", "descended"]
+__all__ = ["Collected", "Traverser", "descended", "evaluated"]

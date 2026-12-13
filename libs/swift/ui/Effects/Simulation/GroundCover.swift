@@ -58,9 +58,7 @@ public struct GroundCover: Sendable {
             case nil: throw .init(.unavailable(.depthStencilState))
             }
         let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(mesh.name ?? "ground_cover", error) }
-        pipeline = try RenderingError.bridging(as: mapError) {
-            try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil)
-        }
+        pipeline = try RenderingError.bridging(as: mapError) { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()).makeRenderPipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
     }
 
     // --- [ENCODING]

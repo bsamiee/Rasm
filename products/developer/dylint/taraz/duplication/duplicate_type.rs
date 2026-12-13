@@ -142,7 +142,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 _ => return None,
             };
             let resolved = typeck.qpath_res(&qpath, node);
-            let Res::Def(DefKind::Variant | DefKind::Ctor(..), _) = resolved else { return None };
+            let Res::Def(DefKind::Variant | DefKind::Ctor(..), _) = resolved else {
+                return None;
+            };
             let variant = source.variant_of_res(resolved);
             let bound = pattern_fields(typeck, pattern)
                 .filter_map(|(field, pattern)| match peel_hir_pat_refs(pattern).0.kind {
@@ -202,7 +204,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             && let Some(reads) = assigned
                 .map(|(field, value)| {
                     let read = converted(cx, value);
-                    let ExprKind::Field(base, _) = read.kind else { return None };
+                    let ExprKind::Field(base, _) = read.kind else {
+                        return None;
+                    };
                     Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
                 })
                 .collect::<Option<Vec<_>>>()
@@ -217,7 +221,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         fn nameable_visibility(tcx: TyCtxt<'_>, item: DefId) -> ty::Visibility<ModId> {
-            let Some(local) = item.as_local() else { return tcx.visibility(item) };
+            let Some(local) = item.as_local() else {
+                return tcx.visibility(item);
+            };
             tcx.effective_visibilities(())
                 .effective_vis(local)
                 .map_or_else(|| ty::Visibility::Restricted(tcx.parent_module_from_def_id(local)), |visibility| *visibility.at_level(Level::Reexported))
@@ -329,7 +335,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let tcx = unifier.tcx;
             let defaulted = |left_default: Option<DefId>, right_default: Option<DefId>| match (left_default, right_default) {
                 (None, None) => true,
-                (Some(left_value), Some(right_value)) => matches!((tcx.const_eval_poly(left_value), tcx.const_eval_poly(right_value)), (Ok(left_value), Ok(right_value)) if left_value == right_value),
+                (Some(left_value), Some(right_value)) => {
+                    matches!((tcx.const_eval_poly(left_value), tcx.const_eval_poly(right_value)), (Ok(left_value), Ok(right_value)) if left_value == right_value)
+                }
                 (Some(_), None) | (None, Some(_)) => false,
             };
             right_field.vis.partial_cmp(left_field.vis, tcx).is_some_and(Ordering::is_ge)
@@ -407,7 +415,6 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     && unified_fields(&mut unifier(tcx, (item, shape.item), false), &left.fields, &right.fields)
                     && unified_fields(&mut unifier(tcx, (item, shape.item), false), &right.fields, &left.fields)
             };
-            let transparent = sym::transparent;
             let forwarding = |case: &Case<'tcx>| {
                 case.variant
                     .def_id
@@ -421,7 +428,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                             delimited.tokens.iter().exactly_one().ok(),
                         Attribute::DeriveHelper(_) | Attribute::Tool { .. } | Attribute::Parsed(_) => None,
                     })
-                    .any(|token| matches!(token, TokenTree::Token(token, _) if token.is_ident_named(transparent)))
+                    .any(|token| matches!(token, TokenTree::Token(token, _) if token.is_ident_named(sym::transparent)))
             };
             let every = matches!(&shape.cases, [first, rest @ ..]
                 if !rest.is_empty() && (first.variant.ctor_kind() != Some(CtorKind::Fn) && !first.fields.is_empty() || first.fields.len() > 1) && rest.iter().all(|case| alike(case, first)));
@@ -452,9 +459,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let name = tcx.item_name(item);
             let message = match &duplicate {
                 Duplicate::Same(_, other) => format!("`{name}` duplicates `{other}`"),
-                Duplicate::Generalized(other, varied) => format!("`{name}` repeats `{}` with {varied}", tcx.item_name(*other)),
-                Duplicate::Subset(_, other, copied, _) => format!("`{name}` repeats `{other}` fields {copied}"),
-                Duplicate::Kind(_, other, _) => format!("`{name}` repeats the variants of `{other}` without their fields"),
+                Duplicate::Generalized(other, varied) => {
+                    format!("`{name}` repeats `{}` with {varied}", tcx.item_name(*other))
+                }
+                Duplicate::Subset(_, other, copied, _) => {
+                    format!("`{name}` repeats `{other}` fields {copied}")
+                }
+                Duplicate::Kind(_, other, _) => {
+                    format!("`{name}` repeats the variants of `{other}` without their fields")
+                }
                 Duplicate::Parallel(other, _, _) => format!("`{name}` repeats `{}` member by member", tcx.item_name(*other)),
             };
             emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), message, |diag| match duplicate {
@@ -475,7 +488,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 Duplicate::Kind(other, other_name, spans) => {
                     diag.span_note(spans, format!("built from a match on `{other_name}` here"));
                     diag.help(match derive.filter(|_| other.is_local()).and_then(|derive| path(tcx, derive)) {
-                        Some(derive) => format!("derive `{name}` from `{other_name}` with `{derive}`"),
+                        Some(derive) => {
+                            format!("derive `{name}` from `{other_name}` with `{derive}`")
+                        }
                         None => format!("match `{other_name}` in place of `{name}`"),
                     });
                 }

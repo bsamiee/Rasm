@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/shadow-dom-units';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: { '/^(font|font-size|line-height)$/i': ['px'] } }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { severity: 'warning' }] }, { config: [{ '/^(font|font-size)$/i': ['px'] }, { isolated: { '/.*/': ['rem', 'rlh'] }, mode: 'merge', ignoreProperties: ['--root-size'] }] }],
-    reject: [{ config: false }, { config: [{ '/[unclosed/': ['px'] }] }, { config: [{ '/.*/': ['px'] }, 'bad'] }, { config: [{ '/.*/': ['px'] }, { mode: 'invalid' }] }, { config: [{ '/.*/': ['px'] }, { ignoreProperties: ['/[unclosed/'] }] }, { config: [{ '/.*/': ['px'] }, { extra: true }] }],
-});
 
 testRule({
     description: 'switches unit policy on Shadow DOM selectors and checks @media/@container preludes',

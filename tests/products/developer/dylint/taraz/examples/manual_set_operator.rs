@@ -20,23 +20,31 @@ impl Clone for Measured {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn intersected(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { held.intersection(stated).copied().collect() } //~ manual_set_operator `held & stated`
+//~v manual_set_operator fix ["held.intersection(stated).copied().collect()", "held & stated"]
+fn intersected(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { held.intersection(stated).copied().collect() }
 
-fn united(held: BTreeSet<u32>, stated: BTreeSet<u32>) -> BTreeSet<u32> { held.union(&stated).copied().collect() } //~ manual_set_operator `&held | &stated`
+//~v manual_set_operator fix ["held.union(&stated).copied().collect()", "&held | &stated"]
+fn united(held: BTreeSet<u32>, stated: BTreeSet<u32>) -> BTreeSet<u32> { held.union(&stated).copied().collect() }
 
-fn subtracted(held: &BTreeSet<String>, stated: &BTreeSet<String>) -> BTreeSet<String> { held.difference(stated).cloned().collect() } //~ manual_set_operator `held - stated`
+//~v manual_set_operator fix ["held.difference(stated).cloned().collect()", "held - stated"]
+fn subtracted(held: &BTreeSet<String>, stated: &BTreeSet<String>) -> BTreeSet<String> { held.difference(stated).cloned().collect() }
 
-fn toggled(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { held.symmetric_difference(stated).copied().collect() } //~ manual_set_operator `held ^ stated`
+//~v manual_set_operator fix ["held.symmetric_difference(stated).copied().collect()", "held ^ stated"]
+fn toggled(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { held.symmetric_difference(stated).copied().collect() }
 
-fn hashed(held: &HashSet<u32>, stated: &HashSet<u32>) -> HashSet<u32> { held.intersection(stated).copied().collect() } //~ manual_set_operator `held & stated`
+//~v manual_set_operator fix ["held.intersection(stated).copied().collect()", "held & stated"]
+fn hashed(held: &HashSet<u32>, stated: &HashSet<u32>) -> HashSet<u32> { held.intersection(stated).copied().collect() }
 
-fn nested(held: &Rc<BTreeSet<u32>>, stated: &&BTreeSet<u32>) -> BTreeSet<u32> { held.intersection(stated).copied().collect() } //~ manual_set_operator `&**held & *stated`
+//~v manual_set_operator fix ["held.intersection(stated).copied().collect()", "&**held & *stated"]
+fn nested(held: &Rc<BTreeSet<u32>>, stated: &&BTreeSet<u32>) -> BTreeSet<u32> { held.intersection(stated).copied().collect() }
 
-fn qualified(held: BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { Iterator::collect(Iterator::copied(BTreeSet::intersection(&held, stated))) } //~ manual_set_operator `&held & stated`
+//~v manual_set_operator fix ["Iterator::collect(Iterator::copied(BTreeSet::intersection(&held, stated)))", "&held & stated"]
+fn qualified(held: BTreeSet<u32>, stated: &BTreeSet<u32>) -> BTreeSet<u32> { Iterator::collect(Iterator::copied(BTreeSet::intersection(&held, stated))) }
 
 fn listed(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> Vec<u32> { held.intersection(stated).copied().collect() }
 
-fn measured(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> usize { held.intersection(stated).copied().collect::<BTreeSet<u32>>().len() } //~ manual_set_operator `(held & stated)`
+fn measured(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> usize { held.intersection(stated).copied().collect::<BTreeSet<u32>>().len() }
+//~^ manual_set_operator fix ["held.intersection(stated).copied().collect::<BTreeSet<u32>>()", "(held & stated)"]
 
 fn crossed(held: &BTreeSet<u32>, stated: &BTreeSet<u32>) -> HashSet<u32> { held.intersection(stated).copied().collect() }
 

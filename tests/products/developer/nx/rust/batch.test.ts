@@ -111,6 +111,25 @@ describe('cargo batch', () => {
 
 describe('test batch', () => {
     test.for([
+        { case: 'unit tests run through Cargo', config: {}, excerpt: '#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}' },
+        { case: 'doctests run after nextest', config: { '.config/nextest.toml': crates['.config/nextest.toml'] }, excerpt: '/// ```\n/// assert_eq!(two::two(), 3);\n/// ```' },
+    ])('keeps a passing crate successful when its peer fails $case', async ({ config, excerpt }, { workspace }) => {
+        const graph = await workspace
+            .write({
+                ...Record.remove(crates, '.config/nextest.toml'),
+                ...config,
+                'crates/app/src/lib.rs': '/// ```\n/// assert_eq!(app::app(), 2);\n/// ```\npub fn app() -> u32 {\n    two::two()\n}\n',
+                'crates/two/src/lib.rs': `${excerpt}\n${crates['crates/two/src/lib.rs']}`,
+            })
+            .graph(rust);
+        execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
+
+        const results = await workspace.batch(runCargo, { graph, projects: ['app', 'two'], target: 'test' });
+
+        expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'two:test': false, 'app:test': true });
+    });
+
+    test.for([
         { case: 'its own failing test', source: 'pub fn two() -> u32 {\n    2\n}\n\n#[test]\nfn two_is_three() {\n    assert_eq!(two(), 3);\n}\n', said: 'two_is_three' },
         { case: 'no test at all, though it builds', source: 'pub fn two() -> u32 {\n    2\n}\n', said: 'two: no tests to run\n' },
     ])('fails the crate holding $case and passes the crate whose tests pass', async ({ source, said }, { workspace }) => {

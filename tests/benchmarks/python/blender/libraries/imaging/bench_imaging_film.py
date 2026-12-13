@@ -3,8 +3,8 @@
 from collections.abc import Callable
 from functools import partial
 
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
@@ -24,15 +24,15 @@ _MEMORY_BUDGET_MIB = 96
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _developed(plane: npt.NDArray[np.float32], /) -> npt.NDArray[np.float32]:
+def _developed(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     return settled(_FILM.developed(plane))
 
 
-def _checked(benchmark: BenchmarkFixture, run: Callable[[], npt.NDArray[np.float32]], plane: npt.NDArray[np.float32], /) -> None:
+def _checked(benchmark: BenchmarkFixture, run: Callable[[], NDArray[numpy.float32]], plane: NDArray[numpy.float32], /) -> None:
     developed = benchmark(run)
     assert developed.shape == plane.shape
     assert 0.0 <= float(developed.min()) < float(developed.max()) <= 1.0
-    np.testing.assert_allclose(developed[::17, ::17], _developed(np.ascontiguousarray(plane[::17, ::17])), atol=1e-7)
+    numpy.testing.assert_allclose(developed[::17, ::17], _developed(numpy.ascontiguousarray(plane[::17, ::17])), atol=1e-7)
     benchmark.extra_info |= {"digest": digest_array(developed), **counted(run, calls=4)}
 
 
@@ -40,7 +40,7 @@ def _checked(benchmark: BenchmarkFixture, run: Callable[[], npt.NDArray[np.float
 
 
 @pytest.fixture
-def develop() -> Callable[[], npt.NDArray[np.float32]]:
+def develop() -> Callable[[], NDArray[numpy.float32]]:
     """Builds a 640x360 plate and warms the footprint reader and the development outside the tracked body."""
     memory_footprint()
     evaluated = partial(_developed, synthetic_hdr_grid(360, 640, channels=3, seed=42))
@@ -59,7 +59,7 @@ def test_film_developed(benchmark: BenchmarkFixture, shape: tuple[int, int]) -> 
     _checked(benchmark, partial(_developed, plane), plane)
 
 
-@pytest.mark.parametrize("height,width", (pytest.param(512, 512, id="size=512x512"),))
+@pytest.mark.parametrize("height,width", [pytest.param(512, 512, id="size=512x512")])
 def test_film_developed_subnormal(benchmark: BenchmarkFixture, height: int, width: int) -> None:
     """Measures development of a plate holding subnormal shadows and highlights far above display white."""
     plane = synthetic_hdr_grid(height, width, channels=3, denormal=True, seed=42)
@@ -73,7 +73,7 @@ def test_film_transform(benchmark: BenchmarkFixture, edge: int) -> None:
     run: Callable[[], PyOpenColorIO.GroupTransform] = lambda: settled(film.transform())
     nodes = settled(film.lattice.samples())
     evaluated = settled(converted(PyOpenColorIO.Config.CreateRaw(), benchmark(run), nodes))
-    np.testing.assert_allclose(evaluated, settled(film.developed(nodes)), atol=2e-4)
+    numpy.testing.assert_allclose(evaluated, settled(film.developed(nodes)), atol=2e-4)
     benchmark.extra_info |= {"digest": digest_array(evaluated), **counted(run, calls=4)}
 
 
@@ -88,7 +88,7 @@ def test_film_transform(benchmark: BenchmarkFixture, edge: int) -> None:
         pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
     ],
 )
-def test_film_developed_memory(develop: Callable[[], npt.NDArray[np.float32]], repetitions: int) -> None:
+def test_film_developed_memory(develop: Callable[[], NDArray[numpy.float32]], repetitions: int) -> None:
     """Repeats 640x360 developments under a ceiling of a few float64 three-by-three working planes."""
     with memory_footprint_budget(_MEMORY_BUDGET_MIB * 1024**2, settle=clear_type_lookup_cache):
-        assert all(np.isfinite(develop()).all() for _ in range(repetitions))
+        assert all(numpy.isfinite(develop()).all() for _ in range(repetitions))

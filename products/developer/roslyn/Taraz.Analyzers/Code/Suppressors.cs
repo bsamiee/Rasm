@@ -53,8 +53,10 @@ public sealed class SuppressionAnalyzer() : RuleAnalyzer(Descriptors.s_suppressi
         ImmutableArray<INamedTypeSymbol> attributes = [.. s_attributes.Select(WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName).OfType<INamedTypeSymbol>()];
         return [
             new TreeRule(static (tree, analysis) =>
-                tree.GetRoot(analysis.CancellationToken).DescendantNodes(descendIntoTrivia: true).OfType<PragmaWarningDirectiveTriviaSyntax>()
-                    .Where(static pragma => pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword))
+                tree.GetRoot(analysis.CancellationToken).DescendantTrivia(static node => node.ContainsDirectives)
+                    .Where(static trivia => trivia.IsKind(SyntaxKind.PragmaWarningDirectiveTrivia))
+                    .Select(static trivia => trivia.GetStructure()).OfType<PragmaWarningDirectiveTriviaSyntax>()
+                    .Where(static pragma => pragma.IsActive && pragma.DisableOrRestoreKeyword.IsKind(SyntaxKind.DisableKeyword))
                     .Select(static pragma => Diagnostic.Create(Descriptors.s_suppression, pragma.GetLocation(), "#pragma warning disable", pragma.ErrorCodes switch {
                         [] => "every warning",
                         var codes => string.Join(", ", codes.Select(static code => $"`{code.WithoutTrivia().ToFullString()}`")),

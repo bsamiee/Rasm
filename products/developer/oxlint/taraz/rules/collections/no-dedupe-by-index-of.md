@@ -4,18 +4,20 @@
 
 ## [01]-[REASON]
 
-`list.filter((each, index) => list.indexOf(each) === index)` scans the list once per element, so it runs in quadratic time, and `indexOf` never finds `NaN`, so every `NaN` drops. `Array.dedupe` keeps the first of each value in one pass, and `Array.groupBy` keeps the repeats.
+`indexOf`, `lastIndexOf`, and identity or key comparisons in `findIndex` and `findLastIndex` scan the filtered array again for each element. Index stable keys once and preserve the order of the surviving occurrences.
+
+Object identity and structural equality keep different entries. `indexOf` drops `NaN`, and a `Set` keeps one and normalizes negative zero.
 
 ## [02]-[REFUSED]
 
 ```ts
-list.filter((each, index) => list.indexOf(each) === index);
+const names = ['a', 'b', 'a'];
+names.filter((name, index) => names.indexOf(name) === index);
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
-import { Array } from 'effect';
-
-Array.dedupe(list);
+const names = ['a', 'b', 'a'];
+[...new Set(names)];
 ```

@@ -6,8 +6,8 @@ from typing import Final, override
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import normalized, Ownership, Saved, Tag
@@ -48,7 +48,7 @@ _SENSOR: Final = InterfacePanel.of(
     "sensor",
     Interface(
         inputs=(
-            Socket(key="shot", kind=bpy.types.NodeSocketFloat, description="Photon noise deviation at scene-linear gray", min_value=0.0, default_value=0.046875 * float(np.sqrt(GRAY))),
+            Socket(key="shot", kind=bpy.types.NodeSocketFloat, description="Photon noise deviation at scene-linear gray", min_value=0.0, default_value=0.046875 * float(numpy.sqrt(GRAY))),
             Socket(key="read", kind=bpy.types.NodeSocketFloat, description="Signal-independent deviation", min_value=0.0),
         )
     ),
@@ -76,12 +76,12 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
         deviation = shell.input(granularity)
         pattern = math("FLOOR", clocked(shell.input, _CLOCK))
 
-        def developed(content: Generated, texels: int, extent: Expr, correlation: npt.NDArray[np.float64]) -> Expr:
+        def developed(content: Generated, texels: int, extent: Expr, correlation: NDArray[numpy.float64]) -> Expr:
             image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(content), socket="Image", socket_type=bpy.types.NodeSocketColor)
             shift = vector("SCALE", vector("FRACTION", origin(shell.input(SEED), float(stream(Grain, _FILM.key)), pattern)), extent)
             scores = tiled(image, vector("MULTIPLY_ADD", shift, (1.0, 1.0, 0.0), shell.space.point), texels / extent, correlation)
             normal = vector("MULTIPLY_ADD", scores, own, scores["Alpha"] * shared)
-            return vector("POWER", (np.e,) * 3, vector("MULTIPLY_ADD", normal, deviation, deviation * deviation * -0.5))
+            return vector("POWER", (numpy.e,) * 3, vector("MULTIPLY_ADD", normal, deviation, deviation * deviation * -0.5))
 
         def fielded(space: str) -> Outcome[Expr]:
             tag = Tag(space=Some(space), alpha=Some("CHANNEL_PACKED"))
@@ -91,9 +91,9 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
             def scanned(path: str) -> Outcome[Expr]:
                 held = content_hash(Grain, path.encode())
 
-                def scores(found: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+                def scores(found: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
                     color = found[..., (0, 1, 2) if found.shape[2] >= 3 else (0, 0, 0)]
-                    return tiles.normal_scores(np.dstack((color, color.mean(axis=2, dtype=np.float64))))
+                    return tiles.normal_scores(numpy.dstack((color, color.mean(axis=2, dtype=numpy.float64))))
 
                 plane = (
                     _TILES
@@ -148,9 +148,9 @@ class Grain(CompositorRecord, frozen=True, kw_only=True):
 
 
 @functools.cache
-def _procedural() -> tuple[npt.NDArray[np.float32], ContentHash, npt.NDArray[np.float64]]:
+def _procedural() -> tuple[NDArray[numpy.float32], ContentHash, NDArray[numpy.float64]]:
     """Seamless tile of four standardized normal channels low-pass filtered to unit texel deviation, the content key naming its packed image, and its neighbor correlations."""
-    tile = tiles.gaussian_tile(rng(content_hash(Grain, _PROCEDURAL.name.encode(), providers=(np,))), _SIDE, 4)
+    tile = tiles.gaussian_tile(rng(content_hash(Grain, _PROCEDURAL.name.encode(), providers=(numpy,))), _SIDE, 4)
     return tile, content_hash(Grain, arrays=(tile,)), tiles.correlated(tile)
 
 

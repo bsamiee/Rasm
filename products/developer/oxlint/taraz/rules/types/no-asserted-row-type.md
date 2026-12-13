@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Effect SQL's named row type arguments assert column types without checking them. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema.
+Effect SQL's row type arguments assert column types without checking them. The rule recognizes SQL clients from their service, typed input, or driver. `SqlSchema.findAll`, `findOne`, `findOneOption`, and `findNonEmpty` decode each row through a schema.
 
 ## [02]-[REFUSED]
 

@@ -2,7 +2,7 @@ import { Digits } from '@rasm/format/digits';
 import { Array, Effect, Function, Number, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { Tag } from '#/font/tag';
 import { initial } from '#/style/initial';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -160,7 +160,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
     tracking: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     wordSpacing: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     language: Schema.OptionFromOptionalKey(Language).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    direction: Schema.OptionFromOptionalKey(Direction).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
+    direction: Schema.OptionFromOptionalKey(TextDirection).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
     kerning: Kerning.pipe(Schema.withConstructorDefault(Effect.succeed('metrics'))),
     transform: Transform.pipe(Schema.withConstructorDefault(Effect.succeed(Transform.make({})))),
     orientation: Orientation.pipe(Schema.withConstructorDefault(Effect.succeed('mixed'))),
@@ -192,7 +192,7 @@ class CharacterStyle extends Schema.Class<CharacterStyle, { readonly brand: uniq
         tracking: Schema.Finite,
         wordSpacing: Schema.Finite,
         language: Schema.OptionFromNullOr(Language),
-        direction: Schema.OptionFromNullOr(Direction),
+        direction: Schema.OptionFromNullOr(TextDirection),
         kerning: Kerning,
         transform: Transform.mapFields(Struct.map(Schema.optionalKey)),
         orientation: Orientation,

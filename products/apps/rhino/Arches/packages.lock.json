@@ -126,7 +126,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
-      "rasm.rhino": {
+      "rasm.rhinocommon": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
@@ -165,7 +165,7 @@
           "ini-parser-netstandard": "[2.5.3, )"
         }
       },
-      "rasm.rhino.modeling": {
+      "rasm.rhinocommon.modeling": {
         "type": "Project",
         "dependencies": {
           "HyperJet": "[0.4.0, )",
@@ -174,7 +174,7 @@
           "NetTopologySuite": "[2.6.0, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Geometry": "[0.1.0, )",
-          "Rasm.Rhino": "[0.1.0, )",
+          "Rasm.RhinoCommon": "[0.1.0, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Silk.NET.Maths": "[2.23.0, )",
           "SuperLinq": "[6.5.0, )",

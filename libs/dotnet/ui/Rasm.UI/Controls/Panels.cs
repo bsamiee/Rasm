@@ -144,7 +144,7 @@ public sealed record Split(PhysicalAxis Along, Seq<(View Content, Factor Weight)
                     (Seq<Factor> weights) => weights.Map(static weight => (double)(float)weight).Scan(0d, static (sum, weight) => sum + weight).Tail.Init.Map(at => (float)(at / total)),
                     edge => Along.With(new Vector2(0.5f), edge),
                     (_, to) => Some(Along.Of(to)),
-                    (_, edges) => toSeq((Seq(0f) + edges.Map(static held => held.Item)).Add(1f).AsIterable().Window(2).Select(pair => Factor.Validated((float)((pair[1] - pair[0]) * total))))
+                    (_, edges) => toSeq((Seq(0f) + edges.Map(static held => held.Item)).Add(1f).Window(2, pair => Factor.Validated((float)((pair[1] - pair[0]) * total))))
                         .Traverse(static weight => weight).As().ToOption().Map(weights => (weights, edges.Map(static held => held.Key))),
                     static (_, _) => None) with {
                     Removed = static (_, _) => None,

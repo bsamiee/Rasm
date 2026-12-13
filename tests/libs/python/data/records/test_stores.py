@@ -9,7 +9,7 @@ import cbor2
 from expression import Error, NOTHING, Ok, Some
 from hypothesis import given, strategies
 import msgspec
-import numpy as np
+import numpy
 import pytest
 
 from rasm.records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
@@ -237,7 +237,7 @@ def test_content_hash_matches_independent_framed_blake2b_oracle() -> None:
     """`content_hash` produces a valid 16-byte `ContentHash` matching an independent length-framed CBOR + BLAKE2b reference calculation."""
     provider = _Provider(__name__="pkg", __version__="1.2.3")
     record = {"b": 2, "a": 1}
-    array = np.array([[1, 2], [3, 4]], dtype=np.int32)
+    array = numpy.array([[1, 2], [3, 4]], dtype=numpy.int32)
     digest = content_hash(_ScopeA, record, arrays=(array,), providers=(provider,))
 
     assert msgspec.convert(digest, ContentHash) == digest
@@ -287,19 +287,19 @@ def test_content_hash_distinguishes_scopes_providers_framing_and_naive_vs_aware_
 )
 def test_content_hash_is_invariant_across_c_order_f_order_sliced_views_and_endianness(rows: int, cols: int, values: list[int]) -> None:
     """Arrays with identical logical values and shapes hash identically across C-order, Fortran-order, reversed/strided non-contiguous slices, and big/little endianness."""
-    base = np.array(values[: rows * cols], dtype=np.int32).reshape(rows, cols)
-    c_order = np.ascontiguousarray(base)
-    f_order = np.asfortranarray(base)
+    base = numpy.array(values[: rows * cols], dtype=numpy.int32).reshape(rows, cols)
+    c_order = numpy.ascontiguousarray(base)
+    f_order = numpy.asfortranarray(base)
     big_endian = base.astype(">i4")
 
-    padded = np.zeros((rows * 2, cols * 2), dtype=np.int32)
+    padded = numpy.zeros((rows * 2, cols * 2), dtype=numpy.int32)
     padded[::2, ::2] = base
     strided_view = padded[::2, ::2]
     assert not strided_view.flags.c_contiguous
     assert not strided_view.flags.f_contiguous
 
     reversed_view = base[::-1, ::-1]
-    reversed_copy = np.ascontiguousarray(reversed_view)
+    reversed_copy = numpy.ascontiguousarray(reversed_view)
 
     digest = content_hash(_ScopeA, arrays=(c_order,))
     assert content_hash(_ScopeA, arrays=(f_order,)) == digest
@@ -310,16 +310,16 @@ def test_content_hash_is_invariant_across_c_order_f_order_sliced_views_and_endia
 
 def test_content_hash_distinguishes_array_shapes_zero_sizes_and_dtype_families() -> None:
     """`content_hash` handles zero-size and 0-D arrays, separates distinct shapes, promotes signed ints/bools to `<i8` and floats to `<f8`, and keeps `uint64` distinct."""
-    assert content_hash(_ScopeA, arrays=(np.empty((0, 3), dtype=np.float32),)) != content_hash(_ScopeA, arrays=(np.empty((0, 4), dtype=np.float32),))
-    assert content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(2, 3),)) != content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(3, 2),))
-    assert content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32),)) != content_hash(_ScopeA, arrays=(np.arange(6, dtype=np.int32).reshape(2, 3),))
-    assert content_hash(_ScopeA, arrays=(np.array(7, dtype=np.int32),)) != content_hash(_ScopeA, arrays=(np.array([7], dtype=np.int32),))
+    assert content_hash(_ScopeA, arrays=(numpy.empty((0, 3), dtype=numpy.float32),)) != content_hash(_ScopeA, arrays=(numpy.empty((0, 4), dtype=numpy.float32),))
+    assert content_hash(_ScopeA, arrays=(numpy.arange(6, dtype=numpy.int32).reshape(2, 3),)) != content_hash(_ScopeA, arrays=(numpy.arange(6, dtype=numpy.int32).reshape(3, 2),))
+    assert content_hash(_ScopeA, arrays=(numpy.arange(6, dtype=numpy.int32),)) != content_hash(_ScopeA, arrays=(numpy.arange(6, dtype=numpy.int32).reshape(2, 3),))
+    assert content_hash(_ScopeA, arrays=(numpy.array(7, dtype=numpy.int32),)) != content_hash(_ScopeA, arrays=(numpy.array([7], dtype=numpy.int32),))
 
-    assert content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int8),)) == content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
-    assert content_hash(_ScopeA, arrays=(np.array([True, False], dtype=np.bool_),)) == content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
-    assert content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.uint64),)) != content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
-    assert content_hash(_ScopeA, arrays=(np.array([1.5, 2.5], dtype=np.float32),)) == content_hash(_ScopeA, arrays=(np.array([1.5, 2.5], dtype=np.float64),))
-    assert content_hash(_ScopeA, arrays=(np.array([1.0, 0.0], dtype=np.float64),)) != content_hash(_ScopeA, arrays=(np.array([1, 0], dtype=np.int64),))
+    assert content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int8),)) == content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
+    assert content_hash(_ScopeA, arrays=(numpy.array([True, False], dtype=numpy.bool_),)) == content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
+    assert content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.uint64),)) != content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
+    assert content_hash(_ScopeA, arrays=(numpy.array([1.5, 2.5], dtype=numpy.float32),)) == content_hash(_ScopeA, arrays=(numpy.array([1.5, 2.5], dtype=numpy.float64),))
+    assert content_hash(_ScopeA, arrays=(numpy.array([1.0, 0.0], dtype=numpy.float64),)) != content_hash(_ScopeA, arrays=(numpy.array([1, 0], dtype=numpy.int64),))
 
 
 # --- [PATHS]

@@ -18,5 +18,5 @@ Range<u32>
 ```
 
 - Uses of the struct take its field type
-- Explicit type uses preserve nominal identity, including generic type arguments and function signatures
+- Explicit type uses and call arguments may rely on nominal identity, including through type inference or a trait object
 - Diagnostics state the rewrite in their help, with no automatic fix

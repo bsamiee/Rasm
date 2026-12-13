@@ -368,7 +368,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
     }
 
     private static func frameEntries(node: Node, bounds: CGRect) -> some Sequence<(PaneID, CGRect)> {
-        sequence(state: [(node, bounds)]) { pending in
+        sequence(state: [(node, bounds)]) { pending -> (Node, CGRect)? in
             switch pending.popLast() {
             case let entry?:
                 switch entry.0 {
@@ -376,7 +376,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
                     let (first, second) = split.partition(entry.1)
                     pending.append((split.second, second))
                     pending.append((split.first, first))
-                    return (.split(split), entry.1)
+                    return entry
                 case .empty, .leaf: return entry
                 }
             case nil: return nil
@@ -489,7 +489,8 @@ struct SplitTreeHistory<PaneID: Hashable & Sendable>: Equatable, Sendable {
     func admitting(_ transform: (SplitTree<PaneID>) -> SplitTree<PaneID>) -> Self {
         let admitted = transform(current)
         func admittingStack(_ stack: [SplitTree<PaneID>]) -> [SplitTree<PaneID>] {
-            (stack.map(transform) + [admitted]).adjacentPairs().compactMap { previous, next in previous == next ? nil : previous }
+            let revisions = chain(stack.map(transform), CollectionOfOne(admitted))
+            return revisions.adjacentPairs().compactMap { previous, next in previous == next ? nil : previous }
         }
         return Self(initial: admitted, maxDepth: maxDepth, undoStack: admittingStack(undoStack), redoStack: admittingStack(redoStack))
     }

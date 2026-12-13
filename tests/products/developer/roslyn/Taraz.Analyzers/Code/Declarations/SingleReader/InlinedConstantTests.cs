@@ -8,6 +8,19 @@ namespace Taraz.Analyzers.Tests.Code.Declarations.SingleReader;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class InlinedConstantTests : CSharpCodeFixVerifier<SingleReaderAnalyzer, SingleReaderCodeFix> {
+    [Fact]
+    public Task KeepsMembershipCallsRepresentableInAnExpressionTree() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Linq;
+        using System.Linq.Expressions;
+
+        internal static class Filter {
+            private static readonly int[] Selected = [8, 13];
+
+            internal static Expression<Func<int, bool>> Create() => value => Selected.Contains(value);
+        }
+        """);
 
     // --- [CONSTANTS]
 

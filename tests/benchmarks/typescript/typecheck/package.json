@@ -3,9 +3,6 @@
     "private": true,
     "description": "Exact type-check counts of every TypeScript library program through native tsc with a fresh build info file",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/acrobat": "workspace:*",
@@ -57,7 +54,8 @@
         "@rasm/webhooks": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
-        "effect": "catalog:"
+        "effect": "catalog:",
+        "typescript": "catalog:"
     },
     "nx": {
         "tags": [

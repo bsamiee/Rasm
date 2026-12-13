@@ -8,7 +8,7 @@ import io
 import sys
 
 import msgspec
-import numpy as np
+import numpy
 from PIL import Image, ImageCms
 lazy import OpenImageIO
 
@@ -27,7 +27,7 @@ _EXR_COMPRESSIONS: dict[str, str] = {
     "htj2k32": "HTJ2K32_COMPRESSION",
 }
 
-_DTYPES: dict[str, np.dtype[np.generic]] = {"float16": np.dtype(np.float16), "float32": np.dtype(np.float32), "uint32": np.dtype(np.uint32)}
+_DTYPES: dict[str, numpy.dtype[numpy.generic]] = {"float16": numpy.dtype(numpy.float16), "float32": numpy.dtype(numpy.float32), "uint32": numpy.dtype(numpy.uint32)}
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -80,7 +80,7 @@ def _scalar_attributes(header: dict[str, object], /) -> dict[str, object]:
 
 
 def _window_pairs(window: object, /) -> list[list[int]]:
-    arr = np.asarray(window, dtype=np.int64)
+    arr = numpy.asarray(window, dtype=numpy.int64)
     return [[int(arr[0, 0]), int(arr[0, 1])], [int(arr[1, 0]), int(arr[1, 1])]]
 
 
@@ -94,8 +94,8 @@ def _read_exr(request: _ReadExrRequest, /) -> dict[str, object]:
             compression_code = int(getattr(compression, "value", compression)) if compression is not None else 0
             channels_out: dict[str, dict[str, object]] = {}
             for name, channel in part.channels.items():
-                pixels = np.asarray(channel.pixels)
-                channels_out[str(name)] = {"dtype": str(pixels.dtype), "height": int(pixels.shape[0]), "width": int(pixels.shape[1]), "values": pixels.astype(np.float64).ravel().tolist()}
+                pixels = numpy.asarray(channel.pixels)
+                channels_out[str(name)] = {"dtype": str(pixels.dtype), "height": int(pixels.shape[0]), "width": int(pixels.shape[1]), "values": pixels.astype(numpy.float64).ravel().tolist()}
             parts_out.append({
                 "name": header.get("name"),
                 "compression": compression_code,
@@ -121,8 +121,8 @@ def _build_exr_header(openexr: object, raw: Mapping[str, object], /) -> dict[str
     return header
 
 
-def _build_exr_channels(raw: Mapping[str, _WriteChannel], /) -> dict[str, np.ndarray[tuple[int, int], np.dtype[np.generic]]]:
-    return {name: np.asarray(spec.values, dtype=_DTYPES[spec.dtype]).reshape((spec.height, spec.width)) for name, spec in raw.items()}
+def _build_exr_channels(raw: Mapping[str, _WriteChannel], /) -> dict[str, numpy.ndarray[tuple[int, int], numpy.dtype[numpy.generic]]]:
+    return {name: numpy.asarray(spec.values, dtype=_DTYPES[spec.dtype]).reshape((spec.height, spec.width)) for name, spec in raw.items()}
 
 
 def _write_exr(request: _WriteExrRequest, /) -> dict[str, object]:
@@ -151,7 +151,7 @@ def _read_image(request: _ReadImageRequest, /) -> dict[str, object]:
         pixels = image.read_image(OpenImageIO.UNKNOWN)
         if pixels is None:
             raise RuntimeError(image.geterror())
-        arr = np.asarray(pixels)
+        arr = numpy.asarray(pixels)
         attrs: dict[str, object] = {}
         for param in spec.extra_attribs:
             val = param.value
@@ -165,7 +165,7 @@ def _read_image(request: _ReadImageRequest, /) -> dict[str, object]:
             "bitsPerSample": int(spec.get_int_attribute("oiio:BitsPerSample")),
             "unassociatedAlpha": int(spec.get_int_attribute("tiff:UnassociatedAlpha")),
             "dtype": str(arr.dtype),
-            "pixels": arr.astype(np.float64).ravel().tolist(),
+            "pixels": arr.astype(numpy.float64).ravel().tolist(),
             "attributes": attrs,
         }
     finally:
@@ -186,7 +186,7 @@ def _read_icc(request: _ReadIccRequest, /) -> dict[str, object]:
         "copyright": (ImageCms.getProfileCopyright(opened) or "").strip(),
         "colorSpace": str(opened.profile.xcolor_space).strip(),
         "connectionSpace": str(opened.profile.connection_space).strip(),
-        "convertedSamples": np.asarray(converted, dtype=np.int64).reshape(-1, 3).tolist(),
+        "convertedSamples": numpy.asarray(converted, dtype=numpy.int64).reshape(-1, 3).tolist(),
     }
 
 

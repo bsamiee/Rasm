@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use kurbo::{Affine, Rect, Size};
-use nonempty_collections::NEVec;
+use nonempty_collections::{IntoNonEmptyIterator as _, NEVec, NonEmptyIterator as _};
+use stacksafe::StackSafe;
 use validated::Validated;
 
 use crate::{Element, LineworkError, Placement, PositiveLength, Region, Side, Visibility};
@@ -65,8 +66,8 @@ pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
     let Viewport { boundary, layers, .. } = viewport;
     layers
         .into_iter()
-        .map(|Layer { name, print, view, elements }| {
-            crate::transform(elements, model).map_err(LineworkError::layer(Arc::clone(&name))).map(|placed| Layer {
+        .map(|Layer { name, print, view, elements }| match crate::transform(elements, model) {
+            Ok(placed) => Ok(Layer {
                 name,
                 print,
                 view,
@@ -74,7 +75,8 @@ pub fn paper(viewport: Viewport) -> Result<Vec<Layer>, NEVec<LineworkError>> {
                     Some(region) => vec![Element::Clip { region, keep: Side::Inside, elements: placed.into() }],
                     None => placed,
                 },
-            })
+            }),
+            Err(errors) => Err(LineworkError::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() }),
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()

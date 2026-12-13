@@ -1,7 +1,8 @@
-using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
+
+using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

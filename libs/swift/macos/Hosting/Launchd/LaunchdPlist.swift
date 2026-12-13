@@ -13,14 +13,14 @@ private protocol LaunchdDictionary: Codable {
 }
 
 extension LaunchdDictionary {
-    init(fields decoder: any Decoder) throws(DecodingError) {
+    init(from decoder: any Decoder) throws(DecodingError) {
         self = try DecodingError.converting(at: decoder.codingPath) {
             let fields = try decoder.container(keyedBy: StringCodingKey.self)
             return try Self.keys.reduce(into: Self()) { value, key in try key.decode(&value, fields) }
         }
     }
 
-    func encode(fields encoder: any Encoder) throws(EncodingError) {
+    func encode(to encoder: any Encoder) throws(EncodingError) {
         try EncodingError.converting(self, at: encoder.codingPath) { _ = try Self.keys.reduce(into: encoder.container(keyedBy: StringCodingKey.self)) { fields, key in try key.encode(self, &fields) } }
     }
 }
@@ -225,9 +225,6 @@ extension LaunchdPlist: LaunchdDictionary {
     ]
 
     fileprivate init() { self.init(label: "") }
-
-    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
@@ -236,9 +233,6 @@ extension LaunchdPlist.KeepAlive.Conditions: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_KEEPALIVE_AFTERINITIALDEMAND, \.afterInitialDemand), .init(LAUNCH_JOBKEY_KEEPALIVE_PATHSTATE, \.pathState),
         .init(LAUNCH_JOBKEY_KEEPALIVE_OTHERJOBENABLED, \.otherJobEnabled)
     ]
-
-    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
@@ -246,9 +240,6 @@ extension LaunchdPlist.CalendarInterval: LaunchdDictionary {
         .init(LAUNCH_JOBKEY_CAL_MINUTE, \.minute), .init(LAUNCH_JOBKEY_CAL_HOUR, \.hour), .init(LAUNCH_JOBKEY_CAL_DAY, \.day), .init(LAUNCH_JOBKEY_CAL_WEEKDAY, \.weekday),
         .init(LAUNCH_JOBKEY_CAL_MONTH, \.month)
     ]
-
-    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 extension LaunchdPlist.Socket: LaunchdDictionary {
@@ -257,9 +248,6 @@ extension LaunchdPlist.Socket: LaunchdDictionary {
         .init(LAUNCH_JOBSOCKETKEY_NODENAME, \.nodeName), .init(LAUNCH_JOBSOCKETKEY_SERVICENAME, \.serviceName), .init(LAUNCH_JOBSOCKETKEY_FAMILY, \.family),
         .init(LAUNCH_JOBSOCKETKEY_PROTOCOL, \.protocol), .init(LAUNCH_JOBSOCKETKEY_SECUREWITHKEY, \.secureWithKey)
     ]
-
-    init(from decoder: any Decoder) throws(DecodingError) { try self.init(fields: decoder) }
-    func encode(to encoder: any Encoder) throws(EncodingError) { try encode(fields: encoder) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -49,14 +49,14 @@ internal sealed record Glitch(
         BlockDensity = 0.2f,
         BlockShift = ShortSideLength.Create(0.004f * ReferenceFrame.GreaterSide),
         ChromaCorruption = 0.6f,
-        Hold = Hold.Create(Duration.FromSeconds(12d / 24d)),
+        Hold = Hold.Create(NodaTime.Duration.FromSeconds(12d / 24d)),
     };
 
     public static Glitch BlockGlitch { get; } = Default with {
         BlockDensity = 0.2f,
         BlockShift = ShortSideLength.Create(0.05f * ReferenceFrame.GreaterSide),
         Split = 0.03f * ReferenceFrame.GreaterSide,
-        Hold = Hold.Create(Duration.FromSeconds(2d / 24d)),
+        Hold = Hold.Create(NodaTime.Duration.FromSeconds(2d / 24d)),
     };
 
     public static Seq<(string Name, Func<Glitch, Glitch> Look)> Looks { get; } = [(nameof(Corruption), static _ => Corruption), (nameof(BlockGlitch), static _ => BlockGlitch)];

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 
 use bytes::{Buf as _, BytesMut};
-use dap_types::messages::{Message, Request as Asked, Response};
+use dap_types::messages::{self, Message, Response};
 use dap_types::requests::{Cancel, Request};
 use dap_types::{CancelArguments, Capabilities, ErrorResponse};
 use futures::{StreamExt as _, TryFutureExt as _};
@@ -135,7 +135,7 @@ impl Connection {
         fn encode<R>(arguments: R::Arguments) -> Result<impl FnOnce(u64) -> Message, io::Error>
         where R: Request {
             let arguments = Some(serde_json::to_value(arguments)?);
-            Ok(move |seq| Message::Request(Asked { seq, command: R::COMMAND.to_owned(), arguments }))
+            Ok(move |seq| Message::Request(messages::Request { seq, command: R::COMMAND.to_owned(), arguments }))
         }
         let request = encode::<R>(arguments)?;
         let (waiter, answered) = oneshot::channel();
@@ -162,7 +162,7 @@ impl Connection {
 
     pub(crate) fn answer(&self, response: Response) { _ = self.link.with_mut(|link| link.waiters.remove(&response.request_seq)).map(|waiter| drop(waiter.send(response))); }
 
-    pub(crate) fn respond(&self, asked: &Asked, refusal: Option<String>) -> Result<(), DerangError> {
+    pub(crate) fn respond(&self, asked: &messages::Request, refusal: Option<String>) -> Result<(), DerangError> {
         let answer = |seq| Message::Response(Response { seq, request_seq: asked.seq, success: refusal.is_none(), command: asked.command.clone(), body: None, message: refusal });
         self.link.with_mut(|link| link.send(answer)).map(drop)
     }

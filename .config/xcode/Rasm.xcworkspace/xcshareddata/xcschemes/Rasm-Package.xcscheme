@@ -3,9 +3,6 @@
     <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
         <BuildActionEntries>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
-            </BuildActionEntry>
-            <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Pointer" BuildableName="Pointer" BlueprintName="Pointer" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
@@ -87,16 +84,19 @@
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="Atelier" BuildableName="Atelier" BlueprintName="Atelier" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestSupport" BuildableName="TestSupport" BlueprintName="TestSupport" ReferencedContainer="container:../.."></BuildableReference>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="DarwinExports" BuildableName="DarwinExports" BlueprintName="DarwinExports" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
-                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="DarwinExports" BuildableName="DarwinExports" BlueprintName="DarwinExports" ReferencedContainer="container:../.."></BuildableReference>
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="ImagingLayout" BuildableName="ImagingLayout" BlueprintName="ImagingLayout" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MacOSSPI" BuildableName="MacOSSPI" BlueprintName="MacOSSPI" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="MetalCompiler" BuildableName="MetalCompiler" BlueprintName="MetalCompiler" ReferencedContainer="container:../.."></BuildableReference>
+            </BuildActionEntry>
+            <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
+                <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestSupport" BuildableName="TestSupport" BlueprintName="TestSupport" ReferencedContainer="container:../.."></BuildableReference>
             </BuildActionEntry>
             <BuildActionEntry buildForTesting="YES" buildForRunning="NO" buildForProfiling="NO" buildForArchiving="NO" buildForAnalyzing="NO">
                 <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="TestingSupport" BuildableName="TestingSupport" BlueprintName="TestingSupport" ReferencedContainer="container:../.."></BuildableReference>

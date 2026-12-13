@@ -1,10 +1,10 @@
 # [SINGLE_EXPORT]
 
-`taraz/single-export` reports a second runtime name in a module.
+`taraz/single-export` reports public names that belong to separate module concepts.
 
 ## [01]-[REASON]
 
-One operation owns the work behind an import path. When a service owns its constructor, a caller can supply its dependencies and choose its lifetime. Overloads and a companion type share one name.
+One concept owns the work behind an import path. A type and its companion value share a name. Types the public declaration uses remain part of that contract, including types needed for declaration emit. When a service owns its constructor, a caller can supply its dependencies and choose its lifetime.
 
 ## [02]-[REFUSED]
 

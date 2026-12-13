@@ -5,9 +5,9 @@ internal import Foundation
 internal import Synchronization
 internal import System
 internal import Tagged
+internal import TestSupport
 internal import Testing
 internal import TestingSupport
-internal import TestSupport
 @testable internal import WindowServer
 
 // --- [DOUBLES] -------------------------------------------------------------------------
@@ -65,7 +65,7 @@ private final class TestSpaceState: Sendable {
     struct State: Sendable {
         var createStatus = CGError.success
         var moveStatus = CGError.success
-        var createdSpaces: [ParkedWindowEntry.Space] = []
+        var createdSpaces: [ParkedWindowEntry.ParkingSpace] = []
         var destroyedSpaces: [UInt64] = []
         var movedCalls: [(windowID: CGWindowID, spaceID: UInt64)] = []
         var frames: [CGWindowID: CGRect] = [:]
@@ -88,7 +88,7 @@ private final class TestSpaceState: Sendable {
             create: { [self] _ throws(WindowServerError) in
                 try state.withLock { current throws(WindowServerError) in
                     try WindowServerError.check(current.createStatus)
-                    let space = ParkedWindowEntry.Space(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
+                    let space = ParkedWindowEntry.ParkingSpace(id: UInt64(900 + current.createdSpaces.count), token: UUID(), bridged: false)
                     current.createdSpaces.append(space)
                     return space
                 }
@@ -187,16 +187,18 @@ private final class TestSpaceState: Sendable {
         let (triggers, trigger) = AsyncStream<Void>.makeStream()
 
         let counter = Mutex(0)
-        let topology = DisplayTopology.changes({ triggers }) {
-            let count = counter.withLock { c -> Int in
-                c += 1
-                return c
-            }
-            let area = Display.WorkArea(
-                displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
-                frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
-            return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
-        }
+        let topology = DisplayTopology.changes(
+            { triggers },
+            read: {
+                let count = counter.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                let area = Display.WorkArea(
+                    displayFrame: DisplayFrame(id: 1, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900), uuid: displayUUID, usableBounds: CGRect(x: 0, y: 24, width: 1440, height: 876)),
+                    frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+                return DisplayTopology(workAreas: [area], spacesByDisplay: [displayUUID: count >= 3 ? 2 : 1], activeDisplayID: 1)
+            })
 
         async let emitted = topology.prefix(2).reduce(into: [DisplayTopology]()) { items, snapshot in items.append(snapshot) }
         trigger.yield(())

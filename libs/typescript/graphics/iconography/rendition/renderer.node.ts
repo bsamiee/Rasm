@@ -85,7 +85,10 @@ const make = Effect.fnUntraced(function* (config: { readonly fonts?: Fonts } = {
                                 tree,
                                 master,
                                 Match.type<usvg.Paint>().pipe(
-                                    Match.discriminator('type')('color', ({ value }) => Option.getOrElse(Option.fromUndefinedOr(roles.get(keyOf(value))), () => Ink.Paint.cases.Fixed.make({ color: colorOf(keyOf(value)) }))),
+                                    Match.discriminator('type')('color', ({ value }) => {
+                                        const key = keyOf(value);
+                                        return roles.get(key) ?? Ink.Paint.cases.Fixed.make({ color: colorOf(key) });
+                                    }),
                                     Match.orElse(({ type }) => Ink.Paint.cases.Server.make({ kind: type })),
                                 ),
                             ),

@@ -144,8 +144,13 @@ enum Incoming<Request: Decodable & Sendable>: Decodable, Sendable {
             switch header.kind {
             case .call(let id, let method):
                 switch (id, ControlMessage(rawValue: method)) {
-                case (nil, .interrupt), (.null, .interrupt): try header.fields.ifPresent(ControlMessage.Parameters.self, at: .params)?.requestId.map(Self.interrupt) ?? .ignored
-                case (nil, .ack), (.null, .ack): try header.fields.ifPresent(ControlMessage.Parameters.self, at: .params)?.requestId.map(Self.ack) ?? .ignored
+                case (nil, let control?), (.null, let control?):
+                    try header.fields.ifPresent(ControlMessage.Parameters.self, at: .params)?.requestId.map { target in
+                        switch control {
+                        case .interrupt: .interrupt(target: target)
+                        case .ack: .ack(target: target)
+                        }
+                    } ?? .ignored
                 case (let id?, nil):
                     try .call(
                         id: id, method: method,

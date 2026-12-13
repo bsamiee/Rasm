@@ -1,5 +1,4 @@
 import { fileURLToPath } from 'node:url';
-import { Record } from 'effect';
 import stylelint from 'stylelint';
 import taraz from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
@@ -12,22 +11,35 @@ const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('stylelint-taraz config', () => {
-    it('enables each registered Taraz rule exactly once', () => {
-        expect(
-            Record.keys(taraz.rules)
-                .filter((name) => name.startsWith('taraz/'))
-                .toSorted(),
-        ).toStrictEqual(taraz.plugins.map(({ ruleName }) => ruleName).toSorted());
-        expect(taraz.plugins.every(({ ruleName }) => taraz.rules[ruleName] === true)).toBe(true);
+    it.for([
+        { description: 'a false primary setting', rule: 'taraz/grid-minmax', setting: false, detail: 'false' },
+        { description: 'a scalar secondary setting', rule: 'taraz/grid-minmax', setting: [true, 'bad-options'], detail: 'bad-options' },
+        { description: 'an unsupported grid axis', rule: 'taraz/grid-minmax', setting: [true, { axes: ['diagonal'] }], detail: 'diagonal' },
+        { description: 'a malformed selector pattern', rule: 'taraz/grid-minmax', setting: [true, { ignoreSelectors: ['/[unclosed/'] }], detail: '/[unclosed/' },
+        { description: 'an unknown inherited option name', rule: 'taraz/grid-minmax', setting: [true, { constructor: true }], detail: 'constructor' },
+        { description: 'a one-property repetition threshold', rule: 'taraz/no-repeated-if-expression', setting: [true, { threshold: 1 }], detail: 'threshold' },
+        { description: 'a one-index variant run', rule: 'taraz/no-variant-ladder', setting: [true, { minRun: 1 }], detail: 'minRun' },
+        { description: 'an unsupported color exemption', rule: 'taraz/no-raw-token-literals', setting: [true, { ignoreColorSyntaxes: ['oklch'] }], detail: 'oklch' },
+        { description: 'an unknown Shadow DOM merge mode', rule: 'taraz/shadow-dom-units', setting: [true, { mode: 'combine' }], detail: 'combine' },
+    ])('rejects $description', async ({ rule, setting, detail }) => {
+        const result = await stylelint.lint({
+            code: '@layer components { .panel { display: grid; grid-template-columns: 1fr; } }',
+            config: { plugins: [...taraz.plugins], rules: { [rule]: setting } },
+        });
+
+        const invalid = result.results[0]?.invalidOptionWarnings;
+        expect(invalid).toHaveLength(1);
+        expect(invalid?.[0]?.text).toContain(detail);
+        expect(result.results[0]?.warnings).toStrictEqual([]);
     });
 
-    it('loads cleanly with zero invalidOptionWarnings', async () => {
-        const validSheet = ['@layer tokens { :root { --color-ink: oklch(24% 0.02 260deg); } }', '@layer components { .card { color: var(--color-ink); display: grid; grid-template-columns: minmax(0, 1fr); } }'].join('\n');
+    it('applies an explicit warning severity to a grid diagnostic', async () => {
+        const result = await stylelint.lint({
+            code: '@layer components { .panel { display: grid; grid-template-columns: 1fr; } }',
+            config: { extends: [taraz], rules: { 'taraz/grid-minmax': [true, { severity: 'warning' }] } },
+        });
 
-        const result = await stylelint.lint({ code: validSheet, config: taraz });
-
-        expect(result.results[0]?.invalidOptionWarnings).toStrictEqual([]);
-        expect(result.results[0]?.warnings).toStrictEqual([]);
+        expect(result.results[0]?.warnings.map(({ rule, severity }) => ({ rule, severity }))).toStrictEqual([{ rule: 'taraz/grid-minmax', severity: 'warning' }]);
     });
 
     it('leaves hex and named colors to color-no-hex and color-named', async () => {
@@ -37,6 +49,18 @@ describe('stylelint-taraz config', () => {
         });
 
         expect(result.results[0]?.warnings.map(({ rule }) => rule).toSorted()).toStrictEqual(['color-named', 'color-no-hex', 'taraz/no-raw-token-literals']);
+    });
+
+    it('reports literal colors in curly function arguments that native rules skip', async () => {
+        const result = await stylelint.lint({
+            code: '@function --pass(--arg) { result: var(--arg); }\n@layer components {\n  .card { --fg: --pass({red}); --bg: --pass({#abc}); }\n}',
+            config: taraz,
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule, text }) => ({ rule, text }))).toStrictEqual([
+            { rule: 'taraz/no-raw-token-literals', text: 'Unexpected raw token literal "red" in custom property "--fg" outside token layers (taraz/no-raw-token-literals)' },
+            { rule: 'taraz/no-raw-token-literals', text: 'Unexpected raw token literal "#abc" in custom property "--bg" outside token layers (taraz/no-raw-token-literals)' },
+        ]);
     });
 
     it('checks custom function preludes and declaration values alongside stylelint-config-standard', async () => {
@@ -119,7 +143,7 @@ describe('workspace Stylelint configuration', () => {
             'a shared container name',
             `@layer components {
             .card { container: card / inline-size; }
-            .panel { container: card / inline-size; }
+            .panel { display: grid; container: card / inline-size; }
 
             @container card (inline-size > 20rem) {
                 .title { display: block; }
@@ -131,7 +155,7 @@ describe('workspace Stylelint configuration', () => {
             `@layer components {
             .card { anchor-scope: --marker; }
             .first { anchor-name: --marker; }
-            .second { anchor-name: --marker; }
+            .second { position: relative; anchor-name: --marker; }
             .tip { position: absolute; inset-block-start: anchor(end); position-anchor: --marker; }
         }`,
         ],
@@ -255,6 +279,37 @@ describe('workspace Stylelint configuration', () => {
     });
 
     it.each([
+        ['overlapping overflow declarations', 'overflow-inline: visible; overflow: clip; text-overflow: ellipsis;', 'overflow-inline: visible; overflow: clip; text-overflow: ellipsis;', ['declaration-block-no-shorthand-property-overrides']],
+        ['an all reset between unrelated declarations', 'opacity: 0.5; all: unset; display: grid;', 'opacity: 0.5; all: unset; display: grid;', []],
+        [
+            'independent declarations before a conflicting pair',
+            'opacity: 0.5; position: relative; overflow-inline: visible; overflow: clip; text-overflow: ellipsis;',
+            'position: relative; overflow-inline: visible; opacity: 0.5; overflow: clip; text-overflow: ellipsis;',
+            ['declaration-block-no-shorthand-property-overrides'],
+        ],
+        ['overlapping declarations with different importance', 'overflow-inline: clip !important; overflow: visible; text-overflow: ellipsis;', 'overflow: visible; overflow-inline: clip !important; text-overflow: ellipsis;', []],
+    ])('preserves the cascade for %s when fixing order', async (_description, before, after, warnings) => {
+        const result = await stylelint.lint({
+            code: `@layer components { .label { ${before} } }`,
+            configFile: WORKSPACE_CONFIG,
+            fix: true,
+        });
+
+        expect(result.results[0]?.warnings.map(({ rule }) => rule)).toStrictEqual(warnings);
+        expect(result.code).toBe(`@layer components { .label { ${after} } }`);
+    });
+
+    it.each([
+        ['border-image: linear-gradient(currentcolor, transparent) 1;', 'border: 1px solid;'],
+        ['border-image-slice: 15%;', 'border: 1px solid;'],
+    ])('keeps reset-only declaration %s before %s', async (longhand, shorthand) => {
+        const code = `@layer components { .label { ${longhand} ${shorthand} } }`;
+        const result = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix: true });
+
+        expect(result.code).toBe(code);
+    });
+
+    it.each([
         '@property --unused <number>: 0;',
         `@property --used, --unused {
             initial-value: 0;
@@ -289,15 +344,5 @@ describe('workspace Stylelint configuration', () => {
         });
 
         expect(result.results[0]?.warnings.map(({ rule, line }) => ({ rule, line }))).toStrictEqual([{ rule: 'taraz/no-unknown-references', line: 6 }]);
-    });
-
-    it.each(['constructor', 'toString'])('reports the unknown option %s even when the key exists on Object.prototype', async (key) => {
-        const result = await stylelint.lint({
-            code: '@layer components { .panel { display: block; } }',
-            config: { extends: [taraz], rules: { 'taraz/grid-minmax': [true, { [key]: true }] } },
-        });
-
-        expect(result.results[0]?.invalidOptionWarnings).toHaveLength(1);
-        expect(result.results[0]?.invalidOptionWarnings[0]?.text).toContain(key);
     });
 });

@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Effect registers release only after acquisition succeeds. Construction outside the acquire can leave a resource open if the Effect is never run, or reuse a closed resource on the next run. A scope can register cleanup against an externally owned value.
+Effect registers release only after acquisition succeeds. Construction outside the acquire can leave a resource open if the Effect is never run, or reuse a closed resource on the next run. A promise starts its open call when that call runs, even when the acquisition awaits it later. A scope can register cleanup against an externally owned value.
 
 ## [02]-[REFUSED]
 

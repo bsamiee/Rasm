@@ -6,8 +6,8 @@ from typing import Annotated, ClassVar, Self
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.calibration import ChartPlacement, Colors, converted_colors, PublishedChart
@@ -179,21 +179,21 @@ class _Patches(msgspec.Struct, frozen=True, kw_only=True):
         charting, identity, context, config = self.charting, self.identity, bpy.context, PyOpenColorIO.GetCurrentConfig()
 
         def layered(image: bpy.types.Image, record: PlacedChart, chart: Attached[ChartImage], shown: bpy.types.Image) -> Outcome[Option[tuple[Layer, Layer]]]:
-            def batched(homography: Homography, samples: Colors, references: npt.NDArray[np.float32]) -> tuple[Layer, Layer]:
-                corners = homography.to_image(record.placement.footprints)[..., :2].astype(np.float32)
+            def batched(homography: Homography, samples: Colors, references: NDArray[numpy.float32]) -> tuple[Layer, Layer]:
+                corners = homography.to_image(record.placement.footprints)[..., :2].astype(numpy.float32)
                 count = len(corners)
-                starts, positions = (np.arange(count, dtype=np.uint32) * 4)[:, np.newaxis, np.newaxis], corners.reshape(-1, 2)
-                alphas = np.concatenate((np.full((count, 1), chart.struct(image).opacity, np.float32), np.ones((count, 1), np.float32)))
-                colors = np.concatenate((np.asarray(samples, np.float32), references))
-                tinted = np.repeat(np.concatenate((colors, alphas), axis=-1), 4, axis=0)
+                starts, positions = (numpy.arange(count, dtype=numpy.uint32) * 4)[:, numpy.newaxis, numpy.newaxis], corners.reshape(-1, 2)
+                alphas = numpy.concatenate((numpy.full((count, 1), chart.struct(image).opacity, numpy.float32), numpy.ones((count, 1), numpy.float32)))
+                colors = numpy.concatenate((numpy.asarray(samples, numpy.float32), references))
+                tinted = numpy.repeat(numpy.concatenate((colors, alphas), axis=-1), 4, axis=0)
                 return (
-                    Layer.of("TRIS", positions, tinted[: 4 * count], indices=Some((starts + np.array(((0, 1, 2), (0, 2, 3)), np.uint32)).reshape(-1, 3))),
-                    Layer.of("LINES", positions, tinted[4 * count :], indices=Some((starts + np.array(((0, 1), (1, 2), (2, 3), (3, 0)), np.uint32)).reshape(-1, 2))),
+                    Layer.of("TRIS", positions, tinted[: 4 * count], indices=Some((starts + numpy.array(((0, 1, 2), (0, 2, 3)), numpy.uint32)).reshape(-1, 3))),
+                    Layer.of("LINES", positions, tinted[4 * count :], indices=Some((starts + numpy.array(((0, 1), (1, 2), (2, 3), (3, 0)), numpy.uint32)).reshape(-1, 2))),
                 )
 
             def colored(shown: tuple[bpy.types.Image, ImageFile], reference: Colors, placement: ChartPlacement) -> Outcome[Option[tuple[Layer, Layer]]]:
                 return editor_view(context, shown[0], config).bind(
-                    lambda view: paired(view.form(config, rgba(shown[1].pixels), shown[1].colorspace), view.form(config, np.asarray(reference, np.float32))).bind(
+                    lambda view: paired(view.form(config, rgba(shown[1].pixels), shown[1].colorspace), view.form(config, numpy.asarray(reference, numpy.float32))).bind(
                         lambda formed: placement.means(formed[0]).map(lambda measured: measured.map(lambda sample: batched(*sample, formed[1])))
                     )
                 )

@@ -1,10 +1,10 @@
-import { Array, Data, Filter, Function, Option, Order, Struct } from 'effect';
+import { Array, Data, Filter, Function, Iterable, Option, Order, Struct } from 'effect';
 import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
 import { ShapedText } from '#/shaping/shaped-text';
 import type { BidiInfo } from '#/text/bidi';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
@@ -52,9 +52,9 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
     inline(context: BidiInfo, at: number) {
         const { bases, levels, align } = this;
         const direction = context.directionAt(at);
-        const count = levels.reduce((count, { annotations }) => Math.max(count, annotations.length), bases.length);
+        const count = levels.reduce((widest, { annotations }) => Math.max(widest, annotations.length), bases.length);
         const order = Array.makeBy(count, Function.identity);
-        const visual = Direction.reorder(direction, order);
+        const visual = TextDirection.reorder(direction, order);
         const based = Array.makeBy(count, (column) => Option.map(Array.get(bases, column), laid));
         const interlinear = levels
             .filter((level) => level.position !== 'inter-character')
@@ -109,24 +109,28 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             return { ...upright, x: Array.getUnsafe(lefts, column) + Array.getUnsafe(widths, column) + offset + width / 2, y: own === 'start' ? body.ascent : (body.ascent - body.descent + height) / 2, height };
         });
         const edges = bodies.reduce(({ over, under }, { ascent, descent }) => ({ over: Math.max(over, ascent), under: Math.max(under, descent) }), { over: -Infinity, under: -Infinity });
-        const [reach, stacked] = Array.mapAccum(interlinear, beside.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges), (held, level) => {
-            const metrics = content(level.pieces.map(Struct.get('line')));
-            const { sign, near, far } = SIDES[level.position];
-            const boxes = level.merged
-                ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: 2 * level.size }) }]
-                : level.pieces.map((piece, column) => ({ x: Array.getUnsafe(lefts, column), box: distribute([piece], { width: Array.getUnsafe(widths, column), align: level.align, cap: 2 * level.size }) }));
-            return [{ ...held, [level.position]: held[level.position] + metrics[near] + metrics[far] }, boxes.flatMap(({ x, box }) => box.placed.map((piece) => ({ ...piece, x: x + piece.x, y: sign * (held[level.position] + metrics[near]) })))] as const;
-        });
+        const [reach, stacked] = Array.mapAccum(
+            interlinear,
+            beside.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges),
+            (held, level) => {
+                const metrics = content(level.pieces.map(Struct.get('line')));
+                const { sign, near, far } = SIDES[level.position];
+                const boxes = level.merged
+                    ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: 2 * level.size }) }]
+                    : level.pieces.map((piece, column) => ({ x: Array.getUnsafe(lefts, column), box: distribute([piece], { width: Array.getUnsafe(widths, column), align: level.align, cap: 2 * level.size }) }));
+                return [{ ...held, [level.position]: held[level.position] + metrics[near] + metrics[far] }, boxes.flatMap(({ x, box }) => box.placed.map((piece) => ({ ...piece, x: x + piece.x, y: sign * (held[level.position] + metrics[near]) })))] as const;
+            },
+        );
         const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
-        const [start, end] = Direction.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
+        const [start, end] = TextDirection.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
         const half = interlinear.reduce((size, level) => Math.max(size, level.size), 0) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
-        const [left, right] = Direction.toVisual(direction, overhang.start, overhang.end);
+        const [left, right] = TextDirection.toVisual(direction, overhang.start, overhang.end);
         return Object.assign(
             Paragraph.Styled.Inline({
                 span: Span.make({ start: at, end: at + 1 }),
-                width: Math.sumPrecise([...widths, ...gutters]) - left - right,
+                width: Math.sumPrecise(Iterable.appendAll(widths, gutters)) - left - right,
                 ...Array.getSomes(based).reduce(({ ascent, descent }, { line }) => ({ ascent: Math.max(ascent, line.ascent), descent: Math.max(descent, line.descent) }), { ascent: reach.over, descent: reach.under }),
                 overhang,
             }),
@@ -191,8 +195,8 @@ const distribute = (pieces: Array.NonEmptyReadonlyArray<Laid>, { width, align, c
         }),
     );
     const [, starts] = Array.mapAccum(widened, lead, (offset, line, index) => [offset + line.advance() + (joints[index] === true ? gap : 0), offset] as const);
-    const [left, right] = Direction.toVisual(direction, lead, extra - lead - gap * gaps);
-    return { left, right, placed: Array.zipWith(widened, starts, (line, start) => ({ line, x: Direction.toVisual(direction, start, width - start - line.advance())[0] })) };
+    const [left, right] = TextDirection.toVisual(direction, lead, extra - lead - gap * gaps);
+    return { left, right, placed: Array.zipWith(widened, starts, (line, start) => ({ line, x: TextDirection.toVisual(direction, start, width - start - line.advance())[0] })) };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

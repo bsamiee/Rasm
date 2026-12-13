@@ -510,10 +510,10 @@ final class MultitouchRecognizer: Sendable {
                 devices = Set(ordered.uniqued(on: \.id))
             case nil where builtInOnly && !previous.builtInTrackpadOnly:
                 retire(Set(state.streams.keys), from: &state)
-                throw .init(.trackpad(TrackpadError(.deviceUnavailable)))
+                throw .init(.trackpad(TrackpadError(.unavailable)))
             case nil:
                 state.streams.values.forEach { $0.session.update(state.policy) }
-                throw .init(.trackpad(TrackpadError(.deviceUnavailable)))
+                throw .init(.trackpad(TrackpadError(.unavailable)))
             }
             retire(Set(state.streams.keys).subtracting(devices), from: &state)
             switch configured {

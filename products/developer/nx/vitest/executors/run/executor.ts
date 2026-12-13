@@ -8,7 +8,7 @@ import { Request } from '#/executors/run/request';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const run = executor.batch(
-    Request.Options.annotate({
+    Request.fields.group.value.fields.options.annotate({
         description: 'Runs Vitest over configured projects (batched for test targets, serial for browser and benchmark targets), an error no project owns failing each task',
     }),
     (tasks, { root, target }) => {

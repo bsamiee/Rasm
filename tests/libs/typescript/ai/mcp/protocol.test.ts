@@ -7,8 +7,7 @@ import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROTOCOL = McpProtocol.v2025_11_25;
-const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: PROTOCOL.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
+const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: McpProtocol.v2025_11_25.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -31,7 +30,7 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
     ] as const)(
         'answers a request addressed to Host $host with $status',
         Effect.fnUntraced(function* ({ host, status }) {
-            const { post, messages } = yield* Fixtures.opened(PROTOCOL, { handshake: false });
+            const { post, messages } = yield* Fixtures.opened(McpProtocol.v2025_11_25, { handshake: false });
             const response = yield* post(INITIALIZE, { headers: { host } });
             assert.strictEqual(response.status, status);
             yield* status === 403
@@ -51,7 +50,7 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
     ] as const)(
         'answers a request from Origin $origin with $status',
         Effect.fnUntraced(function* ({ origin, status }) {
-            const { post, messages } = yield* Fixtures.opened(PROTOCOL, { handshake: false });
+            const { post, messages } = yield* Fixtures.opened(McpProtocol.v2025_11_25, { handshake: false });
             const response = yield* post(INITIALIZE, { headers: { origin } });
             assert.strictEqual(response.status, status);
             yield* status === 403
@@ -69,7 +68,7 @@ describe('session of a stateful client', () => {
     it.live(
         'states the instructions of the server and of each visible registration at initialize, never those of a hidden one',
         Effect.fnUntraced(function* () {
-            const { initialize, messages } = yield* Fixtures.opened(PROTOCOL, { handshake: false });
+            const { initialize, messages } = yield* Fixtures.opened(McpProtocol.v2025_11_25, { handshake: false });
             const [message] = yield* Effect.flatMap(initialize, messages);
             const lines = (yield* Schema.decodeUnknownEffect(Instructed)(message)).result.instructions.split('\n');
             assert.deepStrictEqual(lines, [Fixtures.INSTRUCTIONS.stated, Fixtures.INSTRUCTIONS.shown]);
@@ -79,7 +78,7 @@ describe('session of a stateful client', () => {
     it.live(
         'reports each progress step under the token of its request before the result, and none to a request without a token',
         Effect.fnUntraced(function* () {
-            const { call } = yield* Fixtures.opened(PROTOCOL);
+            const { call } = yield* Fixtures.opened(McpProtocol.v2025_11_25);
             const tokened = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {}, _meta: { progressToken: 'progress-1' } }, 'tokened');
             const plain = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {} }, 'plain');
             assert.deepStrictEqual(

@@ -4,7 +4,7 @@ import math
 
 from expression import NOTHING, Option, Some
 from hypothesis import given, strategies
-import numpy as np
+import numpy
 import PyOpenColorIO
 import pytest
 
@@ -27,10 +27,10 @@ def _reading(
     palette: tuple[PaletteEntry, ...] = (),
 ) -> LightingReading:
     return LightingReading(
-        key=np.asarray(key, dtype=np.float64),
-        fill=np.asarray((0.2, 0.3, 0.4), dtype=np.float64),
-        ambient=np.asarray((0.1, 0.1, 0.2), dtype=np.float64),
-        rim=rim.map(lambda color: np.asarray(color, dtype=np.float64)),
+        key=numpy.asarray(key, dtype=numpy.float64),
+        fill=numpy.asarray((0.2, 0.3, 0.4), dtype=numpy.float64),
+        ambient=numpy.asarray((0.1, 0.1, 0.2), dtype=numpy.float64),
+        rim=rim.map(lambda color: numpy.asarray(color, dtype=numpy.float64)),
         contrast=contrast,
         dynamic_range=contrast,
         metered_exposure=0.0,
@@ -126,9 +126,9 @@ def test_rim_light_is_omitted_when_any_input_is_absent(rim_offset: float | None,
 def test_accents_map_palette_past_key_and_respect_light_count() -> None:
     """Swatches past index 0 become accent lights whose stops reflect peak ratio to key, truncated by count."""
     palette = (
-        PaletteEntry(color=np.array([0.8, 0.4, 0.2]), position=(0.5, 0.5), share=0.5),
-        PaletteEntry(color=np.array([0.2, 0.4, 0.2]), position=(1.0, 0.0), share=0.3),
-        PaletteEntry(color=np.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
+        PaletteEntry(color=numpy.array([0.8, 0.4, 0.2]), position=(0.5, 0.5), share=0.5),
+        PaletteEntry(color=numpy.array([0.2, 0.4, 0.2]), position=(1.0, 0.0), share=0.3),
+        PaletteEntry(color=numpy.array([0.1, 0.1, 0.2]), position=(0.0, 1.0), share=0.2),
     )
     reading = _reading(key=(0.8, 0.4, 0.2), rim=Some((0.8, 0.8, 0.8)), backlight=Some(0.0), palette=palette)
     full = settled(Matched(count=5, ambient=None).arranged(reading))
@@ -142,7 +142,7 @@ def test_accents_map_palette_past_key_and_respect_light_count() -> None:
 @pytest.mark.parametrize("ambient, world_radiance", [(None, ()), (2.0, (8.0 / math.pi, 1.0, 1.0, 1.0))])
 def test_matched_rig_delivers_irradiance_and_optional_world(ocio_config: PyOpenColorIO.Config, ambient: float | None, world_radiance: tuple[float, ...]) -> None:
     """A block of light spanning one quarter of the frame yields a two-stop contrast and exact world radiance."""
-    plane = np.full((16, 16, 3), 0.125, dtype=np.float32)
+    plane = numpy.full((16, 16, 3), 0.125, dtype=numpy.float32)
     plane[:, 12:] = 0.5
     (reading,) = settled(Lighting().read(ocio_config, plane)).to_list()
     rig = Rig(irradiance=8.0, distance=3.0, layout=Matched(count=2, fill=-1.0, rim=None, ambient=ambient))

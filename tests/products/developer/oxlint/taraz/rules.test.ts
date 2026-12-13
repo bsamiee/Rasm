@@ -1,7 +1,9 @@
-import { isAbsolute } from 'node:path';
-import { Record } from 'effect';
+import { ok } from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { Record, Schema } from 'effect';
 import plugin from 'oxlint-plugin-taraz';
-import config from 'oxlint-plugin-taraz/plugin.config';
 import { RuleTester } from 'oxlint/plugins-dev';
 import { describe, expect, it } from 'vitest';
 
@@ -30,6 +32,14 @@ const CASES: Record.ReadonlyRecord<
             `const item = 1; const snapshot = item; export const read = (item) => snapshot + item;`,
             `const { id: prior } = record; export const read = (id) => prior === id;`,
             `const indirect = eval; export const run = (text) => indirect(text);`,
+            `import { mode as active } from 'x'; function read(mode) { return active === mode; }`,
+            `import { mode as active } from 'x'; export const read = () => [mode, active];`,
+            `import { render as renderSdk } from 'host'; export const render = (page) => renderSdk(page);`,
+            `import { read as fileRead } from 'host'; declare function read(id: number): string; export const both = [fileRead, read];`,
+            `type Alias = Registry.Item; function read<Registry>(item: Alias) { return item; }`,
+            `type Alias<T extends string = string> = Box<T>; type Swapped<A, B> = Pair<B, A>;`,
+            `type Value<T> = T; type Tag = 'ready'; type Rec = List<Rec>;`,
+            `export { alias as next } from 'y';`,
         ],
         invalid: [
             {
@@ -44,14 +54,34 @@ const CASES: Record.ReadonlyRecord<
             { code: `type Requirements = Registry.Service;\ntype Own<A> = Registry.Entry;`, errors: [['aliased', 1]] },
             { code: `import { Effect } from 'effect';\nconst operation = Effect.map; compose(operation, operation);`, errors: [['aliased', 2]] },
             { code: `import * as FX from 'effect/Effect';\nconst operation = FX['map']; compose(operation, operation);`, errors: [['aliased', 2]] },
+            { code: `import { Array } from 'effect';\nconst mapper = Array.map; compose(mapper, mapper);`, errors: [['aliased', 2]] },
+            { code: `const { ['left']: first } = pair;\nuse(first);`, errors: [['aliased', 1]] },
+            { code: `type Alias<A, B> = (Registry.Entry<A, B>);\nuse<Alias<number, string>>();`, errors: [['aliased', 1]] },
+            { code: `type Name = string;\nuse<Name>();`, errors: [['aliased', 1]] },
+            { code: `type Alias = import('pkg').Exported;\nuse<Alias>();`, errors: [['aliased', 1]] },
+            { code: `import Alias = Registry.Exported;\nuse<Alias>();`, errors: [['aliased', 1]] },
+            { code: `import { it as base } from 'testing';\nconst it = base.extend(Workspace);\nit('renders', check);`, errors: [['collision', 1]] },
         ],
     },
     'no-packed-binding': {
-        valid: [`const [head, ...tail] = list;`, `const [a, b] = [...left, ...right];`, `const [a, b] = yield$(run);`, `const [first, ...rest] = [head, second, third];`, `const [{ id }, text = defaultText] = [record, raw];`],
+        valid: [
+            `const [head, ...tail] = list;`,
+            `const [a, b] = [...left, ...right];`,
+            `const [a, b] = yield$(run);`,
+            `const [first, ...rest] = [head, second, third];`,
+            `const [{ id }, text = defaultText] = [record, raw];`,
+            `const [tag, row] = ['start', read()] satisfies Request;`,
+            `const { count, read } = { count: 0, read() { return this.count; } };`,
+            `const { a, ...rest } = { a: 1, b: 2 };`,
+            `const { a, b } = { a: 1, b: 2 } satisfies Pair;`,
+            `const { a, b } = { __proto__: model, a: 1, b: 2 };`,
+        ],
         invalid: [
             { code: `const [a, b] = [1, two()] as const;`, errors: [['packed', 1]] },
             { code: `const read = () => first;\nconst [first, second] = [1, read()];`, errors: [['packed', 2]] },
             { code: `const [name] = [reader.text(), reader.text()];`, errors: [['dropped', 1]] },
+            { code: `const { path: name, size } = { path: readPath(), size: readSize() } as const;`, errors: [['packed', 1]] },
+            { code: `const { size } = { path: readPath(), size: readSize() };`, errors: [['dropped', 1]] },
         ],
     },
     'no-single-use-declaration': {
@@ -73,6 +103,11 @@ const CASES: Record.ReadonlyRecord<
             `const KEYS = ['a', 'b'] as const; export type Key = (typeof KEYS)[number];`,
             `const TABLE = [['a', 1], ['b', 2]] as const; it.each(TABLE)('%s', (k, v) => expect(k).toBeTruthy());`,
             `const ROWS = [{ input: 'a' }] as const; test.for(ROWS)('case', ({ input }) => expect(input).toBe('a'));`,
+            `interface Case { readonly value: string } export type { Case }; export const read = (input: Case) => input.value;`,
+            `interface Base<A> { readonly value: A } export interface Case extends Base<string> { readonly tag: 'owned' }`,
+            `interface Base { readonly value: string } export class Model implements Base { readonly value = 'set'; }`,
+            `type Key = { readonly current: typeof token }; const token = Symbol(); export const hold = (token: string, key: Key) => key;`,
+            `export const run = (token: number) => { type Key = { readonly current: typeof token }; return (token: string, key: Key) => key; };`,
         ],
         invalid: [
             {
@@ -87,11 +122,18 @@ const CASES: Record.ReadonlyRecord<
                 code: `type Box<A> = { readonly value: A };\nexport const a = (b: Box<number>) => b;`,
                 errors: [['singleUse', 1]],
             },
+            { code: `interface Descendant { readonly age: number }\nexport interface Root { readonly item: Descendant }`, errors: [['singleUse', 1]] },
+            { code: `interface Cell<A> { readonly value: A }\nexport const read = (cell: Cell<number>) => cell.value;`, errors: [['singleUse', 1]] },
+            { code: `export const use = () => {\ninterface Row { readonly key: string }\nreturn (row: Row) => row.key;\n};`, errors: [['singleUse', 2]] },
             { code: `const list = <A>(a: A) => [a]; export const b = list(1);`, errors: [['singleUse', 1]] },
             { code: `import { Schema } from 'effect'; const KEYS = ['a', 'b'] as const; export const S = Schema.Literals(KEYS);`, errors: [['singleUse', 1]] },
             { code: `const hint = 'use strict';\nhint;\nconnect();`, errors: [['singleUse', 1, null]] },
             { code: `connect()\nconst label = 'x';\n[1].map(() => label);`, errors: [['singleUse', 2, null]] },
             { code: 'const label = `x`;\nconnect()\nlabel.trim();', errors: [['singleUse', 1, null]] },
+            {
+                code: `const __proto__ = null;\nconsume({ __proto__ });`,
+                errors: [['singleUse', 1, [{ messageId: 'inline', output: `\nconsume({ ['__proto__']: null });` }]]],
+            },
             {
                 code: `import { Schema } from 'effect';\nconst KEYS = ['a', 'b'] as const;\nconst FIELDS = { a: Schema.String };\nconst TAGS = new Set(['x', 'y']);\nconst Mode = Schema.Literals(['on', 'off']);\nexport const Config = { keys: Schema.Literals(KEYS), schema: Schema.Struct(FIELDS), size: TAGS.size, isMode: Schema.is(Mode) };`,
                 errors: [
@@ -111,8 +153,24 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-dedupe-by-index-of': {
-        valid: [`list.filter((each) => other.indexOf(each) === -1);`, `list.filter((each, index) => index === 0);`],
-        invalid: [{ code: `list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] }],
+        valid: [
+            `list.filter((each) => other.indexOf(each) === -1);`,
+            `list.filter((each, index) => index === 0);`,
+            `const list = [1, 2]; list.filter((each, index) => other.indexOf(each) === index);`,
+            `const list = [1, 2]; list.filter((each, index) => list.indexOf(wanted) === index);`,
+            `const list = [a, b]; list.filter((row, index) => list.findIndex((other) => other.ready) === index);`,
+            `const list = [a, b]; list.filter((row, index) => list.findIndex((other) => other.id === row.parent) === index);`,
+            `const list = [a, b]; list.filter((row, index, source) => source.findIndex((other) => other.id === row.id) !== index);`,
+            `const list = { filter, indexOf }; list.filter((row, index) => list.indexOf(row) === index);`,
+        ],
+        invalid: [
+            { code: `const list = [1, 2]; list.filter((each, index) => list.indexOf(each) === index);`, errors: [['scan', 1]] },
+            { code: `[x, y].filter((each, index, list) => index === list.lastIndexOf(each));`, errors: [['scan', 1]] },
+            {
+                code: `const read = (rows: Row[]) => rows.filter((row, index) => rows.findIndex((candidate) => candidate.id === row.id) === index);`,
+                errors: [['scan', 1]],
+            },
+        ],
     },
     'no-growing-array-in-reduce': {
         valid: [
@@ -123,14 +181,42 @@ const CASES: Record.ReadonlyRecord<
             `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => { kept.length = 0; return { kept: [...kept, row] }; });`,
             `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => ({ kept: ask((state) => [...state.kept, row]) }));`,
             `const Array = { reduce }; Array.reduce(rows, { kept: [] }, ({ kept }, row) => ({ kept: [...kept, row] }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => { state.kept.length = 0; return { kept: [...state.kept, row] }; });`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, ({ kept }, row) => { save({ kept }); return { kept: [...kept, row] }; });`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => ({ kept: [...state.kept, row], previous: state.kept }));`,
+            `import { Array } from 'effect'; Array.reduce(rows, { kept: [] }, (state, row) => ({ kept: [...state?.kept, row] }));`,
+            `import { Array, Number, Struct } from 'effect'; Struct.makeReducer({ count: Number.ReducerSum }).combineAll(rows); Array.makeReducerConcat().combine(batch, other);`,
+            `import { Array, Chunk, Struct } from 'effect'; Struct.makeReducer({ rows: Chunk.makeReducerConcat() }).combineAll(input); Array.makeReducerConcat().combineAll([one]);`,
+            `import { Array, Struct } from 'effect'; Struct.makeReducer({ rows: Array.makeReducerConcat(), ...override }).combineAll(input);`,
+            `const rows = [1, 2]; rows.reduce((acc, row) => row > 0 ? [...acc, row] : [], []);`,
+            `const rows = Array.from(events); rows.reduce((acc, row) => row.reset ? [] : row.keep ? [...acc, row] : acc, []);`,
         ],
         invalid: [
+            { code: `const rows = Array.from(values);\nrows.reduce((acc, row) => [...acc, row], []);`, errors: [['growing', 2]] },
+            { code: `import { Array } from 'effect';\nArray.reduce(rows, [], (acc, row) => keep(row) ? [...acc, row] : acc);`, errors: [['growing', 2]] },
             {
                 code: `import { Array, Effect, Option } from 'effect';\nArray.reduce(rows, { kept: [] }, (state, row) => ({ ...state, kept: [...state.kept, row] }));\nArray.reduce({ kept: [] }, ({ kept: earlier }, row) => ({ kept: [row, ...earlier] }))(rows);\nEffect.reduce(rows, () => ({ kept: [] }), ({ kept }, row) => Option.match(read(row), { onNone: () => Effect.succeed({ kept }), onSome: (value) => Effect.map(expand(value), (one) => { return { kept: [...kept, one] }; }) }));`,
                 errors: [
                     ['growing', 2],
                     ['growing', 3],
                     ['growing', 4],
+                ],
+            },
+            {
+                code: `import { Array, Effect, Option, pipe } from 'effect';\nArray.reduce(rows, { kept: [] }, (state, row) => ({ kept: [...state.kept, ...row.values] }));\npipe(rows, Array.reduce({ kept: [] }, ({ kept }, row) => ({ kept: [row, ...kept] })));\nEffect.reduce(rows, () => ({ kept: [] }), ({ kept }, row) => Option.match(read(row), { onNone: () => Effect.succeed({ kept }), onSome: (value) => expand(value).pipe(Effect.map((one) => ({ kept: [...kept, one] }))) }));\nEffect.reduce(rows, () => [], (kept, row) => Effect.succeed([...kept, row]));`,
+                errors: [
+                    ['growing', 2],
+                    ['growing', 3],
+                    ['growing', 4],
+                    ['growing', 5],
+                ],
+            },
+            {
+                code: `import { Array, Number, Struct } from 'effect';\nconst row = Struct.makeReducer({ matches: Array.makeReducerConcat(), count: Number.ReducerSum });\nrow.combineAll(rows);\nStruct.makeReducer({ payload: Struct.makeReducer({ matches: Array.getReadonlyReducerConcat() }) }).combineAll(rows);\nArray.makeReducerConcat().combineAll(batches);`,
+                errors: [
+                    ['concat', 3],
+                    ['concat', 4],
+                    ['concat', 5],
                 ],
             },
         ],
@@ -146,8 +232,18 @@ const CASES: Record.ReadonlyRecord<
             `new Map([...rows].map((row, index, list) => [index, list.length - row]));`,
             `function setup(Map) { return new Map([...keys].map((key) => [key, key])); }`,
             `import { Record } from 'effect'; const a = Record.getSomes(record);`,
+            `new Map([...entries()].map((row) => [row.key, read(row)]));`,
+            `new Map([...entries()].map((row) => [row, row]), release());`,
+            `const roots = new Set([1, 2]); new Map([...roots].map((item) => [remove(roots, item), item]));`,
+            `const roots = new Set([1, 2]); new Set([...roots].map((item) => item + read()));`,
+            `const bounds = [1, 2] as const; Math.max(...bounds); Math.min(...[1, 2].map(Number));`,
+            `function read(Math) { return Math.max(...unknown); } Number.max(0, 1);`,
+            `import { Array, pipe } from 'effect'; pipe(xs, Array.sort(order), Array.take(2));`,
+            `const values = [3, 1]; values.toSorted()['00'];`,
         ],
         invalid: [
+            { code: `import { Array } from 'effect';\nArray.head(Array.sort(order)(values));`, errors: [['sorted', 2]] },
+            { code: `const values = [3, 1];\nvalues.toSorted()['0'];`, errors: [['sorted', 2]] },
             {
                 code: `import { Array, pipe } from 'effect';\nArray.head(Array.sort(list, order));\npipe(list, Array.sortBy(order), Array.last);\n[a, b].toSorted(order)[0];\n[a, b].toSorted(order).at(-1);`,
                 errors: [
@@ -174,23 +270,71 @@ const CASES: Record.ReadonlyRecord<
                     ['iterator', 4],
                 ],
             },
+            {
+                code: `import { Array, pipe } from 'effect';\nArray.getSuccesses(Array.map(xs, read));\n(Array.sort(list, order) as readonly Item[])[0];\npipe(list, Array.sort(order)).at(-1);\nMath.max(...numbers);\nglobalThis.Math.min(0, ...numbers);\nMath.max(...[0, ...numbers]);`,
+                errors: [
+                    ['resultPass', 2],
+                    ['sorted', 3],
+                    ['sorted', 4],
+                    ['extreme', 5],
+                    ['extreme', 6],
+                    ['extreme', 7],
+                ],
+            },
         ],
     },
     'no-joined-key': {
-        valid: [`const id = \`\\0virtual:\${name}\`; const row = \`\${a}/\${b}\`; text.split('\\0');`],
+        valid: [
+            `const id = \`\\0virtual:\${name}\`; const row = \`\${a}/\${b}\`; text.split('\\0');`,
+            `write([field, data].join('\\0')); write(\`\${field}\\0\${data}\`);`,
+            `client.getOrInsert(\`\${page}/\${path}\`, value); const map = new Model.Map(); map.get(\`\${a}:\${b}\`);`,
+            `const prefixes = new Set(); prefixes.has(\`prefix-\${name}\`);`,
+            `const units = new Set(['kib', 'mbps']); units.has(\`\${first}\${second}\`);`,
+            `const keys = new Set(); keys.has(total + offset + ':'); keys.has('prefix:' + name);`,
+            `const table = new Map(); table.get(JSON.stringify([kind, member]));`,
+            `function f(Map) { const table = new Map(); return table.get(\`\${a}:\${b}\`); }`,
+            `import { HashMap } from 'effect'; HashMap.set(map, key, \`\${a}:\${b}\`);`,
+        ],
         invalid: [
             {
-                code: `const key = \`\${a}\\0\${b}\`;\n[a, b].join('\\0');`,
+                code: `const table = new Map(); table.get(\`\${a}\\0\${b}\`);\ntable.set([a, b].join(':'), value);`,
                 errors: [
                     ['joined', 1],
                     ['joined', 2],
                 ],
             },
+            {
+                code: `const table = new Map();\ntable.get(scope + ':' + name);\nconst held = 'base:' + scope + name; table.has(held);`,
+                errors: [
+                    ['joined', 2],
+                    ['joined', 3],
+                ],
+            },
+            {
+                code: `import { HashMap, pipe } from 'effect';\nconst key = \`\${name}:\${part}\`;\nHashMap.has(map, key); HashMap.get(map, key);\npipe(map, HashMap.get([name, part].join()));\nHashMap.get(key)(map);\nnew Set([\`\${name}\${part}\`]);\nnew Map([[\`\${name}/\${part}\`, value]]);`,
+                errors: [
+                    ['joined', 2],
+                    ['joined', 4],
+                    ['joined', 6],
+                    ['joined', 7],
+                ],
+            },
         ],
     },
     'no-range-by-last-index': {
-        valid: [`import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`],
-        invalid: [{ code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] }],
+        valid: [
+            `import { Array } from 'effect'; Array.range(1, n); Array.range(0, n);`,
+            `import { Array } from 'effect'; const n = 5; Array.range(0, n - 1); Array.range(2, 7 - 1);`,
+            `import { Array } from 'effect'; const xs = [a, b] as const; Array.range(0, xs.length - 1);`,
+            `import { Array } from 'effect'; const walk = (rows: readonly [string, ...string[]]) => Array.range(0, rows.length - 1);`,
+            `import { Array } from 'effect'; const walk = (rows: readonly string[]) => rows.length > 0 ? Array.range(0, rows.length - 1) : [];`,
+            `const Array = { range }; Array.range(0, n - 1);`,
+        ],
+        invalid: [
+            { code: `import { Array } from 'effect'; Array.range(0, n - 1);`, errors: [['range', 1]] },
+            { code: `import { range } from 'effect/Array'; range(2, finish - 1);`, errors: [['range', 1]] },
+            { code: `import { Array } from 'effect';\nconst walk = (rows: readonly [first?: string]) => Array.range(0, rows.length - 1);`, errors: [['range', 2]] },
+        ],
     },
     'no-guarded-unwrap': {
         valid: [
@@ -199,6 +343,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? true : x.value;`,
             `import { Result } from 'other'; const read = (x) => Result.isSuccess(x) ? x.success : null;`,
             `import { Option } from 'effect'; function* read(x) { return Option.isSome(x) ? yield* inspect(x.value) : 0; }`,
+            `import { Option } from 'effect'; const read = (x) => Option.isSome(x) ? inspect(x, x.value) : x;`,
+            `import { Option } from 'effect'; let value = Option.some(1); const read = Option.isSome(value) ? () => value.value : () => 0; value = Option.some(2);`,
         ],
         invalid: [
             { code: `import { Option } from 'effect';\nconst read = (x) => Option.isNone(x) ? fallback : x.value.name;`, errors: [['unwrapped', 2]] },
@@ -206,6 +352,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { isSuccess } from 'effect/Exit';\nconst read = (x) => isSuccess(x) ? f(x.value) : fallback;`, errors: [['unwrapped', 2]] },
             { code: `import { Option } from 'effect';\nconst read = (x) => Option.isSome(x) ? x.value : undefined;`, errors: [['direct', 2]] },
             { code: `import { Result } from 'effect';\nconst read = (x) => !Result.isSuccess(x) ? null : x.success;`, errors: [['direct', 2]] },
+            { code: `import { Result } from 'effect';\nconst read = (x) => Result.isFailure(x) ? null : x.success;`, errors: [['direct', 2]] },
+            { code: `import { Exit } from 'effect';\nconst read = (x) => Exit.isFailure(x) ? undefined : x.value;`, errors: [['unwrapped', 2]] },
         ],
     },
     'no-immediately-invoked-function': {
@@ -217,6 +365,8 @@ const CASES: Record.ReadonlyRecord<
             `const selected = (() => { if (done) return saved; return load(); })();`,
             `const apply = (function () { return this.value; }).call(record);`,
             `const args = (function () { return Array.from(arguments); })(1, 2);`,
+            `const result = ready && (() => { const file = open(); return read(file); })();`,
+            `const schema = { get name() { return run((() => { const text = read(); return clean(text); })()); } };`,
         ],
         invalid: [{ code: `const a = (() => 1)();`, errors: [['invoked', 1]] }],
     },
@@ -233,6 +383,8 @@ const CASES: Record.ReadonlyRecord<
             `import { NodeRuntime } from '@effect/platform-node'; export const a = 1; if (import.meta.main) { NodeRuntime.runMain(a); }`,
             `import { Effect } from 'effect'; import { NodeRuntime } from '@effect/platform-node/NodeRuntime'; export const io = 1; if (import.meta.main) { NodeRuntime.runMain(Effect.gen(function* () { return yield* Effect.succeed(io); })); }`,
             `export const Api = {\nwrite: (key: string): void => {\nif (key !== '') { store(key); }\n},\n};`,
+            `input.onEvery((item) => { if (item.ok) { report(item); } });`,
+            `host.forEach((item) => { if (item.ok) { report(item); } });`,
         ],
         invalid: [
             {
@@ -261,7 +413,9 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Effect } from 'effect';\nif (import.meta.main) { run(Effect.succeed(1)); } else { load(); }`, errors: [['effect', 2]] },
             { code: `import { Deferred } from 'effect';\nexport const choose = () => { if (Deferred.isDoneUnsafe(ready)) { return 'ready'; } return 'waiting'; };`, errors: [['value', 2]] },
             { code: `import { Deferred } from 'effect';\nregister({ onAdd: () => { if (ready()) { run(Deferred.succeed(opened, true)); } } });`, errors: [['effect', 2]] },
-            { code: `items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
+            { code: `const visit = (items: readonly Item[]) => items.forEach((item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 2]] },
+            { code: `import { Array } from 'effect';\nArray.forEach(items, (item) => {\nif (item.ok) { report(item); }\n});`, errors: [['traversal', 3]] },
+            { code: `const choose = (kind: 'file' | 'directory') => {\nswitch (kind) { case 'file': return 'open'; default: return 'walk'; }\n};`, errors: [['value', 2]] },
             { code: `function visit(run, values) { for (let i = 0; i < values.length; i++) { run(values[i]); } }`, errors: [['loop', 1]] },
             { code: `async function gather(read, n) { for (let i = 0; i < n; i++) { results.push(await read()); } }`, errors: [['loop', 1]] },
             { code: `function drain(run, n) { for (let i = 0; i < n; i++) { run(); clear(); } }`, errors: [['loop', 1]] },
@@ -277,6 +431,9 @@ const CASES: Record.ReadonlyRecord<
             `const open = (Array, source) => { const a = Array.from(input); const b = source.map(f); a.push(1); b.push(1); };`,
             `const nativeSlice = text.slice(0); nativeSlice.fill(0);`,
             `const cycle = (cycle).map(f); cycle.push(1);`,
+            `import { Array } from 'effect'; const xs = Array.fromIterable(external); xs.reverse();`,
+            `const data = [1, 2]; data[metadata] = marker;`,
+            `const rows = [1].reduce((out, n) => { out = external; out.push(n); return out; }, []);`,
         ],
         invalid: [
             {
@@ -298,8 +455,16 @@ const CASES: Record.ReadonlyRecord<
                     ['mutation', 20],
                 ],
             },
-            { code: `import { Array } from 'effect';\nconst copy = Array.fromIterable(source);\ncopy.reverse();`, errors: [['mutation', 3]] },
+            { code: `import { Array } from 'effect';\nconst copy = Array.copy(source);\ncopy.reverse();`, errors: [['mutation', 3]] },
             { code: `export const use = (items: readonly number[]) => { const copy = items.map(f); copy.reverse(); };`, errors: [['mutation', 1]] },
+            {
+                code: `const rows = [0];\nconst index = 0; rows[index]++;\nrows.length = 0;`,
+                errors: [
+                    ['indexed', 2],
+                    ['indexed', 3],
+                ],
+            },
+            { code: `const rows = [1].reduce((out, n) => {\nout.push(n);\nreturn out;\n}, []);`, errors: [['mutation', 2]] },
         ],
     },
     'no-lifted-condition': {
@@ -313,6 +478,9 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.succeed(value).pipe(Effect.filterOrFail(isValid, () => invalid));`,
             `import { Effect } from 'effect'; function* run() { yield* Effect.when(open(), Effect.succeed(count++ > 1)); }`,
             `import { Effect } from 'effect'; const result = Effect.when(use, Effect.succeed(ready));`,
+            `import { Option } from 'effect'; const defer = Option.filter(() => ready); const ready = true; defer(x);`,
+            `import { Option } from 'effect'; function read() { return Option.filter(Option.none(), () => later); const later = true; }`,
+            `import { Array } from 'effect'; Array.filter(getCursor(), () => false);`,
         ],
         invalid: [
             {
@@ -327,26 +495,42 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { constFalse, Option } from 'effect';\nOption.filter(value, constFalse);`, errors: [['ignored', 2]] },
         ],
     },
-    'prefer-if-statement': {
+    'no-discarded-branch': {
         valid: [
             `import { Array, Function, Option } from 'effect'; run(test ? act : Function.constVoid); const a = Option.map(x, act); Option.match(x, { onNone: () => skip(), onSome: act }); const run = () => Option.match(x, { onNone: () => undefined, onSome: read }); Array.match(xs, { onEmpty: () => 0, onNonEmpty: sum });`,
             `import { Function, Option } from 'effect'; const result = Option.match(x, { onNone: Function.constVoid, onSome: length }); consume(result);`,
             `import { Function } from 'effect'; const value = (empty ? Function.constVoid : read)(); consume(value);`,
             `import { Array, Function } from 'effect'; Array.match(items, { onEmpty: Function.constVoid, ...handlers });`,
             `import { Array, Function } from 'effect'; const choices = { onNone: Function.constVoid, onEmpty: initialize, onNonEmpty: read }; Array.match(items, choices);`,
+            `import { Function, Option, UndefinedOr } from 'effect'; Option.tap(value, act); Option.map(value, act); UndefinedOr.match(value, { onUndefined: Function.constVoid, onDefined: act }); (test ? Function.constVoid : act)();`,
+            `import { Array, Effect } from 'effect'; const tasks = Array.map(inputs, (id) => Effect.sync(() => write(id))); Effect.all(tasks);`,
+            `import { Effect, Option } from 'effect'; function* run() { yield* Option.match(x, { onNone: () => Effect.void, onSome: Effect.succeed }); }`,
+            `import { Effect, Option } from 'effect'; Option.tap(x, (n) => Effect.sync(() => write(n)).pipe(Effect.runSync));`,
+            `import { Effect } from 'effect'; [1, 2].forEach(async (id) => { await write(id); });`,
+            `import { Effect } from 'effect'; [1, 2].forEach((id) => { Effect.runSync(Effect.sync(() => write(id))); });`,
+            `import { Effect } from 'effect'; [1, 2].forEach((id) => { const prepare = () => Effect.sync(() => write(id)); record(prepare); });`,
         ],
         invalid: [
             {
-                code: `import { Array, Function, Option, UndefinedOr } from 'effect';\nOption.map(x, act);\nx.pipe(Option.filter(test), Option.tap(act));\nOption.match(x, { onNone: () => undefined, onSome: act });\nconst run = () => { UndefinedOr.match(x, { onUndefined: Function.constVoid, onDefined: act }); };\nArray.match(xs, { onEmpty: () => {}, onNonEmpty: act });\n(test ? Function.constVoid : () => act())();`,
+                code: `import { Array, Effect, Function, Option, Result } from 'effect';\nOption.map(x, Function.identity);\nx.pipe(Option.filter(test), Option.tap(Effect.log));\nOption.match(x, { onNone: () => undefined, onSome: () => Effect.sync(act) });\nconst held = Result.tap(x, Effect.succeed);\nArray.match(xs, { onEmpty: () => false, onNonEmpty: Function.identity });\n[1, 2].forEach((n) => Effect.sync(() => act(n)));`,
                 errors: [
-                    ['statement', 2],
-                    ['statement', 3],
-                    ['statement', 4],
-                    ['statement', 5],
-                    ['statement', 6],
-                    ['statement', 7],
+                    ['value', 2],
+                    ['effect', 3],
+                    ['effect', 4],
+                    ['effect', 5],
+                    ['value', 6],
+                    ['effect', 7],
                 ],
             },
+            { code: `import { Effect, Option } from 'effect';\nOption.tap(x, (n) => n > 0 ? Effect.sync(() => write(n)).pipe(Effect.asVoid) : Effect.void);`, errors: [['effect', 2]] },
+            { code: `import { Effect, Array } from 'effect';\nArray.forEach(Effect.log)(rows);`, errors: [['effect', 2]] },
+            { code: `import { Effect } from 'effect';\n[1, 2].forEach(() => Effect.never);`, errors: [['effect', 2]] },
+            { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => Effect.map(store(id), project));`, errors: [['effect', 2]] },
+            { code: `import { Effect } from 'effect';\nfunction write(id: number) { return Effect.sync(() => store(id)); }\n[1, 2].forEach(write);\nwatch(write);`, errors: [['effect', 3]] },
+            { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => { audit(id); return Effect.sync(() => store(id)); });`, errors: [['effect', 2]] },
+            { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => { if (id === 2) return Effect.sync(() => store(id)); });`, errors: [['effect', 2]] },
+            { code: `import { Effect } from 'effect';\n[1, 2].forEach((id) => Effect.gen(function* () { yield* store(id); }));`, errors: [['effect', 2]] },
+            { code: `import { Function, Option } from 'effect';\nvoid (audit(), Option.map(value, Function.identity) satisfies Option.Option<number>);`, errors: [['value', 2]] },
         ],
     },
     'prefer-undefined-or': {
@@ -361,16 +545,25 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { Option, pipe } from 'effect';\nconst a = pipe(value, Option.fromNullishOr, Option.getOrUndefined);`, errors: [['nullish', 2]] },
             { code: `import { Option } from 'effect';\nconst a = Option.getOrNull(Option.fromUndefinedOr(open()));`, errors: [['nullish', 2]] },
             { code: `import { Option } from 'effect';\nconst a = Option.fromUndefinedOr(value).pipe(Option.map(project), Option.getOrUndefined);`, errors: [['mapped', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.getOrElse(Option.fromUndefinedOr(value), onNone);`, errors: [['fallback', 2]] },
+            { code: `import { Option } from 'effect';\nconst a = Option.isSome(Option.fromNullishOr(value));`, errors: [['presence', 2]] },
         ],
     },
     'single-export': {
         valid: [
             `export type Entry = string; export const Entry = parse;`,
+            `export interface Issue { readonly message: string } export type Report = { readonly issues: readonly Issue[] };`,
+            `interface Reply { readonly line: string }; export type { Reply }; export const reply = () => ({ line: '' }) satisfies Reply;`,
+            `type Cause = string; type Reply = { readonly cause: Cause }; const reply = (): Reply => ({ cause: '' }); export { type Cause, reply };`,
+            `type Entry = string; const Entry = parse; export { type Entry }; export { Entry as default };`,
             `import { entry } from 'host'; export { entry }; export const run = start();`,
             `import { Context } from 'effect'; export class Cache extends Context.Service<Cache>()('Cache', { make: open }) {}`,
             `export function read(input: string): string; export function read(input: number): number; export function read(input: string | number) { return input; }`,
         ],
         invalid: [
+            { code: `export type UserId = string;\nexport interface LogReader { read(): string; }`, errors: [['second', 2]] },
+            { code: `export type Unrelated = string;\nexport function read() { return 1; }`, errors: [['second', 1]] },
+            { code: `type Item = string;\ntype Other = number;\nexport type { Item, Other };`, errors: [['second', 3]] },
             { code: `const a = 1;\nexport const b = 2;\nexport { a };`, errors: [['second', 3]] },
             { code: `import { Schema } from 'effect'; export class A extends Schema.Class<A>('A')({}) {}\nexport class B extends Schema.Opaque<B>()(Schema.Struct({})) {}`, errors: [['second', 2]] },
             {
@@ -387,6 +580,10 @@ const CASES: Record.ReadonlyRecord<
     'no-reexport': {
         valid: [`import { a } from 'x'; const b = a(); export { b };`, `import { config } from 'testing'; export default config;`, `export { ClusterDurableQueue, ClusterEntity, ClusterSingleton, ClusterWorkflow } from '@effect/platform-cloudflare/CloudflareDurableObjects';\nexport { default } from './service';`],
         invalid: [
+            { code: `import * as upstream from 'upstream';\nconst exported = upstream;\nexport default exported;`, errors: [['reexport', 3]] },
+            { code: `import * as upstream from 'upstream';\nexport const { read } = upstream;`, errors: [['reexport', 2]] },
+            { code: `import { read } from 'upstream';\nconst first = read;\nconst second = first;\nexport { second };`, errors: [['reexport', 4]] },
+            { code: `import * as upstream from 'upstream';\nexport const read = upstream.read;`, errors: [['reexport', 2]] },
             {
                 code: `export * from 'domain';\nexport * as protocol from 'wire';\nexport type * from 'types';`,
                 errors: [
@@ -411,10 +608,21 @@ const CASES: Record.ReadonlyRecord<
     },
     'no-forwarded-member': {
         valid: [
+            `export const Reflector = { get self() { return Reflector; } };`,
+            `export namespace State { export const read = () => 1; }`,
+            `const receiver = { read: () => 1 }; export const entry = { read: receiver.read };`,
+            `class Device { static read() { return 1; } } export type { Device }; export const driver = { read: Device.read };`,
+            `import { FillRule } from 'clipper2-ts'; export const Polygon = { fillRule: { nonzero: FillRule.NonZero, evenodd: FillRule.EvenOdd } as const satisfies Record<FillMode, FillRule> };`,
+            `import { Span } from 'text'; export const Kerning = { units: Span.graphemes, calibrate: (face) => calibrate(face) };`,
+            `class Device { protected static inputChannels = 4; } export class Transform extends Device { static get channels() { return Device.inputChannels; } }`,
+            `import { host } from 'sdk'; export const X = { read: host?.read };`,
             `const a = (n: number): number => (n > 0 ? a(n - 1) : 0); const X = { a, b: Owner.b } as const; export { X };`,
             `const a = 1; const X = { a, twice: a * 2 } as const; export { X };`,
             `const { A, B } = make(); const c: Set<number> = new Set(); const X = { A, B, c }; export { X };`,
             `export class Transform { readonly #device = open(); get inputChannels() { return this.#device.inputChannels; } }`,
+            `export class Transform { readonly device = open(); get channels() { return this.device.inputChannels; } set channels(value: number) { this.device.configure(value); } }`,
+            `export const Transform = { device: open(), set channels(value: number) { this.device.configure(value); }, get channels() { return this.device.inputChannels; } };`,
+            `const initial = { device: open(1), get channels() { return this.device.inputChannels; } }; export const Transform = { ...initial, device: open(2) };`,
             `export class Transform { private readonly input = open(); protected readonly output = open(); get inputChannels() { return this.input.inputChannels; } get outputChannels() { return this.output.outputChannels; } }`,
             `export class Transform { constructor(private readonly device: Device) {} get inputChannels() { return this.device.inputChannels; } }`,
             `export class Device { protected static inputChannels = 4; } export class Transform extends Device { static get inputChannels() { return Device.inputChannels; } }`,
@@ -426,12 +634,29 @@ const CASES: Record.ReadonlyRecord<
             `const __proto__ = () => 0; export const X = { __proto__ };`,
             `import { read } from 'io'; const Object = { assign: (target, defaults, handler) => handler() }; export const X = Object.assign({}, { read }, build);`,
             `import { read } from 'io'; export const X = Object.assign({}, { read }, { read: () => read(defaults) });`,
+            `import { read } from 'io'; export const X = Object.fromEntries([['read', read], ['read', () => read(defaults)]]);`,
+            `import { read } from 'io'; export const X = Object.fromEntries([['read', read], ...overrides]);`,
             `import { read } from 'io'; export const X = Object.assign({ set read(operation) { register(operation); } }, { read });`,
             `import { read } from 'io'; export class X { private static options = { read }; }`,
             `import { read } from 'io'; export const X = { read, ...overrides };`,
             `import { read } from 'io'; export const X = { set read(path: string) { use(path); }, get read() { return wrap(read); } };`,
         ],
         invalid: [
+            {
+                code: `import * as io from 'io';\nexport const X = { wrapped: (io.read as typeof io.read), io };`,
+                errors: [
+                    ['forwarded', 2],
+                    ['namespace', 2],
+                ],
+            },
+            { code: `import { read } from 'io';\nexport const X = Object.fromEntries([['read', read]]);`, errors: [['imported', 2]] },
+            {
+                code: `import * as io from 'io';\nconst dispatch = { read: io.read };\nexport const X = { attachment: [dispatch, { write: io.write }] as const };`,
+                errors: [
+                    ['forwarded', 2],
+                    ['forwarded', 3],
+                ],
+            },
             { code: `import * as io from 'io';\nexport const X = { attachment: { read: io.read } };`, errors: [['forwarded', 2]] },
             { code: `import * as io from 'io';\nexport const X = { ...io };`, errors: [['namespace', 2]] },
             { code: `import * as io from 'io';\nexport const X = Object.assign({}, io, { read: () => io.read(defaults) });`, errors: [['namespace', 2]] },
@@ -456,6 +681,8 @@ const CASES: Record.ReadonlyRecord<
                 code: `export class Transform { readonly device = open();\nget inputChannels() { return this.device.inputChannels; } }`,
                 errors: [['forwarded', 2, null]],
             },
+            { code: `export class Transform { readonly device = open();\nget channels() { return this.device.inputChannels; } }`, errors: [['forwarded', 2, null]] },
+            { code: `export const Transform = { device: open(),\nget channels() { return this.device.inputChannels; } };`, errors: [['forwarded', 2, null]] },
             {
                 code: `export class Transform { constructor(readonly device: Device) {}\nget inputChannels() { return this.device.inputChannels; } }`,
                 errors: [['forwarded', 2, null]],
@@ -479,8 +706,73 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-dropped-tracer-logger': {
-        valid: [`import { Logger } from 'effect'; Logger.layer([Logger.consoleJson]);`, `import { Logger } from 'effect'; import { NodeSdk } from '@effect/opentelemetry'; NodeSdk.layer(f); Logger.layer([Logger.consoleJson, Logger.tracerLogger]); Logger.layer([a], { mergeWithExisting: true });`],
-        invalid: [{ code: `import { Logger } from 'effect';\nimport { NodeSdk } from '@effect/opentelemetry';\nNodeSdk.layer(f);\nLogger.layer([Logger.consoleJson]);`, errors: [['dropped', 4]] }],
+        valid: [
+            `import { Logger } from 'effect'; Logger.layer([Logger.consoleJson]);`,
+            `import { Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; const telemetry = OtelTracer.layerGlobal; const consoleOnly = Logger.layer([Logger.consoleJson]); run(telemetry, consoleOnly);`,
+            `import { Layer, Logger } from 'effect'; import { NodeSdk } from '@effect/opentelemetry'; Layer.merge(NodeSdk.layer(() => ({ logRecordProcessor })), Logger.layer([Logger.consoleJson]));`,
+            `import { Layer, Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson, Logger.tracerLogger]));`,
+            `import { Layer, Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson], { mergeWithExisting: true }));`,
+            `import { Layer, Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson, ...loggerPlugins]));`,
+            `import { Layer, Logger } from 'effect'; import { OtelTracer } from '@effect/opentelemetry'; Layer.mergeAll(OtelTracer.layerGlobal, Logger.layer([]), Logger.layer([Logger.tracerLogger]));`,
+        ],
+        invalid: [
+            { code: `import { Layer, Logger } from 'effect';\nimport { OtelTracer } from '@effect/opentelemetry';\nLayer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson]));`, errors: [['dropped', 3]] },
+            { code: `import { Layer, Logger } from 'effect';\nimport { OtlpTracer } from 'effect/observability';\nconst tracer = OtlpTracer.layer(options);\nLogger.layer([]).pipe(Layer.merge(tracer));`, errors: [['dropped', 4]] },
+        ],
+    },
+    'no-tagged-enum-copy': {
+        valid: [
+            `import { Data } from 'effect'; const { Open, Closed, $match } = Data.taggedEnum<State>(); const copy = { ...Open({}) };`,
+            `import { taggedEnum } from 'effect/Data'; const cases = taggedEnum(); const named = { Start: cases.Start }; Object.assign(cases);`,
+            `import { Data } from 'effect'; const cases = Data.taggedEnum(); function read(Object) { return Object.keys(cases); }`,
+            `import { Data } from '@effect/other'; const names = { ...Data.taggedEnum() };`,
+            `import { Data } from 'effect'; const cases = Data.taggedEnum(); function use(cases) { return { ...cases }; }`,
+            `import { Data } from 'effect'; const cases = Data.taggedEnum(); Object.assign(cases, {}, null, undefined);`,
+            `import { Data } from 'effect'; const cases = Data.taggedEnum(); let source = cases; source = { Open }; const copy = { ...source };`,
+            `import { Data } from 'effect'; const cases = Data.taggedEnum(); const definition = { value: handler }; Object.defineProperty(other, 'handle', definition);`,
+        ],
+        invalid: [
+            { code: `import { Data } from 'effect'; const copy = { ...Data.taggedEnum<State>() };`, errors: [['copy', 1]] },
+            { code: `import { taggedEnum as make } from 'effect/Data'; const cases = make<State>(); const names = cases; const { Open, ...others } = names;`, errors: [['copy', 1]] },
+            {
+                code: `import * as Data from 'effect/Data'; const cases = Data.taggedEnum<State>(); Object.assign({}, cases); Object.assign(cases, helpers);`,
+                errors: [
+                    ['copy', 1],
+                    ['overwrite', 1],
+                ],
+            },
+            {
+                code: `import * as E from 'effect'; const cases = E.Data.taggedEnum<State>(); globalThis.Object['entries'](cases); Reflect.ownKeys(cases);`,
+                errors: [
+                    ['copy', 1],
+                    ['copy', 1],
+                ],
+            },
+            { code: `import { Data } from 'effect'; const cases = Data.taggedEnum<State>(); ({ ...others } = cases);`, errors: [['copy', 1]] },
+            { code: `import { Data } from 'effect';\nlet cases = Data.taggedEnum<State>();\nObject.keys(cases);`, errors: [['copy', 3]] },
+            { code: `import { Data } from 'effect';\nconst extended = Data.taggedEnum<State>() as Handlers;\nextended.handle = handler;`, errors: [['overwrite', 3]] },
+            { code: `import { Data } from 'effect';\nconst cases = Data.taggedEnum<State>();\nObject.defineProperty(cases, 'handle', { value: handler });`, errors: [['overwrite', 3]] },
+            { code: `import { Data } from 'effect';\nconst cases = Data.taggedEnum<State>();\nReflect.defineProperty(cases, 'handle', { value: handler });`, errors: [['overwrite', 3]] },
+        ],
+    },
+    'prefer-schema-tag': {
+        valid: [
+            `import { Schema, Effect } from 'effect'; Schema.Literal('A').pipe(Schema.withDecodingDefaultKey(Effect.succeed('A')));`,
+            `import { Schema, Effect } from 'effect'; Schema.Literal(value()).pipe(Schema.withConstructorDefault(Effect.succeed(value())));`,
+            `import { Schema, Effect } from 'effect'; Schema.Literal(0).pipe(Schema.withConstructorDefault(Effect.succeed(-0)));`,
+            `import { Schema, Effect } from 'effect'; Schema.Literal('A').pipe(customize, Schema.withConstructorDefault(Effect.succeed('A')));`,
+            `import { Schema } from 'effect'; Schema.Literal(true).pipe(Schema.withConstructorDefault(Effect.succeed(true)));`,
+            `import { Schema, Effect } from '@effect/other'; Schema.Literal('A').pipe(Schema.withConstructorDefault(Effect.succeed('A')));`,
+            `import { Schema } from 'effect'; import { Effect } from '@effect/other'; Schema.Literal('A').pipe(Schema.withConstructorDefault(Effect.succeed('A')));`,
+            `import { Schema, Effect } from 'effect'; Schema.Literal(1n).pipe(Schema.withConstructorDefault(Effect.succeed(1)));`,
+        ],
+        invalid: [
+            { code: `import { Schema, Effect } from 'effect'; Schema.Literal('A').pipe(Schema.withConstructorDefault(Effect.succeed('A' as const)));`, errors: [['tag', 1]] },
+            { code: `import { pipe } from 'effect'; import { Literal, withConstructorDefault } from 'effect/Schema'; import { succeed } from 'effect/Effect'; const value = 5; pipe(Literal(value), withConstructorDefault(succeed(5)), map);`, errors: [['tag', 1]] },
+            { code: `import { Schema, Effect } from 'effect'; Schema.Literal(1).pipe(Schema.withDecodingDefaultKey(Effect.succeed(1)), Schema.withConstructorDefault(Effect.succeed(1 as const)));`, errors: [['tag', 1]] },
+            { code: `import { Schema, Effect } from 'effect';\nSchema.withConstructorDefault(Effect.succeed('A' as const))(Schema.Literal('A'));`, errors: [['tag', 2]] },
+            { code: `import { Schema, Effect } from 'effect';\nconst version = 0x10n;\nSchema.Literal(version).pipe(Schema.withConstructorDefault(Effect.succeed(16n)));`, errors: [['tag', 3]] },
+        ],
     },
     'no-eager-acquire': {
         valid: [
@@ -491,6 +783,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(shared.lookup()), release);`,
             `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(new URL(address)), record);`,
             `import { Effect } from 'effect'; const scope = (Worker) => Effect.acquireRelease(Effect.succeed(new Worker(metadata)), detach);`,
+            `import { Effect } from 'effect'; import { open } from 'node:fs/promises'; Effect.acquireDisposable(Effect.promise(() => open(path)));`,
         ],
         invalid: [
             {
@@ -507,6 +800,10 @@ const CASES: Record.ReadonlyRecord<
             {
                 code: `import { Effect } from 'effect';\nimport { Worker as Thread } from 'node:worker_threads';\nconst started = new Thread(file);\nconst held = started;\nconst acquire = Effect.succeed(held);\nconst initial = acquire;\nEffect.acquireRelease(initial, terminate);`,
                 errors: [['eager', 5]],
+            },
+            {
+                code: `import { Effect } from 'effect';\nimport { open } from 'node:fs/promises';\nconst opening = open(path);\nEffect.acquireDisposable(Effect.tryPromise({ try: () => opening, catch: wrap }));`,
+                errors: [['eager', 4]],
             },
         ],
     },
@@ -529,6 +826,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.timeout(10));`,
             `import { Effect, Stream } from 'effect'; Effect.timeout(10)(Stream.runCollect(Stream.tick(0)));`,
             `import { Effect, Stream } from 'effect'; const short = Effect.timeout(10); short(Stream.runCollect(Stream.tick(0)));`,
+            `import { Effect, Stream } from 'effect'; Effect.race(Effect.succeed([]), Stream.runCollect(Stream.tick(10)));`,
+            `import { Effect, Stream } from 'effect'; Stream.tick(0).pipe(Stream.runCollect, Effect.raceFirst(Effect.fail('closed')));`,
         ],
         invalid: [
             {
@@ -565,6 +864,15 @@ const CASES: Record.ReadonlyRecord<
                     ['unbounded', 7],
                 ],
             },
+            {
+                code: `import { Effect, Schedule, Stream } from 'effect';\nStream.runCollect(Stream.repeat(Stream.tick(10), Schedule.recurs(1)));\nStream.tick(10).pipe(Stream.runCollect, Effect.race(Effect.fail('closed')));\nEffect.timeout(Effect.uninterruptible(Stream.runCollect(Stream.never)), 50);\nStream.tick(10).pipe(Stream.runCollect, Effect.raceFirst(Effect.sleep(Infinity)));`,
+                errors: [
+                    ['unbounded', 2],
+                    ['unbounded', 3],
+                    ['unbounded', 4],
+                    ['unbounded', 5],
+                ],
+            },
         ],
     },
     'no-ignored-exit-code': {
@@ -592,6 +900,7 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.scoped(Effect.forkScoped({ startImmediately: false }));`,
             `import { Effect } from 'effect'; custom.pipe(Effect.forkScoped, Effect.scoped);`,
             `import { Effect } from 'effect'; Effect.succeed(1).pipe(Effect.forkScoped({ get startImmediately() { return false; } }), Effect.scoped);`,
+            `import { Effect, Fiber } from 'effect'; const open = Effect.forkScoped(work); keep(open); Effect.scoped(Effect.flatMap(open, Fiber.join));`,
         ],
         invalid: [
             { code: `import { Effect } from 'effect';\nEffect.scoped(Effect.forkScoped(work));`, errors: [['closed', 2]] },
@@ -599,6 +908,8 @@ const CASES: Record.ReadonlyRecord<
             { code: `import { forkScoped, scoped, sync } from 'effect/Effect';\nsync(run).pipe(forkScoped, scoped);`, errors: [['closed', 2]] },
             { code: `import * as FX from 'effect/Effect';\nFX.scoped(FX.forkScoped({ startImmediately: false })(work));`, errors: [['closed', 2]] },
             { code: `import { Effect } from 'effect';\nEffect.scoped(Effect.asVoid(Effect.forkScoped(work, undefined)));`, errors: [['closed', 2]] },
+            { code: `import { Effect, Stream } from 'effect';\nconst options = { startImmediately: false } as const;\nStream.runDrain(events).pipe(Effect.forkScoped(options), Effect.as([]), Effect.scoped);`, errors: [['closed', 3]] },
+            { code: `import { Effect } from 'effect';\nconst opened = Effect.forkScoped(work);\nEffect.scoped(Effect.as(opened, 0));`, errors: [['closed', 2]] },
         ],
     },
     'no-ineffective-retry-limit': {
@@ -649,7 +960,12 @@ const CASES: Record.ReadonlyRecord<
         ],
     },
     'no-nested-run': {
-        valid: [`import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`],
+        valid: [
+            `import { Effect } from 'effect'; host.on('x', () => Effect.runFork(run)); Effect.runPromise(Effect.gen(function* () { yield* run; }));`,
+            `import { Effect, Stream } from 'effect'; Effect.succeed(() => Effect.runSync(run)); Effect.as(run, { handler: () => Effect.runFork(run) }); Stream.make(() => Effect.runFork(run));`,
+            `import { Effect } from 'effect'; Effect.succeed({ run() { return Effect.runFork(task); } });`,
+            `import { Effect, Queue, Ref } from 'effect'; Queue.offer(queue, () => Effect.runFork(task)); Ref.make(() => Effect.runFork(task));`,
+        ],
         invalid: [
             {
                 code: `import { Effect, Stream } from 'effect';\nEffect.map(a, () => Effect.runSync(b));\nEffect.tryPromise({ try: () => Effect.runPromise(b), catch: f });\nStream.map(s, () => Effect.runFork(b));`,
@@ -659,13 +975,34 @@ const CASES: Record.ReadonlyRecord<
                     ['nested', 4],
                 ],
             },
+            {
+                code: `import { Effect, SynchronizedRef, TxRef } from 'effect';\nSynchronizedRef.modify(state, () => Effect.runSync(task));\nTxRef.update(state, () => Effect.runSync(compute));`,
+                errors: [
+                    ['nested', 2],
+                    ['nested', 3],
+                ],
+            },
         ],
     },
     'no-piped-uninterruptible-fork': {
-        valid: [`import { Effect } from 'effect'; Effect.forkChild(run, { uninterruptible: true }); Effect.uninterruptible(run).pipe(Effect.map(f));`],
+        valid: [
+            `import { Effect } from 'effect'; Effect.forkChild(run, { uninterruptible: true }); Effect.uninterruptible(run).pipe(Effect.map(f));`,
+            `import { Effect } from 'effect'; Effect.runPromise(Effect.uninterruptible(run)); Effect.runFork(Effect.uninterruptible(run));`,
+            `import { Effect } from 'effect'; Effect.forkChild(Effect.uninterruptible(run), { startImmediately: true });`,
+            `import { Effect } from 'effect'; Effect.forkIn(scope, { startImmediately: true })(Effect.uninterruptible(run));`,
+            `import { Effect } from 'effect'; run.pipe(Effect.uninterruptible, Effect.forkChild(options));`,
+            `import { Effect } from 'effect'; const options = { startImmediately: true } as const; run.pipe(Effect.uninterruptible, Effect.forkChild(options));`,
+        ],
         invalid: [
             {
                 code: `import { Effect } from 'effect';\nEffect.forkChild(Effect.uninterruptible(run));\nrun.pipe(Effect.uninterruptible, Effect.forkDetach);`,
+                errors: [
+                    ['late', 2],
+                    ['late', 3],
+                ],
+            },
+            {
+                code: `import { Effect } from 'effect';\nEffect.forkIn(scope, { startImmediately: false })(Effect.uninterruptible(run));\nrun.pipe(Effect.uninterruptible, Effect.forkIn(scope));`,
                 errors: [
                     ['late', 2],
                     ['late', 3],
@@ -748,6 +1085,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));`,
             `import { Effect } from 'effect'; Effect.promise(() => watchSdk()).pipe(Effect.timeout('2 seconds'));`,
             `import { Effect } from 'effect'; Effect.promise((signal) => fetch(new Request('https://example.test', { signal }), { signal: undefined })).pipe(Effect.timeout(100));`,
+            `import { Effect } from 'effect'; import { promises } from 'node:fs'; function raw(signal: AbortSignal) { return promises.readFile(path, { signal }); } Effect.promise(raw);`,
+            `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));`,
         ],
         invalid: [
             {
@@ -784,6 +1123,16 @@ const CASES: Record.ReadonlyRecord<
                     ['timeout', 6],
                 ],
             },
+            {
+                code: `import { Effect } from 'effect';\nimport { promises } from 'node:fs';\nimport { scheduler } from 'node:timers/promises';\nfunction raw() { return promises.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise(() => scheduler.wait(50));\nEffect.raceFirst(Effect.succeed('stop'), Effect.promise(() => fetch('https://example.test', { signal: external })));`,
+                errors: [
+                    ['dropped', 4],
+                    ['dropped', 6],
+                    ['timeout', 7],
+                ],
+            },
+            { code: `import { Effect } from 'effect';\nEffect.promise((signal) => { observe(signal); return fetch('https://example.test', { signal: new AbortController().signal }); }).pipe(Effect.timeout(100));`, errors: [['timeout', 2]] },
+            { code: `import { Effect } from 'effect';\nEffect.promise((signal) => fetch('https://example.test', { signal: (observe(signal), external) })).pipe(Effect.timeout(100));`, errors: [['timeout', 2]] },
         ],
     },
     'error-class-name': {
@@ -857,6 +1206,10 @@ const CASES: Record.ReadonlyRecord<
             `import { Schema } from 'effect'; const Spec = Schema.Struct({}); type Row = typeof Spec.Type; const copy = (row: Row): Row => row;`,
             `import { Schema } from 'effect'; class Row extends Schema.Opaque<number>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }`,
             `import { Schema } from 'effect'; class Owner extends Schema.Opaque<Owner>()(Schema.Struct({})) { static readonly Names = Schema.Struct({}); } type Name = typeof Owner.Names.Type; export type { Name };`,
+            `import { Schema } from 'effect'; const Row = Schema.Struct({}); type Input = typeof Row.Type; const read = (Row: string, row: Input) => row;`,
+            `import { Schema } from 'effect'; const Row = Schema.Struct({ key: Schema.String }); type Input = typeof Row.Type; export interface Nested extends Input { readonly extra: string }`,
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: defaultField(this) })) {} export class Owner { static readonly Row = Row; }`,
+            `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({ key: read() })) {} initialize(); export class Owner { static readonly Row = Row; }`,
         ],
         invalid: [
             {
@@ -869,6 +1222,8 @@ const CASES: Record.ReadonlyRecord<
             },
             { code: `import { Schema } from 'effect';\nclass Owner { static readonly Row = Schema.Struct({}); }\ntype Input = typeof Owner.Row.Type;\nconst read = (row: Input) => row;`, errors: [['paired', 3]] },
             { code: `import { Schema } from 'effect';\nconst Model = Schema.Struct({}).annotate({});\ntype Input = typeof Model.Type;\nconst read = (row: Input) => row;`, errors: [['paired', 3]] },
+            { code: `import { Schema } from 'effect';\nconst Modes = Schema.Literals(['left', 'right']);\ntype Modes = (typeof Modes)['Type'];\nconst left = Modes.make('left');\nconst right = Modes.make('right');\nexport const read = (mode: Modes) => mode === left ? right : left;`, errors: [['paired', 3]] },
+            { code: `import { Schema } from 'effect';\nconst Row = Schema.TaggedUnion({ Data: { id: Schema.String } });\ntype Event = typeof Row.cases.Data.Type;\nexport const read = (row: Event) => row.id;`, errors: [['paired', 3]] },
         ],
     },
     'no-asserted-row-type': {
@@ -879,7 +1234,11 @@ const CASES: Record.ReadonlyRecord<
             `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.SqlClient) => ((sql) => sql.unsafe<{ a: number }>('select 1'))(other);`,
             `import { SqlClient } from 'effect/sql'; SqlClient.SqlClient.use((service) => other.unsafe<{ a: number }>('select 1'));`,
             `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.SqlClient) => sql.unsafe<object>('select 1');`,
+            `import type { SqlClient, SqlConnection } from 'effect/sql'; const select = (sql: SqlClient.SqlClient) => sql.unsafe<SqlConnection.Row>('select 1');`,
+            `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.SqlClient) => sql.unsafe<{ readonly [column: string]: unknown }>('select 1');`,
             `import { SqlClient } from 'effect/sql'; SqlClient.SqlClient.use((service) => { service = substitute; return service.unsafe<{ a: number }>('select 1'); });`,
+            `import { Statement } from 'other'; Statement.statement<{ a: number }>(acquire, compiler, strings, params, attributes, undefined);`,
+            `import type { SqlClient } from 'effect/sql'; const select = (sql: SqlClient.Base | Other) => sql.unsafe<{ a: number }>('select 1');`,
         ],
         invalid: [
             { code: `import type { SqlClient } from 'effect/sql';\nconst select = (sql: SqlClient.SqlClient) => sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
@@ -888,6 +1247,13 @@ const CASES: Record.ReadonlyRecord<
             { code: `import type * as Sql from 'effect/sql';\nconst select = (sql: Sql.SqlClient.Base) => sql<{ a: number }>\`select 1\`;`, errors: [['asserted', 2]] },
             { code: `import { Context } from 'effect'; import { SqlClient } from 'effect/sql';\nContext.get(context, SqlClient.SqlClient).unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
             { code: `import type { SqlClient } from 'effect/sql';\nconst sql: SqlClient.SqlClient = make();\nsql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 3]] },
+            { code: `import type { SqlClient } from 'effect/sql';\nconst select = (sql: SqlClient.Base & Config, strings: TemplateStringsArray) => sql<{ a: number }>(strings);`, errors: [['asserted', 2]] },
+            { code: `import { Statement } from 'effect/sql';\nStatement.statement<{ a: number }>(acquire, compiler, strings, params, attributes, undefined);`, errors: [['asserted', 2]] },
+            { code: `import { SqlClient } from 'effect/sql';\nSqlClient.SqlClient.useSync((sql) => sql.safe.withoutTransforms().unsafe<{ a: number }>('select 1'));`, errors: [['asserted', 2]] },
+            { code: `import { Effect } from 'effect'; import { SqlClient } from 'effect/sql';\nEffect.gen(function* () { const [other, sql] = yield* Effect.all([Other, SqlClient.SqlClient]); return sql.unsafe<{ a: number }>('select 1'); });`, errors: [['asserted', 2]] },
+            { code: `import type { SqliteClient } from '@effect/sql-sqlite-node';\nconst select = (sql: SqliteClient.SqliteClient) => sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
+            { code: `import type { SqliteClient } from '@effect/sql-sqlite-node/SqliteClient';\nconst select = (sql: SqliteClient) => sql.unsafe<{ a: number }>('select 1');`, errors: [['asserted', 2]] },
+            { code: `import { Effect } from 'effect'; import { SqlClient } from 'effect/sql';\nEffect.gen(function* () { const { database: sql } = yield* Effect.all({ database: SqlClient.SqlClient }); return sql.unsafe<{ a: number }>('select 1'); });`, errors: [['asserted', 2]] },
         ],
     },
     'no-readonly-wrapper': {
@@ -899,11 +1265,17 @@ const CASES: Record.ReadonlyRecord<
             `type A = Readonly<{ consume(value: string): void }>;`,
             `type A = Readonly<{ (): string; a: string }>; type B = Readonly<{ new (): string }>;`,
             `type A = Readonly<{ get value(): string }>;`,
+            `type A<T> = Readonly<T[] | number[]>;`,
         ],
         invalid: [
             { code: `type A = Readonly<{ a: string; readonly b: number }>;`, errors: [['wrapped', 1]], output: `type A = { readonly a: string; readonly b: number };` },
             { code: `type A = Readonly<{ [key: string]: string; flag?: string }>;`, errors: [['wrapped', 1]], output: `type A = { readonly [key: string]: string; readonly flag?: string };` },
             { code: `type A = Readonly</* Derived */ { a: string }>;`, errors: [['wrapped', 1]] },
+            { code: `type Words = Readonly<string[]>;`, errors: [['sequence', 1]], output: `type Words = readonly string[];` },
+            { code: `type Word = Readonly<[first: string, ...rest: string[]]>[];`, errors: [['sequence', 1]], output: `type Word = (readonly [first: string, ...rest: string[]])[];` },
+            { code: `type Word = Readonly<string[]>[number];`, errors: [['sequence', 1]], output: `type Word = (readonly string[])[number];` },
+            { code: `type Word = Readonly</* Retained */ string[]>;`, errors: [['sequence', 1]] },
+            { code: `type Word = Readonly<readonly [string, number]>[];`, errors: [['sequence', 1]], output: `type Word = (readonly [string, number])[];` },
         ],
     },
     'no-unchecked-type-predicate': {
@@ -913,6 +1285,8 @@ const CASES: Record.ReadonlyRecord<
             `function is<A>(this: { test: (input: unknown) => input is A }, input: unknown): input is A { return this.test(input); }`,
             `const is = <A extends never>(value: unknown): value is A => false;`,
             `declare function is<A>(value: unknown): value is A;`,
+            `const is = <A, Items extends readonly A[]>(items: Items, value: unknown): value is A => items.some((item) => Object.is(item, value));`,
+            `const is = <A>(input: A | undefined): input is A => input !== undefined;`,
         ],
         invalid: [
             { code: `const is = <A>(value: unknown): value is A => value !== null;`, errors: [['unchecked', 1]] },
@@ -920,6 +1294,10 @@ const CASES: Record.ReadonlyRecord<
             { code: `function check<A extends string>(value: unknown): asserts value is A { if (typeof value !== 'string') throw new Error(); }`, errors: [['unchecked', 1]] },
             { code: `const is = <A>(value: unknown, witness: readonly A[]): value is A => typeof value === 'string';`, errors: [['unchecked', 1]] },
             { code: `function is<A>(value: unknown, witness: readonly A[]): value is A { type Witness = typeof witness; return typeof value === 'string'; }`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown | A): value is A => typeof value === 'string';`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown, items: readonly A[]): value is A => items.length > 0 && typeof value === 'string';`, errors: [['unchecked', 1]] },
+            { code: `const is = <A>(value: unknown, items: readonly A[]): value is A => (void items, typeof value === 'string');`, errors: [['unchecked', 1]] },
+            { code: `function is<A>(this: { test: (input: unknown) => input is A }, input: unknown): input is A { return typeof input === 'string'; }`, errors: [['unchecked', 1]] },
         ],
     },
     'no-eval-worker': {
@@ -928,10 +1306,17 @@ const CASES: Record.ReadonlyRecord<
             `const open = (Worker, source) => new Worker(source, { eval: true });`,
             `const open = (URL, blob) => new SharedWorker(URL.createObjectURL(blob));`,
             `import { Worker } from 'node:worker_threads'; new Worker(path, { eval: true, ...options, eval: false });`,
+            `const bundle = await response.blob(); new Worker(URL.createObjectURL(bundle));`,
+            `const bundle = new Blob([await response.arrayBuffer()]); new Worker(URL.createObjectURL(bundle));`,
+            `import { Worker } from 'node:worker_threads'; new Worker(new URL('./worker.mts', import.meta.url), { eval: 0 });`,
         ],
         invalid: [
             { code: `import { Worker as Thread } from 'node:worker_threads'; new Thread(source, { eval: true });`, errors: [['evaluated', 1]] },
             { code: `new globalThis.SharedWorker(new URL('data:text/javascript,0'));`, errors: [['evaluated', 1]] },
+            { code: `new Worker(new URL(URL.createObjectURL(new Blob(['self.close()']))));`, errors: [['evaluated', 1]] },
+            { code: `import { Worker } from 'node:worker_threads'; import { URL } from 'node:url'; new Worker(URL.parse('data:text/javascript,0')!);`, errors: [['evaluated', 1]] },
+            { code: 'new Worker(`data:text/javascript,${encodeURIComponent(body)}`);', errors: [['evaluated', 1]] },
+            { code: `import * as threads from 'worker_threads'; new threads.Worker(source, { eval: 1 });`, errors: [['evaluated', 1]] },
         ],
     },
     'no-render-intl-allocation': {
@@ -943,6 +1328,8 @@ const CASES: Record.ReadonlyRecord<
             `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => subscribe(() => new Intl.NumberFormat('en')) });`,
             `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(new Intl.Locale(h.props.locale).language) });`,
             `import { Html } from 'effect/ui/html'; const cache = new WeakMap(); Html.component('a').make({ view: (h) => cache.getOrInsertComputed(h.props.settings, ({ locale }) => new Intl.NumberFormat(locale)) });`,
+            `import { Html } from 'effect/ui/html'; const fmt = new Intl.NumberFormat('en'); function render(h) { return h.span(fmt.format(1)); } const builder = Html.component('a'); builder.make({ view: render });`,
+            `import { Html } from 'effect/ui/html'; const render = () => new Intl.NumberFormat('en'); const spec = { view: render }; spec.view = other; Html.component('a').make(spec);`,
         ],
         invalid: [
             {
@@ -990,6 +1377,14 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst format = Function.memoize((options) => new Intl.NumberFormat('en', options));\nHtml.component('a').make({ view: () => format({ style: 'percent' }) });`,
                 errors: [['allocated', 2]],
             },
+            { code: `import { Html } from 'effect/ui/html';\nconst Format = globalThis.Intl.NumberFormat;\nconst render = (h) => h.span(new Format().format(1));\nconst spec = { view: render };\nconst builder = Html.component('a'); builder.make(spec);`, errors: [['allocated', 3]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst render = (values: readonly number[]) => values.map((value) => new Intl.NumberFormat('de').format(value));\nHtml.component('amounts').make({ view: render });`, errors: [['allocated', 2]] },
+            { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ text: p.part((b) => b.title(new Intl.NumberFormat('en').format(1))) }) });`, errors: [['allocated', 2]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst cache = new WeakMap();\nHtml.component('a').make({ view: (h) => cache.getOrInsertComputed(new Intl.Locale(h.props.locale), (locale) => new Intl.NumberFormat(locale)) });`, errors: [['allocated', 3]] },
+            {
+                code: `import { Function } from 'effect'; import { Html } from 'effect/ui/html';\nconst render = (options) => {\nconst format = Function.memoize((key) => new Intl.NumberFormat('en', key));\nreturn format(options);\n};\nHtml.component('a').make({ view: (h) => render(h.props.options) });`,
+                errors: [['allocated', 3]],
+            },
         ],
     },
     'no-undetached-listener': {
@@ -1007,6 +1402,8 @@ const CASES: Record.ReadonlyRecord<
             `const listen = (handle) => { const same = handle; window.addEventListener('focus', same); return () => window.removeEventListener('focus', handle); };`,
             `import proc from 'node:process'; const listen = (handler) => { proc.on('exit', handler); return () => process.off('exit', handler); };`,
             `const host = window; const listen = (handler) => { host.addEventListener('focus', handler); return () => self.removeEventListener('focus', handler); };`,
+            `const listen = (handler) => { navigation.addEventListener('navigate', handler); return () => window.navigation.removeEventListener('navigate', handler); };`,
+            `import * as p from 'node:process'; const listen = (handle) => { p.default.on('exit', handle); return () => process.off('exit', handle); };`,
         ],
         invalid: [
             {
@@ -1059,6 +1456,10 @@ const CASES: Record.ReadonlyRecord<
                 code: `const listen = () => {\nconst controller = new AbortController();\nvoid controller.abort;\nwindow.addEventListener('focus', handle, { signal: controller.signal });\n};`,
                 errors: [['attached', 4]],
             },
+            { code: `window.removeEventListener('blur', () => refresh());`, errors: [['unmatched', 1]] },
+            { code: `const listen = () => globalThis.visualViewport?.addEventListener('resize', refresh);`, errors: [['attached', 1]] },
+            { code: `import * as p from 'node:process';\nconst listen = () => p.default.prependListener('exit', stop);`, errors: [['attached', 2]] },
+            { code: `window.removeEventListener('focus', stable);\nexport const install = () => window.addEventListener('focus', stable);`, errors: [['attached', 2]] },
         ],
     },
     'pure-ui-callback': {
@@ -1069,6 +1470,11 @@ const CASES: Record.ReadonlyRecord<
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: (h, model) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: model.id }) }])) });`,
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ parts: (p, model) => { const active = model.id; return { root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: active }) }]))) }; } });`,
             `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: function (h) { return h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: this.close() }])); } });`,
+            `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => ({ _tag: 'Opened', url: document.location.href })) });`,
+            `import { Html } from 'effect/ui/html'; const spec = { view: () => document.title, ...other }; Html.component('a').make(spec);`,
+            `import { Html } from 'effect/ui/html'; const view = () => document.title; const spec = { view }; spec.view = other; Html.component('a').make(spec);`,
+            `import { Effect } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => Effect.runSyncWith(ctx)(task)) });`,
+            `import { Effect } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(String(typeof Effect.runSync)) });`,
         ],
         invalid: [
             {
@@ -1098,26 +1504,46 @@ const CASES: Record.ReadonlyRecord<
                 code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])) });`,
                 errors: [['shortcuts', 3]],
             },
+            {
+                code: `import { Html } from 'effect/ui/html';\nfunction read() { return globalThis.document.title; }\nconst spec = { view: () => read(), update: { Press: () => Date.now() } };\nconst builder = Html.component('a'); builder.make(spec);`,
+                errors: [
+                    ['global', 2],
+                    ['ambient', 3],
+                ],
+            },
+            { code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ parts: (p) => ({ header: p.part((b) => b.title(document.title)) }) });`, errors: [['global', 2]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst draw = () => Array.from([1], () => Math.random());\nHtml.component('a').make({ view: draw });`, errors: [['ambient', 2]] },
+            { code: `import { Html } from 'effect/ui/html';\nconst draw = (rows: readonly string[]) => rows.map(() => Date.now());\nHtml.component('a').make({ view: draw });`, errors: [['ambient', 2]] },
+            { code: `import { Effect } from 'effect'; import { Html } from 'effect/ui/html';\nconst run = Effect.runSyncWith(ctx);\nHtml.component('a').make({ update: { Save: () => run(task) } });`, errors: [['run', 3]] },
         ],
     },
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-Object.assign(RuleTester, { describe, it });
+RuleTester.describe = (name, cases) => {
+    describe(name, () => {
+        cases();
+    });
+};
+RuleTester.it = it;
 const tester = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } });
-Record.toEntries(
-    Record.intersection(plugin.rules, CASES, (rule, { valid, invalid }) => ({
-        rule,
+Record.toEntries(CASES).forEach(([name, { valid, invalid }]) => {
+    const rule = plugin.rules[name];
+    ok(rule !== undefined, `Oxlint cannot load the registered Taraz rule ${name}`);
+    tester.run(name, rule, {
         valid: [...valid],
         invalid: invalid.map(({ code, errors, output = null }) => ({ code, output, errors: errors.map(([messageId, line, suggestions]) => ({ messageId, line, ...(suggestions === undefined ? {} : { suggestions }) })) })),
-    })),
-).forEach(([name, { rule, ...cases }]) => tester.run(name, rule, cases));
-
-describe('rule set', () => {
-    it('turns every rule of the plugin on as an error from one absolute plugin path', () => {
-        expect(new Set(Record.keys(CASES))).toStrictEqual(new Set(Record.keys(plugin.rules)));
-        expect(Record.keys(plugin.rules).map((name) => config.rules[`${plugin.meta.name}/${name}`])).toStrictEqual(Record.keys(plugin.rules).map(() => 'error'));
-        expect(config.jsPlugins.map(isAbsolute)).toStrictEqual([true]);
     });
+});
+
+it('loads the exported Oxlint config and enables every specified Taraz rule as an error', () => {
+    const oxlint = fileURLToPath(new URL('bin/oxlint', import.meta.resolve('oxlint/package.json')));
+    const config = fileURLToPath(import.meta.resolve('oxlint-plugin-taraz/plugin.config'));
+    const output = execFileSync(process.execPath, [oxlint, '--config', config, '--print-config'], { encoding: 'utf-8' });
+    const printed = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ jsPlugins: Schema.Array(Schema.String), rules: Schema.Record(Schema.String, Schema.Unknown) })))(output);
+    const expected = Record.fromIterableWith(Record.keys(CASES), (name) => [`taraz/${name}`, 'deny']);
+
+    expect(printed.jsPlugins).toStrictEqual([fileURLToPath(import.meta.resolve('oxlint-plugin-taraz'))]);
+    expect(Record.filter(printed.rules, (_, rule) => rule.startsWith('taraz/'))).toStrictEqual(expected);
 });

@@ -15,7 +15,7 @@ Mapping method returns a source member path, map the property.
 
 ## [02]-[REFUSES]
 
-Declare a source member path through `MapProperty` when an explicit member mapping only reads that path. Keep mappings used by type pair.
+Use `MapProperty` when an explicit whole-source mapping reads a member path of the type and nullability the target expects. The diagnostic follows local bindings back to the input and shows the full member path. Keep mappings that change null handling, apply a conversion, or serve as the default for a type pair.
 
 ## [03]-[MESSAGE]
 

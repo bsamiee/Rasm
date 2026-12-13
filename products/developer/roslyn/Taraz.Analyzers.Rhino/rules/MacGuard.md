@@ -17,6 +17,8 @@ macOS-breaking member outside a platform guard, guard or replace it.
 
 Members that break Rhino on macOS run after a platform test that excludes macOS, or in members and assemblies whose platform attributes exclude it.
 
+`RhinoDoc.Open` and `RhinoDoc.OpenInteractive` can return null while macOS is still opening a document window. Await readiness for the requested document before treating that null as a failure. `RhinoDoc.EndOpenDocumentInitialViewUpdate` signals that the document's initial views are ready, and `RhinoDoc.OpenHeadless` opens a document without views.
+
 ## [03]-[MESSAGE]
 
 Diagnostics fill each numbered placeholder with the code the finding names:

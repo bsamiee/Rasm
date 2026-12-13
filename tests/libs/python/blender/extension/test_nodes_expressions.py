@@ -5,7 +5,7 @@ from typing import Annotated
 
 import bpy
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.blender import nodes
 from rasm.blender.data import Identity
@@ -50,13 +50,13 @@ def _quadratic(x: nodes.Expr, a: float = 2.0, b: float = -3.0, c: float = 1.5) -
 
 def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(identity: Identity) -> None:
     """`Expr` arithmetic, comparisons, vectors, colors, and NaN-safe `where` match exact NumPy evaluation over asymmetric inputs."""
-    rng = np.random.default_rng(7)
-    xs = rng.uniform(-3.0, 3.0, size=32).astype(np.float32)
-    ys = rng.uniform(0.25, 4.0, size=32).astype(np.float32)
+    rng = numpy.random.default_rng(7)
+    xs = rng.uniform(-3.0, 3.0, size=32).astype(numpy.float32)
+    ys = rng.uniform(0.25, 4.0, size=32).astype(numpy.float32)
     ys[::3] = xs[::3]
     ys[ys == 0.0] = 1.0
-    vecs = rng.uniform(-2.0, 2.0, size=(32, 3)).astype(np.float32)
-    gate_arr = (xs > 0.0).astype(np.float32)
+    vecs = rng.uniform(-2.0, 2.0, size=(32, 3)).astype(numpy.float32)
+    gate_arr = (xs > 0.0).astype(numpy.float32)
 
     x = nodes.column("x")
     y = nodes.column("y")
@@ -65,7 +65,7 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
 
     poly = (x * y - (x + 2.0) / y) + (abs(x) % 1.5) - (-x)
     vec_out = (v * 2.0 + (1.0, -0.5, 0.25))["X"] + nodes.vector("DOT_PRODUCT", v, (0.5, -1.0, 2.0))
-    safe_branch = nodes.where(g, nodes.math("LOGARITHM", nodes.math("MAXIMUM", x, 0.0), np.e), nodes.math("SQRT", nodes.math("MAXIMUM", -x, 0.0)))
+    safe_branch = nodes.where(g, nodes.math("LOGARITHM", nodes.math("MAXIMUM", x, 0.0), numpy.e), nodes.math("SQRT", nodes.math("MAXIMUM", -x, 0.0)))
     nan_dropped = nodes.where(g, x * 2.0, 1.0 / (g - g))
     vec_where = nodes.where(g, v * 2.0, v * -1.0)
     eq_expr = nodes.equal(x, y)
@@ -77,25 +77,25 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
         nodes.sampled(identity, {"x": xs, "y": ys, "v": vecs, "g": gate_arr}, poly, vec_out, safe_branch, nan_dropped, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
     )
 
-    np.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + np.mod(np.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_vec, (vecs[:, 0] * 2.0 + 1.0) + (vecs[:, 0] * 0.5 - vecs[:, 1] + vecs[:, 2] * 2.0), rtol=1e-4, atol=1e-5)
-    expected_safe = np.where(xs > 0.0, np.log(np.maximum(xs, 1e-30)), np.sqrt(np.maximum(-xs, 0.0)))
-    np.testing.assert_allclose(out_safe, expected_safe, rtol=1e-4, atol=1e-5)
-    assert np.all(np.isfinite(out_nan))
-    np.testing.assert_allclose(out_nan[xs > 0.0], (xs * 2.0)[xs > 0.0], rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_vwhere, np.where(xs[:, None] > 0.0, vecs * 2.0, -vecs), rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_eq, (xs == ys).astype(np.float32), atol=1e-6)
-    np.testing.assert_allclose(out_mix, 0.75 * xs + 0.25 * ys, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_sw, np.where(xs > 0.0, ys, xs), atol=1e-6)
-    np.testing.assert_allclose(out_col, np.stack([xs, ys, xs + ys, np.full_like(xs, 0.5)], axis=-1), rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_vec, (vecs[:, 0] * 2.0 + 1.0) + (vecs[:, 0] * 0.5 - vecs[:, 1] + vecs[:, 2] * 2.0), rtol=1e-4, atol=1e-5)
+    expected_safe = numpy.where(xs > 0.0, numpy.log(numpy.maximum(xs, 1e-30)), numpy.sqrt(numpy.maximum(-xs, 0.0)))
+    numpy.testing.assert_allclose(out_safe, expected_safe, rtol=1e-4, atol=1e-5)
+    assert numpy.all(numpy.isfinite(out_nan))
+    numpy.testing.assert_allclose(out_nan[xs > 0.0], (xs * 2.0)[xs > 0.0], rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_vwhere, numpy.where(xs[:, None] > 0.0, vecs * 2.0, -vecs), rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_eq, (xs == ys).astype(numpy.float32), atol=1e-6)
+    numpy.testing.assert_allclose(out_mix, 0.75 * xs + 0.25 * ys, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_sw, numpy.where(xs > 0.0, ys, xs), atol=1e-6)
+    numpy.testing.assert_allclose(out_col, numpy.stack([xs, ys, xs + ys, numpy.full_like(xs, 0.5)], axis=-1), rtol=1e-4, atol=1e-5)
 
 
 def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: Identity) -> None:
     """Matrix composition/inversion/transform, `EXPRESSIONS` Array-API functions, `menus` multi-output switch, and `@grouped` match NumPy."""
-    pts = np.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=np.float32)
-    angles = np.array([-0.8, 0.0, 0.9], dtype=np.float32)
+    pts = numpy.array([[1.0, 2.0, 3.0], [-2.0, 0.5, 4.0], [0.0, -3.0, 1.5]], dtype=numpy.float32)
+    angles = numpy.array([-0.8, 0.0, 0.9], dtype=numpy.float32)
 
-    m_vals = np.array([[2.0, 0.5, 0.0, 1.0], [-0.5, 1.5, 0.2, -2.0], [0.0, 0.3, 3.0, 0.5], [0.0, 0.0, 0.0, 1.0]], dtype=np.float64)
+    m_vals = numpy.array([[2.0, 0.5, 0.0, 1.0], [-0.5, 1.5, 0.2, -2.0], [0.0, 0.3, 3.0, 0.5], [0.0, 0.0, 0.0, 1.0]], dtype=numpy.float64)
     mat_expr = nodes.matrix({(r + 1, c + 1): float(m_vals[r, c]) for r in range(4) for c in range(4)})
     inv_expr = nodes.inverted(mat_expr)
     prod_expr = nodes.composed(inv_expr, mat_expr)
@@ -104,7 +104,7 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     a = nodes.column("a")
     xf_p = nodes.transformed(p, mat_expr)
     rt_p = nodes.transformed(xf_p, inv_expr)
-    dir_p = nodes.directed(p, mat_expr)
+    dir_p = nodes.transformed(p, mat_expr, kind=bpy.types.FunctionNodeTransformDirection)
     diag = nodes.xyz(nodes.cell(prod_expr, 1, 1), nodes.cell(prod_expr, 2, 2), nodes.cell(prod_expr, 3, 3))
 
     api_expr = (
@@ -123,15 +123,15 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(nodes.sampled(identity, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, sel_first, sel_second, grp_out))
 
     expected_xf = (pts @ m_vals[:3, :3].T) + m_vals[:3, 3]
-    np.testing.assert_allclose(out_xf, expected_xf, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_rt, pts, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_dir, pts @ m_vals[:3, :3].T, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_diag, np.ones((3, 3)), atol=1e-5)
-    expected_api = 1.0 + np.exp2(angles) - np.log(np.exp2(angles)) + (angles <= 0.0) + (angles >= 0.0)
-    np.testing.assert_allclose(out_api, expected_api, rtol=1e-4, atol=1e-5)
-    np.testing.assert_allclose(out_m1, np.full(3, 30.0), atol=1e-6)
-    np.testing.assert_allclose(out_m2, np.full(3, 40.0), atol=1e-6)
-    np.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_xf, expected_xf, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_rt, pts, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_dir, pts @ m_vals[:3, :3].T, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_diag, numpy.ones((3, 3)), atol=1e-5)
+    expected_api = 1.0 + numpy.exp2(angles) - numpy.log(numpy.exp2(angles)) + (angles <= 0.0) + (angles >= 0.0)
+    numpy.testing.assert_allclose(out_api, expected_api, rtol=1e-4, atol=1e-5)
+    numpy.testing.assert_allclose(out_m1, numpy.full(3, 30.0), atol=1e-6)
+    numpy.testing.assert_allclose(out_m2, numpy.full(3, 40.0), atol=1e-6)
+    numpy.testing.assert_allclose(out_grp, 2.0 * angles * angles - 3.0 * angles + 1.5, rtol=1e-4, atol=1e-5)
 
 
 def test_fielded_and_decoded_roundtrip_nested_structs_enums_and_refuse_invalid() -> None:

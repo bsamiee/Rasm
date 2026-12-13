@@ -3,9 +3,11 @@ import { Record, Schema } from 'effect';
 import type { Config } from 'stylelint';
 import { blinkCompositorTraps } from '#/rules/blink-compositor-traps';
 import { gridMinmax } from '#/rules/grid-minmax';
+import { noDuplicateRuleBodies } from '#/rules/no-duplicate-rule-bodies';
 import { noLogicalPhysicalTranslate } from '#/rules/no-logical-physical-translate';
 import { noNestedCalc } from '#/rules/no-nested-calc';
 import { noRawTokenLiterals } from '#/rules/no-raw-token-literals';
+import { noRedundantReferences } from '#/rules/no-redundant-references';
 import { noRepeatedIfExpression } from '#/rules/no-repeated-if-expression';
 import { noUnknownReferences } from '#/rules/no-unknown-references';
 import { noVariantLadder } from '#/rules/no-variant-ladder';
@@ -18,7 +20,24 @@ import { shadowDomUnits } from '#/rules/shadow-dom-units';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const plugins = [blinkCompositorTraps, gridMinmax, noLogicalPhysicalTranslate, noNestedCalc, noRawTokenLiterals, noRepeatedIfExpression, noUnknownReferences, noVariantLadder, preferLightDark, preferStatePseudoClass, requireEllipsisContract, requireLayer, requireTypedProperty, shadowDomUnits];
+const plugins = [
+    blinkCompositorTraps,
+    gridMinmax,
+    noDuplicateRuleBodies,
+    noLogicalPhysicalTranslate,
+    noNestedCalc,
+    noRawTokenLiterals,
+    noRedundantReferences,
+    noRepeatedIfExpression,
+    noUnknownReferences,
+    noVariantLadder,
+    preferLightDark,
+    preferStatePseudoClass,
+    requireEllipsisContract,
+    requireLayer,
+    requireTypedProperty,
+    shadowDomUnits,
+];
 
 const taraz = {
     plugins,

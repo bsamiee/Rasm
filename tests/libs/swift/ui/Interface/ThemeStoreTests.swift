@@ -1,12 +1,14 @@
-internal import Files
-@testable internal import Interface
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Color
 internal import CustomDump
+internal import Encoding
+internal import Files
 internal import Foundation
 internal import Testing
 internal import TestingSupport
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,9 +67,9 @@ internal import TestingSupport
         let selfCycleError = #expect(throws: InterfaceError.self) { try selfCycle.resolve { id in id == rootID ? selfCycle : nil } }
         let cycleError = #expect(throws: InterfaceError.self) { try cycleA.resolve { id in cycleMap[id] } }
         let missingError = #expect(throws: InterfaceError.self) { try left.resolve { _ in nil } }
-        #expect(selfCycleError?.reason[case: \.inheritanceCycle].map { $0.document == rootID && $0.ancestor == rootID } == true)
-        #expect(cycleError?.reason[case: \.inheritanceCycle].map { $0.document == rightID && $0.ancestor == rootID } == true)
-        #expect(missingError?.reason[case: \.missingParent].map { $0.document == leftID && $0.parent == rootID } == true)
+        expectNoDifference(selfCycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rootID, rootID])
+        expectNoDifference(cycleError?.reason[case: \.inheritanceCycle].map { cycle in [cycle.document, cycle.ancestor] }, [rightID, rootID])
+        expectNoDifference(missingError?.reason[case: \.missingParent].map { missing in [missing.document, missing.parent] }, [leftID, rootID])
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unknownKeyJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: unsupportedVersionJSON) }
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(ThemeDocument.self, from: blankNameJSON) }

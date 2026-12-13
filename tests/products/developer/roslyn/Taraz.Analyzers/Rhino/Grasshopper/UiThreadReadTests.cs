@@ -11,6 +11,7 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadAnaly
     public Task UsesTheModeOfTheCurrentComponentAtTheStartOfTheSolve()
         => VerifyAnalyzerAsync("""
         using System.Threading.Tasks;
+        using System;
         using Grasshopper2.Components;
         using Grasshopper2.Doc;
         using Grasshopper2.UI;
@@ -67,7 +68,20 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadAnaly
 
         internal sealed class Marshalled : Fixture {
             protected override void Process(IDataAccess access) =>
-                RhinoApp.InvokeOnUiThread(() => _ = RhinoDoc.ActiveDoc);
+                RhinoApp.InvokeAndWait(() => _ = RhinoDoc.ActiveDoc);
+        }
+
+        internal sealed class ThrowsBeforeSettingMode : Fixture {
+            private readonly bool _fail;
+
+            internal ThrowsBeforeSettingMode(bool fail) => _fail = fail;
+
+            protected override void PreProcess(Solution solution) {
+                if (_fail) throw new InvalidOperationException();
+                Threading = ThreadingState.UiSingleThreaded;
+            }
+
+            protected override void Process(IDataAccess access) => _ = {|#7:RhinoDoc.ActiveDoc|};
         }
 
         internal abstract class SharedProcess : UiBase {
@@ -100,5 +114,6 @@ public sealed class UiThreadReadTests : CSharpAnalyzerVerifier<UiThreadReadAnaly
         Diagnostic().WithLocation(3).WithArguments("ActiveDoc", "the Rhino document"),
         Diagnostic().WithLocation(4).WithArguments("ActiveDoc", "the Rhino document"),
         Diagnostic().WithLocation(5).WithArguments("ActiveDoc", "the Rhino document"),
-        Diagnostic().WithLocation(6).WithArguments("ActiveDoc", "the Rhino document"));
+        Diagnostic().WithLocation(6).WithArguments("ActiveDoc", "the Rhino document"),
+        Diagnostic().WithLocation(7).WithArguments("ActiveDoc", "the Rhino document"));
 }

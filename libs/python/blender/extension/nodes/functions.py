@@ -13,8 +13,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import ArrayLike, NDArray
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.records import accumulated, content_hash, Fault, Outcome, paired, Reason, typed
@@ -26,7 +26,7 @@ from ..data._lifecycle.reports import Refusal
 from ..data._rna.descriptors import written
 from ._desired import End, Graph, INPUTS, item_key, Link, Node, OUTPUTS, RESULT
 from ._graphs import Expr, group_input, math, menu, Scalar, Term, vector, where, widest, xyz
-from ._interfaces import Interface, Socket, StockInput
+from ._interfaces import Interface, InterfacePanel, Socket, StockInput
 from ._trees import GraphTree, native, new_group
 from .changes import NodeGroup, reconciled
 
@@ -209,7 +209,7 @@ def built(key: Key, interface: Interface, outputs: Mapping[Key, Term], kind: typ
 
     def held(body: Graph) -> Outcome[Graph]:
         read = frozenset(link.source.socket for link in body.links if link.source.node == INPUTS)
-        unread = tuple(entry[0] for key, entry, _, _ in interface.walked() if isinstance(entry, tuple) and entry[1] == "INPUT" and key not in read)
+        unread = tuple(entry[0] for key, entry, _, _ in interface.walked() if key not in read and not isinstance(entry, InterfacePanel) and entry[1] == "INPUT")
         menus = tuple(menu(End(node=INPUTS, socket=socket.key), dict.fromkeys(socket.items, 0.0)).keyed(item_key(INPUTS, socket.key)) for socket in unread if socket.items)
         stocks = tuple(
             Expr(kind=stock.node, inputs=((stock.input, End(node=INPUTS, socket=socket.key)),)).keyed(item_key(INPUTS, socket.key))
@@ -270,10 +270,14 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING) -> Callab
 
         def assembled(inputs: tuple[Socket, ...]) -> Outcome[NodeGroup]:
             bound = inspect.BoundArguments(signature, {entry.key: group_input(entry.key, entry.refined) for entry in inputs})
-            returned = body(*bound.args, **bound.kwargs)
-            outputs = returned if isinstance(returned, Mapping) else {RESULT: returned}
-            result = annotated("return").filter(lambda _: not isinstance(returned, Mapping))
-            interface = Interface(inputs=inputs, outputs=tuple(Socket(key=item, kind=result.default_value(widest(term))) for item, term in outputs.items()))
+            match body(*bound.args, **bound.kwargs):
+                case Expr() | End() | int() | float() as value:
+                    outputs: Mapping[Key, Term] = {RESULT: value}
+                    result = annotated("return")
+                case values:
+                    outputs = values
+                    result = NOTHING
+            interface = Interface(inputs=inputs, outputs=tuple(Socket(key=item, kind=result.default_with(partial(widest, term))) for item, term in outputs.items()))
             return built(owned, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))))
 
         match assembled(tuple(map(parameter, signature.parameters.values()))):
@@ -293,7 +297,7 @@ def column(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSo
     return Expr(kind=bpy.types.GeometryNodeInputNamedAttribute, inputs=(("Name", name),), members={"data_type": _STORED[socket_type][0]}, socket="Attribute", socket_type=socket_type)
 
 
-def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Expr) -> Outcome[tuple[npt.NDArray[np.float32], ...]]:
+def sampled(identity: Identity, columns: Mapping[str, ArrayLike], *roots: Expr) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
     """Evaluates expressions over named per-point columns through the stock nodes, in one geometry pass over a scratch point cloud.
 
     Columns of one value, three, or four per point become float, vector, or color attributes `column` reads, a `position` column placing
@@ -309,8 +313,8 @@ def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Ex
         Values per root, `(n,)` for single values and `(n, 3)` or `(n, 4)` for vectors and colors. `Error` of refused nodes, links, or writes.
     """
     label = ".sampled"
-    held = {name: np.ascontiguousarray(values, dtype=np.float32) for name, values in columns.items()}
-    count = len(next(iter(held.values()), np.zeros(0)))
+    held = {name: numpy.ascontiguousarray(values, dtype=numpy.float32) for name, values in columns.items()}
+    count = len(next(iter(held.values()), numpy.zeros(0)))
     names = tuple(f"{label}_{index}" for index in range(len(roots)))
     stored = reduce(
         lambda geometry, pair: Expr(
@@ -324,7 +328,7 @@ def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Ex
         group_input(_GEOMETRY.key, bpy.types.NodeSocketGeometry),
     )
 
-    def scratched(scratch: ExitStack) -> Outcome[tuple[npt.NDArray[np.float32], ...]]:
+    def scratched(scratch: ExitStack) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
         scene = bpy.data.scenes.new(label)
         cloud = bpy.data.pointclouds.new(label)
         holder = bpy.data.objects.new(label, cloud)
@@ -333,7 +337,7 @@ def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Ex
         cloud.resize(count)
         attributes = cloud.attributes
 
-        def attributed(name: str, values: npt.NDArray[np.float32]) -> Outcome[None]:
+        def attributed(name: str, values: NDArray[numpy.float32]) -> Outcome[None]:
             kind, member, _ = _STORED[_COLUMNS[1 if values.ndim == 1 else values.shape[1]]]
             found = option.of_optional(attributes.get(name)).default_with(lambda: attributes.new(name, kind, "POINT"))
             return (
@@ -342,11 +346,11 @@ def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Ex
                 else Error(Fault.of(Refusal.REFUSED, found, found.data_type))
             )
 
-        def column_read(points: bpy.types.PointCloud, name: str, socket_type: type[bpy.types.NodeSocket]) -> Outcome[npt.NDArray[np.float32]]:
+        def column_read(points: bpy.types.PointCloud, name: str, socket_type: type[bpy.types.NodeSocket]) -> Outcome[NDArray[numpy.float32]]:
             _, member, width = _STORED[socket_type]
-            values = np.empty(count * width, dtype=np.float32)
+            values = numpy.empty(count * width, dtype=numpy.float32)
 
-            def read(attribute: _Attribute) -> Outcome[npt.NDArray[np.float32]]:
+            def read(attribute: _Attribute) -> Outcome[NDArray[numpy.float32]]:
                 return (
                     catch(attribute.data.foreach_get, exception=TypeError)(member, values)
                     .map_error(partial(Fault.of, Refusal.REFUSED, attribute))
@@ -359,7 +363,7 @@ def sampled(identity: Identity, columns: Mapping[str, npt.ArrayLike], *roots: Ex
                 .bind(lambda found: read(found) if isinstance(found, _Attribute) else Error(Fault.of(Refusal.REFUSED, found, found.data_type)))
             )
 
-        def geometry_read(tree: bpy.types.NodeTree) -> Outcome[tuple[npt.NDArray[np.float32], ...]]:
+        def geometry_read(tree: bpy.types.NodeTree) -> Outcome[tuple[NDArray[numpy.float32], ...]]:
             return (
                 typed(bpy.types.NodesModifier, holder.modifiers, holder.modifiers.new("Field", "NODES"))
                 .bind(lambda modifier: written(modifier, ("node_group",), tree))

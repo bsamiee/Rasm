@@ -20,6 +20,65 @@ const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), cl
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('targets', () => {
+    it('counts parsed shell commands and ignores separators in comments and here-documents', async () => {
+        const file = 'libs/lib/package.json';
+        await expect(
+            checked({
+                projects: { lib: {} },
+                files: {
+                    [file]: {
+                        nx: {
+                            targets: {
+                                background: 'echo a & echo b',
+                                pipeline: 'echo a | cat',
+                                terminated: 'echo a; # && is a comment',
+                                heredoc: 'cat <<EOF\na && b; c\nEOF\n',
+                            },
+                        },
+                    },
+                },
+            }),
+        ).resolves.toStrictEqual([
+            { sourceProject: 'lib', file, message: 'nx.targets.background contains a multi-command shell string' },
+            { sourceProject: 'lib', file, message: 'nx.targets.pipeline contains a multi-command shell string' },
+        ]);
+    });
+
+    it('checks base options even when the default configuration overrides them', async () => {
+        const violations = await checked({
+            projects: {
+                cli: { targets: { deploy: { executor: 'nx:run-commands', options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } } } },
+            },
+        });
+
+        expect(violations).toStrictEqual([{ sourceProject: 'cli', message: matching(/^cli:deploy .*parallel/su) }]);
+    });
+
+    it('only accepts configurations and explicit targets defined by the project itself', async () => {
+        const violations = await checked({
+            projects: {
+                app: { targets: { build: run() } },
+                lib: {
+                    targets: {
+                        test: run({
+                            defaultConfiguration: 'toString',
+                            configurations: {},
+                            dependsOn: [
+                                { projects: ['app'], target: 'toString' },
+                                { projects: ['app'], target: 'build' },
+                            ],
+                        }),
+                    },
+                },
+            },
+        });
+
+        expect(violations).toStrictEqual([
+            { sourceProject: 'lib', message: 'lib:test defaultConfiguration "toString" is not defined in configurations' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"toString"} names no target, name an existing one or drop it' },
+        ]);
+    });
+
     it('accepts collapsed targets, valid options, resolved dependsOn entries, executor-less grouping targets, and single commands with quoted separators', async () => {
         const lib = {
             targets: {

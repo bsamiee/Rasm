@@ -3,7 +3,7 @@ import type { ObjectModelError } from '@rasm/object-model/errors';
 import type { SearchError } from '@rasm/search/errors';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { Direction } from '@rasm/typography/text/direction';
+import { TextDirection } from '@rasm/typography/text/direction';
 import type { Capitalization, CharacterDirectionOptions, DigitsTypeOptions, InDesignDOMObject, Justification, KashidasOptions, Leading, OTFFigureStyle, PageSideOptions, ParagraphDirectionOptions, ParagraphJustificationOptions, Position, SingleWordJustification, Text, TextDefault } from 'adobe:indesign';
 import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
@@ -50,7 +50,7 @@ const ALIGNMENTS = {
     AWAY_FROM_BINDING_SIDE: { _tag: 'Aligned', edge: 'fore' },
 } as const satisfies Record<MemberName<typeof Justification>, { readonly _tag: ParagraphStyle['alignment']['_tag']; readonly edge: string }>;
 const SINGLE_WORDS = { LEFT_ALIGN: 'left', CENTER_ALIGN: 'center', RIGHT_ALIGN: 'right', FULLY_JUSTIFIED: 'justified' } as const satisfies Record<MemberName<typeof SingleWordJustification>, string>;
-const SPINE_TO_FORE = { LEFT_HAND: 'RTL', RIGHT_HAND: 'LTR', SINGLE_SIDED: 'LTR' } as const satisfies Record<MemberName<typeof PageSideOptions>, Direction>;
+const SPINE_TO_FORE = { LEFT_HAND: 'RTL', RIGHT_HAND: 'LTR', SINGLE_SIDED: 'LTR' } as const satisfies Record<MemberName<typeof PageSideOptions>, TextDirection>;
 const JUSTIFICATIONS = {
     NASKH_TATWEEL_JUSTIFICATION: { _tag: 'Tatweel', fractional: false },
     NASKH_TATWEEL_JUSTIFICATION_FRAC: { _tag: 'Tatweel', fractional: true },
@@ -164,7 +164,7 @@ const hostSettings = {
         size: Schema.Struct({ pointSize: Schema.toType(CharacterStyle.fields.size) }).pipe(Schema.decodeTo(Schema.toType(CharacterStyle.fields.size), { decode: SchemaGetter.transform(Struct.get('pointSize')), encode: SchemaGetter.transform((pointSize) => ({ pointSize })) })),
         direction: Schema.Struct({ characterDirection: Schema.Union([DirectionMember, Schema.Literal('DEFAULT_DIRECTION' satisfies MemberName<typeof CharacterDirectionOptions>)]) }).pipe(
             Schema.decodeTo(Schema.toType(CharacterStyle.fields.direction), {
-                decode: SchemaGetter.transform(flow(Struct.get('characterDirection'), Option.liftPredicate(Schema.is(Direction)))),
+                decode: SchemaGetter.transform(flow(Struct.get('characterDirection'), Option.liftPredicate(Schema.is(TextDirection)))),
                 encode: SchemaGetter.transform((direction) => ({ characterDirection: Option.getOrElse(direction, () => 'DEFAULT_DIRECTION' as const) })),
             }),
         ),
@@ -252,8 +252,8 @@ const inverse = <K extends string, V>(table: Record.ReadonlyRecord<K, V>, wanted
         () => new SchemaIssue.InvalidValue({ message }),
     );
 const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placement.Type) => {
-    const [left, right] = Direction.toVisual(paragraphDirection, 'start' as const, 'end' as const);
-    const [spine, fore] = Direction.toVisual(SPINE_TO_FORE[side], left, right);
+    const [left, right] = TextDirection.toVisual(paragraphDirection, 'start' as const, 'end' as const);
+    const [spine, fore] = TextDirection.toVisual(SPINE_TO_FORE[side], left, right);
     const sided = { left, center: 'center', right, justified: 'justified', spine, fore } as const;
     const justifications = Record.map(ALIGNMENTS, ({ _tag, edge }) => ({ _tag, side: sided[edge] }));
     const meanings: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>> = {

@@ -7,8 +7,8 @@ import sys
 from expression import identity, NOTHING, Option, Some
 from hypothesis import given, strategies
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.records import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
@@ -22,8 +22,8 @@ _SUBNORMAL = sys.float_info.min / 2.0
 
 
 class _ArrayHolder(Frozen, frozen=True, kw_only=True):
-    direct: npt.NDArray[np.float64]
-    optional: Option[npt.NDArray[np.int32]] = NOTHING
+    direct: NDArray[numpy.float64]
+    optional: Option[NDArray[numpy.int32]] = NOTHING
     label: str = "plane"
 
 
@@ -99,14 +99,14 @@ def test_dated_requires_timezone_aware_moment() -> None:
 
 def test_frozen_locks_direct_and_optional_arrays_while_preserving_other_fields() -> None:
     """`Frozen` marks direct and `Some`-wrapped `ndarray` fields read-only at construction while leaving `NOTHING` and scalar fields untouched."""
-    direct = np.array([1.0, 2.0], dtype=np.float64)
-    optional = np.array([3, 4], dtype=np.int32)
+    direct = numpy.array([1.0, 2.0], dtype=numpy.float64)
+    optional = numpy.array([3, 4], dtype=numpy.int32)
     holder = _ArrayHolder(direct=direct, optional=Some(optional), label="keep")
-    absent = _ArrayHolder(direct=np.array([5.0], dtype=np.float64))
+    absent = _ArrayHolder(direct=numpy.array([5.0], dtype=numpy.float64))
 
     assert isinstance(holder.optional, Some)
     assert (holder.label, absent.optional) == ("keep", NOTHING)
-    assert holder != _ArrayHolder(direct=np.array([1.0, 2.0], dtype=np.float64), optional=Some(np.array([3, 4], dtype=np.int32)), label="keep")
+    assert holder != _ArrayHolder(direct=numpy.array([1.0, 2.0], dtype=numpy.float64), optional=Some(numpy.array([3, 4], dtype=numpy.int32)), label="keep")
 
     with pytest.raises(ValueError, match="read-only"):
         holder.direct[0] = 9.0

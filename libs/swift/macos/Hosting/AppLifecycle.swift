@@ -79,7 +79,7 @@ public import UnixSignals
     ) -> Never {
         switch Result(catching: { () throws(HostingError) in try disclaim(disclaimingResponsibility) }) {
         case .failure(let error):
-            _ = Result { () throws(Errno) in _ = try FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8)) }
+            _ = Result { () throws(any Error) in try FileDescriptor.standardError.writeAll(Data("\(error)\n".utf8)) }
             exit(EXIT_FAILURE)
         case .success:
             let app = NSApplication.shared

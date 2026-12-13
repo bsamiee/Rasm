@@ -41,10 +41,7 @@ describe(encode, () => {
     });
 
     it('keeps both holes and trailing holes in a sparse array', () => {
-        const values: unknown[] = [];
-        values[1] = 'Ink';
-        values.length = 4;
-        assert.deepStrictEqual(encode(values), [null, 'Ink', null, null]);
+        assert.deepStrictEqual(encode(Object.assign([], { 1: 'Ink', length: 4 })), [null, 'Ink', null, null]);
     });
 
     it('duplicates a shared child on independent branches, not treating the diamond as circular', () => {

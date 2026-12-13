@@ -6,6 +6,11 @@ version     = "0.1.0"
 description = "PyOpenColorIO stubs pybind11-stubgen generates at build time from the OpenColorIO release Blender bundles"
 classifiers = ["Private :: Do Not Upload", "Typing :: Stubs Only"]
 
+# --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
+
+[dependency-groups]
+dev = ["hatchling", "pybind11-stubgen"] # Build hook interface and parser mixins hatch_build.py implements
+
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]

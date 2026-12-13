@@ -23,10 +23,9 @@ use crate::{Failure, Missing, TOLERANCE};
 #[case::vertical_2mm(Angle::new::<radian>(FRAC_PI_2), Point::ORIGIN, Vec2::new(0.0, 2.0), 60.0)]
 #[case::diagonal_45(Angle::new::<radian>(FRAC_PI_4), Point::ORIGIN, Vec2::new(0.0, SQRT_2), 70.710_678_118_654_76)]
 fn hatch_expand_total_length_matches_analytical_chords(#[case] angle: Angle, #[case] origin: Point, #[case] delta: Vec2, #[case] want_length: f64) -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
-    let square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, tolerance)?;
+    let square = Region::new(Rect::new(0.0, 0.0, 10.0, 10.0), FillRule::NonZero, TOLERANCE)?;
     let pattern = Pattern { families: nev![Family::try_new(Descriptor { angle, origin, delta, dashes: None })?], target: Target::Model };
-    let expanded = hatches::expand(&square, &pattern, Placement::default(), tolerance)?;
+    let expanded = hatches::expand(&square, &pattern, Placement::default(), TOLERANCE)?;
     let total_length = expanded.segments().map(|seg| seg.perimeter(1.0e-4)).sum::<f64>();
     assert_abs_diff_eq!(total_length, want_length, epsilon = 1.0e-2);
     let direction = Vec2::new(angle.cos().get::<ratio>(), angle.sin().get::<ratio>());
@@ -37,11 +36,10 @@ fn hatch_expand_total_length_matches_analytical_chords(#[case] angle: Angle, #[c
 
 #[test]
 fn hatch_expand_handles_staggered_dashes_and_anisotropic_scale() -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
-    let rect = Region::new(Rect::new(0.0, 0.0, 12.0, 8.0), FillRule::NonZero, tolerance)?;
+    let rect = Region::new(Rect::new(0.0, 0.0, 12.0, 8.0), FillRule::NonZero, TOLERANCE)?;
     let family = Family::try_new(Descriptor { angle: Angle::new::<radian>(0.0), origin: Point::new(0.0, 1.0), delta: Vec2::new(1.5, 2.0), dashes: Some(Dashes::try_new(nev![2.0, 2.0])?) })?;
     let pattern = Pattern { families: nev![family], target: Target::Model };
-    let expanded = hatches::expand(&rect, &pattern, Placement::try_new(Affine::scale_non_uniform(1.0, 2.0))?, tolerance)?;
+    let expanded = hatches::expand(&rect, &pattern, Placement::try_new(Affine::scale_non_uniform(1.0, 2.0))?, TOLERANCE)?;
     let rows = expanded
         .segments()
         .map(|piece| {

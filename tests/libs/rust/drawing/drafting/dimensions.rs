@@ -2,7 +2,7 @@ use core::{assert_matches, iter};
 use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
-use kurbo::{Affine, Arc as KurboArc, Axis, Circle, Line, PathSeg, Point, Shape as _, Vec2};
+use kurbo::{Affine, Axis, Circle, Line, PathSeg, Point, Shape as _, Vec2};
 use nonempty_collections::nev;
 use rasm_drafting::dimensions::{Angular, ArcLength, Arrangement, Dimension, Extension, Level, Linear, Measure, Ordinate, Orientation, Radial, Size, Sweep, Tolerancing};
 use rasm_drafting::{Annotation, Base, Definition, DraftingError, Geometry, Head, Instance, draw};
@@ -48,10 +48,7 @@ fn linear_arrangements_draw_every_span_with_formatted_values(#[case] spacing: Op
 fn linear_dimension_supports_tolerancing_unidirectional_break_and_substitute_head() -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let style = rasm_drafting::Style {
-        dimension: rasm_drafting::dimensions::Style { orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), ..style.dimension },
-        ..style
-    };
+    let style = rasm_drafting::Style { dimension: rasm_drafting::dimensions::Style { orientation: Orientation::Unidirectional, substitute: Some(Head::Dot), ..style.dimension }, ..style };
     let sym = Dimension {
         measure: Measure::Linear(Linear {
             origin: Point::ORIGIN,
@@ -177,7 +174,8 @@ fn angular_dimension_distinguishes_interior_from_reflex_and_refuses_parallel_lin
     assert_eq!(int_texts.concat(), "90°0′");
     assert_eq!(ref_texts.concat(), "270°0′");
 
-    let parallel = Dimension { measure: Measure::Angular(Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }), .. };
+    let parallel =
+        Dimension { measure: Measure::Angular(Angular { first: Line::new((0.0, 0.0), (10.0, 0.0)), second: Line::new((0.0, 5.0), (10.0, 5.0)), radius: as_const!(PositiveFinite, 5.0), .. }), .. };
     let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(parallel)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Parallel), .. });
     Ok(())
@@ -208,7 +206,7 @@ fn radial_dimension_emits_iso_prefix_and_measured_size(#[case] size: Size, #[cas
 fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] offset: f64, #[case] parallel: bool, #[case] want: &str) -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let arc = KurboArc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, degrees.to_radians(), 0.0);
+    let arc = kurbo::Arc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, degrees.to_radians(), 0.0);
     let dimension = Dimension { measure: Measure::ArcLength(ArcLength { arc, offset, tolerancing: None }), .. };
     let drawn = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(dimension)])?;
     let extensions = drawn.graphics[0]
@@ -239,7 +237,7 @@ fn arc_length_extension_lines_obey_iso_geometry(#[case] degrees: f64, #[case] of
 fn arc_length_refuses_non_positive_dimension_radius(#[case] offset: f64) -> Result<(), Failure> {
     let mut typesetter = test_typesetter()?;
     let style = default_style()?;
-    let arc = KurboArc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, 1.0, 0.0);
+    let arc = kurbo::Arc::new(Point::ORIGIN, Vec2::splat(10.0), 0.0, 1.0, 0.0);
     let dimension = Dimension { measure: Measure::ArcLength(ArcLength { arc, offset, tolerancing: None }), .. };
     let errors = draw(&mut typesetter, &style, Placement::default(), [Annotation::Dimension(dimension)]).err().ok_or(Failure::Missing(Missing::Refusal))?;
     assert_matches!(errors.first(), DraftingError::Within { source: DraftingError::Geometry(Geometry::Extent), .. });

@@ -14,7 +14,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Fault, Faults, Outcome, paired, Reason, RecordFile
 from rasm.rendering.batch.notices import Endpoint, Listener, Notice, published
@@ -155,7 +155,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
     interval: Annotated[
         float,
         bpy.props.FloatProperty(
-            name="Heartbeat", description="Seconds between progress record touches", subtype="TIME_ABSOLUTE", min=float(np.finfo(np.float32).tiny), max=threading.TIMEOUT_MAX, default=3.0
+            name="Heartbeat", description="Seconds between progress record touches", subtype="TIME_ABSOLUTE", min=float(numpy.finfo(numpy.float32).tiny), max=threading.TIMEOUT_MAX, default=3.0
         ),
     ]
     misses: Annotated[int, bpy.props.IntProperty(name="Missed Heartbeats", description="Missed heartbeats before run reads as stopped", min=2, default=10)]

@@ -1,29 +1,10 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import type { ProjectGraph, Tree } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import ChromeVersionActions from '@rasm/nx-chrome/version-actions';
-import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Record, Schema, Stream } from 'effect';
-import { Zip } from 'effect/encoding';
-import { HttpClient, HttpClientResponse } from 'effect/http';
+import { Formatter, Record, Schema } from 'effect';
 import { FsTree } from 'nx/src/generators/tree';
 import { describe, expect, vi } from 'vitest';
-
-const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
-
-vi.mock(import('@rasm/nx/runtime'), async (actual) => {
-    const { Runtime: actualRuntime } = await actual();
-    const provide = <A, E>(program: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? program : Effect.provideService(program, HttpClient.HttpClient, transport.client));
-    return {
-        Runtime: Object.assign(<A, E>(program: Effect.Effect<A, E, Runtime['Services']>) => provide(program).pipe(Effect.runPromise), {
-            layer: actualRuntime.layer,
-            provide,
-            normalizeError: actualRuntime.normalizeError,
-        }),
-    };
-});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -94,21 +75,16 @@ describe('@rasm/nx-chrome version actions', () => {
         expect(tree.read(FILE, 'utf-8')).toBe(input);
     });
 
-    test('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned, onTestFinished }) => {
+    test('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-        transport.client = HttpClient.make((request, url) =>
-            Effect.succeed(
-                HttpClientResponse.fromWeb(
-                    request,
-                    request.method === 'GET' && url.href === `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus` && request.headers['authorization'] === 'Bearer access-9'
-                        ? Response.json({ publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') })
-                        : Response.json({ error: 'unexpected' }, { status: 404 }),
-                ),
-            ),
-        );
-        onTestFinished(() => {
-            transport.client = undefined;
+        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+            const { method, url, headers } = new Request(input, init);
+            return Promise.resolve(
+                method === 'GET' && url === `https://chromewebstore.googleapis.com/v2/publishers/publisher-7/items/${ITEM}:fetchStatus` && headers.get('authorization') === 'Bearer access-9'
+                    ? Response.json({ publishedItemRevisionStatus: revision('PUBLISHED', '0.1.0'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '0.1.0.1') })
+                    : Response.json({ error: 'unexpected' }, { status: 404 }),
+            );
         });
         const { actions, tree } = await versioned({
             [FILE]: manifestText('0.1.0.1', '0.2.0-beta.0'),
@@ -140,10 +116,7 @@ describe('@rasm/nx-chrome version actions', () => {
             [FILE]: manifestText('1.0.0'),
             'clipper/store.json': Formatter.formatJson({ item: ITEM, ...LISTING }),
         });
-        const archive = join(workspace.root, 'out/clipper.zip');
-        mkdirSync(dirname(archive), { recursive: true });
-        const bytes = await Stream.fromIterable([Zip.file('manifest.json', new TextEncoder().encode('{ "manifest_version": 3, "version":'))]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array, Effect.runPromise);
-        writeFileSync(archive, bytes);
+        await workspace.zip('out/clipper.zip', { 'manifest.json': '{ "manifest_version": 3, "version":' });
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
 

@@ -8,13 +8,15 @@ namespace Taraz.Analyzers.Tests.Code.Declarations;
 
 public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultComparisonAnalyzer> {
     [Fact]
-    public Task ReportsProvenDefaultValuesAndKeepsConstructedAssignedAndConstrainedValues() => VerifyAnalyzerAsync(
+    public Task DistinguishesATypeParametersDefaultFromAnExplicitNullSentinel() => VerifyAnalyzerAsync(
         """
         using System.Collections.Generic;
         using System.Numerics;
 
         internal static class Defaults {
-            internal static bool Literal<T>(T value) => {|#0:EqualityComparer<T>.Default.Equals(value, default)|};
+            internal static bool BoxedDefault<T>(T value) => {|#0:object.Equals(value, default(T))|};
+
+            internal static bool BoxedNull<T>(T value) => object.Equals(value, default(object));
 
             internal static bool Reaching<T>(T value) {
                 T absent = default!;
@@ -34,6 +36,6 @@ public sealed class DefaultComparisonTests : CSharpAnalyzerVerifier<DefaultCompa
             internal static bool Reference<T>(T value) where T : class => EqualityComparer<T>.Default.Equals(value, default);
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("EqualityComparer<T>.Default.Equals(value, default)"),
+        Diagnostic().WithLocation(0).WithArguments("object.Equals(value, default(T))"),
         Diagnostic().WithLocation(1).WithArguments("EqualityComparer<T>.Default.Equals(value, absent)"));
 }

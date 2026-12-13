@@ -3,6 +3,14 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const GUARDS = { Option: ['isNone', 'isSome'], Result: ['isFailure', 'isSuccess'], Exit: ['isFailure', 'isSuccess'] };
+const FAILURES = new Map([
+    ['Result', 'failure'],
+    ['Exit', 'cause'],
+]);
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const noGuardedUnwrap = Rule.make(import.meta.url, {
@@ -14,25 +22,31 @@ const noGuardedUnwrap = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) =>
-            Members.guards(sourceCode).flatMap(({ node, member, subject, field }) => {
-                const test = node.parent.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
-                const ternary = test.parent;
-                const positive = (member.name !== 'isNone') === (test === node);
-                const conditional = ternary.type === 'ConditionalExpression' && ternary.test === test ? ternary : undefined;
-                const arm = conditional?.[positive ? 'consequent' : 'alternate'];
-                const other = conditional?.[positive ? 'alternate' : 'consequent'];
-                const payload =
-                    arm === undefined || other === undefined || Nodes.isSuspended(sourceCode, arm) || Nodes.isSuspended(sourceCode, other)
-                        ? undefined
-                        : Scopes.resolve(sourceCode, subject)?.references.find(({ identifier }) => {
-                              const { parent } = identifier;
-                              return parent.type === 'MemberExpression' && parent.object === identifier && Nodes.key(parent) === field && Nodes.contains(arm, parent);
-                          });
-                const direct = payload !== undefined && payload.identifier.parent === arm && (member.module === 'Option' || (member.module === 'Result' && member.name === 'isSuccess'));
-                const isUndefined = other !== undefined && Scopes.isGlobal(sourceCode, other, 'undefined');
-                const choosesFallback = direct && (isUndefined || (other?.type === 'Literal' && other.value === null));
-                const data = { guard: sourceCode.getText(node.callee), subject: sourceCode.getText(subject), field, module: member.module };
-                return payload === undefined ? [] : [{ node: ternary, messageId: choosesFallback ? 'direct' : 'unwrapped', data: { ...data, method: isUndefined ? 'getOrUndefined' : 'getOrNull' } }];
+            Members.uses(sourceCode, GUARDS).flatMap((guard) => {
+                const node = Nodes.call(guard);
+                const subject = node?.arguments[0];
+                const member = Members.of(sourceCode, guard);
+                const test = node?.parent.type === 'UnaryExpression' && node.parent.operator === '!' ? node.parent : node;
+                const ternary = test?.parent.type === 'ConditionalExpression' && test.parent.test === test ? test.parent : undefined;
+                const successTest = member?.name === 'isSome' || member?.name === 'isSuccess';
+                const [success, failure] = successTest === (test === node) ? [ternary?.consequent, ternary?.alternate] : [ternary?.alternate, ternary?.consequent];
+                const variable = subject === undefined || success === undefined || failure === undefined || Nodes.isSuspended(sourceCode, success) || Nodes.isSuspended(sourceCode, failure) ? undefined : Scopes.resolve(sourceCode, subject);
+                const present = member?.module === 'Result' ? 'success' : 'value';
+                const absent = member === undefined ? undefined : FAILURES.get(member.module);
+                const payload = variable?.references
+                    .filter(({ identifier }) => (success !== undefined && Nodes.contains(success, identifier)) || (failure !== undefined && Nodes.contains(failure, identifier)))
+                    .map(({ identifier }) => {
+                        const field = success !== undefined && Nodes.contains(success, identifier) ? present : absent;
+                        const { parent } = identifier;
+                        return field !== undefined && parent.type === 'MemberExpression' && parent.object === identifier && Nodes.key(parent) === field ? { field, access: parent } : undefined;
+                    });
+                const first = payload?.[0];
+                const direct = first?.access === success && member?.module !== 'Exit';
+                const isUndefined = failure !== undefined && Scopes.isGlobal(sourceCode, failure, 'undefined');
+                const choosesFallback = direct && (isUndefined || (failure?.type === 'Literal' && failure.value === null));
+                return member !== undefined && subject !== undefined && ternary !== undefined && first !== undefined && payload?.every((held) => held !== undefined) === true && variable?.references.every((reference) => reference.init || !reference.isWrite()) === true
+                    ? [{ node: ternary, messageId: choosesFallback ? 'direct' : 'unwrapped', data: { guard: sourceCode.getText(guard), subject: sourceCode.getText(subject), field: first.field, module: member.module, method: isUndefined ? 'getOrUndefined' : 'getOrNull' } }]
+                    : [];
             }),
     },
 });

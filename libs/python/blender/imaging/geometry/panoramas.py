@@ -6,8 +6,8 @@ from typing import Annotated, ClassVar, Self
 
 from expression import NOTHING, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 from scipy.spatial.transform import RigidTransform, Rotation
 
@@ -271,17 +271,17 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     placement: "RigidTransform[tuple[()]]"
     lens: Rectilinear
 
-    def to_screen(self, points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def to_screen(self, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Returns s, t, camera-space depth, and coverage, zero coverage at and behind camera."""
         local = self.placement.apply(points, inverse=True)
-        s, t, coverage = self.lens.to_image((local[..., 0], local[..., 1], local[..., 2], np.ones_like(local[..., 0])), np)
-        return np.stack((s, t, -local[..., 2], coverage), axis=-1)
+        s, t, coverage = self.lens.to_image((local[..., 0], local[..., 1], local[..., 2], numpy.ones_like(local[..., 0])), numpy)
+        return numpy.stack((s, t, -local[..., 2], coverage), axis=-1)
 
-    def to_world(self, screen: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def to_world(self, screen: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Lifts s, t, and camera-space depth to world points in meters."""
         (width, height), depth = self.lens.sides, screen[..., 2]
         across, up = (screen[..., 0] + (self.lens.shift[0] - 0.5)) * width * depth, (screen[..., 1] + (self.lens.shift[1] - 0.5)) * height * depth
-        return self.placement.apply(np.stack((across, up, -depth), axis=-1))
+        return self.placement.apply(numpy.stack((across, up, -depth), axis=-1))
 
 
 class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
@@ -299,44 +299,44 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
         return Rotation.from_euler("YXZ", (-self.heading, self.elevation, self.roll))
 
     @property
-    def frame(self) -> tuple[float, npt.NDArray[np.float64]]:
+    def frame(self) -> tuple[float, NDArray[numpy.float64]]:
         """Origin and scale from view frame to source coordinates."""
-        return (0.5, np.array(shares(self.view.aspect))) if self.source.centered else (0.0, np.ones(2))
+        return (0.5, numpy.array(shares(self.view.aspect))) if self.source.centered else (0.0, numpy.ones(2))
 
-    def to_panorama(self, samples: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def to_panorama(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps view positions to source, keeping coverage."""
         origin, scale = self.frame
-        *ray, coverage = self.view.to_ray((samples[..., 0], samples[..., 1], samples[..., 2]), np)
-        turned = self.rotation.apply(np.stack(ray, axis=-1))
-        s, t, held = self.source.to_image((turned[..., 0], turned[..., 1], turned[..., 2], coverage), np)
-        return np.stack((s / scale[0] + origin, t / scale[1] + origin, held), axis=-1)
+        *ray, coverage = self.view.to_ray((samples[..., 0], samples[..., 1], samples[..., 2]), numpy)
+        turned = self.rotation.apply(numpy.stack(ray, axis=-1))
+        s, t, held = self.source.to_image((turned[..., 0], turned[..., 1], turned[..., 2], coverage), numpy)
+        return numpy.stack((s / scale[0] + origin, t / scale[1] + origin, held), axis=-1)
 
-    def to_view(self, samples: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    def to_view(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps source positions into view, zero coverage behind view."""
-        *ray, coverage = self.source.to_ray(self._source(samples), np)
-        local = self.rotation.apply(np.stack(ray, axis=-1), inverse=True)
-        return np.stack(self.view.to_image((local[..., 0], local[..., 1], local[..., 2], coverage), np), axis=-1)
+        *ray, coverage = self.source.to_ray(self._source(samples), numpy)
+        local = self.rotation.apply(numpy.stack(ray, axis=-1), inverse=True)
+        return numpy.stack(self.view.to_image((local[..., 0], local[..., 1], local[..., 2], coverage), numpy), axis=-1)
 
     def framing(self, quad: Quad, share: float) -> Option[Self]:
         """Aims view at quad filling `share` of frame, `NOTHING` for undefined, rearward, or zero-span corner rays."""
-        *ray, coverage = self.source.to_ray(self._source(quad.samples), np)
-        rays = np.stack(ray, axis=-1)
+        *ray, coverage = self.source.to_ray(self._source(quad.samples), numpy)
+        rays = numpy.stack(ray, axis=-1)
         sides = rays[[0, 1]] + rays[[3, 2]]
         forward = sides.sum(axis=0)
         level = msgspec.structs.replace(self, heading=math.atan2(forward[0], -forward[2]), elevation=math.atan2(forward[1], math.hypot(forward[0], forward[2])), roll=0.0)
         leveled_sides = level.rotation.apply(sides, inverse=True)
-        across = np.diff(leveled_sides, axis=0)[0]
+        across = numpy.diff(leveled_sides, axis=0)[0]
         aimed = msgspec.structs.replace(level, roll=math.atan2(across[1], across[0]))
         local = aimed.rotation.apply(rays, inverse=True)
-        planar = np.divide(local[:, :2], -local[:, 2:], out=np.zeros_like(local[:, :2]), where=local[:, 2:] < 0.0)
-        spread = max(float(np.ptp(planar[:, 0])), float(np.ptp(planar[:, 1])) * self.view.aspect)
+        planar = numpy.divide(local[:, :2], -local[:, 2:], out=numpy.zeros_like(local[:, :2]), where=local[:, 2:] < 0.0)
+        spread = max(float(numpy.ptp(planar[:, 0])), float(numpy.ptp(planar[:, 1])) * self.view.aspect)
         return (
             Some(msgspec.structs.replace(aimed, view=msgspec.structs.replace(self.view, field_of_view=2.0 * math.atan(spread / (2.0 * share)))))
-            if bool(spread > 0.0 and np.all(coverage > 0.0) and np.all(local[:, 2] < 0.0) and np.all(leveled_sides[:, 2] < 0.0))
+            if bool(spread > 0.0 and numpy.all(coverage > 0.0) and numpy.all(local[:, 2] < 0.0) and numpy.all(leveled_sides[:, 2] < 0.0))
             else NOTHING
         )
 
-    def _source(self, samples: npt.NDArray[np.float64]) -> ImagePoint[npt.NDArray[np.float64]]:
+    def _source(self, samples: NDArray[numpy.float64]) -> ImagePoint[NDArray[numpy.float64]]:
         origin, scale = self.frame
         return (samples[..., 0] - origin) * scale[0], (samples[..., 1] - origin) * scale[1], samples[..., 2]
 

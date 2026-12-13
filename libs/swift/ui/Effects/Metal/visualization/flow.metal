@@ -77,8 +77,7 @@ static inline auto flow_seed(const uint particle, const uint salt, const uint se
     const float2 radii = float2(viewport.z + 1.0F);
     const float2 lo = min(from, end) - radii;
     const float2 hi = max(from, end) + radii;
-    const float2 uv = float2(corner & 1U, corner >> 1U);
-    const float2 at = mix(lo, hi, uv);
+    const float2 at = mix(lo, hi, strip_corner(corner));
     const float2 style = float2(length(end - from) / max(viewport.w, FLT_MIN), next.z < 0.0F ? 0.0F : saturate(1.0F - next.z / next.w));
     return {visualization_clip(at, viewport.xy), float4(from, end), at, style};
 }

@@ -119,7 +119,7 @@ private struct ListItem: Identifiable, Equatable, Sendable {
                 }
             }, empty: { Text(verbatim: "No matching items").onAppear { _ = visible.insert("empty") } })
         let host = ViewRendering().host(list, size: CGSize(width: 280, height: 180))
-        withExtendedLifetime(host) { #expect(visible == [expected]) }
+        withExtendedLifetime(host) { expectNoDifference(visible, [expected]) }
         #expect(model.isSelected("alpha"))
     }
 }

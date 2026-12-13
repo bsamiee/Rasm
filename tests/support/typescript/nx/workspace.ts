@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree } from '@nx/devkit';
 import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -130,12 +131,22 @@ class Workspace {
 
     static readonly typescript = ['typescript', import.meta.resolve('@typescript/native/package.json')] as const;
 
-    write(files: Readonly<Record<string, string>>) {
+    write(files: Readonly<Record<string, string | Uint8Array>>) {
         Record.toEntries(files).forEach(([path, content]) => {
             mkdirSync(dirname(join(this.root, path)), { recursive: true });
             writeFileSync(join(this.root, path), content);
         });
         return this;
+    }
+    zip(path: string, entries: Readonly<Record<string, string | Uint8Array>>) {
+        return Stream.fromIterable(Record.toEntries(entries))
+            .pipe(
+                Stream.map(([name, content]) => Zip.file(name, content)),
+                Stream.pipeThroughChannel(Zip.encode()),
+                Stream.mkUint8Array,
+                Effect.runPromise,
+            )
+            .then((bytes) => this.write({ [path]: bytes }));
     }
     remove(...paths: readonly string[]) {
         paths.forEach((path) => unlinkSync(join(this.root, path)));
@@ -158,12 +169,14 @@ class Workspace {
     files(...ignored: readonly string[]) {
         const omitted = new Set(ignored.map((folder) => resolve(this.root, folder)));
         const leaves = (folder: string): Iterable<string> =>
-            readdirSync(folder, { withFileTypes: true }).values().flatMap((entry) => {
-                const path = join(folder, entry.name);
-                const kept = !omitted.has(path);
-                const children = kept && entry.isDirectory() ? leaves(path) : [];
-                return kept && entry.isFile() ? [relative(this.root, path)] : children;
-            });
+            readdirSync(folder, { withFileTypes: true })
+                .values()
+                .flatMap((entry) => {
+                    const path = join(folder, entry.name);
+                    const kept = !omitted.has(path);
+                    const children = kept && entry.isDirectory() ? leaves(path) : [];
+                    return kept && entry.isFile() ? [relative(this.root, path)] : children;
+                });
         return new Set(omitted.has(this.root) ? [] : leaves(this.root));
     }
     committed(...tags: readonly string[]) {

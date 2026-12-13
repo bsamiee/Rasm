@@ -53,7 +53,7 @@ inline auto raster_applied(const float4 color, const uint2 position, const uint2
     const float field = float(extent.y) * float(1U + parameters.interlaced);
     const float span = float(parameters.lines) / (field * parameters.beam.y);
     const float phase = middle * float(parameters.lines) / field + float(uint(parameters.count) & parameters.interlaced) / 2.0F;
-    const float sinc = metal::sinpi(span) / (2.0F * M_PI_F * span);
+    const float sinc = metal::sinpi(span) / (math_tau * span);
     const float lit = (1.0F - parameters.depth * (0.5F + metal::cospi(2.0F * ((float(position.y) + 0.5F - middle) * span + phase)) * sinc))
                       / (parameters.beam.x * parameters.beam.y * (1.0F - parameters.depth / 2.0F));
     const auto coverage = [&] {

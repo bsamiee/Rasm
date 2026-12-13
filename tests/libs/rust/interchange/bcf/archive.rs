@@ -9,17 +9,16 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::civil;
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
-use newtype_uuid::GenericUuid as _;
+use newtype_uuid::TypedUuid;
 use nonempty_collections::nev;
 use proptest::prelude::*;
 use proptest::property_test;
 use rasm_bcf::{
-    Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, CommentUuid, Component, Components, Constraint, DocumentReference, DocumentReferenceUuid, Extension,
-    File, Guid, IfcGuid, Issues, Line, Placement, Project, Projection, Resource, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
+    Alphabet, AspectRatio, BcfError, BimSnippet, Bitmap, Camera, ClippingPlane, Coloring, Comment, Component, Components, Constraint, DocumentReference, Extension, File, Guid, IfcGuid, Issues, Line,
+    Placement, Project, Projection, Resource, Topic, Uuid, ViewSetupHint, Viewpoint, Visibility, Visualization, read, write,
 };
 use rasm_drawing::PositiveLength;
 use rstest::rstest;
-use similar_asserts::assert_eq as diff_eq;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
@@ -40,12 +39,12 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
     let tid2 = topic_uuid(0x1002);
     let vid1 = viewpoint_uuid(0x2001);
     let vid2 = viewpoint_uuid(0x2002);
-    let cid1 = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x3001));
-    let cid2 = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x3002));
-    let cid3 = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x3003));
+    let cid1 = TypedUuid::<Comment>::from_u128(0x3001);
+    let cid2 = TypedUuid::<Comment>::from_u128(0x3002);
+    let cid3 = TypedUuid::<Comment>::from_u128(0x3003);
     let did = doc_uuid(0x4001);
-    let drid1 = DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x5001));
-    let drid2 = DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x5002));
+    let drid1 = TypedUuid::<DocumentReference>::from_u128(0x5001);
+    let drid2 = TypedUuid::<DocumentReference>::from_u128(0x5002);
     let wall = IfcGuid::from(Uuid::from_u128(0x9808_FCDB_DC18_478E_A217_628E_E83D_5551));
     let slab = IfcGuid::from(Uuid::from_u128(0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10));
     let vis = Visualization {
@@ -136,10 +135,10 @@ fn bcf3_write_then_read_is_idempotent_on_second_pass() -> Result<(), Failure> {
     let pass1 = read(Cursor::new(&bytes1))?;
     let bytes2 = write(&pass1, Cursor::new(Vec::new()))?.into_inner();
     let pass2 = read(Cursor::new(&bytes2))?;
-    diff_eq!(pass1, pass2);
+    similar_asserts::assert_eq!(pass1, pass2);
     assert_eq!(&pass1.project, &original.project);
     assert_eq!(&pass1.documents, &original.documents);
-    diff_eq!(&pass1.topics, &original.topics);
+    similar_asserts::assert_eq!(&pass1.topics, &original.topics);
     let expected = EnumMap::from_fn(|kind| match kind {
         Extension::TopicType => &["Clash"][..],
         Extension::TopicStatus => &["Open"][..],
@@ -345,10 +344,10 @@ fn dangling_comment_viewpoint_and_document_reference_are_accumulated() -> Result
     let absent_doc = doc_uuid(0x9002);
     let mut topic = sample_topic("Dangling refs")?;
     topic.comments.insert(
-        CommentUuid::from_untyped_uuid(Uuid::from_u128(0x9003)),
+        TypedUuid::<Comment>::from_u128(0x9003),
         Comment { date: timestamp("2026-03-15T10:30:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(absent_vp), modified_date: None, modified_author: None },
     );
-    topic.document_references.insert(DocumentReferenceUuid::from_untyped_uuid(Uuid::from_u128(0x9004)), DocumentReference { target: Either::Left(absent_doc), description: None });
+    topic.document_references.insert(TypedUuid::<DocumentReference>::from_u128(0x9004), DocumentReference { target: Either::Left(absent_doc), description: None });
     let errors = match Issues::new(None, EnumMap::default(), IndexMap::new(), IndexMap::from([(tid, topic)])) {
         Err(errors) => Ok(errors),
         Ok(_) => Err(Failure::Missing(Missing::DanglingReferenceErrors)),

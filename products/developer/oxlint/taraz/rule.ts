@@ -67,7 +67,9 @@ const Rule = {
             const changesClassName = init?.type === 'ClassExpression' && init.id === null && property !== undefined && declarator.id.type === 'Identifier' && Nodes.key(property) !== declarator.id.name;
             const losesComment = init !== null && sourceCode.getCommentsInside(parent).some(({ range: [start, end] }) => start >= removed.range[0] && end <= removed.range[1] && (start < init.range[0] || end > init.range[1]));
             const value = assign?.value === '=' ? sourceCode.text.slice(assign.range[1], declarator.range[1]).trim() : '';
-            return value.length === 0 || joinsStatements || startsDirective || startsTemplate || changesClassName || losesComment ? null : [removed, property?.shorthand === true ? fixer.insertTextAfter(use, `: ${value}`) : fixer.replaceText(use, value)];
+            const key = Nodes.key(property) === '__proto__' ? "['__proto__']" : sourceCode.getText(use);
+            const replacement = property?.shorthand === true ? `${key}: ${value}` : value;
+            return value.length === 0 || joinsStatements || startsDirective || startsTemplate || changesClassName || losesComment ? null : [removed, fixer.replaceText(use, replacement)];
         },
 } as const;
 

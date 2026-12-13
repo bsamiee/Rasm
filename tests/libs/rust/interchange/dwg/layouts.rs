@@ -13,7 +13,7 @@ use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape as _, Size};
 use linesweeper::FillRule;
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
-use rasm_drawing::{Color as DrawingColor, Element, Region, pages};
+use rasm_drawing::{Element, Region, pages};
 use rasm_dwg::layouts::{drawing, pages, set};
 use rasm_dwg::{CadError, Refusal};
 use rstest::rstest;
@@ -156,12 +156,12 @@ fn viewport_xrecords_override_only_the_target_viewport() -> Result<(), Failure> 
     let [(_, page)] = &out else { return Err(Failure::Missing(Missing::PaperLayout)) };
     let [first, second] = &page.viewports else { return Err(Failure::Missing(Missing::TwoViewports)) };
     let [Element::Stroke { pen, linetype, .. }] = &first.layers[0].elements else { return Err(Failure::Missing(Missing::OverriddenStroke)) };
-    assert_eq!(pen.color, DrawingColor::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
+    assert_eq!(pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(20, 40, 60)));
     assert_abs_diff_eq!(pen.width.get(), 0.7, epsilon = 1.0e-6);
     assert_abs_diff_eq!(pen.opacity.get(), 128.0 / 255.0, epsilon = 1.0e-6);
     assert_eq!(linetype.as_ref().ok_or(Failure::Missing(Missing::ViewportDash))?.dashes.iter().copied().collect::<Vec<_>>(), vec![2.0, 3.0]);
     let [Element::Stroke { pen: original_pen, linetype: original_linetype, .. }] = &second.layers[0].elements else { return Err(Failure::Missing(Missing::OriginalStroke)) };
-    assert_eq!(original_pen.color, DrawingColor::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
+    assert_eq!(original_pen.color, rasm_drawing::Color::Srgb(color::OpaqueColor::from_rgb8(1, 2, 3)));
     assert_abs_diff_eq!(original_pen.width.get(), 0.25, epsilon = 1.0e-6);
     assert_eq!(original_linetype, &None);
     Ok(())

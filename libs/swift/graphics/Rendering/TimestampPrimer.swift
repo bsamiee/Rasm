@@ -121,9 +121,6 @@ public final class CounterHeapPool: Sendable {
         }
     }
 
-    public static let defaultSlotsPerHeap = Configuration.standard.slotsPerHeap
-    public static let maxLiveHeaps = Configuration.standard.maxLiveHeaps
-
     // --- [STATE]
 
     private struct State: ~Copyable {
@@ -139,9 +136,7 @@ public final class CounterHeapPool: Sendable {
     private let liveHeapLimit: Int
     private let state = Mutex(State())
 
-    public convenience init(device: any MTLDevice, slotsPerHeap: Int = defaultSlotsPerHeap) { self.init(device: device, configuration: Configuration(slotsPerHeap: slotsPerHeap)) }
-
-    public init(device: any MTLDevice, configuration: Configuration) {
+    public init(device: any MTLDevice, configuration: Configuration = .standard) {
         self.device = device
         self.slotsPerHeap = configuration.slotsPerHeap
         self.liveHeapLimit = configuration.maxLiveHeaps

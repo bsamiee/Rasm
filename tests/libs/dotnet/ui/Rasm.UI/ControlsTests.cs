@@ -16,6 +16,8 @@ using Topten.RichTextKit;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ControlsTests {

@@ -6,7 +6,7 @@ from typing import Literal
 
 import bpy
 import gpu
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.data import Key, Value
@@ -62,6 +62,6 @@ def test_compositor_stacks(
     assert sampler.runtime.render.compositor_device == device
     assert rendered.shape == plate.shape
     assert_non_black(rendered, label=f"compositor-{width}x{height}-{device}")
-    assert not np.allclose(rendered[..., :3], plate[..., :3], atol=1e-4)
+    assert not numpy.allclose(rendered[..., :3], plate[..., :3], atol=1e-4)
     assert_pixels_close(rendered, reference, atol=1e-5, label=f"compositor-{width}x{height}-{device}-repeat")
     benchmark.extra_info["digest"] = digest_array(rendered)

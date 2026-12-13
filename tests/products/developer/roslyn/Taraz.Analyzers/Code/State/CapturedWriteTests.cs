@@ -125,6 +125,11 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteAna
                 return result;
             }
 
+            internal static void NeverObserved(Seq<int> values) {
+                int scratch = 0;
+                values.Iter(value => scratch = value);
+            }
+
             internal static List<int> Declared(Seq<int> values) {
                 List<int> {|#1:cell|};
                 cell = new();

@@ -1,10 +1,12 @@
 # [NO_GROWING_ARRAY_IN_REDUCE]
 
-`taraz/no-growing-array-in-reduce` reports an append that copies a reducer's accumulated array back into the same field.
+`taraz/no-growing-array-in-reduce` reports repeated copies of a growing accumulator array, including concatenation through an array or struct reducer.
 
 ## [01]-[REASON]
 
-Appending each item copies every earlier append. Store the field as a `Chunk`, append each item, and convert once when the consumer needs an array.
+Extending an array by spreading copies every earlier item. Store the accumulator as a `Chunk`, extend it in the same order, and convert once when the consumer needs an array.
+
+Array concatenation reducers call `concat` at each step, including inside `Struct.makeReducer`. Flatten those batches in one pass.
 
 ## [02]-[REFUSED]
 

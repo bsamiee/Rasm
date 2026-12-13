@@ -4,7 +4,7 @@ lazy from math import remainder
 
 lazy from fontTools.misc.bezierTools import splitQuadraticAtT
 lazy from fontTools.misc.transform import Offset
-lazy import numpy as np
+lazy import numpy
 lazy import pathops
 lazy from scipy.special import cosdg, sindg
 
@@ -38,7 +38,7 @@ def _ribbons(outline: tuple[tuple[Point, ...], ...], start: tuple[float, float],
 
 def swept(skeleton: tuple[tuple[Point, ...], ...], width: float, angle: float, /, *, closed: bool = False) -> tuple[tuple[Point, ...], ...]:
     """Returns the outline of a broad nib `width` units wide held at `angle` degrees and drawn along each skeleton contour."""
-    degrees = np.float64(remainder(angle, 360.0))
+    degrees = numpy.float64(remainder(angle, 360.0))
     half = (cosdg(degrees) * width / 2, sindg(degrees) * width / 2)
     return paths.union(*_ribbons(skeleton, (-half[0], -half[1]), half, closed=closed))
 

@@ -30,42 +30,45 @@ pub enum Method {
 
 fn t_eval(instants: &[Time]) -> Vec<f64> { instants.iter().map(Time::get::<second>).collect() }
 
-fn recorded(instants: &[Time], reason: OdeSolverStopReason<f64>) -> (Vec<usize>, Vec<Time>, Option<Stop>) {
-    let (written, root) = match reason {
-        OdeSolverStopReason::RootFound(t_root, function) => {
-            let instant = Time::new::<second>(t_root);
-            (instants.split_once(|later| *later > instant).map_or(instants, |(written, _)| written), Some((instant, function)))
-        }
-        OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (instants, None),
-    };
-    let appended = root.filter(|(instant, _)| written.last().is_none_or(|earlier| earlier < instant)).map(|(instant, _)| (written.len(), instant));
-    let (columns, times) = written.iter().copied().enumerate().chain(appended).unzip();
-    (columns, times, root.map(|(_, function)| Stop::Root { function }))
+impl Trajectory {
+    fn recorded<Extra>(instants: &[Time], reason: OdeSolverStopReason<f64>, sample: impl FnOnce(usize, Option<usize>) -> (DMatrix<f64>, Extra)) -> Result<(Self, Extra), DynamicsError>
+    where Extra: AsRef<[DMatrix<f64>]> {
+        let (written, root) = match reason {
+            OdeSolverStopReason::RootFound(root, function) => {
+                let instant = Time::new::<second>(root);
+                (&instants[..instants.partition_point(|requested| *requested <= instant)], Some((instant, function)))
+            }
+            OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (instants, None),
+        };
+        let terminal = root.map(|(instant, _)| instant).filter(|instant| written.last().is_none_or(|earlier| earlier < instant));
+        let (values, extra) = sample(written.len() + usize::from(terminal.is_some()), terminal.map(|_| written.len()));
+        let times: Vec<_> = written.iter().copied().chain(terminal).collect();
+        iter::once(&values)
+            .chain(extra.as_ref())
+            .filter_map(|matrix| matrix.column_iter().position(|column| column.iter().any(|entry| !entry.is_finite())))
+            .min()
+            .map_or(Ok(()), |column| Err(DynamicsError::Diverged { time: Some(times[column]) }))?;
+        Ok((Self { times, values, stop: root.map(|(_, function)| Stop::Root { function }) }, extra))
+    }
 }
 
-fn selected<M>(matrix: &M, columns: &[usize]) -> DMatrix<f64>
+fn selected<M>(matrix: &M, count: usize) -> DMatrix<f64>
 where M: DenseMatrix<T = f64> {
-    let values = columns.split_first().map_or_default(|(&first, rest)| {
-        let mut column = matrix.column(first).into_owned();
+    let values = if count == 0 {
+        Vec::new()
+    } else {
+        let mut column = matrix.column(0).into_owned();
         iter::chain(
             [column.clone_as_vec()],
-            rest.iter().map(|&index| {
+            (1..count).map(|index| {
                 column.copy_from_view(&matrix.column(index));
                 column.clone_as_vec()
             }),
         )
         .flatten()
         .collect()
-    });
-    DMatrix::from_vec(matrix.nrows() * matrix.context().nbatch(), columns.len(), values)
-}
-
-fn finite<'matrix>(times: &[Time], matrices: impl IntoIterator<Item = &'matrix DMatrix<f64>>) -> Result<(), DynamicsError> {
-    matrices
-        .into_iter()
-        .filter_map(|matrix| matrix.column_iter().position(|column| column.iter().any(|entry| !entry.is_finite())))
-        .min()
-        .map_or(Ok(()), |column| Err(DynamicsError::Diverged { time: Some(times[column]) }))
+    };
+    DMatrix::from_vec(matrix.nrows() * matrix.context().nbatch(), count, values)
 }
 
 pub fn trajectory<Eqn>(problem: &OdeSolverProblem<Eqn>, method: Method, grid: &Grid) -> Result<Trajectory, DynamicsError>
@@ -83,10 +86,7 @@ where
         Solver: OdeSolverMethod<'problem, Eqn>,
     {
         let (values, reason) = solver.solve_dense(&t_eval(grid.as_ref()))?;
-        let (columns, times, stop) = recorded(grid.as_ref(), reason);
-        let values = selected(&values, &columns);
-        finite(&times, [&values])?;
-        Ok(Trajectory { times, values, stop })
+        Trajectory::recorded(grid.as_ref(), reason, |count, _| (selected(&values, count), [])).map(|(trajectory, [])| trajectory)
     }
     match method {
         Method::Bdf => dense::<Eqn, _>(problem.bdf::<<Eqn::M as DefaultSolver>::LS>()?, grid),
@@ -112,10 +112,7 @@ where
         Solver: SensitivitiesOdeSolverMethod<'problem, Eqn>,
     {
         let (values, sensitivities, reason) = solver.solve_dense_sensitivities(&t_eval(grid.as_ref()))?;
-        let (columns, times, stop) = recorded(grid.as_ref(), reason);
-        let (values, sensitivities) = (selected(&values, &columns), sensitivities.iter().map(|sensitivity| selected(sensitivity, &columns)).collect::<Vec<_>>());
-        finite(&times, iter::once(&values).chain(&sensitivities))?;
-        Ok((Trajectory { times, values, stop }, sensitivities))
+        Trajectory::recorded(grid.as_ref(), reason, |count, _| (selected(&values, count), sensitivities.iter().map(|sensitivity| selected(sensitivity, count)).collect::<Vec<_>>()))
     }
     match method {
         Method::Bdf => dense::<Eqn, _>(problem.bdf_sens::<<Eqn::M as DefaultSolver>::LS>()?, grid),
@@ -154,12 +151,8 @@ where
         Adjoint: AdjointOdeSolverMethod<'problem, Eqn, Solver>,
     {
         let (path, mut values, reason) = forward.solve_dense_with_checkpointing(&t_eval(grid.as_ref()), max_steps_between_checkpoints)?;
-        let trajectory = {
-            let (columns, times, stop) = recorded(grid.as_ref(), reason);
-            if let Some(&column) = columns.last()
-                && let OdeSolverStopReason::RootFound(root, _) = reason
-                && grid.as_ref()[column].get::<second>() > root
-            {
+        let (trajectory, []) = Trajectory::recorded(grid.as_ref(), reason, |count, terminal| {
+            terminal.into_iter().for_each(|column| {
                 let state = forward.state();
                 let mut view = values.column_mut(column);
                 match (forward.problem().integrate_out, forward.problem().eqn.out()) {
@@ -167,11 +160,9 @@ where
                     (false, Some(out)) => view.copy_from(&out.call(state.y, state.t)),
                     (false, None) => view.copy_from(state.y),
                 }
-            }
-            let values = selected(&values, &columns);
-            finite(&times, [&values])?;
-            Trajectory { times, values, stop }
-        };
+            });
+            (selected(&values, count), [])
+        })?;
         let held = cotangents(&trajectory);
         let (context, outputs) = (forward.problem().context(), forward.problem().eqn.nout());
         let integrated = forward.problem().integrate_out.then_some(outputs);

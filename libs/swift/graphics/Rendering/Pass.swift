@@ -474,16 +474,19 @@ struct ReflectedArguments: Sendable {
         switch (buffers, textures, samplers) {
         case (0, 0, 0): return nil
         default:
-            let scratchSlices: [(index: Int, binding: BufferBinding)] = try bindings.compactMap { binding throws(RenderingError) in
-                switch binding.value {
-                case .bytes(let bytes, _, _): (binding.index, try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding)
-                default: nil
-                }
-            }
             var bufferValues = [BufferBinding](repeating: .address(0), count: buffers)
+            try RenderingError.bridging(
+                as: { .creationFailed(.argumentTable, $0) },
+                {
+                    try bindings.forEach { binding in
+                        switch binding.value {
+                        case .bytes(let bytes, _, _): bufferValues[binding.index] = try graph.scratch.allocate(bytes.span, alignment: binding.alignment).binding
+                        default: break
+                        }
+                    }
+                })
             var textureValues = [(any MTLTexture)?](repeating: nil, count: textures)
             var samplerValues = [(any MTLSamplerState)?](repeating: nil, count: samplers)
-            scratchSlices.forEach { index, binding in bufferValues[index] = binding }
             bindings.forEach { binding in
                 let index = binding.index
                 switch binding.value {

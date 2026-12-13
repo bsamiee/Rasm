@@ -2,7 +2,7 @@ import { assert, type Vitest } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import type { Engine } from '@rasm/database/engine';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Effect, Schema, Struct } from 'effect';
+import { Array, Cause, Deferred, Effect, Fiber, Schema, Stream, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { Store } from '#/reconciling';
 
@@ -21,12 +21,28 @@ const domains: readonly { readonly field: keyof typeof whole; readonly refused: 
     { field: 'flag', refused: 2 },
     { field: 'body', refused: 'not JSON' },
 ];
+const watched = Table.make('watched', { id: Schema.String, title: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const tables: Store['tables'] = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
 
 const Sqlite = {
+    watchTransactions: Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* Catalog.reconcile(Store.declared([watched]));
+        const seen = yield* Deferred.make<void>();
+        const watcher = yield* Table.watch(watched, {}, { order: ['id'] }).pipe(
+            Stream.tap(() => Deferred.succeed(seen, undefined)),
+            Stream.take(2),
+            Stream.runCollect,
+            Effect.forkChild,
+        );
+        yield* Deferred.await(seen);
+        const aborted = yield* sql.withTransaction(Table.insert(watched, [{ id: 'rolled', title: 'Aborted' }]).pipe(Effect.andThen(Effect.fail(new Cause.IllegalArgumentError('abort'))))).pipe(Effect.flip);
+        yield* sql.withTransaction(Table.insert(watched, [{ id: 'kept', title: 'Committed' }]));
+        assert.deepStrictEqual({ aborted: aborted._tag, snapshots: yield* Fiber.join(watcher) }, { aborted: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept', title: 'Committed' }]] });
+    }),
     storage: (it: Vitest.MethodsNonLive<Engine | SqlClient.SqlClient>, store: Store) => {
         it.effect(
             'creates STRICT tables, and a declared table without rowid',

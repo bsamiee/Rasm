@@ -47,11 +47,10 @@ impl Client {
         }));
         let (reader, writer) = tokio::io::split(near);
         let mut client = Self { lines: BufReader::new(reader).lines(), writer, _serving: serving };
-        let version = ProtocolVersion::V_2025_11_25;
-        let params = json!({ "protocolVersion": version, "capabilities": capabilities, "clientInfo": { "name": "raw", "version": "1.0.0" } });
+        let params = json!({ "protocolVersion": ProtocolVersion::LATEST_WITH_INITIALIZE, "capabilities": capabilities, "clientInfo": { "name": "raw", "version": "1.0.0" } });
         client.send(json!({ "id": 0, "method": "initialize", "params": params })).await?;
         let answer: JsonRpcResponse<InitializeResult> = serde_path_to_error::deserialize(client.next().await?)?;
-        assert_eq!((answer.id, answer.result.protocol_version), (RequestId::Number(0), version), "initialize succeeds on the requested version");
+        assert_eq!((answer.id, answer.result.protocol_version), (RequestId::Number(0), ProtocolVersion::LATEST_WITH_INITIALIZE), "initialize succeeds on the requested version");
         client.send(json!({ "method": "notifications/initialized" })).await?;
         Ok(client)
     }

@@ -11,14 +11,6 @@ using namespace metal;
 
 constexpr constant float sqrt_three = 1.7320508075688772F;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Chart_vertex {
-    float4 position [[position]];
-    float2 local;
-    uint item [[flat]];
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto hex_axial(const float2 local) -> float2 { return float2(local.x * (sqrt_three / 3.0F) - local.y / 3.0F, local.y * (2.0F / 3.0F)); }
@@ -77,12 +69,12 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     }
 }
 
-[[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Chart_vertex {
+[[vertex]] auto chart_fullscreen(const uint index [[vertex_id]]) -> Visualization_vertex {
     const float2 cell = float2(index & 1U, index >> 1U);
     return {visualization_clip(cell, float2(1.0F)), cell, 0U};
 }
 
-[[fragment]] auto series_line(const Chart_vertex input [[stage_in]],
+[[fragment]] auto series_line(const Visualization_vertex input [[stage_in]],
     const device float4* const columns [[buffer(0)]],
     const constant float4* const config [[buffer(1)]],
     const constant float4* const ramp [[buffer(2)]],
@@ -129,7 +121,8 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 }
 
 [[fragment]] auto waveform_strip(
-    const Chart_vertex input [[stage_in]], const device float4* const columns [[buffer(0)]], const constant float4* const config [[buffer(1)]], const constant uint& count [[buffer(2)]]) -> float4 {
+    const Visualization_vertex input [[stage_in]], const device float4* const columns [[buffer(0)]], const constant float4* const config [[buffer(1)]], const constant uint& count [[buffer(2)]])
+    -> float4 {
     const float4 viewport = config[0];
     const float4 settings = config[1];
     const float pitch = viewport.x / float(count);
@@ -208,17 +201,17 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 }
 
 [[vertex]] auto scatter_vertex(const device float4* const points [[buffer(0)]], const constant float4* const config [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Chart_vertex {
+    -> Visualization_vertex {
     const float4 data = points[2U * item];
     const float2 extent = config[0].xy;
     const float4 view = config[1];
     const float2 at = (data.xy - view.xy) / view.zw * extent;
-    const float2 basis = float2(corner & 1U, corner >> 1U) * 2.0F - 1.0F;
+    const float2 basis = strip_corner(corner) * 2.0F - 1.0F;
     const float2 local = basis * (max(data.z, 0.5F) + config[0].z + 1.0F);
     return {visualization_clip(at + local, extent), local, item};
 }
 
-[[fragment]] auto scatter_marks(const Chart_vertex input [[stage_in]],
+[[fragment]] auto scatter_marks(const Visualization_vertex input [[stage_in]],
     const device float4* const points [[buffer(0)]],
     const constant float4* const config [[buffer(1)]],
     const constant float4* const palette [[buffer(2)]],
@@ -245,15 +238,13 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
 }
 
 [[vertex]] auto treemap_vertex(const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const uint corner [[vertex_id]], const uint item [[instance_id]])
-    -> Chart_vertex {
-    const float4 rect = rectangles[item * 3U];
-    const float2 uv = float2(corner & 1U, corner >> 1U);
-    const float2 p = rect.xy + uv * rect.zw;
-    return {visualization_clip(p, extent), p, item};
+    -> Visualization_vertex {
+    return rectangle_corner(rectangles[item * 3U], extent, corner, item);
 }
 
 [[fragment]] auto treemap_cushion(
-    const Chart_vertex input [[stage_in]], const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const constant float4& lighting [[buffer(2)]]) -> float4 {
+    const Visualization_vertex input [[stage_in]], const device float4* const rectangles [[buffer(0)]], const constant float2& extent [[buffer(1)]], const constant float4& lighting [[buffer(2)]])
+    -> float4 {
     const device float4* const entry = rectangles + 3U * input.item;
     const float4 rect = entry[0];
     const float4 parabola = entry[1];

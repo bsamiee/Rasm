@@ -221,9 +221,8 @@ nonisolated struct ClaudeCredentialStore: Sendable {
         let lockfiles = try Set(directories).sorted { first, second in first.path(percentEncoded: false) < second.path(percentEncoded: false) }.map { directory throws(AccountError) in
             try directory.createDirectory()
             let canonical = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: directory.filePath))) }) { () throws(Errno) in try directory.canonical() }
-            return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, stale: .seconds(60), update: .seconds(5)) } + [
-                Lockfile(storageWriteLockfile(in: directory), stale: .seconds(15))
-            ]
+            return [directory.appending(path: ".oauth_refresh.lock"), canonical.appendingPathExtension("lock")].map { url in Lockfile(url, policy: .init(stale: .seconds(60), update: .seconds(5))) }
+                + [Lockfile(storageWriteLockfile(in: directory), policy: .init(stale: .seconds(15)))]
         }
         return try await runLocked(lockfiles.flatMap(\.self), body)
     }

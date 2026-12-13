@@ -166,10 +166,7 @@ where
                 Bound::Excluded(end) => end,
                 Bound::Unbounded => f64::INFINITY,
             };
-            match origin(&input)
-                .map(|origin| origin + direction.into_inner() * start)
-                .filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))
-            {
+            match origin(&input).map(|origin| origin + direction.into_inner() * start).filter(|origin| crate::representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite())) {
                 Some(origin) if start < end => (answer(&Ray::new(Vector::from(origin), Vector::from(direction.into_inner())), start, end - start, input), true),
                 valid => (T::default(), valid.is_some()),
             }

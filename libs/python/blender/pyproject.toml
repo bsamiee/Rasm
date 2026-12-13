@@ -21,8 +21,6 @@ dev   = [
     # --- [STUBS]
 
     "fake-bpy-module-latest",                               # Stubs for bpy, bmesh, mathutils, and gpu
-    "hatchling",                                            # Build hook base class `hatch_build.py` extends
-    "pybind11-stubgen",                                     # Stub generator `hatch_build.py` drives
     "pyopencolorio-stubs",
     "scipy-stubs",
     "types-networkx",

@@ -19,6 +19,8 @@ using Xunit;
 
 namespace Darkroom.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class CatalogStageTests {

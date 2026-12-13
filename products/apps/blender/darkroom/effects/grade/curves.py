@@ -9,8 +9,8 @@ from typing import ClassVar, Final, override
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Operator, Unchanged
@@ -89,16 +89,16 @@ class Curves(CompositorRecord, frozen=True, kw_only=True):
         operation.setBypassLinToLog(True)
         return operation
 
-    def located(self, config: PyOpenColorIO.Config, mean: npt.NDArray[np.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
+    def located(self, config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
         """Channel inputs at the mean's stops, the master input at the stops of the channel-graded mean's luminance."""
         *channels, master = (row.key for row in self.rows)
         log, raw = lin_to_log(), PyOpenColorIO.Config()
 
-        def solved(entering: npt.NDArray[np.float32], weights: npt.NDArray[np.float64]) -> Outcome[dict[Key, float]]:
-            graded = np.asarray([_read(held[name], float(level)) for name, level in zip(channels, entering)], dtype=np.float32)
+        def solved(entering: NDArray[numpy.float32], weights: NDArray[numpy.float64]) -> Outcome[dict[Key, float]]:
+            graded = numpy.asarray([_read(held[name], float(level)) for name, level in zip(channels, entering)], dtype=numpy.float32)
             return (
                 converted(raw, PyOpenColorIO.GroupTransform([log], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE), graded)
-                .bind(lambda linear: converted(raw, log, np.full(3, float(linear @ weights), dtype=np.float32)))
+                .bind(lambda linear: converted(raw, log, numpy.full(3, float(linear @ weights), dtype=numpy.float32)))
                 .map(lambda stops: dict(zip(channels, map(float, entering))) | {master: float(stops[0])})
             )
 
@@ -172,17 +172,17 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
         transform: PyOpenColorIO.Transform = PyOpenColorIO.GradingHueCurveTransform(values=grade, style=PyOpenColorIO.GRADING_LIN)
         return transform
 
-    def located(self, _config: PyOpenColorIO.Config, mean: npt.NDArray[np.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
+    def located(self, _config: PyOpenColorIO.Config, mean: NDArray[numpy.float32], held: Mapping[Key, Points]) -> Outcome[dict[Key, float]]:
         """Hue inputs at the mean's hue, luma inputs at its luma stops, saturation input at its saturation, and the luma-gain input at the saturation the grade outputs."""
         raw = PyOpenColorIO.Config()
 
         def at(hue: float, saturation: float, stop: float) -> dict[Key, float]:
             inputs = {self.hue_hue.key: hue, self.hue_sat.key: hue, self.hue_lum.key: hue, self.lum_sat.key: stop, self.sat_sat.key: saturation, self.lum_lum.key: stop}
             gains = (max(0.0, _read(held[row.key], inputs[row.key])) for row in (self.sat_sat, self.lum_sat, self.hue_sat))
-            return inputs | {self.sat_lum.key: float(np.prod(tuple(gains)))}
+            return inputs | {self.sat_lum.key: float(numpy.prod(tuple(gains)))}
 
         return converted(raw, PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN), mean).bind(
-            lambda spaced: converted(raw, lin_to_log(), np.full(3, spaced[2], dtype=np.float32)).map(lambda stops: at(float(spaced[0]), float(spaced[1]), float(stops[0])))
+            lambda spaced: converted(raw, lin_to_log(), numpy.full(3, spaced[2], dtype=numpy.float32)).map(lambda stops: at(float(spaced[0]), float(spaced[1]), float(stops[0])))
         )
 
     @override
@@ -242,8 +242,8 @@ def _validated(record: Curves | HueCurves, validate: Callable[[], object]) -> No
 
 def _read(table: Points, level: float) -> float:
     """Reads a sampled curve table at an input, linear between samples."""
-    inputs, outputs = np.asarray(table, dtype=np.float64).T
-    return float(np.interp(level, inputs, outputs))
+    inputs, outputs = numpy.asarray(table, dtype=numpy.float64).T
+    return float(numpy.interp(level, inputs, outputs))
 
 
 def _tables(record: Curves | HueCurves) -> Outcome[dict[Key, Points]]:
@@ -304,14 +304,14 @@ def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.Scen
         curves = tuple(map(grown, record.rows, record.curves))
         return Error(unread(entry)) if curves == record.curves else _rebuilt(record, curves)
 
-    def change(mean: npt.NDArray[np.float32], record: Curves | HueCurves) -> Outcome[Curves | HueCurves]:
+    def change(mean: NDArray[numpy.float32], record: Curves | HueCurves) -> Outcome[Curves | HueCurves]:
         return _tables(record).bind(lambda held: record.located(config, mean, held).bind(lambda at: inserted(record, held, at)))
 
     return (
         Samples
         .of(config, file.pixels)
         .bind(lambda samples: samples.mean().to_result_with(partial(unread, entry)))
-        .bind(lambda mean: effect.revised(identity, scene, entry, partial(change, mean.astype(np.float32)), form=form))
+        .bind(lambda mean: effect.revised(identity, scene, entry, partial(change, mean.astype(numpy.float32)), form=form))
     )
 
 

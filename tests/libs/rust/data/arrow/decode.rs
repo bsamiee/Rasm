@@ -9,7 +9,7 @@ use arrow::array::{
 use arrow::buffer::{NullBuffer, OffsetBuffer, ScalarBuffer};
 use arrow::datatypes::{DataType, Field, Fields, Int32Type, Schema, SchemaRef};
 use arrow::error::ArrowError;
-use arrow::record_batch::RecordBatch;
+use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 use rasm_arrow::{Column as _, Record, TablesError, decode};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
@@ -146,6 +146,23 @@ impl Record for UnitListRow {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#[test]
+fn decode_preserves_rows_of_a_zero_column_projection() -> Result<(), Failure> {
+    #[derive(Debug, Deserialize, PartialEq, Eq)]
+    struct Projected {
+        #[serde(skip)]
+        cache: bool,
+    }
+
+    impl Record for Projected {
+        fn schema() -> SchemaRef { Arc::new(Schema::empty()) }
+    }
+
+    let batch = RecordBatch::try_new_with_options(Projected::schema(), Vec::new(), &RecordBatchOptions::new().with_row_count(Some(2)))?;
+    assert_eq!(decode::<Projected>(&batch)?, [Projected { cache: false }, Projected { cache: false }]);
+    Ok(())
+}
 
 #[test]
 fn decode_widens_numeric_types_and_fills_absent_nullable_columns() -> Result<(), Failure> {

@@ -142,7 +142,7 @@ class Sheet extends Data.Class<{
     }
 
     bySelector(): ReadonlyMap<string, readonly Rule[]> {
-        return Sheet.#selectors.getOrInsertComputed(this, ({ rules }) => Map.groupBy(rules, Selector.canonical));
+        return Sheet.#selectors.getOrInsertComputed(this, ({ rules }) => Map.groupBy(rules, (rule) => Selector.of(rule).canonical));
     }
 
     static #tree(container: Container): readonly ChildNode[] {
@@ -165,7 +165,10 @@ class Sheet extends Data.Class<{
 
     static transitions(declarations: readonly Declaration[]) {
         const effective = (longhand: string): Declaration | undefined => {
-            const matching = declarations.filter(({ prop }) => prop.toLowerCase() === 'transition' || prop.toLowerCase() === longhand);
+            const matching = declarations.filter(({ prop }) => {
+                const property = prop.toLowerCase();
+                return property === longhand || property === 'transition' || property === 'all';
+            });
             return matching.findLast(({ important }) => important) ?? matching.at(-1);
         };
         return Array.fromNullishOr(effective('transition-property')).flatMap((node) => {
@@ -188,8 +191,8 @@ class Sheet extends Data.Class<{
 
     static related(rule: Rule): { readonly element: readonly Rule[]; readonly enclosing: readonly Rule[] } {
         const chain = [rule, ...Sheet.#enclosing(rule)];
-        const [same, outer] = Array.span(Array.zip(chain, [true, ...chain.map(Selector.refines)]), ([, reached]) => reached);
-        const peers = (rules: readonly (readonly [Rule, boolean])[]): readonly Rule[] => [...new Set(rules.flatMap(([entry]) => Sheet.index(entry.root()).bySelector().get(Selector.canonical(entry)) ?? [entry]))];
+        const [same, outer] = Array.span(Array.zip(chain, [true, ...chain.map((entry) => Selector.of(entry).refines)]), ([, reached]) => reached);
+        const peers = (rules: readonly (readonly [Rule, boolean])[]): readonly Rule[] => [...new Set(rules.flatMap(([entry]) => Sheet.index(entry.root()).bySelector().get(Selector.of(entry).canonical) ?? [entry]))];
         const element = peers(same);
         const own = new Set(element);
         return { element, enclosing: peers(outer).filter((entry) => !own.has(entry)) };

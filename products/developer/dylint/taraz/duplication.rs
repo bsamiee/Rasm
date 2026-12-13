@@ -3,6 +3,7 @@ use core::iter;
 use core::ops::ControlFlow;
 use std::rc::Rc;
 
+use clippy_utils::res::MaybeQPath as _;
 use clippy_utils::{SpanlessEq, over, tokenize_with_text};
 use itertools::Itertools as _;
 use rustc_data_structures::fingerprint::Fingerprint;
@@ -11,7 +12,7 @@ use rustc_data_structures::stable_hash::{StableHash as _, StableHasher};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor as _};
-use rustc_hir::{AnonConst, Block, Expr, ExprKind, HirId, ItemId, StmtKind};
+use rustc_hir::{AnonConst, BinOpKind, Block, Expr, ExprKind, HirId, ItemId, StmtKind};
 use rustc_infer::infer::TyCtxtInferExt as _;
 use rustc_lexer::TokenKind::{BlockComment, CloseBrace, LineComment, OpenBrace, Semi, Whitespace};
 use rustc_lint::LateContext;
@@ -104,7 +105,9 @@ impl<'tcx> Bodies<'tcx> {
                 let Self { tcx, typeck, .. } = *self;
                 let atomic = |operand: &Expr<'_>| matches!(operand.kind, ExprKind::Path(_) | ExprKind::Lit(_)) && typeck.expr_ty_adjusted(operand).is_primitive();
                 let called = match ex.kind {
-                    ExprKind::Binary(_, left, right) if !(atomic(left) && atomic(right)) => {
+                    ExprKind::Binary(operator, left, right)
+                        if !(matches!(operator.node, BinOpKind::Sub | BinOpKind::Rem | BinOpKind::Div | BinOpKind::Shl | BinOpKind::Shr) || atomic(left) && atomic(right)) =>
+                    {
                         return ControlFlow::Break(());
                     }
                     ExprKind::Path(qpath) if let Res::Def(DefKind::Fn | DefKind::AssocFn | DefKind::AssocConst, called) = typeck.qpath_res(&qpath, ex.hir_id) => Some(called),
@@ -182,6 +185,10 @@ impl<'tcx> Bodies<'tcx> {
                 bodies.borrow_mut().push((left_closure.body, right_closure.body));
                 left_closure.capture_clause == right_closure.capture_clause && left_closure.constness == right_closure.constness && left_closure.kind == right_closure.kind
             }
+            (ExprKind::Path(_), ExprKind::Path(_))
+                if left_expr.res(left_typeck).opt_def_id().is_some_and(|item| right_expr.res(right_typeck).opt_def_id() == Some(item))
+                    && same_type(left_typeck.expr_ty(left_expr), right_typeck.expr_ty(right_expr)) =>
+                true,
             _ if differ(left_typeck, left_expr, right_typeck, right_expr) => {
                 differences.borrow_mut().push((left_expr.hir_id, right_expr.hir_id));
                 true

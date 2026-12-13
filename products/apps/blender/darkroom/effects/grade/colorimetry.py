@@ -5,7 +5,7 @@ from typing import Final, override
 
 import bpy
 from expression import Ok, Some
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.blender.data import Identity
@@ -39,7 +39,7 @@ MIXER: Final = InterfacePanel.of(
 )
 _CONVERSION: Final = MenuItem(name="Conversion", description="Colorspace interpretation and conversion through the OCIO config")
 REMAP: Final = Socket(key="remap", kind=bpy.types.NodeSocketMenu, description="Channel mixing or colorspace interpretation", default_value=MIXER.item.name, items=(MIXER.item, _CONVERSION))
-_HALF: Final = float(np.finfo(np.float16).max)
+_HALF: Final = float(numpy.finfo(numpy.float16).max)
 _POWER: Final = Socket(key="power", kind=bpy.types.NodeSocketFloat, description="Curve sharpness between threshold and limit", min_value=1.0, max_value=_HALF, default_value=1.2)
 _CHANNELS: Final = tuple(
     InterfacePanel.of(

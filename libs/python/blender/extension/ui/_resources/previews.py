@@ -13,8 +13,8 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import gpu
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import Fault, Outcome
 
@@ -28,7 +28,7 @@ type Texture[M] = tuple[gpu.types.GPUTexture, M]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_COMPONENT: Final = np.dtype(np.float16)
+_COMPONENT: Final = numpy.dtype(numpy.float16)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -50,13 +50,13 @@ class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
         """Returns request at the current checker, Blender's preview render size by default."""
         return cls(key=key, side=side, checker=Metrics.read().checker())
 
-    def checkered(self, plane: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+    def checkered(self, plane: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
         """Composites top-first associated RGBA over the checker as opaque RGBA."""
         height, width, _ = plane.shape
-        rows, columns = np.indices((height, width), sparse=True)
+        rows, columns = numpy.indices((height, width), sparse=True)
         cell = self.checker.cell
-        ground = np.where(((rows // cell + columns // cell) % 2 == 0)[..., None], np.asarray(self.checker.primary[:3], np.float32), np.asarray(self.checker.secondary[:3], np.float32))
-        return np.concatenate((plane[..., :3] + (1.0 - plane[..., 3:]) * ground, np.ones((height, width, 1), np.float32)), axis=-1)
+        ground = numpy.where(((rows // cell + columns // cell) % 2 == 0)[..., None], numpy.asarray(self.checker.primary[:3], numpy.float32), numpy.asarray(self.checker.secondary[:3], numpy.float32))
+        return numpy.concatenate((plane[..., :3] + (1.0 - plane[..., 3:]) * ground, numpy.ones((height, width, 1), numpy.float32)), axis=-1)
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -98,7 +98,7 @@ class _Previews:
 
     # --- [WRITES]
 
-    def written(self, slot: Hashable, key: Hashable, plane: Option[npt.NDArray[np.float32]]) -> Outcome[Option[int]]:
+    def written(self, slot: Hashable, key: Hashable, plane: Option[NDArray[numpy.float32]]) -> Outcome[Option[int]]:
         """Writes top-first RGBA into the slot's image and icon buffers at full size, or drops the slot for no pixels, then records the finished request."""
         match plane:
             case Some(pixels):
@@ -110,7 +110,7 @@ class _Previews:
                     .map(lambda serial: (serial, self.collection[str(serial)]))
                     .default_with(lambda: ((serial := next(self._serials)), self.collection.new(str(serial))))
                 )
-                filled(preview, np.ascontiguousarray(pixels[::-1]).reshape(-1), (width, height))
+                filled(preview, numpy.ascontiguousarray(pixels[::-1]).reshape(-1), (width, height))
                 self.held[slot] = _Slot(serial=Some(serial), finished=key)
                 return redrawn().map(lambda _: Some(preview.icon_id))
             case _:
@@ -152,7 +152,7 @@ class Textures[M]:
             self.held.move_to_end(key)
         return option.of_optional(entry)
 
-    def stored(self, key: Hashable, plane: npt.NDArray[np.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[Texture[M]]:
+    def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[Texture[M]]:
         """Uploads associated display colors drawn under `ALPHA_PREMULT` blending, evicting oldest unpinned textures past limit.
 
         Args:
@@ -180,16 +180,16 @@ class Textures[M]:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def filled(preview: bpy.types.ImagePreview, pixels: npt.NDArray[np.float32], size: tuple[int, int] | bpy.types.bpy_prop_array) -> None:
+def filled(preview: bpy.types.ImagePreview, pixels: NDArray[numpy.float32], size: tuple[int, int] | bpy.types.bpy_prop_array) -> None:
     """Writes flat RGBA into a preview's image and icon buffers at one size."""
     preview.image_size = preview.icon_size = size
     preview.image_pixels_float.foreach_set(pixels)
     preview.icon_pixels_float.foreach_set(pixels)
 
 
-def uploaded(plane: npt.NDArray[np.float32]) -> Outcome[gpu.types.GPUTexture]:
+def uploaded(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
     """Uploads top-first RGBA into a half-float RGBA texture with bottom-first rows."""
-    pixels = np.ascontiguousarray(plane[::-1])
+    pixels = numpy.ascontiguousarray(plane[::-1])
     return (
         catch(gpu.init, exception=SystemError)()
         .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.init"))

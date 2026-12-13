@@ -1,6 +1,6 @@
 import { type ComponentValue, parseListOfComponentValues, stringify } from '@csstools/css-parser-algorithms';
 import { parseDashedFunctionArguments } from '@csstools/custom-function-parser';
-import type { MediaFeature } from '@csstools/media-query-list-parser';
+import { isMediaFeatureBoolean, type MediaFeature } from '@csstools/media-query-list-parser';
 import { Array, Function, Graph, Match, Number, Option, Result } from 'effect';
 import type { AtRule, Declaration } from 'postcss';
 import { Sheet } from '#/ast/sheet';
@@ -12,6 +12,7 @@ import { LintRule } from '#/lint-rule';
 const messages = {
     customProperty: (prop: string) => `Unexpected unknown custom property "${prop}"`,
     customMedia: (name: string) => `Unexpected unknown custom media query "${name}"`,
+    customMediaCycle: (name: string) => `Custom media query "${name}" participates in a circular definition`,
     function: (name: string) => `Unexpected unknown custom function "${name}()"`,
     functionArity: (name: string, actual: number, expected: string) => `Custom function "${name}()" expects ${expected} argument(s), received ${actual}`,
     functionArguments: (name: string) => `Custom function "${name}()" has malformed arguments`,
@@ -38,8 +39,9 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
     options: { ignoreCustomProperties: LintRule.Patterns, ignoreCustomMedia: LintRule.Patterns, ignoreFunctions: LintRule.Patterns },
     check: ({ root, result, sheet, resolved, options }) => {
         const lexer = Value.lexer(result);
+        const roots = [...new Set([root, ...result.stylelint.referenceRoots.filter((source) => root.source?.input.file === undefined || source.source?.input.file !== root.source.input.file)])];
         const definitions = new Map(
-            new Set([...result.stylelint.referenceRoots, root]).values().flatMap((source) => {
+            roots.values().flatMap((source) => {
                 const { declarations, atRules } = Sheet.index(source);
                 const bodies = Function.memoize((nodes: typeof declarations) => Map.groupBy(nodes, (decl) => Option.getOrUndefined(Sheet.enclosingFunction(decl))));
                 return atRules
@@ -54,10 +56,8 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                             const [output] = returned;
                             const values = returned.length === 1 && output?.parent === node ? Value.significant(Value.of(output)) : [];
                             const [value] = values.length === 1 ? values : [];
-                            const [argument, fallback] = value !== undefined && Value.isCall('var')(value) ? Value.args(value) : [];
-                            const forwarded = fallback === undefined && argument !== undefined ? Value.significant(argument) : [];
-                            const [single] = forwarded.length === 1 ? forwarded : [];
-                            const required = single === undefined ? undefined : Option.getOrUndefined(Value.dashed(single))?.name;
+                            const lookup = value !== undefined && Value.isCall('var')(value) ? Value.variable(value) : undefined;
+                            const required = lookup?.fallback === undefined ? Option.getOrUndefined(lookup?.target ?? Option.none())?.name : undefined;
                             return [node, { signature, body, parameters, locals: parameters.union(locals), required: required === undefined || locals.has(required) ? undefined : required }] as const;
                         }),
                     );
@@ -163,6 +163,42 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                 },
             });
 
+        const mediaFeatures = sheet.mediaFeatures();
+        const customMedia = Sheet.at('custom-media');
+        const declarations = Map.groupBy(
+            sheet.atRules.some(customMedia)
+                ? roots.values().flatMap((source) =>
+                      Sheet.index(source)
+                          .atRules.filter(customMedia)
+                          .flatMap((node) => Option.toArray(Sheet.customMedia(node)).map((definition) => ({ node, definition }))),
+                  )
+                : [],
+            ({ definition }) => definition.getName(),
+        );
+        const queries = new Map(
+            declarations.entries().flatMap(([name, alternatives]) => {
+                const last = alternatives.at(-1);
+                return last?.node.parent?.type === 'root' && !options.ignoreCustomMedia(name) && alternatives.every(({ node }) => node.parent === last.node.parent) ? [[name, last] as const] : [];
+            }),
+        );
+        const graph = Graph.directed<string, undefined>((mutable) => {
+            const indices = new Map(queries.keys().map((name) => [name, Graph.addNode(mutable, name)] as const));
+            indices.forEach((from, name) =>
+                Array.fromNullishOr(queries.get(name))
+                    .flatMap(({ definition }) => Value.media(definition))
+                    .filter(({ feature }) => isMediaFeatureBoolean(feature))
+                    .flatMap((feature) => Array.fromNullishOr(indices.get(feature.getName())))
+                    .forEach((to) => {
+                        Graph.addEdge(mutable, from, to, undefined);
+                    }),
+            );
+        });
+        const cyclic = new Set(
+            graph
+                .pipe(Graph.stronglyConnectedComponents)
+                .flatMap(([first, ...rest]) => (first !== undefined && (rest.length > 0 || Graph.hasEdge(graph, first, first)) ? [first, ...rest] : []))
+                .flatMap((index) => graph.pipe(Graph.getNode(index), Option.toArray)),
+        );
         return [
             ...sheet.declarations
                 .filter((node) => mayReference(node.value) || node.prop.toLowerCase() === 'result')
@@ -178,7 +214,8 @@ const noUnknownReferences = LintRule.make(import.meta.url, {
                 .filter(Sheet.at('container'))
                 .filter(({ params }) => mayReference(params))
                 .flatMap((node) => references(Value.parsed(node), 'style', Option.getOrUndefined(Sheet.enclosingFunction(node)))),
-            ...sheet.mediaFeatures().flatMap(({ node, feature }) => media(node, feature)),
+            ...mediaFeatures.flatMap(({ node, feature }) => media(node, feature)),
+            ...queries.entries().flatMap(([name, { node, definition }]) => (node.parent === root && cyclic.has(name) ? Array.fromNullishOr(definition.getNameToken()).map((token): Finding => ({ node, message: 'customMediaCycle', args: [name], span: Value.at(node, { start: token[2], end: token[3] + 1 }) })) : [])),
             ...sheet.atRules.filter(Sheet.at('function')).flatMap((node) =>
                 Option.toArray(Sheet.signature(node)).flatMap((definition) =>
                     definition.parameters.flatMap((parameter) => {

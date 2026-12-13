@@ -26,7 +26,20 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
         document.WithText((await document.GetTextAsync(cancellation).ConfigureAwait(false))
             .WithChanges(diagnostics.Select(static diagnostic => new TextChange(diagnostic.Location.SourceSpan, diagnostic.Location.SourceSpan.IsEmpty ? "," : ""))))),
     new Fix(Descriptors.s_queryBind, static (site, _) => FormattableString.Invariant($"Write `{((QueryExpressionSyntax)site).FromClause.Expression}` with one continuation"), Edited(Bound)),
-    new Fix(Descriptors.s_foldedSum, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression}` as `Sum`"), Edited(Summed))) {
+    new Fix(Descriptors.s_foldedSum, static (site, _) => FormattableString.Invariant($"Write `{site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!.Expression}` as `Sum`"), Edited(Summed)),
+    new Fix(Descriptors.s_integralParity, static (_, _) => "Use the numeric parity predicate", Edited(Parity))) {
+
+    // --- [PREDICATES]
+
+    private static void Parity(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken _) {
+        ExpressionSyntax operand = (ExpressionSyntax)Site(editor.OriginalRoot, diagnostic.AdditionalLocations[0]);
+        editor.TrackNode(operand);
+        Replaced(editor, site, (current, generator) => current.GetCurrentNode(operand) is { } rewritten
+            ? Invoked(Access(SyntaxFactory.ParseExpression(diagnostic.Properties[nameof(IMethodSymbol.ContainingType)]!),
+                Identifier(generator, diagnostic.Properties[nameof(IMethodSymbol.Name)]!)), [rewritten.WithoutTrivia()])
+                .WithTriviaFrom(current).WithAdditionalAnnotations(Formatter.Annotation)
+            : current);
+    }
 
     // --- [QUERIES]
 
@@ -36,27 +49,19 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
         ISymbol? range = model.GetDeclaredSymbol(query.FromClause, cancellation);
         ExpressionSyntax body = ((FromClauseSyntax)query.Body.Clauses[0]).Expression;
         DataFlowAnalysis? flow = model.AnalyzeDataFlow(body);
-        bool reads = range is null || flow is not { Succeeded: true } || flow.ReadInside.Contains(range, SymbolEqualityComparer.Default);
         bool captures = flow is not { Succeeded: true } || flow.DataFlowsIn.Any(symbol => !SymbolEqualityComparer.Default.Equals(symbol, range))
             || flow.UsedLocalFunctions.Any(static method => !method.IsStatic);
-        bool forwarded = body is InvocationExpressionSyntax { Expression: IdentifierNameSyntax receiver, ArgumentList.Arguments: [{ Expression: IdentifierNameSyntax item }] }
-            && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(item, cancellation).Symbol, range)
-            && model.GetSymbolInfo(receiver, cancellation).Symbol is IParameterSymbol { Type: INamedTypeSymbol { TypeKind: TypeKind.Delegate, NullableAnnotation: not NullableAnnotation.Annotated } } parameter
-            && model.GetOperation(query, cancellation) is ITranslatedQueryOperation { Operation: IInvocationOperation original }
-            && original.Arguments.Any(argument => SymbolEqualityComparer.Default.Equals(argument.Parameter?.Type, parameter.Type))
-            && query.FirstAncestorOrSelf<ArrowExpressionClauseSyntax>() is { Parent: MethodDeclarationSyntax } method
-            && model.AnalyzeDataFlow(method.Expression) is { Succeeded: true } scope && !scope.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
         Replaced(editor, site.Parent is ParenthesizedExpressionSyntax parent ? parent : site, (current, generator) => {
             QueryExpressionSyntax held = current is ParenthesizedExpressionSyntax group ? (QueryExpressionSyntax)group.Expression : (QueryExpressionSyntax)current;
             FromClauseSyntax first = held.FromClause;
             FromClauseSyntax second = (FromClauseSyntax)held.Body.Clauses[0];
-            ExpressionSyntax next = forwarded ? ((InvocationExpressionSyntax)second.Expression).Expression : second.Expression;
+            ExpressionSyntax next = second.Expression;
             SyntaxTriviaList Between(int start, int end) => Following(current.DescendantTrivia(TextSpan.FromBounds(start, end)));
             SyntaxTriviaList leading = Between(first.Expression.Span.End, next.SpanStart);
             ExpressionSyntax step = next.WithoutLeadingTrivia().WithTrailingTrivia(Between(next.Span.End, current.Span.End));
             return Invoked(Access(Parenthesized(first.Expression.WithoutTrivia()), Identifier(generator, diagnostic.Properties[nameof(Descriptors.s_queryBind)]!)),
-                    [forwarded ? step.WithLeadingTrivia(leading) : SyntaxFactory.SimpleLambdaExpression(default, captures ? default : SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)),
-                        SyntaxFactory.Parameter(reads ? first.Identifier.WithoutTrivia() : SyntaxFactory.Identifier("_").WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken).WithTrailingTrivia(leading), block: null, step)])
+                    [SyntaxFactory.SimpleLambdaExpression(default, captures ? default : SyntaxFactory.TokenList(Punctuation(SyntaxKind.StaticKeyword)),
+                        SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), Punctuation(SyntaxKind.EqualsGreaterThanToken).WithTrailingTrivia(leading), block: null, step)])
                 .WithLeadingTrivia(current.GetLeadingTrivia().Concat(Relocated(current.DescendantTrivia(TextSpan.FromBounds(current.SpanStart, first.Expression.SpanStart)))))
                 .WithTrailingTrivia(current.GetTrailingTrivia()).WithAdditionalAnnotations(Formatter.Annotation);
         });
@@ -64,14 +69,18 @@ public sealed class ExpressionsCodeFix() : RuleCodeFix(
 
     // --- [FOLDS]
 
-    private static void Summed(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken _)
-        => Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!, (current, generator) =>
-            (current, editor.OriginalRoot.FindNode(diagnostic.AdditionalLocations[0].SourceSpan, getInnermostNodeForTie: true), editor.OriginalRoot.FindToken(diagnostic.AdditionalLocations[1].SourceSpan.Start)) is
-                (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, ExpressionSyntax term, { Parent: ParameterSyntax { Parent.Parent: LambdaExpressionSyntax step } item })
-                ? Invoked(access.WithName(Identifier(generator, nameof(Enumerable.Sum))), [
+    private static void Summed(DocumentEditor editor, SyntaxNode site, Diagnostic diagnostic, CancellationToken _) {
+        ExpressionSyntax term = (ExpressionSyntax)Site(editor.OriginalRoot, diagnostic.AdditionalLocations[0]);
+        ParameterSyntax item = (ParameterSyntax)editor.OriginalRoot.FindToken(diagnostic.AdditionalLocations[1].SourceSpan.Start).Parent!;
+        LambdaExpressionSyntax step = (LambdaExpressionSyntax)item.Parent!.Parent!;
+        editor.TrackNode(term);
+        Replaced(editor, site.FirstAncestorOrSelf<InvocationExpressionSyntax>()!, (current, generator) =>
+            (current, current.GetCurrentNode(term)) is (InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, { } rewritten)
+                ? current.CopyAnnotationsTo(Invoked(access.WithName(Identifier(generator, nameof(Enumerable.Sum))), [
                         SyntaxFactory.SimpleLambdaExpression(default, step.Modifiers, SyntaxFactory.Parameter(item.Identifier.WithoutTrivia()),
-                            Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null, term.WithoutTrivia()),
+                            Punctuation(SyntaxKind.EqualsGreaterThanToken), block: null, rewritten.WithoutTrivia()),
                     ])
-                    .WithTriviaFrom(current).WithAdditionalAnnotations(Formatter.Annotation)
+                    .WithTriviaFrom(current).WithAdditionalAnnotations(Formatter.Annotation))
                 : current);
+    }
 }

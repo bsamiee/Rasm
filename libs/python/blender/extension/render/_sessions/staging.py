@@ -13,8 +13,8 @@ from typing import Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -344,7 +344,7 @@ class _Job:
                 spec = file.parts[layer.part]
                 metadata = next(item for item in geometry.layers if geometry.parts[item.part].get_string_attribute("view") == spec.get_string_attribute("view") and item.name == "bounds")
 
-                def prepared(image: OpenImageIO.ImageBuf, bounds: npt.NDArray[np.float32]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
+                def prepared(image: OpenImageIO.ImageBuf, bounds: NDArray[numpy.float32]) -> Outcome[tuple[str, Option[Prepared], tuple[Raster, Raster]]]:
                     left, bottom, right, top = bounds[0, 0]
                     region = Region(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
                     for source, _ in self.rasters.to_list():
@@ -372,20 +372,26 @@ class _Job:
 
         return self.resolved(target[0], target[1][0]).bind(ready)
 
-    def estimated(self, entry: bpy.types.SceneCompositorEffect, view: str, value: OpenImageIO.ImageBuf | Estimate[OpenImageIO.ImageBuf]) -> OpenImageIO.ImageBuf:
-        """Returns a prepared image, logging an estimate's largest replicate standard error."""
-        match value:
-            case OpenImageIO.ImageBuf():
-                return value
-            case _:
-                self.identity.reports.logger.debug("Staged estimate", entry=entry.name, view=view, standard_error=float(np.max(value.standard_error, initial=0.0)))
-                return value.value
-
     def published(self, target: tuple[bpy.types.SceneCompositorEffect, StageTarget], owner: _Owner, views: tuple[tuple[str, Option[Prepared], tuple[Raster, Raster]], ...]) -> Outcome[_Authored]:
         """Enters measured values into the entry, or builds and assigns its job-owned group over the prepared image, answering the group and inputs each frame assigns."""
         entry, (_, row, record, _, _) = target
-        results = tuple((name, value) for name, found, _ in views for value in found.to_list())
-        images = tuple((name, self.estimated(entry, name, value)) for name, value in results if isinstance(value, OpenImageIO.ImageBuf | Estimate))
+
+        def staged(name: str, prepared: Option[Prepared], rasters: tuple[Raster, Raster]) -> tuple[OpenImageIO.ImageBuf | None, tuple[Raster, Raster], Mapping[Key, Value]]:
+            match prepared.to_optional():
+                case OpenImageIO.ImageBuf() as image:
+                    return image, rasters, {}
+                case Estimate(value=OpenImageIO.ImageBuf() as image, standard_error=error):
+                    self.identity.reports.logger.debug("Staged estimate", entry=entry.name, view=name, standard_error=float(numpy.max(error, initial=0.0)))
+                    return image, rasters, {}
+                case (Raster() as data, Raster() as camera):
+                    return None, (data, camera), {}
+                case Mapping() as members:
+                    return None, rasters, members
+                case _:
+                    return None, rasters, {}
+
+        plan = tuple((name, *staged(name, prepared, rasters)) for name, prepared, rasters in views)
+        images = tuple((name, image) for name, image, _, _ in plan if image is not None)
 
         def owned(group: bpy.types.NodeTree) -> bpy.types.NodeTree:
             for tree in nested((group,)):
@@ -394,28 +400,21 @@ class _Job:
             return group
 
         def grouped(image: Option[bpy.types.Image]) -> Outcome[bpy.types.NodeTree]:
-            def view(name: str, prepared: Option[Prepared], rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
-                measured = prepared.to_optional()
-                staged = image.map(IdName.of) if isinstance(measured, OpenImageIO.ImageBuf | Estimate) else NOTHING
+            def view(name: str, buffer: OpenImageIO.ImageBuf | None, rasters: tuple[Raster, Raster]) -> Outcome[NodeGroup]:
                 return row.grouped(
                     self.identity,
                     self.scene,
                     record,
                     self.config,
                     entry=Some(entry) if isinstance(owner, bpy.types.SceneCompositorEffect) else NOTHING,
-                    staged=staged,
-                    rasters=Some(measured if isinstance(measured, tuple) else rasters),
+                    staged=NOTHING if buffer is None else image.map(IdName.of),
+                    rasters=Some(rasters),
                 ).map(lambda group: msgspec.structs.replace(group, key=f"{group.key}_{name}", name=f"{group.name} {name}", single=False, saved=Saved.NEVER))
 
             def combined(groups: tuple[NodeGroup, ...]) -> Outcome[bpy.types.NodeTree]:
-                def placed(name: str, prepared: Option[Prepared], group: NodeGroup) -> tuple[str, Expr]:
-                    inputs = relayed(group_input, group.interface)
-                    measured = prepared.to_optional()
-                    if isinstance(measured, Mapping):
-                        inputs.update(measured)
-                    return name, functions.placed(group, inputs, COLOR_RESULT.key)
-
-                outputs = tuple(placed(name, prepared, group) for (name, prepared, _), group in zip(views, groups))
+                outputs = tuple(
+                    (name, functions.placed(group, {**relayed(group_input, group.interface), **members}, COLOR_RESULT.key)) for (name, _, _, members), group in zip(plan, groups, strict=True)
+                )
                 result = outputs[0][1] if len(outputs) == 1 else Expr(kind=bpy.types.CompositorNodeSwitchView, inputs=outputs, socket="Image", socket_type=bpy.types.NodeSocketColor)
                 return (
                     functions
@@ -427,7 +426,7 @@ class _Job:
                 )
 
             with bpy.context.temp_override(scene=self.scene):
-                return accumulated(starmap(view, views)).bind(combined)
+                return accumulated(view(name, buffer, rasters) for name, buffer, rasters, _ in plan).bind(combined)
 
         def placed(tree: bpy.types.NodeTree) -> Outcome[_Authored]:
             wrote = (

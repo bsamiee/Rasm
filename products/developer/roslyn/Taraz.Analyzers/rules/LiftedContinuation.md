@@ -15,7 +15,9 @@
 
 ## [02]-[REFUSES]
 
-`IO` `Bind` and `SelectMany` continuations return no `IO.lift` thunk, `IO.pure` value, or `Pure` value as their whole result, a body with no call or side effect becomes `Map` under `Bind` and `let` in a later `from` clause, a body returning its parameter leaves the `Bind` receiver, a `Fin` or `Either` thunk lifts its value. A thunk returning a local, parameter, or range variable that holds a `Fin` or `Either` lifts it as a value (`IO.lift(fin)`) wherever it sits.
+An `IO` continuation that only projects a value uses `Map` or a query `let`. Returning the input unchanged leaves the `Bind` receiver. A continuation lifting an unchanged `Fin` or `Either` binding can lift the value directly.
+
+Keep a thunk that reads a mutable binding, calls a fallible operation, or holds a standalone failure until the effect runs.
 
 ## [03]-[MESSAGE]
 

@@ -2,7 +2,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
-import { Array, Effect, Formatter, Function, identity, Match, Number, Option, Predicate, Record, Struct } from 'effect';
+import { Array, Effect, Formatter, Function, identity, Iterable, Match, Number, Option, Predicate, Record, Struct } from 'effect';
 import { InDesign } from '#/scripting/application';
 import { Properties } from '#/scripting/properties';
 import { FindChangeMode } from '#/search/mode';
@@ -65,7 +65,10 @@ const search = Effect.fnUntraced(function* (query: Query, scopes: readonly unkno
             return { count: { matches: countItems(hits), changes }, matches };
         }, Effect.scoped),
     );
-    return Struct.makeReducer({ count: Struct.makeReducer({ matches: Number.ReducerSum, changes: Option.makeReducer(Number.ReducerSum) }), matches: Array.makeReducerConcat<(typeof found)[number]['matches'][number]>() }).combineAll(found);
+    return {
+        count: Struct.makeReducer({ matches: Number.ReducerSum, changes: Option.makeReducer(Number.ReducerSum) }).combineAll(Iterable.map(found, Struct.get('count'))),
+        matches: Array.flatMap(found, Struct.get('matches')),
+    };
 }, Effect.scoped);
 const findChange = (query: Query, scopes: readonly InDesignDOMObject<unknown>[]) => (Option.isSome(query.change) ? InDesign.commit(`Change ${query.mode}`, search(query, scopes)) : search(query, scopes));
 

@@ -11,6 +11,8 @@ using Rasm.UI.Typography;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class MotionTests {

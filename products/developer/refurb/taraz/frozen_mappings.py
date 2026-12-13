@@ -6,6 +6,7 @@ from refurb.error import Error
 from refurb.settings import Settings
 
 from .findings import Finding
+from .traversal import evaluated
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ def check(node: AssignmentStmt | FuncDef, errors: list[Error], settings: Setting
         case AssignmentStmt(lvalues=[NameExpr(node=Var(type=kind))], rvalue=value):
             candidates = ((kind, value),)
         case FuncDef(type=CallableType(ret_type=kind), body=body):
-            candidates = tuple((kind, step.expr) for step in body.body if isinstance(step, ReturnStmt) and step.expr is not None)
+            candidates = tuple((kind, step.expr) for step in evaluated(body, ReturnStmt) if isinstance(step, ReturnStmt) and step.expr is not None)
         case _:
             candidates = ()
 

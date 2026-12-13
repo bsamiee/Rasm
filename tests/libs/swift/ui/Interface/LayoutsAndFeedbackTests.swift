@@ -21,11 +21,11 @@ internal import TestingSupport
         let wideHost = renderer.host(adaptive.frame(width: 300))
         let narrowHost = renderer.host(adaptive.frame(width: 150))
 
-        #expect(wideHost.fittingSize.height == 24)
-        #expect(narrowHost.fittingSize.height == 52)
+        expectNoDifference(wideHost.fittingSize.height, 24)
+        expectNoDifference(narrowHost.fittingSize.height, 52)
     }
 
-    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() throws {
+    @MainActor @Test func alignedColumnsShareWidthsAcrossIndependentRows() {
         var starts: [CGFloat: CGFloat] = [:]
         let grid = VStack(alignment: .leading, spacing: 6) {
             ForEach([CGFloat(32), 80], id: \.self) { width in
@@ -41,16 +41,13 @@ internal import TestingSupport
         }.alignedColumnGroup().coordinateSpace(.named("grid"))
 
         let host = ViewRendering().host(grid, size: CGSize(width: 320, height: 80))
-        try withExtendedLifetime(host) {
-            #expect(try #require(starts[32]) == 92)
-            #expect(try #require(starts[80]) == 92)
-        }
+        withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
     }
 
     @Test func verticalTextMetricsUseTheFontCapHeightAndSnapToDisplayPixels() {
         let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
         let capHeight = VerticalTextMetrics.capHeight(of: font)
-        #expect(capHeight == CTFontGetCapHeight(font))
+        expectNoDifference(capHeight, CTFontGetCapHeight(font))
 
         expectNoDifference(VerticalTextMetrics.snappedToPixel(10.3, pixelLength: 0.5), 10.5)
         expectNoDifference(VerticalTextMetrics.snappedToPixel(10.2, pixelLength: 0.5), 10.0)

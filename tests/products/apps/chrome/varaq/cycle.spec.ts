@@ -19,6 +19,25 @@ it('opens cold after service-worker stop and opens warm after cancel', async ({ 
     await expect(warm.locator('.card[aria-selected="true"] .card-title')).toHaveText('Alpha One');
 });
 
+it('keeps the active overlay when a port without a session sends cancel', async ({ page, fixtures, openSite, openOverlay, dismissOverlay }) => {
+    await openSite('https://atlas.example/', 'Atlas Map');
+    await page.goto(fixtures.url('/'));
+    await page.bringToFront();
+    const panel = await openOverlay(page, 'action');
+
+    await panel.evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const port = browser.runtime.connect({ name: 'varaq-switcher' });
+        port.onDisconnect.addListener(() => resolve());
+        port.postMessage({ _tag: 'Cancel' });
+        port.postMessage({ _tag: 'Ready', key: 'unattached', mode: 'overlay' });
+        return promise;
+    });
+
+    await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Atlas Map');
+    await dismissOverlay(page);
+});
+
 it('coalesces rapid double-taps within 15ms and commits fast release-before-draw without revealing the overlay', async ({ page, fixtures, extension, openSite, waitOverlay, dismissOverlay, activeTabUrl }) => {
     await openSite('https://one.example/', 'Tab One');
     await openSite('https://two.example/', 'Tab Two');

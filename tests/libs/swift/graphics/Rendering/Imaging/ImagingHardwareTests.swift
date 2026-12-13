@@ -3,9 +3,9 @@ internal import CoreImage
 internal import CoreVideo
 internal import CustomDump
 internal import Foundation
-internal import Rendering
 @unsafe @preconcurrency internal import IOSurface
 internal import Metal
+internal import Rendering
 internal import TestSupport
 internal import Testing
 internal import TestingSupport
@@ -128,7 +128,7 @@ internal import TestingSupport
 
         let huge = CIImage(color: CIColor(red: 0.4, green: 0.4, blue: 0.4, alpha: 1.0)).cropped(to: CGRect(x: 0, y: 0, width: 3_200, height: 1_600))
         let baked = try await cache.bakeEdit(RasterRevision(huge), using: queue)
-        expectNoDifference(baked.width, RasterCache.maxEditBakeDimension)
+        expectNoDifference(baked.width, RasterCache.Configuration.standard.maxEditBakeDimension)
         expectNoDifference(baked.height, 1_280)
 
         await #expect(throws: RenderingError.self) { _ = try await cache.bakeEdit(RasterRevision(CIImage(color: CIColor.red)), using: queue) }
@@ -139,7 +139,7 @@ internal import TestingSupport
         let queue = try ImagingQueue(device: oracle.device, depth: .double)
         let library = try PipelineLibrary.loadEffectsLibrary(device: oracle.device)
 
-        try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["blur_karis_downsample", "clear_glass_effect"])
+        try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["vector_resolve_compute", "timestamp_primer"])
         #expect(throws: RenderingError.self) { try ImagingQueue.validateProcessorLibrary(library, requiredFunctions: ["missing_ci_kernel"]) }
 
         let properties: [CFString: Int] = [kIOSurfaceWidth: 8, kIOSurfaceHeight: 8, kIOSurfaceBytesPerElement: 8, kIOSurfacePixelFormat: Int(kCVPixelFormatType_64RGBAHalf)]

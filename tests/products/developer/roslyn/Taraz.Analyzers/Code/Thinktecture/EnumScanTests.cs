@@ -13,7 +13,9 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
         using System;
         using System.Collections.Generic;
         using System.Linq;
+        using LanguageExt;
         using Thinktecture;
+        using static LanguageExt.Prelude;
 
         [SmartEnum<int>]
         internal sealed partial class Number {
@@ -37,10 +39,13 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
         internal static class Reads {
             internal static Number? Numbered(int key) => {|#0:Number.Items.FirstOrDefault(item => item.Key == key)|};
             internal static Word? Folded(string key) =>
-                {|#1:Word.Items.FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))|};
+                {|#1:Word.Items.FirstOrDefault(item => string.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, a: item.Key, b: key))|};
             internal static bool Known(string key) => {|#2:Word.Items.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Key, key))|};
             internal static ExactWord? Exact(string key) => {|#3:ExactWord.Items.FirstOrDefault(item => item.Key == key)|};
             internal static Number? Equated(int key) => {|#4:Number.Items.FirstOrDefault(item => item.Key.Equals(key))|};
+            internal static Number? Filtered(int key) => {|#5:Number.Items.Where(item => item.Key == key).FirstOrDefault()|};
+            internal static bool FilteredMembership(int key) => {|#6:Number.Items.Where(item => ((IConvertible<int>)item).ToValue() == key).Any()|};
+            internal static Option<Number> Sequence(int key) => {|#7:toSeq(Number.Items).Find(item => item.Key == key)|};
 
             internal static Word? CaseSensitive(string key) => Word.Items.FirstOrDefault(item => item.Key == key);
             internal static ExactWord? CaseInsensitive(string key) =>
@@ -49,11 +54,17 @@ public sealed class EnumScanTests : CSharpAnalyzerVerifier<EnumScanAnalyzer> {
             internal static IEnumerable<Number> Selected(int key) => Number.Items.Where(item => item.Key == key);
             internal static Number? Recomputed(Func<int> key) => Number.Items.FirstOrDefault(item => item.Key == key());
             internal static Number? Widened(long key) => Number.Items.FirstOrDefault(item => item.Key == key);
+            internal static Number? FilteredTwice(int key) => Number.Items.Where(item => item.Key == key).FirstOrDefault(item => item == Number.Two);
+            internal static Number? Defaulted(int key) => Number.Items.Where(item => item.Key == key).FirstOrDefault(Number.One);
+            internal static bool DistinctScan(int key) => Number.Items.Where(item => item.Key == key).Distinct().Any();
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("FirstOrDefault", "Number"),
         Diagnostic().WithLocation(1).WithArguments("FirstOrDefault", "Word"),
         Diagnostic().WithLocation(2).WithArguments("Any", "Word"),
         Diagnostic().WithLocation(3).WithArguments("FirstOrDefault", "ExactWord"),
-        Diagnostic().WithLocation(4).WithArguments("FirstOrDefault", "Number"));
+        Diagnostic().WithLocation(4).WithArguments("FirstOrDefault", "Number"),
+        Diagnostic().WithLocation(5).WithArguments("FirstOrDefault", "Number"),
+        Diagnostic().WithLocation(6).WithArguments("Any", "Number"),
+        Diagnostic().WithLocation(7).WithArguments("Find", "Number"));
 }

@@ -13,8 +13,8 @@ from typing import Annotated, Self
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -78,7 +78,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             path, lambda image: Ok(cls(path=path, parts=MappingProxyType({index: image.spec() for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count())})))
         )
 
-    def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[npt.NDArray[np.float32]]:
+    def plane(self, layer: Layer, channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named layer channels in plane order as a float32 plane.
 
         Returns:
@@ -100,7 +100,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 option
                 .of_optional(field.value)
                 .to_result_with(partial(Fault.of, Reason.OUTSIDE, f"{self.path}:{field.name}", field.type, member="metadata type exposed by OpenImageIO"))
-                .map(lambda value: (field.name, str(field.type), memoryview(value) if isinstance(value, np.ndarray) else value))
+                .map(lambda value: (field.name, str(field.type), memoryview(value) if isinstance(value, numpy.ndarray) else value))
                 for field in header.extra_attribs
                 if include(field.name)
             )
@@ -125,7 +125,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             for name in channels
         )
 
-    def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[npt.NDArray[np.float32]]:
+    def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named channels of the first layer of `names` the file holds, `ABSENT` fault naming the last name."""
         layers = self.layers
         return (
@@ -137,7 +137,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
     @staticmethod
     def written(
-        path: pathlib.Path, parts: tuple[tuple[Pass, ...], ...], storage: Storage, size: tuple[int, int], fields: Mapping[str, str], plane: Callable[[Pass], Outcome[npt.NDArray[np.float32]]]
+        path: pathlib.Path, parts: tuple[tuple[Pass, ...], ...], storage: Storage, size: tuple[int, int], fields: Mapping[str, str], plane: Callable[[Pass], Outcome[NDArray[numpy.float32]]]
     ) -> Outcome[pathlib.Path]:
         """Writes each group of passes as one file part, a lone pass naming its part, `storage` setting color pass type and compression, each plane read once as its part writes.
 
@@ -158,7 +158,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                     *(("name", OpenImageIO.TypeString, item.layer) for item in part if len(part) == 1),
                     *((name, OpenImageIO.TypeString, text) for name, text in fields.items()),
                 ),
-                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(lambda planes: np.concatenate(planes, axis=-1)),
+                pixels=lambda: accumulated(plane(item).bind(kept[item.role].stored) for item in part).map(lambda planes: numpy.concatenate(planes, axis=-1)),
             )
 
         return emitted(path, lambda _: tuple(map(subimage, parts)))
@@ -180,7 +180,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                 else accumulated(read_pixels(path, image, spec, subimage=index).map(partial(subimage, spec, names)) for index, (spec, names) in enumerate(zip(specs, renamed))).map(Some)
             )
 
-        def subimage(spec: OpenImageIO.ImageSpec, names: tuple[str, ...], array: npt.NDArray[np.float32]) -> Subimage:
+        def subimage(spec: OpenImageIO.ImageSpec, names: tuple[str, ...], array: NDArray[numpy.float32]) -> Subimage:
             for frame in display.to_list():
                 spec.x, spec.y, spec.full_x, spec.full_y, spec.full_width, spec.full_height = -frame.xbegin, -frame.ybegin, 0, 0, frame.width, frame.height
             spec.channelnames = names
@@ -246,14 +246,14 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
 
         return accumulated((*refused, *itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
 
-    def coverage(self, names: frozenset[str]) -> Outcome[npt.NDArray[np.float32]]:
+    def coverage(self, names: frozenset[str]) -> Outcome[NDArray[numpy.float32]]:
         """Sums coverage of named IDs, unknown names adding nothing.
 
         Returns:
             `(height, width)` coverage, or `UNREADABLE` fault.
         """
-        targets = np.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=np.uint32)
-        return self._planes().map(lambda planes: planes[1].sum(axis=-1, dtype=np.float32, where=np.isin(planes[0], targets)))
+        targets = numpy.fromiter(map(self.ids.__getitem__, names & self.ids.keys()), dtype=numpy.uint32)
+        return self._planes().map(lambda planes: planes[1].sum(axis=-1, dtype=numpy.float32, where=numpy.isin(planes[0], targets)))
 
     def areas(self) -> Outcome[dict[str, float]]:
         """Measures frame share each manifest name covers.
@@ -262,28 +262,28 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             Share per name, 0 for names no pixel holds, or `UNREADABLE` fault.
         """
 
-        def summed(planes: tuple[npt.NDArray[np.uint32], npt.NDArray[np.float32]]) -> dict[str, float]:
-            codes, inverse = np.unique(planes[0], return_inverse=True)
-            found = dict(zip(codes.tolist(), (np.bincount(inverse.reshape(-1), weights=planes[1].reshape(-1)) / np.prod(planes[0].shape[:2])).tolist()))
+        def summed(planes: tuple[NDArray[numpy.uint32], NDArray[numpy.float32]]) -> dict[str, float]:
+            codes, inverse = numpy.unique(planes[0], return_inverse=True)
+            found = dict(zip(codes.tolist(), (numpy.bincount(inverse.reshape(-1), weights=planes[1].reshape(-1)) / numpy.prod(planes[0].shape[:2])).tolist()))
             return {entity: found.get(code, 0.0) for entity, code in self.ids.items()}
 
         return self._planes().map(summed)
 
-    def filled(self, names: frozenset[str], color: npt.NDArray[np.float64]) -> Outcome[npt.NDArray[np.float32]]:
+    def filled(self, names: frozenset[str], color: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
         """Fills named ID coverage with a `(3,)` color as associated RGBA.
 
         Returns:
             `(height, width, 4)` plane with coverage alpha, or `UNREADABLE` fault.
         """
-        tint = np.append(color, 1.0).astype(np.float32)
+        tint = numpy.append(color, 1.0).astype(numpy.float32)
         return self.coverage(names).map(lambda covered: covered[..., None] * tint)
 
-    def _planes(self) -> Outcome[tuple[npt.NDArray[np.uint32], npt.NDArray[np.float32]]]:
+    def _planes(self) -> Outcome[tuple[NDArray[numpy.uint32], NDArray[numpy.float32]]]:
         """ID codes and coverage weights of every rank pair, stacked along the last axis, `(height, width, 2 * ranks)`."""
         return (
             accumulated(self.file.plane(rank, rank.channels) for rank in self.ranks)
-            .map(lambda ranked: np.concatenate(ranked, axis=-1))
-            .map(lambda stacked: (stacked.view(np.uint32)[..., 0::2], stacked[..., 1::2]))
+            .map(lambda ranked: numpy.concatenate(ranked, axis=-1))
+            .map(lambda stacked: (stacked.view(numpy.uint32)[..., 0::2], stacked[..., 1::2]))
         )
 
 

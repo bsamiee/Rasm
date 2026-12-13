@@ -70,8 +70,8 @@ public struct ViewportSplats: Sendable {
             pipeline: keyGeneration, bindings: [.buffer(0): .buffer(keys), .buffer(1): .buffer(splats.buffer), .buffer(2): .buffer(uniforms.buffer, offset: uniforms.offset)],
             grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
         let sortGrid = Pass.Grid.threads(MTLSize(width: max(1, padded / 2), height: 1, depth: 1))
-        let passes = (0..<stages).flatMap { stage in (0...stage).reversed().map { step in SIMD2(UInt32(1) << step, UInt32(2) << stage) } }.map { step in
-            Pass(pipeline: keySorting, bindings: [.buffer(0): .buffer(keys), .buffer(1): .value(step)], grid: sortGrid)
+        let passes = (0..<stages).flatMap { stage in
+            (0...stage).reversed().map { step in Pass(pipeline: keySorting, bindings: [.buffer(0): .buffer(keys), .buffer(1): .value(SIMD2<UInt32>(1 << step, 2 << stage))], grid: sortGrid) }
         }
         try graph.encode([generate] + passes, label: "Viewport.Splats.Sort")
         return keys

@@ -32,9 +32,9 @@ const quadRect = (quad: readonly number[]) => {
     return { x, y, width: Array.max(xs, Number.Order) - x, height: Array.max(ys, Number.Order) - y };
 };
 
-const pageCdp = (page: Page) =>
+const pageCdp = (target: Page | Frame) =>
     Effect.acquireRelease(
-        Effect.promise(() => page.context().newCDPSession(page)),
+        Effect.promise(() => ('page' in target ? target.page() : target).context().newCDPSession(target)),
         (cdp) => Effect.ignoreCause(Effect.promise(() => cdp.detach())),
     );
 
@@ -118,8 +118,18 @@ const Budgets = {
             expect(yield* Effect.promise(() => monitor.evaluate(({ supported, total }) => ({ supported, score: total() }))), 'host page layout shift during the action').toEqual({ supported: true, score: 0 });
         }).pipe(Effect.scoped, Effect.runPromise),
 
-    assertCompositorOnly: (target: Page | Frame) =>
+    assertCompositorOnly: (target: Page | Frame, action: () => Promise<unknown>) =>
         Effect.gen(function* () {
+            const session = yield* pageCdp(target);
+            yield* Effect.acquireRelease(
+                Effect.promise(async () => {
+                    const original = await session.send('Animation.getPlaybackRate');
+                    await session.send('Animation.setPlaybackRate', { playbackRate: 0.05 });
+                    return original;
+                }),
+                (original) => Effect.ignoreCause(Effect.promise(() => session.send('Animation.setPlaybackRate', original))),
+            );
+            yield* Effect.promise(action);
             const animated = yield* Effect.promise(() =>
                 target.evaluate(() => {
                     const meta = new Set(['offset', 'computedOffset', 'easing', 'composite']);
@@ -130,10 +140,13 @@ const Budgets = {
                             ...(animation.effect instanceof KeyframeEffect ? animation.effect.getKeyframes().flatMap((frame) => Reflect.ownKeys(frame).flatMap((property) => (typeof property === 'string' && !meta.has(property) ? [property] : []))) : []),
                         ]);
                 }),
+            ).pipe(
+                Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError('No animated properties were captured')),
+                Effect.retry({ schedule: Schedule.spaced('25 millis'), times: 200 }),
             );
             const violations = Array.dedupe(animated).filter((property) => !COMPOSITOR_PROPERTIES.has(property));
-            expect(violations, `non-compositor animated properties: ${violations.join(', ')}`).toEqual([]);
-        }).pipe(Effect.runPromise),
+            expect(violations, `non-compositor animated properties: ${violations.join(', ')}`).toStrictEqual([]);
+        }).pipe(Effect.scoped, Effect.runPromise),
 
     assertNoLeak: (
         page: Page,

@@ -1,8 +1,8 @@
 using CsCheck;
-using Rasm.Rhino.Document.Units;
+using Rasm.RhinoCommon.Document.Units;
 using Rhino;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

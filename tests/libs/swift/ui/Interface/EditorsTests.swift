@@ -1,8 +1,9 @@
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
-@testable internal import Interface
 internal import Testing
+
+@testable internal import Interface
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,7 +17,8 @@ internal import Testing
         let text = "let a = \"🚀\"\r\nlet b = 2\n"
         let index = CodeLineIndex(text: text)
         expectNoDifference(index.lineCount, 3)
-        expectNoDifference(index.lineStarts, [0, 14, 24])
+        expectNoDifference(
+            (0..<index.lineCount).map { line in index.lineRange(forLine: line) }, [NSRange(location: 0, length: 14), NSRange(location: 14, length: 10), NSRange(location: 24, length: 0)])
         expectNoDifference(index.lineIndex(atUTF16Offset: -5), 0)
         expectNoDifference(index.lineIndex(atUTF16Offset: 13), 0)
         expectNoDifference(index.lineIndex(atUTF16Offset: 14), 1)
@@ -25,7 +27,6 @@ internal import Testing
         let pos = index.position(atUTF16Offset: 18)
         expectNoDifference(pos, CodeLinePosition(line: 1, column: 4))
         expectNoDifference(index.utf16Offset(at: pos), 18)
-        expectNoDifference(index.lineRange(forLine: 1), NSRange(location: 14, length: 10))
     }
 
     @Test func codeLineIndexIncrementalUpdatesMatchFreshParse() {
@@ -70,8 +71,6 @@ internal import Testing
         let adjacent = CodeSyntaxSnapshot(
             source: "abcdef", spans: [CodeSyntaxSpan(range: NSRange(location: 0, length: 3), role: .keyword), CodeSyntaxSpan(range: NSRange(location: 3, length: 3), role: .keyword)])
         expectNoDifference(adjacent.renderingSpans, [CodeSyntaxSpan(range: NSRange(location: 0, length: 6), role: .keyword)])
-        let copy = adjacent
-        expectNoDifference(copy, adjacent)
         let rebuilt = CodeSyntaxSnapshot(source: adjacent.source, spans: adjacent.renderingSpans)
         let differs = rebuilt != adjacent
         #expect(differs)
@@ -101,7 +100,7 @@ internal import Testing
         let text = "Foo foo foobar foo"
         var wholeWord = FindQuery(pattern: "foo", options: [.wholeWord, .wrapAround])
         wholeWord.search(text)
-        #expect(wholeWord.patternError == nil)
+        expectNoDifference(wholeWord.patternError == nil, true)
         expectNoDifference(wholeWord.matches.count, 3)
 
         var caseSensitive = FindQuery(pattern: "Foo", options: [.caseSensitive])

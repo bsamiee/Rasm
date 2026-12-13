@@ -9,6 +9,19 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 
 public sealed class TrailingCommaTests : CSharpCodeFixVerifier<TrailingCommaAnalyzer, ExpressionsCodeFix> {
 
+    [Fact]
+    public Task PreservesAConditionalSeparatorSharedByBuildConfigurations() => VerifyAnalyzerAsync(
+        """
+        internal static class Items {
+            internal static int[] Read() => [
+                8
+        #if EXTRA
+                , 13
+        #endif
+            ];
+        }
+        """);
+
     // --- [MULTILINE]
 
     [Fact]

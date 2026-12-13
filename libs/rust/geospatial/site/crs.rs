@@ -1,6 +1,7 @@
 use core::borrow::Borrow;
 use core::ffi::CStr;
 use core::iter;
+use core::mem::DropGuard;
 use core::ptr::NonNull;
 use std::borrow::Cow;
 use std::ffi::CString;
@@ -17,7 +18,6 @@ use projjson::common::{CustomUnit, Measure, PredefinedUnit, Unit, UnitType, Valu
 use projjson::crs::{self, GeodeticCrs, GeodeticCrsType};
 use projjson::cs::{Axis, AxisDirection, CoordinateSystem, CoordinateSystemSubtype};
 use projjson::datum::{DatumEnsemble, Ellipsoid, FlattenedEllipsoid, GeodeticDatum, Sphere, TwoAxisEllipsoid};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::value::Serializer;
 use uom::si::angle::{degree, radian};
@@ -115,7 +115,12 @@ impl Crs {
             Measure::Value(value) => Some(f64::from(*value)),
             Measure::ValueAndUnit(ValueAndUnit { value, unit }) => linear(unit).map(|unit| f64::from(*value) * unit),
         };
-        let projected = projected(self.projjson(&self.proj()?)?).ok_or_else(unprojected)?;
+        let json = self.encode(Encoding::Projjson)?;
+        let mut document = serde_json::Deserializer::from_str(&json);
+        let definition = serde_path_to_error::deserialize(&mut document)
+            .and_then(|decoded| document.end().map(|()| decoded).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
+            .map_err(self.converted())?;
+        let projected = projected(definition).ok_or_else(unprojected)?;
         let ellipsoid = match (&projected.base_crs.datum, &projected.base_crs.datum_ensemble) {
             (Some(GeodeticDatum::GeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
             (Some(GeodeticDatum::DynamicGeodeticReferenceFrame(datum)), _) => Some(&datum.ellipsoid),
@@ -202,15 +207,6 @@ impl Crs {
     }
 
     fn proj(&self) -> Result<Proj, SiteError> { Proj::new(self.as_ref()).map_err(self.refused()) }
-
-    fn projjson<T>(&self, proj: &Proj) -> Result<T, SiteError>
-    where T: DeserializeOwned {
-        let text = proj.to_projjson(None, None, None).map_err(self.failed())?;
-        let mut document = serde_json::Deserializer::from_str(&text);
-        serde_path_to_error::deserialize(&mut document)
-            .and_then(|decoded| document.end().map(|()| decoded).map_err(|source| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), source)))
-            .map_err(self.converted())
-    }
 
     fn refused(&self) -> impl Fn(ProjCreateError) -> SiteError { move |source| SiteError::Create { operation: Operation::Crs(self.clone()), source } }
 
@@ -299,12 +295,12 @@ impl Distortion {
             NonNull::new(text.cast_mut()).map_or_else(|| format!("PROJ error number {errno}"), |text| unsafe { CStr::from_ptr(text.as_ptr()) }.to_string_lossy().into_owned())
         };
         let definition = CString::new(projection).map_err(|source| crs.refused()(ProjCreateError::ArgumentNulError(source)))?;
-        let context = NonNull::new(unsafe { proj_sys::proj_context_create() }).ok_or_else(|| refused(message(core::ptr::null_mut(), PROJ_ERR_OTHER.cast_signed())))?;
-        NonNull::new(unsafe { proj_sys::proj_create(context.as_ptr(), definition.as_ptr()) }).map(|created| Self { context, crs: created }).ok_or_else(|| {
-            let failure = refused(message(context.as_ptr(), unsafe { proj_sys::proj_context_errno(context.as_ptr()) }));
-            unsafe { proj_sys::proj_context_destroy(context.as_ptr()) };
-            failure
-        })
+        let context = DropGuard::new(NonNull::new(unsafe { proj_sys::proj_context_create() }).ok_or_else(|| refused(message(core::ptr::null_mut(), PROJ_ERR_OTHER.cast_signed())))?, |allocated| {
+            unsafe { proj_sys::proj_context_destroy(allocated.as_ptr()) };
+        });
+        let created = NonNull::new(unsafe { proj_sys::proj_create(context.as_ptr(), definition.as_ptr()) })
+            .ok_or_else(|| refused(message(context.as_ptr(), unsafe { proj_sys::proj_context_errno(context.as_ptr()) })))?;
+        Ok(Self { context: DropGuard::dismiss(context), crs: created })
     }
 
     fn at(&self, geodetic: Point<f64>) -> Option<PJ_FACTORS> {

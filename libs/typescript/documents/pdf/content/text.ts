@@ -1,6 +1,6 @@
 import { Locale } from '@rasm/format/locale';
 import { BidiInfo } from '@rasm/typography/text/bidi';
-import { Direction } from '@rasm/typography/text/direction';
+import { TextDirection } from '@rasm/typography/text/direction';
 import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
@@ -116,7 +116,7 @@ class StextLine extends Schema.Opaque<StextLine>()(
 ) {}
 
 class Run extends Schema.Class<Run, { readonly brand: unique symbol }>('Run')({
-    direction: Direction,
+    direction: TextDirection,
     font: Schema.Struct({ name: Schema.String, size: Schema.Finite }),
     color: Color,
     bounds: Box,
@@ -135,7 +135,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
     runs: Schema.Array(Run),
     segmenter: Segmenter,
 }) {
-    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<Direction>, segmenter: Intl.Segmenter): Line => {
+    static readonly fromStext = ({ bbox, wmode, dir, flags, children }: StextLine, base: Option.Option<TextDirection>, segmenter: Intl.Segmenter): Line => {
         const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
         const content = stream.some(({ bidi }) => bidi === STEXT.visual)
             ? Array.flatMap(
@@ -154,7 +154,7 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         const text = clusters.map(Struct.get('text')).join('');
         const levels = BidiInfo.of(text, base).line(Span.of(text));
         const [, placed] = Array.mapAccum(clusters, 0, (start, cluster) => [start + cluster.text.length, { ...cluster, level: Array.getUnsafe(levels, start) }] as const);
-        const logical = BidiInfo.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: Direction.ofLevel(level) })));
+        const logical = BidiInfo.reorder(placed).flatMap(({ cluster, level }) => cluster.map((character) => ({ ...character, direction: TextDirection.ofLevel(level) })));
         const groups = Array.isReadonlyArrayNonEmpty(logical) ? Array.groupWith(logical, Equivalence.Struct({ direction: Equivalence.String, color: Equivalence.Number, alpha: Equivalence.Number, font: Equivalence.Struct({ name: Equivalence.String, size: Equivalence.Number }) })) : [];
         return Line.make({
             bounds: bbox,
@@ -188,14 +188,23 @@ class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')
         return Quad.make({ upperLeft: first.upperLeft, upperRight: last.upperRight, lowerLeft: first.lowerLeft, lowerRight: last.lowerRight });
     }
     words(): readonly Word[] {
-        const [, spans] = Array.mapAccum(this.runs.flatMap(Struct.get('characters')), 0, (start, character) => [start + character.text.length, { character, start, end: start + character.text.length }] as const);
-        return Iterator.from(this.segmenter.segment(this.text()))
-            .filter(({ isWordLike }) => isWordLike === true)
-            .flatMap(({ segment, index }) => {
-                const characters = spans.filter(({ start, end }) => start < index + segment.length && end > index).map(Struct.get('character'));
-                return Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(this.quad(characters)), characters }] : [];
-            })
-            .toArray();
+        const [, spans] = Array.mapAccum(this.runs.values().flatMap(Struct.get('characters')), 0, (start, character) => {
+            const end = start + character.text.length;
+            return [end, { character, start, end }];
+        });
+        const [, words] = Array.mapAccum(Iterator.from(this.segmenter.segment(this.text())).filter(Struct.get('isWordLike')), 0, (offset, { segment, index }) => {
+            const limit = index + segment.length;
+            const covered = Array.unfold(offset, (at) =>
+                Array.get(spans, at).pipe(
+                    Option.filter(({ start }) => start < limit),
+                    Option.map((span) => [span, at + 1] as const),
+                ),
+            );
+            const overlap = covered.findIndex(({ end }) => end > limit);
+            const characters = covered.flatMap(({ character, end }) => (end > index ? [character] : []));
+            return [offset + (overlap === -1 ? covered.length : overlap), Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(this.quad(characters)), characters }] : []];
+        });
+        return words.flat();
     }
 }
 
@@ -324,7 +333,7 @@ class StextOptions extends Schema.Opaque<StextOptions>()(
 class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         ...StextOptions.fields,
-        direction: Schema.optionalKey(Direction),
+        direction: Schema.optionalKey(TextDirection),
         order: Schema.optionalKey(ReadingOrder),
         locale: Schema.optionalKey(Locale),
     }),
@@ -440,9 +449,9 @@ const bands = (blocks: readonly (typeof Block.Type)[], extent: (box: Box) => { r
     return Array.isReadonlyArrayNonEmpty(banded) ? Array.groupWith(banded, (next, head) => next.band === head.band).map(Array.map(Struct.get('block'))) : [];
 };
 
-const cut = (blocks: readonly (typeof Block.Type)[], direction: Direction): readonly (typeof Block.Type)[] =>
+const cut = (blocks: readonly (typeof Block.Type)[], direction: TextDirection): readonly (typeof Block.Type)[] =>
     pipe(
-        [bands(blocks, AXIS.rows), Direction.reorder(direction, bands(blocks, AXIS.columns))],
+        [bands(blocks, AXIS.rows), TextDirection.reorder(direction, bands(blocks, AXIS.columns))],
         Array.findFirst((parts) => parts.length > 1),
         Option.match({ onNone: () => blocks, onSome: (parts) => parts.flatMap((part) => cut(part, direction)) }),
     );
@@ -465,7 +474,7 @@ const READING = {
                 ),
             ),
     },
-} as const satisfies Record<typeof ReadingOrder.Type, { readonly structured: boolean; readonly arrange: (blocks: readonly (typeof Block.Type)[], base: Option.Option<Direction>) => readonly (typeof Block.Type)[] }>;
+} as const satisfies Record<typeof ReadingOrder.Type, { readonly structured: boolean; readonly arrange: (blocks: readonly (typeof Block.Type)[], base: Option.Option<TextDirection>) => readonly (typeof Block.Type)[] }>;
 
 const named = (source: Source): string => ('document' in source ? `page ${source.index + 1}` : 'display list');
 

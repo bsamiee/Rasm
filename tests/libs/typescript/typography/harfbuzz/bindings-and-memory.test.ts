@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { assert, describe, it, vi } from '@effect/vitest';
-import { Array, Effect, Order, Schema, Struct } from 'effect';
+import { SyntheticFont } from '@rasm/testing/typography/synthetic-font';
+import { Array, Effect, Schema, Struct } from 'effect';
 import { Blob, Buffer, Face, Font, shape } from 'harfbuzzjs';
 import { MathConstant, SubsetSets, tagFromString, tagToString } from 'harfbuzzjs/constants';
 import source subsetModule from 'harfbuzzjs/dist/harfbuzz-subset.wasm';
 import { SubsetFace, SubsetInput, SubsetPlan, SubsetSet, Subsetter } from 'harfbuzzjs/subset';
-import { Font as OpenTypeFont, Glyph, Path } from 'opentype.js';
 import { woff2Decode } from 'woff-lib/decode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -14,76 +14,14 @@ const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 
+const GLYPHS = [
+    { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
+    { name: 'V', unicode: 0x56, advance: 600, right: 500, top: 700 },
+];
+const { concat, u16, u32 } = SyntheticFont;
+const PROBE = SyntheticFont.build({ family: 'HarfBuzzProbe', glyphs: GLYPHS });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const u16 = (value: number) => Uint8Array.of((value >>> 8) & 0xff, value & 0xff);
-const u32 = (value: number) => Uint8Array.of((value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff);
-
-const concatBytes = (parts: readonly Uint8Array[]): Uint8Array => {
-    const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
-    parts.reduce((offset, part) => {
-        out.set(part, offset);
-        return offset + part.byteLength;
-    }, 0);
-    return out;
-};
-
-const withTables = (sfnt: Uint8Array, additions: ReadonlyMap<string, Uint8Array>): Uint8Array => {
-    const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
-    const sfntVersion = view.getUint32(0);
-    const existing = new Map(
-        Array.makeBy(view.getUint16(4), (index) => {
-            const at = 12 + index * 16;
-            const offset = view.getUint32(at + 8);
-            const length = view.getUint32(at + 12);
-            return [tagToString(view.getUint32(at)), sfnt.slice(offset, offset + length)] as const;
-        }),
-    );
-    const merged = Array.sortWith([...new Map([...existing, ...additions]).entries()], ([tag]) => tagFromString(tag) >>> 0, Order.Number);
-    const numTables = merged.length;
-    const entrySelector = Math.floor(Math.log2(numTables));
-    const searchRange = 2 ** entrySelector * 16;
-    const [, records] = Array.mapAccum(merged, 12 + numTables * 16, (offset, [tag, data]) => {
-        const remainder = data.byteLength & 3;
-        const padded = remainder === 0 ? data : concatBytes([data, new Uint8Array(4 - remainder)]);
-        const paddedView = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
-        const checksum = Array.makeBy(padded.byteLength / 4, (index) => paddedView.getUint32(index * 4)).reduce((sum, word) => (sum + word) >>> 0, 0);
-        return [offset + padded.byteLength, { tag, data, padded, offset, checksum }] as const;
-    });
-    return concatBytes([u32(sfntVersion), u16(numTables), u16(searchRange), u16(entrySelector), u16(numTables * 16 - searchRange), ...records.flatMap(({ tag, checksum, offset, data }) => [u32(tagFromString(tag)), u32(checksum), u32(offset), u32(data.byteLength)]), ...records.map(Struct.get('padded'))]);
-};
-
-const boxPath = (width: number, height: number): Path => {
-    const path = new Path();
-    path.moveTo(0, 0);
-    path.lineTo(width, 0);
-    path.lineTo(width, height);
-    path.lineTo(0, height);
-    path.close();
-    return path;
-};
-
-const makeSyntheticSfnt = (color = false): Uint8Array => {
-    const font = new OpenTypeFont({
-        familyName: 'HarfBuzzProbe',
-        styleName: 'Regular',
-        unitsPerEm: 1000,
-        ascender: 800,
-        descender: -200,
-        createdTimestamp: 1_700_000_000,
-        glyphs: [new Glyph({ name: '.notdef', unicode: 0, advanceWidth: 500, path: boxPath(400, 600) }), new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 600, path: boxPath(500, 700) }), new Glyph({ name: 'V', unicode: 0x56, advanceWidth: 600, path: boxPath(500, 700) })],
-    });
-    const base = new Uint8Array(font.toArrayBuffer());
-    return color
-        ? withTables(
-              base,
-              new Map([
-                  ['CPAL', concatBytes([u16(0), u16(2), u16(1), u16(2), u32(14), u16(0), Uint8Array.of(0x33, 0x22, 0xcc, 0xff, 0x88, 0x44, 0x11, 0xff)])],
-                  ['COLR', concatBytes([u16(0), u16(1), u32(14), u32(20), u16(2), u16(1), u16(0), u16(2), u16(1), u16(0), u16(2), u16(1)])],
-              ]),
-          )
-        : base;
-};
 
 const openFace = (sfnt: Uint8Array) => {
     const blob = new Blob(sfnt);
@@ -111,8 +49,8 @@ describe('@rasm/harfbuzz tag encoding', () => {
 
 describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety', () => {
     it('shapes legacy TrueType kern tables when GPOS is absent', () => {
-        const kern = concatBytes([u16(0), u16(1), u16(0), u16(20), u16(1), u16(1), u16(6), u16(0), u16(0), u16(1), u16(2), u16(-120 & 0xff_ff)]);
-        const opened = openFace(withTables(makeSyntheticSfnt(), new Map([['kern', kern]])));
+        const kern = concat([u16(0), u16(1), u16(0), u16(20), u16(1), u16(1), u16(6), u16(0), u16(0), u16(1), u16(2), u16(-120 & 0xff_ff)]);
+        const opened = openFace(SyntheticFont.withTables(PROBE, new Map([['kern', kern]])));
         const buffer = new Buffer();
         buffer.addText('AV');
         buffer.guessSegmentProperties();
@@ -126,8 +64,8 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
     });
 
     it('maps AAT feat selectors to OpenType feature tags including LETTER_CASE small caps and CHARACTER_ALTERNATIVES', () => {
-        const feat = concatBytes([u32(0x00_01_00_00), u16(3), u16(0), u32(0), u16(1), u16(1), u32(48), u16(0), u16(260), u16(3), u16(1), u32(52), u16(0x80_00), u16(261), u16(17), u16(1), u32(56), u16(0), u16(262), u16(2), u16(270), u16(3), u16(271), u16(1), u16(272)]);
-        const opened = openFace(withTables(makeSyntheticSfnt(), new Map([['feat', feat]])));
+        const feat = concat([u32(0x00_01_00_00), u16(3), u16(0), u32(0), u16(1), u16(1), u32(48), u16(0), u16(260), u16(3), u16(1), u32(52), u16(0x80_00), u16(261), u16(17), u16(1), u32(56), u16(0), u16(262), u16(2), u16(270), u16(3), u16(271), u16(1), u16(272)]);
+        const opened = openFace(SyntheticFont.withTables(PROBE, new Map([['feat', feat]])));
         assert.deepStrictEqual(
             opened.face.aatFeatures().map(({ type, defaultIndex, selectors }) => ({
                 type,
@@ -145,8 +83,8 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
     it('resolves Windows LCID, Macintosh, and Unicode ltag name record languages', () => {
         const tags = ['fa-IR', 'ja-JP'].map((tag) => ENCODER.encode(tag));
         const [, ltagEntries] = Array.mapAccum(tags, 12 + tags.length * 4, (offset, bytes) => [offset + bytes.byteLength, { offset, length: bytes.byteLength }] as const);
-        const ltag = concatBytes([u32(1), u32(0), u32(tags.length), ...ltagEntries.flatMap(({ offset, length }) => [u16(offset), u16(length)]), ...tags]);
-        const opened = openFace(withTables(makeSyntheticSfnt(), new Map([['ltag', ltag]])));
+        const ltag = concat([u32(1), u32(0), u32(tags.length), ...ltagEntries.flatMap(({ offset, length }) => [u16(offset), u16(length)]), ...tags]);
+        const opened = openFace(SyntheticFont.withTables(PROBE, new Map([['ltag', ltag]])));
         assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_09), 'en');
         assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_0c), 'fr');
         assert.strictEqual(opened.face.getNameRecordLanguage(3, 0x04_01), 'ar');
@@ -167,19 +105,19 @@ describe('@rasm/harfbuzz restored tables, custom C++ bindings, and memory safety
         ).map(([tag, text]) => [tag, ENCODER.encode(text)] as const);
         const metaHeaderSize = 16 + metaEntries.length * 12;
         const [, metaRows] = Array.mapAccum(metaEntries, metaHeaderSize, (offset, [tag, bytes]) => [offset + bytes.byteLength, { tag, bytes, offset }] as const);
-        const meta = concatBytes([u32(1), u32(0), u32(metaHeaderSize), u32(metaRows.length), ...metaRows.flatMap(({ tag, offset, bytes }) => [u32(tagFromString(tag)), u32(offset), u32(bytes.byteLength)]), ...metaRows.map(Struct.get('bytes'))]);
+        const meta = concat([u32(1), u32(0), u32(metaHeaderSize), u32(metaRows.length), ...metaRows.flatMap(({ tag, offset, bytes }) => [u32(tagFromString(tag)), u32(offset), u32(bytes.byteLength)]), ...metaRows.map(Struct.get('bytes'))]);
         const mathConstants = new Uint8Array(214);
         const mathView = new DataView(mathConstants.buffer);
         mathView.setInt16(0, 70);
         mathView.setInt16(12, 250);
-        const math = concatBytes([u16(1), u16(0), u16(10), u16(0), u16(0), mathConstants]);
+        const math = concat([u16(1), u16(0), u16(10), u16(0), u16(0), mathConstants]);
         const svgDoc = '<svg xmlns="http://www.w3.org/2000/svg" id="glyph1"/>';
         const svgBytes = ENCODER.encode(svgDoc);
-        const svg = concatBytes([u16(0), u32(10), u32(0), u16(1), u16(1), u16(1), u32(14), u32(svgBytes.byteLength), svgBytes]);
+        const svg = concat([u16(0), u32(10), u32(0), u16(1), u16(1), u16(1), u32(14), u32(svgBytes.byteLength), svgBytes]);
 
         const opened = openFace(
-            withTables(
-                makeSyntheticSfnt(),
+            SyntheticFont.withTables(
+                PROBE,
                 new Map([
                     ['meta', meta],
                     ['MATH', math],
@@ -264,7 +202,21 @@ describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memo
         'retains COLR and CPAL tables when subsetting a colored glyph',
         Effect.fnUntraced(function* () {
             const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-            const colorFace = yield* acquireSubset(() => subsetter.createFace(makeSyntheticSfnt(true)));
+            const sfnt = SyntheticFont.build({
+                family: 'HarfBuzzProbe',
+                glyphs: GLYPHS,
+                palettes: [['#cc2233', '#114488']],
+                layers: new Map([
+                    [
+                        1,
+                        [
+                            { glyph: 1, paletteIndex: 0 },
+                            { glyph: 2, paletteIndex: 1 },
+                        ],
+                    ],
+                ]),
+            });
+            const colorFace = yield* acquireSubset(() => subsetter.createFace(sfnt));
             const colorInput = yield* acquireSubset(() => subsetter.createInput());
             colorInput.set(SubsetSets.UNICODE).add(0x41);
             const colorSubset = subsetter.subset(colorFace, colorInput);
@@ -286,7 +238,7 @@ describe('@rasm/harfbuzz Subsetter bijections, color preservation, and WASM memo
                 hb_subset_input_destroy: vi.fn<typeof subsetter.wasm.hb_subset_input_destroy>(subsetter.wasm.hb_subset_input_destroy),
                 hb_subset_plan_destroy: vi.fn<typeof subsetter.wasm.hb_subset_plan_destroy>(subsetter.wasm.hb_subset_plan_destroy),
             };
-            const face = yield* acquireSubset(() => new SubsetFace(countedWasm, makeSyntheticSfnt(), 0));
+            const face = yield* acquireSubset(() => new SubsetFace(countedWasm, PROBE, 0));
             const input = yield* acquireSubset(() => new SubsetInput(countedWasm, countedWasm.hb_subset_input_create_or_fail()));
             input.set(SubsetSets.UNICODE).add(0x41);
             const plan = yield* acquireSubset(() => new SubsetPlan(countedWasm, countedWasm.hb_subset_plan_create_or_fail(face.ptr, input.ptr)));

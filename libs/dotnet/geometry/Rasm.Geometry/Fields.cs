@@ -12,10 +12,10 @@ public sealed record Bounds {
     public Fin<Bounds> Inflated(double amount) => new Vector3D<double>(amount, amount, amount) switch { var margin => Validated(Min - margin, Max + margin) };
 
     public Fin<Bounds> Transformed(AffineMap map)
-        => (from x in Seq(Min.X, Max.X) from y in Seq(Min.Y, Max.Y) from z in Seq(Min.Z, Max.Z) select map.Apply(new Vector3D<double>(x, y, z))) switch {
-            var corners => Validated(
-                corners.Fold(corners[0], static (low, corner) => low.Each(corner, double.Min)),
-                corners.Fold(corners[0], static (high, corner) => high.Each(corner, double.Max))),
+        => (map.X * Min.X, map.X * Max.X, map.Y * Min.Y, map.Y * Max.Y, map.Z * Min.Z, map.Z * Max.Z) switch {
+            var (x0, x1, y0, y1, z0, z1) => Validated(
+                x0.Each(x1, double.Min) + y0.Each(y1, double.Min) + z0.Each(z1, double.Min) + map.Translation,
+                x0.Each(x1, double.Max) + y0.Each(y1, double.Max) + z0.Each(z1, double.Max) + map.Translation),
         };
 
     public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
@@ -32,10 +32,10 @@ public sealed partial class Combination {
     public static readonly Combination Intersection = new(double.NegativeInfinity, double.Max, static operands =>
         from found in Some(operands.Somes())
         from head in found.Head
-        let low = found.Tail.Fold(head.Min, static (held, next) => held.Each(next.Min, double.Max))
-        let high = found.Tail.Fold(head.Max, static (held, next) => held.Each(next.Max, double.Min))
-        let min = low.Each(high, static (l, h) => l <= h ? l : (l / 2d) + (h / 2d))
-        let max = low.Each(high, static (l, h) => l <= h ? h : (l / 2d) + (h / 2d))
+        let extent = found.Tail.Fold((Low: head.Min, High: head.Max), static (held, next) =>
+            (held.Low.Each(next.Min, double.Max), held.High.Each(next.Max, double.Min)))
+        let min = extent.Low.Each(extent.High, static (l, h) => l <= h ? l : (l / 2d) + (h / 2d))
+        let max = extent.Low.Each(extent.High, static (l, h) => l <= h ? h : (l / 2d) + (h / 2d))
         from clamped in Bounds.Validated(min, max).ToOption()
         select clamped);
 
@@ -81,7 +81,7 @@ public abstract partial record ScalarField {
         public Vector3D<double> Center { get; }
         public double Radius { get; }
         public override Option<Bounds> Bounds => Grown(Geometry.Bounds.Validated(Center, Center).ToOption(), Radius);
-        public override double Distance(Vector3D<double> point) => (point - Center).Length() - Radius;
+        public override double Distance(Vector3D<double> point) => (point - Center).Norm - Radius;
 
         public static Fin<Ball> Validated(Vector3D<double> center, double radius)
             => (Fault.Unless(center.IsFinite, GeometryRule.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryRule.Range, radius))
@@ -92,7 +92,7 @@ public abstract partial record ScalarField {
         public override Option<Bounds> Bounds => Extent;
         public override double Distance(Vector3D<double> point)
             => (Extent.Min - point).Each(point - Extent.Max, double.Max) switch {
-                var reach => reach.Each(default, double.Max).Length() + double.Min(double.Max(reach.X, double.Max(reach.Y, reach.Z)), 0d),
+                var reach => reach.Each(default, double.Max).Norm + double.Min(double.Max(reach.X, double.Max(reach.Y, reach.Z)), 0d),
             };
     }
 
@@ -145,7 +145,9 @@ public abstract partial record ScalarField {
         public override Option<Bounds> Bounds => Grown(Combination.Union.Bounded([A.Bounds, B.Bounds]), Radius / 4d);
         public override double Distance(Vector3D<double> point)
             => (A.Distance(point), B.Distance(point)) switch {
-                var (a, b) => double.Max(Radius - double.Abs(a - b), 0d) switch { var overlap => double.Min(a, b) - (overlap * overlap / (4d * Radius)) },
+                var (a, b) => double.Max(Radius - double.Abs(a - b), 0d) switch {
+                    var overlap => double.FusedMultiplyAdd(overlap, -0.25d * (overlap / Radius), double.Min(a, b)),
+                },
             };
 
         public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius) => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryRule.Range, radius).Map(_ => new Blend(a, b, radius));

@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`<A>(value: unknown): value is A` promises a caller-selected type. A generic constraint limits the possible types while still allowing a caller to select a narrower one. Derive the narrowed type from a decoder, discriminant, or guard the body uses.
+`<A>(value: unknown): value is A` promises a caller-selected type. A generic constraint alone leaves the caller free to select a narrower type. Derive the narrowed type from a decoder, discriminant, or guard the body uses. A discarded witness, an array's length, or a union erased to `unknown` provides no runtime evidence about `A`.
 
 ## [02]-[REFUSED]
 

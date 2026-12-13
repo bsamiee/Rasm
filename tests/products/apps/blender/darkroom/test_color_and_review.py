@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
@@ -27,15 +27,15 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
     assert set(views) == {"Film", "Film Nostalgia", "Film Silver"}
 
     config = PyOpenColorIO.Config.CreateRaw()
-    ramp = np.repeat(np.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=np.float32)[:, None], 3, axis=-1)
-    evaluated: dict[str, npt.NDArray[np.float32]] = {}
+    ramp = numpy.repeat(numpy.array([0.0, 0.02, 0.18, 1.0, 4.0, 16.0], dtype=numpy.float32)[:, None], 3, axis=-1)
+    evaluated: dict[str, NDArray[numpy.float32]] = {}
     for name, view in views.items():
         transform = settled(view.transform())
         out = settled(darkroom.imaging.converted(config, transform, ramp))
-        assert np.all(np.isfinite(out))
+        assert numpy.all(numpy.isfinite(out))
         assert float(out.min()) >= -1e-4
         assert float(out.max()) <= 1.0 + 1e-4
-        assert np.all(np.diff(out.mean(axis=-1)) >= -1e-4)
+        assert numpy.all(numpy.diff(out.mean(axis=-1)) >= -1e-4)
         evaluated[name] = out
 
     mid_default = evaluated["Film"][2]
@@ -117,8 +117,8 @@ def test_tone_response_derives_log_window_renders_curve_and_refuses_missing_comp
     assert chart.caption == ("Tone Response",)
     assert len(chart.labels) == len(response_row.levels)
 
-    label_ys = np.array([label.y for label in chart.labels], dtype=np.float32)
-    assert np.all(np.diff(label_ys) > 0.0)
+    label_ys = numpy.array([label.y for label in chart.labels], dtype=numpy.float32)
+    assert numpy.all(numpy.diff(label_ys) > 0.0)
     assert settled(response_row.fed(signal, editors, darkroom.identity, bpy.context)) == ()
 
     monkeypatch.setattr(PyOpenColorIO, "GetCurrentConfig", PyOpenColorIO.Config.CreateRaw)
@@ -138,14 +138,14 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
     """Fitting a ColorChecker transformed by a known 3x3 matrix recovers its exact inverse, and writing it into `Primaries` restores reference patches in the compositor."""
     colorimetry_mod = darkroom.module("effects.grade.colorimetry")
     chart = darkroom.imaging.PublishedChart.COLORCHECKER_CLASSIC
-    reference = np.asarray(settled(chart.values(ocio_config)), dtype=np.float64)
+    reference = numpy.asarray(settled(chart.values(ocio_config)), dtype=numpy.float64)
 
-    skew = np.array([[0.85, 0.12, 0.03], [0.05, 0.90, 0.05], [0.04, 0.08, 0.88]], dtype=np.float64)
-    measured = (reference @ skew.T).astype(np.float64)
+    skew = numpy.array([[0.85, 0.12, 0.03], [0.05, 0.90, 0.05], [0.04, 0.08, 0.88]], dtype=numpy.float64)
+    measured = (reference @ skew.T).astype(numpy.float64)
     pairs = tuple((tuple(map(float, m)), tuple(map(float, r))) for m, r in zip(measured, reference))
     fit = settled(darkroom.imaging.Calibration.fit(pairs))
-    recovered = np.asarray(fit.color_matrix, dtype=np.float64)
-    np.testing.assert_allclose(recovered @ skew, np.eye(3), atol=1e-4)
+    recovered = numpy.asarray(fit.color_matrix, dtype=numpy.float64)
+    numpy.testing.assert_allclose(recovered @ skew, numpy.eye(3), atol=1e-4)
 
     entry = darkroom.place(
         camera_scene,
@@ -155,9 +155,9 @@ def test_chart_calibration_recovers_known_color_matrix_and_restores_primaries_th
             **{darkroom.render.path_key(socket): tuple(map(float, row)) for socket, row in zip(colorimetry_mod.MIXER.inputs, fit.color_matrix)},
         },
     )
-    patch_plane = np.concatenate((measured.reshape(4, 6, 3), np.ones((4, 6, 1))), axis=-1).astype(np.float32)
+    patch_plane = numpy.concatenate((measured.reshape(4, 6, 3), numpy.ones((4, 6, 1))), axis=-1).astype(numpy.float32)
     corrected = sampler((entry,), patch_plane)
-    assert_pixels_close(corrected[..., :3], reference.reshape(4, 6, 3).astype(np.float32), rtol=0.0, atol=2e-3, label="calibration-primaries")
+    assert_pixels_close(corrected[..., :3], reference.reshape(4, 6, 3).astype(numpy.float32), rtol=0.0, atol=2e-3, label="calibration-primaries")
 
 
 # --- [METERING]

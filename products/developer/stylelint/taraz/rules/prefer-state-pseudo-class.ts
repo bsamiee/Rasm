@@ -96,7 +96,7 @@ const preferStatePseudoClass = LintRule.make(import.meta.url, {
                               onNonEmpty: (found) => {
                                   const scope = Array.findFirst(Sheet.ancestors(rule), (node) => node instanceof Rule || Sheet.at('scope')(node)).pipe(
                                       Option.filter((node) => node instanceof Rule),
-                                      Option.flatMap(Selector.resolve),
+                                      Option.flatMap((ancestor) => Selector.of(ancestor).resolved),
                                       Option.flatMap((outer) => alternatives(outer.nodes, Option.none(), namespaces)),
                                   );
                                   return found

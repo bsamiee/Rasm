@@ -158,7 +158,6 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     #[strategy = proptest::array::uniform3(-10.0_f64..10.0)] shift: [f64; 3],
     #[strategy = proptest::array::uniform3(-PI..PI)] axis: [f64; 3],
 ) -> Result<(), TestCaseError> {
-    let tolerance = TOLERANCE;
     let deflection = Deflection::try_new(Angle::new::<radian>(0.35))?;
     let base_cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
     let base_eye = Isometry3::look_at_rh(&Point3::new(4.3, 2.9, 5.1), &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
@@ -168,7 +167,7 @@ fn hlr_and_faces_are_equivariant_under_3d_rigid_isometry(
     let moved_cube = rasm_mesh::transform(&base_cube, &nalgebra::Affine3::from_matrix_unchecked(rigid.to_homogeneous()), None)?.ok_or(Failure::Missing(Missing::TransformedSolid))?;
     let moved_eye = base_eye * rigid.inverse();
 
-    let view = View::new(moved_eye, proj, vec![Body::Solid(moved_cube)], deflection, tolerance, None).map_err(Failure::from)?;
+    let view = View::new(moved_eye, proj, vec![Body::Solid(moved_cube)], deflection, TOLERANCE, None).map_err(Failure::from)?;
 
     let direction = Vector3::new(3.8_f64, 2.4, 4.6).normalize();
     let expected_area = direction.x + direction.y + direction.z;

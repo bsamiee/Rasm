@@ -15,6 +15,26 @@ typedef struct Anchor_parameters {
     uint32_t projected;
 } Anchor_parameters;
 
+typedef struct Flare_ramp {
+    uint32_t first;
+    uint32_t count;
+    float offset;
+} Flare_ramp;
+
+// Ranges index the same texture row. An offset of 0 samples at endpoints and 0.5 samples at midpoints.
+typedef struct Flare_spectra {
+    Flare_ramp hotspot;
+    Flare_ramp starburst;
+    Flare_ramp bar;
+    Flare_ramp ring;
+    Flare_ramp ghosts;
+} Flare_spectra;
+
+static_assert(sizeof(Flare_ramp) == 12U);
+static_assert(alignof(Flare_ramp) == 4U);
+static_assert(sizeof(Flare_spectra) == 60U);
+static_assert(__builtin_offsetof(Flare_spectra, ghosts) == 48U);
+
 typedef struct Flare_layer {
     Anchor_parameters anchor;
     rasm_metal_noise_source_parameters streaks;
@@ -22,6 +42,7 @@ typedef struct Flare_layer {
     rasm_metal_seed_parameters field;
     rasm_metal_seed_parameters draws;
     rasm_metal_packed_float3x2 frame;
+    Flare_spectra spectra;
     float hotspot_gain;
     float hotspot_size;
     float hotspot_band;

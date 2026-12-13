@@ -7,46 +7,18 @@ import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIFECYCLE = ['parts', 'update', 'view'];
-const INTL = new Set(['Intl', 'globalThis']);
+const LIFECYCLE = ['head', 'onPropsChange', 'parts', 'subscriptions', 'update', 'view'];
+const INTL = new Set(['Intl', 'globalThis', 'window', 'self']);
 const FORMATTERS = new Set(Object.getOwnPropertyNames(Intl).filter((name) => /^[A-Z]/u.test(name) && name !== Intl.Locale.name));
 const CALLABLE = new Set([Intl.Collator.name, Intl.DateTimeFormat.name, Intl.NumberFormat.name]);
-const ARRAY_METHODS = ['filter', 'flatMap', 'forEach', 'map', 'sort', 'toSorted'];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fresh = Nodes.is('ArrayExpression', 'ArrowFunctionExpression', 'FunctionExpression', 'ObjectExpression');
-const freshKey = (sourceCode: SourceCode, key: ESTree.Node | undefined, render: ESTree.Node): boolean => {
+const freshKey = (sourceCode: SourceCode, key: ESTree.Node | undefined, evaluates: (node: ESTree.Node) => boolean): boolean => {
     const origin = Scopes.origin(sourceCode, key);
-    return fresh(origin) && (origin === key || Nodes.contains(render, origin));
-};
-
-const renders = (sourceCode: SourceCode, node: ESTree.Node, render: ESTree.Node, seen = new Set<ESTree.Node>()): boolean => {
-    const owner = Nodes.closest(node, Nodes.isCallable);
-    const call = owner?.parent?.type === 'CallExpression' ? owner.parent : undefined;
-    const memo = call?.arguments[0] === owner && Members.is(sourceCode, call?.callee, { Function: ['memoize', 'memoizeIdempotent'] }) ? call : undefined;
-    const invoked = memo ?? owner;
-    const declaration = invoked?.type === 'FunctionDeclaration' ? invoked : invoked?.parent;
-    const method = call?.callee;
-    const name = Nodes.key(method);
-    const receiver = method?.type === 'MemberExpression' ? method.object : undefined;
-    const origin = Scopes.origin(sourceCode, receiver);
-    const cache =
-        name === 'getOrInsertComputed' &&
-        call !== undefined &&
-        call.arguments[1] === owner &&
-        origin?.type === 'NewExpression' &&
-        (Scopes.isGlobal(sourceCode, origin.callee, 'Map') || Scopes.isGlobal(sourceCode, origin.callee, 'WeakMap')) &&
-        (freshKey(sourceCode, call.arguments[0], render) || (origin.arguments.length === 0 && Nodes.contains(render, origin) && Scopes.reads(receiver === undefined ? undefined : Scopes.resolve(sourceCode, receiver)).length <= 1));
-    const array = (call?.arguments[0] === owner && origin?.type === 'ArrayExpression' && ARRAY_METHODS.includes(name ?? '')) || (call?.arguments[1] === owner && Members.is(sourceCode, method, { Array: ARRAY_METHODS }));
-    return (
-        owner === render ||
-        (owner !== undefined &&
-            !seen.has(owner) &&
-            [Nodes.call(invoked), ...(declaration?.type === 'VariableDeclarator' || declaration?.type === 'FunctionDeclaration' ? sourceCode.getDeclaredVariables(declaration).flatMap((binding) => Scopes.reads(binding).map(Nodes.call)) : []), cache || array ? call : undefined].some(
-                (site) => site !== undefined && (memo === undefined || Nodes.contains(render, memo) || freshKey(sourceCode, site.arguments[0], render)) && renders(sourceCode, site, render, new Set([...seen, owner])),
-            ))
-    );
+    const createsLocale = origin?.type === 'NewExpression' && origin.callee.type === 'MemberExpression' && Nodes.key(origin.callee) === Intl.Locale.name && Scopes.isGlobal(sourceCode, origin.callee.object, 'Intl');
+    return (fresh(origin) || createsLocale) && (origin === key || evaluates(origin));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -59,16 +31,39 @@ const noRenderIntlAllocation = Rule.make(import.meta.url, {
     },
     check: {
         Program: (_, { sourceCode }) => {
-            const callbacks = Components.callbacks(sourceCode, LIFECYCLE);
+            const callbacks = Components.callbacks(sourceCode, LIFECYCLE).map((lifecycle) => {
+                const evaluates = (node: ESTree.Node) => Components.evaluates(node, lifecycle.value, (owner) => Components.calls(sourceCode, owner, lifecycle));
+                return {
+                    callback: lifecycle.callback,
+                    allocates: (node: ESTree.Node) =>
+                        Components.evaluates(node, lifecycle.value, (owner) => {
+                            const call = owner.parent?.type === 'CallExpression' ? owner.parent : undefined;
+                            const memo = call?.arguments[0] === owner && Members.is(sourceCode, call.callee, { Function: ['memoize', 'memoizeIdempotent'] }) ? call : undefined;
+                            const method = call?.callee;
+                            const receiver = method?.type === 'MemberExpression' && Nodes.key(method) === 'getOrInsertComputed' && call?.arguments[1] === owner ? method.object : undefined;
+                            const cache = Scopes.origin(sourceCode, receiver);
+                            const local = cache?.type === 'NewExpression' && cache.arguments.length === 0 && evaluates(cache) && Scopes.reads(receiver === undefined ? undefined : Scopes.resolve(sourceCode, receiver)).length <= 1;
+                            const misses = cache?.type === 'NewExpression' && (Scopes.isGlobal(sourceCode, cache.callee, 'Map') || Scopes.isGlobal(sourceCode, cache.callee, 'WeakMap')) && (local || freshKey(sourceCode, call?.arguments[0], evaluates));
+                            const reusable = memo !== undefined && !evaluates(memo);
+                            return [...Components.calls(sourceCode, memo ?? owner, lifecycle).filter((site) => !reusable || freshKey(sourceCode, site.arguments[0], evaluates)), ...(misses ? [call] : [])];
+                        }),
+                };
+            });
             return (callbacks.length === 0 ? [] : Scopes.globals(sourceCode, INTL)).flatMap((global) => {
                 const { parent } = global;
                 const qualified = parent?.type === 'MemberExpression' && parent.object === global && Nodes.key(parent) === 'Intl' ? parent : undefined;
-                const intl = global.type === 'Identifier' && global.name === 'globalThis' ? qualified : global;
-                const member = intl?.parent;
-                const name = member?.type === 'MemberExpression' && member.object === intl ? Nodes.key(member) : undefined;
-                const allocated = member?.parent;
-                const constructs = name !== undefined && FORMATTERS.has(name) && (allocated?.type === 'NewExpression' || (allocated?.type === 'CallExpression' && CALLABLE.has(name))) && allocated.callee === member;
-                return constructs ? callbacks.filter(({ value }) => renders(sourceCode, allocated, Nodes.unwrap(value))).map(({ callback }) => ({ node: allocated, messageId: 'allocated', data: { name: sourceCode.getText(allocated.callee), callback } })) : [];
+                const intl = global.type === 'Identifier' && global.name === 'Intl' ? global : qualified;
+                return (intl === undefined ? [] : Scopes.uses(sourceCode, intl)).flatMap((namespace) => {
+                    const member = namespace.parent;
+                    const name = member?.type === 'MemberExpression' && member.object === namespace ? Nodes.key(member) : undefined;
+                    return member === null || name === undefined || !FORMATTERS.has(name)
+                        ? []
+                        : Scopes.uses(sourceCode, member).flatMap((factory) => {
+                              const allocated = factory.parent;
+                              const constructs = (allocated?.type === 'NewExpression' || (allocated?.type === 'CallExpression' && CALLABLE.has(name))) && allocated.callee === factory;
+                              return constructs ? callbacks.filter(({ allocates }) => allocates(allocated)).map(({ callback }) => ({ node: allocated, messageId: 'allocated', data: { name: sourceCode.getText(allocated.callee), callback } })) : [];
+                          });
+                });
             });
         },
     },

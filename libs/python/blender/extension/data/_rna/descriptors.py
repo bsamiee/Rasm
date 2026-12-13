@@ -10,14 +10,14 @@ import operator
 import os
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Final, Generic, TypeVar
+from typing import Annotated, Final, Generic, TypeIs, TypeVar
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some, try_downcast
 from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
-import numpy as np
+import numpy
 from numpy.typing import NDArray
 from typing_extensions import TypeForm
 
@@ -25,7 +25,7 @@ from rasm.records import Fault, Outcome, Reason, typed
 
 from .._ids.store import IdName
 from .._lifecycle.reports import Refusal
-from .paths import defined, definition_at, Native, rna, rna_definition, RnaPath, root_in, Struct, struct_at, subclass
+from .paths import defined, definition_at, is_collection, Native, rna, rna_definition, RnaPath, root_in, Struct, struct_at, subclass
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,23 +48,23 @@ LEADING = tuple(
         (bpy.types.DriverTarget, "id_type"),
     )
 )
-_GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], ...]] = (
-    *(
-        (bpy.types.ImageFormatSettings, bpy.types.ImageFormatSettings.bl_rna.properties[member], bpy.types.ImageFormatSettings.bl_rna.properties["color_management"], "OVERRIDE")
-        for member in ("linear_colorspace_settings", "view_settings", "display_settings")
-    ),
-    *(
-        (bpy.types.CompositorNodeImage, bpy.types.CompositorNodeImage.bl_rna.properties[member], bpy.types.CompositorNodeImage.bl_rna.properties[governor], True)
-        for member, governor in (("layer", "has_layers"), ("view", "has_views"))
-    ),
+_GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, object], ...]] = tuple(
+    (kind, properties[member], properties[governor], value)
+    for kind, governor, value, members in (
+        (bpy.types.ImageFormatSettings, "color_management", "OVERRIDE", ("linear_colorspace_settings", "view_settings", "display_settings")),
+        (bpy.types.CompositorNodeImage, "has_layers", True, ("layer",)),
+        (bpy.types.CompositorNodeImage, "has_views", True, ("view",)),
+    )
+    for properties in (kind.bl_rna.properties,)
+    for member in members
 )
 _PATHS: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME"})
 _SCRIPTS: Final = tuple(map(Path, bpy.utils.script_paths(use_user=False, user_pref=False, use_system_environment=False)))
-DTYPES: Final[Mapping[type[bpy.types.Property], type[np.bool | np.int32 | np.float32]]] = MappingProxyType({
-    bpy.types.BoolProperty: np.bool,
-    bpy.types.IntProperty: np.int32,
-    bpy.types.FloatProperty: np.float32,
-    bpy.types.EnumProperty: np.int32,
+DTYPES: Final[Mapping[type[bpy.types.Property], type[numpy.bool | numpy.int32 | numpy.float32]]] = MappingProxyType({
+    bpy.types.BoolProperty: numpy.bool,
+    bpy.types.IntProperty: numpy.int32,
+    bpy.types.FloatProperty: numpy.float32,
+    bpy.types.EnumProperty: numpy.int32,
 })
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
     @property
     def index(self) -> Option[int]:
         """Flat element index the host's `index=` keyword takes, Nothing for a whole member."""
-        return Some(self.coordinates).filter(bool).map(lambda at: int(np.ravel_multi_index(at, self.dimensions(self.prop))))
+        return Some(self.coordinates).filter(bool).map(lambda at: int(numpy.ravel_multi_index(at, self.dimensions(self.prop))))
 
     @staticmethod
     def split(path: RnaPath, /) -> Option[tuple[RnaPath, str, tuple[int, ...]]]:
@@ -123,10 +123,10 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         Returns:
             Descriptor, absent fault for a path naming no member or element.
         """
-        stated = type(root) if isinstance(root, bpy.types.bpy_struct | bpy.types.bpy_prop_collection) else root
+        stated = root if _is_definition(root) else type(root)
 
         def owned(owner: RnaPath) -> Option[bpy.types.Struct]:
-            return struct_at(root, owner).bind(defined) if isinstance(root, bpy.types.bpy_struct | bpy.types.bpy_prop_collection) else definition_at(rna_definition(root), owner)
+            return definition_at(rna_definition(root), owner) if _is_definition(root) else struct_at(root, owner).bind(defined)
 
         def within(prop: bpy.types.Property, coordinates: tuple[int, ...]) -> bool:
             return not coordinates or (len(coordinates) == len(dimensions := Descriptor.dimensions(prop)) and all(0 <= coordinate < size for coordinate, size in zip(coordinates, dimensions)))
@@ -183,7 +183,8 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         Returns:
             Descriptors of root's own members in declaration order.
         """
-        held, kind = rna_definition(root), type(root) if isinstance(root, bpy.types.bpy_struct | bpy.types.bpy_prop_collection) else root
+        held, kind = rna_definition(root), root if _is_definition(root) else type(root)
+        live = None if _is_definition(root) or is_collection(root) else root
         base = frozenset(bpy.types.ID.bl_rna.properties.values())
 
         def declared(prop: bpy.types.Property) -> bool:
@@ -200,7 +201,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
             for prop in held.properties
             if not (prop.is_hidden or prop.is_skip_save or prop.is_deprecated or prop.is_registered or prop.is_registered_optional or prop == held.name_property or prop in base)
             and declared(prop)
-            and not (isinstance(root, bpy.types.bpy_struct) and isinstance(prop, bpy.types.PointerProperty) and prop.is_runtime and not stored(root, prop.identifier))
+            and not (live is not None and isinstance(prop, bpy.types.PointerProperty) and prop.is_runtime and not stored(live, prop.identifier))
             and (inactive or not any(isinstance(root, owner) and prop.identifier == member.identifier and getattr(root, governor.identifier) != value for owner, member, governor, value in _GATED))
             and where(prop)
         )
@@ -274,7 +275,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         """Returns declared numeric array dimensions, empty for other properties."""
         match prop:
             case bpy.types.BoolProperty() | bpy.types.IntProperty() | bpy.types.FloatProperty() as array:
-                return tuple(int(size) for size in np.asarray(array.array_dimensions) if size)
+                return tuple(int(size) for size in numpy.asarray(array.array_dimensions) if size)
             case _:
                 return ()
 
@@ -293,21 +294,22 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
     def read(self, owner: Native) -> Value:
         """Returns scalar, flat array, element, enum identifiers, `IdName`, struct identifier, or None."""
         name = self.prop.identifier
-        match self.prop, owner:
-            case bpy.types.EnumProperty(is_enum_flag=True), _:
+        struct = None if is_collection(owner) else owner
+        match self.prop:
+            case bpy.types.EnumProperty(is_enum_flag=True):
                 return tuple(sorted(msgspec.convert(getattr(owner, name), frozenset[str])))
-            case bpy.types.PointerProperty(), _:
+            case bpy.types.PointerProperty():
                 return struct_at(owner, (name,)).map(lambda held: IdName.of(held) if isinstance(held, bpy.types.ID) else rna_definition(held).identifier).to_optional()
-            case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True), bpy.types.bpy_struct() if self.coordinates:
-                return _scalar(owner.path_resolve(rna((name, *self.coordinates))))
-            case bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop, bpy.types.bpy_struct():
-                buffer: np.ndarray[tuple[int], np.dtype[np.bool | np.int32 | np.float32]] = np.empty(math.prod(self.shape(owner)), DTYPES[type(prop)])
-                self.array(owner).foreach_get(buffer)
+            case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) if struct is not None and self.coordinates:
+                return _scalar(struct.path_resolve(rna((name, *self.coordinates))))
+            case bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if struct is not None:
+                buffer: numpy.ndarray[tuple[int], numpy.dtype[numpy.bool | numpy.int32 | numpy.float32]] = numpy.empty(math.prod(self.shape(struct)), DTYPES[type(prop)])
+                self.array(struct).foreach_get(buffer)
                 return tuple[bool | int | float, ...](buffer.tolist())
-            case bpy.types.BoolProperty(is_array=True), _:
-                flags = np.asarray(getattr(owner, name), np.bool)
+            case bpy.types.BoolProperty(is_array=True):
+                flags = numpy.asarray(getattr(owner, name), numpy.bool)
                 return bool(flags[self.coordinates]) if self.coordinates else tuple(map(bool, flags.ravel()))
-            case bpy.types.StringProperty(subtype="BYTE_STRING"), _:
+            case bpy.types.StringProperty(subtype="BYTE_STRING"):
                 return msgspec.convert(msgspec.to_builtins(getattr(owner, name)), str)
             case _:
                 return _scalar(getattr(owner, name))
@@ -327,7 +329,7 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         if isinstance(self.prop, bpy.types.FloatProperty):
             return (
                 converted_value(desired, float | tuple[float, ...], self.prop)
-                .map(lambda number: np.array_equal(np.asarray(held, np.float32).view(np.uint32), np.asarray(number, np.float32).view(np.uint32)))
+                .map(lambda number: numpy.array_equal(numpy.asarray(held, numpy.float32).view(numpy.uint32), numpy.asarray(number, numpy.float32).view(numpy.uint32)))
                 .default_value(value=False)
             )
         return held == desired
@@ -376,10 +378,10 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
 
         def placed(native: object) -> Outcome[None]:
             try:
-                match self.prop, owner:
-                    case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop, bpy.types.bpy_struct():
-                        values = np.array(self.array(owner), DTYPES[type(prop)])
-                        values[self.coordinates] = np.asarray(native).reshape(values[self.coordinates].shape)
+                match self.prop:
+                    case bpy.types.BoolProperty(is_array=True) | bpy.types.IntProperty(is_array=True) | bpy.types.FloatProperty(is_array=True) as prop if not is_collection(owner):
+                        values = numpy.array(self.array(owner), DTYPES[type(prop)])
+                        values[self.coordinates] = numpy.asarray(native).reshape(values[self.coordinates].shape)
                         setattr(owner, name, values.tolist())
                     case _:
                         setattr(owner, name, native)
@@ -390,11 +392,11 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
         return Ok(NOTHING) if self.equal(held, value) else stored().bind(hosted).bind(placed).map(published)
 
     @staticmethod
-    @np.errstate(over="ignore")
-    def quantized(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[np.float64]) -> Outcome[NDArray[np.float32]]:
+    @numpy.errstate(over="ignore")
+    def quantized(prop: bpy.types.FloatProperty, value: float | tuple[float, ...] | NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float32]]:
         """Returns float32 storage, outside fault outside hard range."""
-        return Ok(np.asarray(value, dtype=np.float32)).filter_with(
-            lambda target: not np.any((target < prop.hard_min) | (target > prop.hard_max)),
+        return Ok(numpy.asarray(value, dtype=numpy.float32)).filter_with(
+            lambda target: not numpy.any((target < prop.hard_min) | (target > prop.hard_max)),
             lambda _: Fault.of(Reason.OUTSIDE, prop, value, member=f"values within hard range [{prop.hard_min}, {prop.hard_max}]"),
         )
 
@@ -418,8 +420,8 @@ class Descriptor(msgspec.Struct, Generic[_P_co], frozen=True, kw_only=True):  # 
                 return f'"{value}"'
             case _, IdName(name=block):
                 return block
-            case _, tuple():
-                return ", ".join(map(self.shown, value))
+            case _, tuple() as values:
+                return ", ".join(self.shown(item) for item in values)
             case _, None:
                 return "none"
             case _:
@@ -498,6 +500,11 @@ def differing[K: RnaPath | Descriptor](root: Native, members: Mapping[K, Value])
             for owner in struct_at(root, descriptor.owner).to_list()
         )
     }
+
+
+def _is_definition(root: type[Struct] | Native, /) -> TypeIs[type[Struct]]:
+    """Distinguishes a static RNA class from a live struct or collection."""
+    return isinstance(root, type)
 
 
 def _scalar(value: object, /) -> Scalar:

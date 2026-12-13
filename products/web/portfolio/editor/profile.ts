@@ -1,6 +1,6 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import { Option, Record, type SchemaIssue } from 'effect';
 import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -38,7 +38,7 @@ const Profile = <Msg>(
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
-            return Field(h, {
+            return FormField(h, {
                 key: `profile-${name}`,
                 props: { ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }) },
                 onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined },

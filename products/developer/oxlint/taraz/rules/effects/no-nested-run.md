@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`Effect.runSync`, `runPromise`, and `runFork` inside a callback of `Effect`, `Stream`, or another effect start a second runtime that loses the services, interruption, and tracing of the outer one. The callback returns the effect through `flatMap`, `suspend`, or `yield*`. Host callbacks outside an effect (`host.on`) stay free to run one.
+`Effect.runSync`, `runPromise`, and `runFork` start a separate runtime when an Effect combinator invokes the callback. Return the effect through `flatMap`, `suspend`, or `yield*` so it runs with the outer services, interruption, and tracing. A function stored as an Effect's success value is invoked by its eventual caller.
 
 ## [02]-[REFUSED]
 

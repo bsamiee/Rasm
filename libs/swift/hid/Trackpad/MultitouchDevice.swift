@@ -7,7 +7,7 @@ internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public enum MultitouchDevice {
+public enum MultitouchDevice: Sendable {
     // --- [DEVICES]
 
     public struct Attachment: Hashable, Sendable {
@@ -90,7 +90,7 @@ public enum MultitouchDevice {
 
     /// Returns 0 for every frame so system gestures still observe the frames.
     private static let frameCallback: MTContactFrameCallback = { _, touches, count, timestamp, frame, refcon in
-        let valid = count >= 0 && (0..<Double(Int64.max)).contains(timestamp) && unsafe (count == 0 || touches != nil)
+        let valid = count >= 0 && (0..<Double(Int64.max)).contains(timestamp) && (unsafe (count == 0 || touches != nil))
         let deliver = valid ? unsafe frames[refcon] : nil
         switch deliver {
         case let deliver?:

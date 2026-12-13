@@ -101,7 +101,7 @@ extension AttributedTextSelection {
 
     fileprivate func nsRanges(in text: AttributedString) -> [NSRange] {
         switch indices(in: text) {
-        case .insertionPoint(let index): [NSRange(index..<index, in: text)]
+        case .insertionPoint(let index): return [NSRange(index..<index, in: text)]
         case .ranges(let set):
             let converted = set.ranges.map { range in NSRange(range, in: text) }
             return converted.isEmpty ? [NSRange(location: 0, length: 0)] : converted

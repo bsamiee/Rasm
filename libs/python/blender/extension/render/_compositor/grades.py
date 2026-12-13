@@ -10,8 +10,8 @@ import bpy
 from colour.models.rgb.transfer_functions.st_2084 import CONSTANTS_ST2084, eotf_inverse_ST2084
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic, Rational, Uniform
@@ -62,7 +62,7 @@ def matrix_values(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transfo
     def reduced(processed: PyOpenColorIO.Processor) -> Outcome[dict[Key, Value]]:
         match list(processed.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()) or [PyOpenColorIO.MatrixTransform()]:
             case [PyOpenColorIO.MatrixTransform() as held]:
-                rows = np.asarray(held.getMatrix(), dtype=np.float64).reshape(4, 4)[:3, :3].tolist()
+                rows = numpy.asarray(held.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3].tolist()
                 return Ok({socket.key: tuple(row) for socket, row in zip(MATRIX, (*rows, held.getOffset()[:3]), strict=True)})
             case operations:
                 return Error(Fault.of(Reason.OUTSIDE, type(transform), ", ".join(type(operation).__name__ for operation in operations), member=PyOpenColorIO.MatrixTransform))
@@ -374,7 +374,7 @@ def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Anno
     return {"color": sum(terms[1:], terms[0])}
 
 
-def tabled(key: Key, name: str, lattice: Lattice, plane: npt.NDArray[np.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
+def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
     """Samples packed outputs at lattice-encoded coordinates.
 
     Args:
@@ -393,7 +393,7 @@ def tabled(key: Key, name: str, lattice: Lattice, plane: npt.NDArray[np.float32]
             scale = max(abs(low), abs(high))
             encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
         case Logarithmic(low=low, span=span):
-            tiny = float(np.finfo(np.float32).tiny)
+            tiny = float(numpy.finfo(numpy.float32).tiny)
             encoded = xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
         case Rational():
             positive = vector("MAXIMUM", source, (0.0,) * 3)
@@ -431,14 +431,14 @@ def curved(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, dom
     Returns:
         Red, green, and blue curve points, or the transform's color fault.
     """
-    ramp = np.linspace(*domain, count, dtype=np.float32)
+    ramp = numpy.linspace(*domain, count, dtype=numpy.float32)
 
-    def tables(plane: npt.NDArray[np.float32]) -> tuple[Points, Points, Points]:
+    def tables(plane: NDArray[numpy.float32]) -> tuple[Points, Points, Points]:
         inputs = tuple(map(float, ramp))
         red, green, blue = (tuple(zip(inputs, map(float, channel))) for channel in plane[0].T)
         return red, green, blue
 
-    return processor(config, transform).map(lambda built: applied(built.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE), np.repeat(ramp[None, :, None], 3, axis=2))).map(tables)
+    return processor(config, transform).map(lambda built: applied(built.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE), numpy.repeat(ramp[None, :, None], 3, axis=2))).map(tables)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

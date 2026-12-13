@@ -11,13 +11,6 @@ const rejected = (selector: string, translation: string): string => `Rule "${sel
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { extra: true }] }],
-});
 
 testRule({
     description: 'flags logical inline positioning paired with unguarded horizontal percentage translation',
@@ -28,12 +21,16 @@ testRule({
         { description: 'vertical percentage translation only', code: '.tip { inset-inline-start: 50%; translate: 0 -50%; }' },
         { description: ':dir()-scoped sign property in transform translateX', code: ':root:dir(rtl) { --dir: -1; } .tip { inset-inline-start: 50%; transform: translateX(calc(var(--dir) * -50%)); }' },
         { description: 'sibling :dir(rtl) override', code: '.tip { inset-inline-start: 50%; translate: -50% 0; } .tip:dir(rtl) { translate: 50% 0; }' },
+        { description: 'escaped direction pseudo in the same selector', code: String.raw`.tip { inset-inline-start: 50%; translate: -50% 0; &:\64 ir(rtl) { translate: 50% 0; } }` },
+        { description: 'direction override under the same media range', code: '@media (width < 700px) { .tip { inset-inline-start: 50%; translate: -50% 0; } } @media (width < 700px) { .tip:dir(rtl) { translate: 50% 0; } }' },
         { description: 'nested &:dir(rtl) override', code: '.tip { inset-inline-start: 50%; translate: -50% 0; &:dir(rtl) { translate: 50% 0; } }' },
         { description: 'nested &:dir(rtl) preserves the subject of a complex selector', code: '.list { & .tip { inset-inline-start: 50%; translate: -50% 0; &:dir(rtl) { translate: 50% 0; } } }' },
         { description: 'rule scoped directly to :dir(ltr)', code: '.tip:dir(ltr) { inset-inline-start: 50%; translate: -50% 0; }' },
         { description: 'auto inset-inline-start ignored', code: '.tip { inset-inline-start: auto; translate: -50% 0; }' },
         { description: 'zero horizontal percentage translation', code: '.tip { inset-inline-start: 50%; translate: 0% -50%; }' },
         { description: 'only vertical motion in conditional translations', code: '.tip { inset-inline-start: 50%; translate: if(media(width > 500px): 0 50%; else: 0 -50%); }' },
+        { description: 'a local directional property replaces a local default', code: '.tip { --dir: 1; inset-inline-start: 50%; translate: calc(var(--dir) * -50%) 0; &:dir(rtl) { --dir: -1; } }' },
+        { description: 'an explicit inherited value keeps the directional token', code: ':root:dir(rtl) { --dir: -1; } .tip { --dir: inherit; inset-inline-start: 50%; translate: calc(var(--dir) * -50%) 0; }' },
     ],
     reject: [
         {
@@ -54,6 +51,19 @@ testRule({
             endLine: 1,
             endColumn: 101,
         },
+        ...[
+            { description: 'a local number shadows the inherited directional token', global: ':root:dir(rtl) { --dir: -1; }', local: '--dir: 1;', variant: '' },
+            { description: 'a local calculated number shadows the inherited directional token', global: ':root:dir(rtl) { --dir: -1; }', local: '--dir: calc(2 - 1);', variant: '' },
+            { description: 'a normal direction override cannot replace an important local sign', global: '', local: '--dir: 1 !important;', variant: '&:dir(rtl) { --dir: -1; }' },
+        ].map(({ description, global, local, variant }) => ({
+            description,
+            code: `${global} .tip { ${local} inset-inline-start: 50%;\ntranslate: calc(var(--dir) * -50%) 0; ${variant} }`,
+            message: rejected('.tip', 'calc(var(--dir) * -50%)'),
+            line: 2,
+            column: 12,
+            endLine: 2,
+            endColumn: 35,
+        })),
         {
             description: 'an override through an extra selector cannot cover the base rule',
             code: '.tip { inset-inline-start: 50%; translate: -50% 0; &:hover:dir(rtl) { translate: 50% 0; } }',

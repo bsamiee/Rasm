@@ -1,7 +1,7 @@
 import '#/editor/panel.css';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Field } from '@rasm/web-ui/form/field';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { FormField } from '@rasm/web-ui/form/field';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Array, Effect, Layer, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -131,7 +131,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     RemovedUpload: { id: Schema.String },
     ClearedCompletedUploads: {},
     ReceivedUploadEvent: { id: Schema.String, event: Uploader.Event },
-    LocatedField: { path: Field.Path, snapshot: Schema.toType(Portfolio) },
+    LocatedField: { path: FormField.Path, snapshot: Schema.toType(Portfolio) },
     CompletedFocus: {},
 });
 
@@ -394,7 +394,7 @@ const Panel = Html.component({
                         uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
                     }).run(composition ? focusControl(ComposingRef) : fallback),
                 onUndefined: () =>
-                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : Field.Focus.make({ ref: FormRef, path })),
+                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : FormField.Focus.make({ ref: FormRef, path })),
             });
         },
         CompletedFocus: ($) => $.model,
@@ -422,7 +422,7 @@ const Panel = Html.component({
             }),
             Array.isReadonlyArrayEmpty(draft.portfolio.entries) ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
-        return Dialog(h, {
+        return OverlayDialog(h, {
             key: 'editor-dialog',
             props: {
                 open,

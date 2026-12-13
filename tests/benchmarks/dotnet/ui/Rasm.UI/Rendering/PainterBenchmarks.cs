@@ -5,6 +5,8 @@ using SkiaSharp;
 
 namespace Rasm.UI.Benchmarks.Rendering;
 
+using NodaTime;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum PainterRegime {

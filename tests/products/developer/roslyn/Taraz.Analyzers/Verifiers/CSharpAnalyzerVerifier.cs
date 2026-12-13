@@ -12,10 +12,7 @@ namespace Taraz.Analyzers.Tests.Verifiers;
 public sealed class CSharpAnalyzerTest<TAnalyzer> : AnalyzerTest<DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new() {
     public CSharpAnalyzerTest() {
-        ReferenceAssemblies = AdditionalMetadataReferences.Framework;
-        DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
-        TestState.DocumentationMode = DocumentationMode.Parse;
-        CompilerDiagnostics = CompilerDiagnostics.Warnings;
+        AdditionalMetadataReferences.Configure(this);
         SolutionTransforms.Add((solution, _) => AdditionalMetadataReferences.AddPackages(solution, PackageReferences));
     }
 

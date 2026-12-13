@@ -2,7 +2,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
 import { Array, DateTime, Effect, Number, Option, pipe, Predicate, Record, Schema, String, Struct } from 'effect';
-import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage, Quad as Corners } from 'mupdf';
+import type { AnnotColor, ColorSpace, PDFAnnotation, PDFAnnotationBorderEffect, PDFAnnotationBorderStyle, PDFAnnotationIntent, PDFAnnotationLineEndingStyle, PDFAnnotationType, PDFDocument, PDFObject, PDFPage } from 'mupdf';
 import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/pdf-object';
@@ -97,7 +97,7 @@ const isColor = Schema.is(Color);
 const isCalloutLine = Schema.is(CalloutLine);
 const decodeStamping = Schema.decodeEffect(Schema.toType(Stamping));
 
-const corners = ({ upperLeft, upperRight, lowerLeft, lowerRight }: Quad): Corners => [...Point.toTuple(upperLeft), ...Point.toTuple(upperRight), ...Point.toTuple(lowerLeft), ...Point.toTuple(lowerRight)];
+const quadPoints = ({ upperLeft, upperRight, lowerLeft, lowerRight }: Quad): Parameters<PDFAnnotation['setQuadPoints']>[0][number] => [...Point.toTuple(upperLeft), ...Point.toTuple(upperRight), ...Point.toTuple(lowerLeft), ...Point.toTuple(lowerRight)];
 
 const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
 
@@ -120,7 +120,7 @@ const FIELDS = {
     }),
     quads: field(Schema.Array(Quad), {
         read: (annotation) => Option.some(annotation.getQuadPoints().map(([ulx, uly, urx, ury, llx, lly, lrx, lry]) => Quad.make({ upperLeft: Point.of(ulx, uly), upperRight: Point.of(urx, ury), lowerLeft: Point.of(llx, lly), lowerRight: Point.of(lrx, lry) }))),
-        write: (annotation, value) => annotation.setQuadPoints(value.map(corners)),
+        write: (annotation, value) => annotation.setQuadPoints(value.map(quadPoints)),
     }),
     contents: field(Schema.String, { read: (annotation) => text(annotation.getContents()), write: (annotation, value) => annotation.setContents(value) }),
     richContents: field(Schema.String, { read: (annotation) => text(annotation.getRichContents()), write: (annotation, value) => annotation.setRichContents(annotation.getContents(), value) }),
@@ -354,7 +354,7 @@ const Annotations = {
             try: () => {
                 const target = page.createAnnotation('Redact');
                 target.setRect(Document.box.set(Array.reduce(Array.tailNonEmpty(areas), Array.headNonEmpty(areas), (held, area) => held.union(area))));
-                target.setQuadPoints(areas.map((area) => corners(Quad.fromBox(area))));
+                target.setQuadPoints(areas.map((area) => quadPoints(Quad.fromBox(area))));
                 target.applyRedaction(blackBoxes === undefined ? undefined : Number.Number(blackBoxes), images === undefined ? undefined : IMAGES[images](engine.PDFPage), lineArt === undefined ? undefined : LINE_ART[lineArt](engine.PDFPage), glyphs === undefined ? undefined : TEXT[glyphs](engine.PDFPage));
             },
             catch: PdfError.from(ENGINE, `page ${index + 1} redaction`),

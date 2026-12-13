@@ -1,15 +1,19 @@
-#![feature(error_reporter)]
+#![feature(error_reporter, rustc_private)]
 
-use core::{fmt, iter};
+extern crate rustc_driver as _;
+extern crate rustc_lexer;
+
+use core::iter;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
-use cargo_metadata::diagnostic::{Diagnostic, DiagnosticLevel};
+use cargo_metadata::diagnostic::{Applicability, Diagnostic, DiagnosticLevel};
 use cargo_metadata::{Message, MetadataCommand};
 use itertools::Itertools as _;
+use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use thiserror::Error;
 use walkdir::WalkDir;
 
@@ -25,32 +29,39 @@ enum Stage {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+// `//~ lint` expects a finding here. `^`, `v`, and `|` move the expectation, and `//[target]~` selects a Cargo target.
+// `fix [old, new]` and `suggest [old, new]` expect one exact machine-applicable or reviewable edit, respectively.
+
 #[derive(Debug, derive_more::Display)]
-#[display("{lint}{}{}", fmt::from_fn(|out| target.iter().try_for_each(|held| write!(out, " from {held}"))), fmt::from_fn(|out| text.iter().try_for_each(|held| write!(out, " naming `{held}`"))))]
+#[display("{lint} (target {target:?}, expectation {claim:?})")]
 struct Annotation {
     line: usize,
     target: Option<String>,
     lint: String,
-    text: Option<String>,
+    claim: Option<Claim>,
 }
 
 #[derive(Debug, derive_more::Display)]
-#[display("{lint} at {level:?} from {target} through {primaries} primary spans\n{rendered}")]
+#[display("{lint} at {:?} from {target} through {primaries} primary spans\n{diagnostic}", diagnostic.level)]
 struct Finding {
     line: usize,
     lint: String,
-    level: DiagnosticLevel,
     target: String,
     primaries: usize,
-    wording: String,
-    rendered: String,
+    diagnostic: Diagnostic,
+}
+
+#[derive(Debug)]
+enum Claim {
+    Wording(String),
+    Edit { applicability: Applicability, original: String, replacement: String },
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display)]
 enum Problem {
-    #[display("{}:{} expects {annotation} and nothing reports it", path.display(), annotation.line)]
+    #[display("{}:{} expects {annotation} and no diagnostic matches", path.display(), annotation.line)]
     Missing { path: PathBuf, annotation: Annotation },
     #[display("{}:{} reports with no annotation {finding}", path.display(), finding.line)]
     Unexpected { path: PathBuf, finding: Finding },
@@ -76,7 +87,7 @@ enum Failure {
     Fixture { source: walkdir::Error },
     #[error("cannot read {}", path.display())]
     Read { path: PathBuf, source: io::Error },
-    #[error("{}:{line} annotation `{text}` names no lint or no line", path.display())]
+    #[error("{}:{line} has an invalid diagnostic annotation `{text}`", path.display())]
     Annotation { path: PathBuf, line: usize, text: String },
     #[error("cargo dylint exited with {status}\n{errors}\n{stderr}")]
     Compile { errors: String, status: ExitStatus, stderr: String },
@@ -87,7 +98,7 @@ enum Failure {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[test]
-fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -> Result<(), Report<Failure>> {
+fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
     let metadata = MetadataCommand::new().no_deps().other_options(["--locked".to_owned()]).exec().map_err(|source| Failure::Metadata { source })?;
     let root = metadata.workspace_root.as_std_path();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -128,29 +139,51 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let annotations = |path: &Path, source: &str| {
-        let count = source.lines().count();
-        source.lines().enumerate().try_fold(Vec::<(usize, Annotation)>::new(), |mut held, (index, written)| {
-            let row = index + 1;
-            let Some((target, marked)) = written.match_indices("//").find_map(|(at, _)| {
-                let comment = written.get(at + 2..)?;
-                comment.strip_prefix('[').and_then(|bracketed| bracketed.split_once("]~")).map(|(target, after)| (Some(target), after)).or_else(|| comment.strip_prefix('~').map(|after| (None, after)))
-            }) else {
-                return Ok(held);
-            };
-            let (direction, named) = marked.split_at(marked.find(char::is_whitespace).unwrap_or(marked.len()));
-            let named = named.trim();
-            let (lint, wording) = named.split_at(named.find(char::is_whitespace).unwrap_or(named.len()));
-            let aimed = match direction.as_bytes() {
-                [] => Some(row),
-                [b'|'] => held.last().filter(|(previous, _)| *previous + 1 == row).map(|(_, annotation)| annotation.line),
-                [b'^', ..] if direction.bytes().all(|step| step == b'^') => row.checked_sub(direction.len()).filter(|aimed| *aimed > 0),
-                [b'v', ..] if direction.bytes().all(|step| step == b'v') => Some(row + direction.len()).filter(|aimed| *aimed <= count),
-                _ => None,
-            };
-            let aimed = aimed.filter(|_| !lint.is_empty()).ok_or_else(|| Failure::Annotation { path: path.to_path_buf(), line: row, text: written.trim().to_owned() })?;
-            held.push((row, Annotation { line: aimed, target: target.map(str::to_owned), lint: lint.to_owned(), text: Some(wording.trim()).filter(|wording| !wording.is_empty()).map(str::to_owned) }));
-            Ok::<_, Failure>(held)
-        })
+        let line_starts = iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at + 1)).collect::<Vec<_>>();
+        tokenize(source, FrontmatterAllowed::Yes)
+            .scan(source, |remaining, token| {
+                let start = source.len() - remaining.len();
+                let (written, rest) = remaining.split_at_checked(token.len as usize)?;
+                *remaining = rest;
+                Some((start, token.kind, written))
+            })
+            .filter_map(|(at, kind, written)| {
+                let TokenKind::LineComment { doc_style: None } = kind else { return None };
+                let comment = written.strip_prefix("//")?;
+                let (target, marked) = comment
+                    .strip_prefix('[')
+                    .and_then(|bracketed| bracketed.split_once("]~"))
+                    .map(|(target, after)| (Some(target), after))
+                    .or_else(|| comment.strip_prefix('~').map(|after| (None, after)))?;
+                Some((line_starts.partition_point(|&start| start <= at), target, marked, written))
+            })
+            .try_fold(Vec::<(usize, Annotation)>::new(), |mut held, (row, target, marked, written)| {
+                let invalid = || Failure::Annotation { path: path.to_path_buf(), line: row, text: written.to_owned() };
+                let (direction, named) = marked.split_at(marked.find(char::is_whitespace).unwrap_or(marked.len()));
+                let named = named.trim();
+                let (lint, wording) = named.split_at(named.find(char::is_whitespace).unwrap_or(named.len()));
+                let aimed = match direction.as_bytes() {
+                    [] => Some(row),
+                    [b'|'] => held.last().filter(|(previous, _)| *previous + 1 == row).map(|(_, annotation)| annotation.line),
+                    [b'^', ..] if direction.bytes().all(|step| step == b'^') => row.checked_sub(direction.len()).filter(|aimed| *aimed > 0),
+                    [b'v', ..] if direction.bytes().all(|step| step == b'v') => Some(row + direction.len()).filter(|aimed| *aimed <= source.lines().count()),
+                    _ => None,
+                };
+                let aimed = aimed.filter(|_| declared.contains(lint) && target.is_none_or(|name| !name.is_empty())).ok_or_else(invalid)?;
+                let wording = wording.trim();
+                let claim = match wording.split_once(' ') {
+                    Some((mode @ ("fix" | "suggest"), edit)) if edit.starts_with('[') => {
+                        let mut reader = serde_json::Deserializer::from_str(edit);
+                        let [original, replacement] = serde_path_to_error::deserialize(&mut reader).map_err(|_| invalid())?;
+                        reader.end().map_err(|_| invalid())?;
+                        let applicability = if mode == "fix" { Applicability::MachineApplicable } else { Applicability::MaybeIncorrect };
+                        Some(Claim::Edit { applicability, original, replacement })
+                    }
+                    _ => (!wording.is_empty()).then(|| Claim::Wording(wording.to_owned())),
+                };
+                held.push((row, Annotation { line: aimed, target: target.map(str::to_owned), lint: lint.to_owned(), claim }));
+                Ok::<_, Failure>(held)
+            })
     };
     let mut expected = fixtures
         .iter()
@@ -189,15 +222,7 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
                         Some(code) if declared.contains(&code.code) => {
                             let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
                             let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
-                            found.entry(path).or_default().push(Finding {
-                                line,
-                                lint: code.code.clone(),
-                                level: diagnostic.level,
-                                target: message.target.name.clone(),
-                                primaries,
-                                wording: worded(diagnostic),
-                                rendered: rendered.to_owned(),
-                            });
+                            found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: message.target.name.clone(), primaries, diagnostic: diagnostic.clone() });
                             _ = compiled.insert((message.target.src_path, message.target.name));
                         }
                         _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
@@ -216,20 +241,31 @@ fn every_annotation_meets_one_diagnostic_and_every_diagnostic_one_annotation() -
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })?;
     let paths = expected.keys().chain(found.keys()).cloned().collect::<BTreeSet<_>>();
-    let meets = |annotation: &Annotation, finding: &Finding| {
+    let meets = |path: &Path, annotation: &Annotation, finding: &Finding| {
         finding.line == annotation.line
             && finding.lint == annotation.lint
             && finding.primaries == 1
-            && finding.level == DiagnosticLevel::Error
+            && finding.diagnostic.level == DiagnosticLevel::Error
             && annotation.target.as_ref().is_none_or(|target| *target == finding.target)
-            && annotation.text.as_ref().is_none_or(|text| finding.wording.contains(text.as_str()))
+            && match &annotation.claim {
+                Some(Claim::Wording(text)) => worded(&finding.diagnostic).contains(text.as_str()),
+                Some(Claim::Edit { applicability, original, replacement }) =>
+                    finding.diagnostic.children.iter().flat_map(|child| &child.spans).filter(|span| span.suggested_replacement.is_some()).exactly_one().is_ok_and(|span| {
+                        span.suggestion_applicability.as_ref() == Some(applicability)
+                            && span.suggested_replacement.as_ref() == Some(replacement)
+                            && root.join(&span.file_name) == path
+                            && span.line_start == annotation.line
+                            && fixtures.get(path).and_then(|source| source.get(span.byte_start as usize..span.byte_end as usize)) == Some(original)
+                    }),
+                None => true,
+            }
     };
     let (mut problems, met) = paths.into_iter().fold((Vec::new(), BTreeSet::new()), |(mut problems, mut met), path| {
         let mut written = expected.remove(&path).unwrap_or_default();
-        written.sort_by_key(|annotation| usize::from(annotation.target.is_none()) + usize::from(annotation.text.is_none()));
+        written.sort_by_key(|annotation| usize::from(annotation.target.is_none()) + usize::from(annotation.claim.is_none()));
         let mut open = found.remove(&path).unwrap_or_default().into_iter().map(Some).collect::<Vec<_>>();
         for annotation in written {
-            match open.iter_mut().find(|slot| slot.as_ref().is_some_and(|finding| meets(&annotation, finding))).and_then(Option::take) {
+            match open.iter_mut().find(|slot| slot.as_ref().is_some_and(|finding| meets(&path, &annotation, finding))).and_then(Option::take) {
                 Some(finding) => _ = met.insert(finding.lint),
                 None => problems.push(Problem::Missing { path: path.clone(), annotation }),
             }

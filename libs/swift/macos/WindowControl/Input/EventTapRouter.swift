@@ -48,7 +48,6 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     // --- [SETTINGS]
 
     public static let `default` = Self()
-    public static let maxDoubleTapInterval = Defaults.standard.maxDoubleTapInterval
 
     var location = CGEventTapLocation.cgSessionEventTap.rawValue
     public var tapLocation: CGEventTapLocation {
@@ -71,7 +70,7 @@ public struct EventTapPolicy: Codable, Equatable, Sendable {
     public var drag: DragMonitorPolicy? = .default
 
     mutating func clamp() {
-        doubleTapInterval = min(max(.zero, doubleTapInterval), Self.maxDoubleTapInterval)
+        doubleTapInterval = min(max(.zero, doubleTapInterval), Defaults.standard.maxDoubleTapInterval)
         triggerDelay = max(.zero, triggerDelay)
         triggerKeyTimeout = triggerKeyTimeout.map { time in max(.zero, time) }
         dragThreshold = max(0, dragThreshold)
@@ -589,8 +588,9 @@ struct TapRouterState: Sendable {
         case (.released(let last), true):
             enter(
                 .pending(
-                    trigger, isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= min(policy.doubleTapInterval, EventTapPolicy.maxDoubleTapInterval) } ?? false,
-                    active: sample.modifierMask.modifiers, until: sample.timestamp + policy.triggerDelay)) + elapse(to: sample)
+                    trigger,
+                    isDoubleTap: last.map { last in sample.timestamp >= last && sample.timestamp - last <= min(policy.doubleTapInterval, EventTapPolicy.Defaults.standard.maxDoubleTapInterval) }
+                        ?? false, active: sample.modifierMask.modifiers, until: sample.timestamp + policy.triggerDelay)) + elapse(to: sample)
         case (.held, false):
             enter(
                 .released(lastAt: sample.timestamp),

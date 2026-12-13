@@ -246,7 +246,18 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
-      "rasm.rhino": {
+      "rasm.rhino.rui": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "Rasm.RhinoCommon": "[0.1.0, )",
+          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "UUIDNext": "[4.2.4, )"
+        }
+      },
+      "rasm.rhinocommon": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
@@ -283,15 +294,6 @@
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "ini-parser-netstandard": "[2.5.3, )"
-        }
-      },
-      "rasm.rhino.rui": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
-          "Rasm.Rhino": "[0.1.0, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.telemetry": {

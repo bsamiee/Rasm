@@ -332,9 +332,11 @@ async fn main() {
     black_box((parameter_patterns::first((1, 2)), parameter_patterns::last((3, 4)), parameter_patterns::firsts(&[(1, 2)]), parameter_patterns::lasts(&[(3, 4)])));
     black_box((typed_closures::byte_input(), typed_closures::word_input(), typed_closures::byte_output(), typed_closures::word_output()));
     black_box((trait_methods::first::value(&1), trait_methods::last::value(&1), parameter_drops::values()));
+    black_box((resolved_paths::standard(b"42"), resolved_paths::qualified(b"42"), resolved_paths::radix(b"42")));
     let state = core::cell::Cell::new(0);
     black_box((stateful_binary::ordered(&state, 1, 2), stateful_binary::reversed(&state, 1, 2), stateful_binary::repeated(&state, 1, 2)));
     black_box((stateful_binary::ordered_calls(&state, 1, 2), stateful_binary::reversed_calls(&state, 1, 2), stateful_binary::repeated_calls(&state, 1, 2)));
+    black_box((stateful_binary::delta(&state, 1, 2), stateful_binary::reversed_delta(&state, 1, 2), stateful_binary::repeated_delta(&state, 1, 2)));
     black_box((stateful_binary::length_forward(core::convert::identity), stateful_binary::length_reversed(core::convert::identity)));
     black_box((
         contracts::runtime(1),
@@ -365,6 +367,14 @@ mod parameter_patterns {
     pub(super) fn firsts(pairs: &[(u8, u8)]) -> Vec<u8> { pairs.iter().map(|&(value, _)| value).collect() }
 
     pub(super) fn lasts(pairs: &[(u8, u8)]) -> Vec<u8> { pairs.iter().map(|&(_, value)| value).collect() }
+}
+
+mod resolved_paths {
+    pub(super) fn standard(bytes: &[u8]) -> Option<u16> { std::str::from_utf8(bytes).ok()?.parse().ok() }
+
+    pub(super) fn qualified(input: &[u8]) -> Option<u16> { core::str::from_utf8(input).ok()?.parse().ok() } //~ duplicate_body
+
+    pub(super) fn radix(input: &[u8]) -> Option<u16> { u16::from_str_radix(core::str::from_utf8(input).ok()?, 16).ok() }
 }
 
 mod typed_closures {
@@ -480,6 +490,12 @@ mod stateful_binary {
     pub(super) fn reversed_calls(state: &Cell<u8>, left: u8, right: u8) -> (u8, u8) { (state.replace(right), state.replace(left)) }
 
     pub(super) fn repeated_calls(state: &Cell<u8>, left: u8, right: u8) -> (u8, u8) { (state.replace(left), state.replace(right)) } //~ duplicate_body
+
+    pub(super) fn delta(state: &Cell<u8>, left: u8, right: u8) -> i16 { i16::from(state.replace(left)) - i16::from(state.replace(right)) }
+
+    pub(super) fn reversed_delta(state: &Cell<u8>, left: u8, right: u8) -> i16 { i16::from(state.replace(right)) - i16::from(state.replace(left)) }
+
+    pub(super) fn repeated_delta(source: &Cell<u8>, first: u8, last: u8) -> i16 { i16::from(source.replace(first)) - i16::from(source.replace(last)) } //~ duplicate_body
 
     pub(super) fn length_forward(visit: impl FnOnce(usize) -> usize) -> usize {
         let items = [0_u8; {

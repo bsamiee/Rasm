@@ -2,10 +2,10 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Eto.Drawing;
-using Rasm.Rhino.PlugIns;
-using Rasm.Rhino.UI;
-using Rasm.Rhino.UI.Rows;
-using Rasm.Rhino.UI.Styling;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Rows;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Testing;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
@@ -230,7 +230,7 @@ public sealed class RuiFilesTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string ruiPath = Path.Combine(folder.FullName, "sample.rui");
         string refsPath = Path.Combine(folder.FullName, "sample.rui.references");
-        await File.WriteAllTextAsync(refsPath, "", TestContext.Current.CancellationToken);
+        await File.WriteAllLinesAsync(refsPath, Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"), TestContext.Current.CancellationToken);
 
         int ok = Program.Main([Path.Combine(folder.FullName, "Sample.csproj"), typeof(FixturePlugIn).Assembly.Location, ruiPath, refsPath]);
         Assert.Equal(0, ok);

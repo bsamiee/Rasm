@@ -101,8 +101,10 @@ package actor DictionaryCache {
                 return directory.appending(component: Hex.encode(SHA256.hash(data: fingerprint))).appendingPathExtension("sdef")
             }
         }
-        let dates: [Date?] = try (resources + [cache, fallbackDefinition].compactMap(\.self)).map { file throws(ApplicationError) in
-            try ApplicationError.catching { try file.ifPresent { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } }
+        let resourceFiles = resources + [cache, fallbackDefinition].compactMap(\.self)
+        let dates = try resourceFiles.map { file throws(ApplicationError) -> Date? in
+            let date: Date?? = try ApplicationError.catching { try file.ifPresent { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } }
+            return date.flatMap(\.self)
         }
         let definition = Definition(installation: installation, resourceDates: dates, running: running, fallback: fallbackDefinition, deadline: effectiveDeadline)
         let dynamic = installation.scriptingDefinitionIsDynamic

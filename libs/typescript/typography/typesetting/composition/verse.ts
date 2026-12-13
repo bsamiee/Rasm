@@ -3,7 +3,7 @@ import { Array, Effect, Number, Option, Order, Schema, Struct } from 'effect';
 import { Line } from '#/composition/line';
 import { Paragraph } from '#/composition/paragraph';
 import { ParagraphStyle } from '#/style/paragraph';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -47,7 +47,7 @@ class Verse extends Schema.Class<Verse, { readonly brand: unique symbol }>('Vers
                 const row = Math.floor(index / across);
                 const held = Math.min(across, hemistichs.length - across * row);
                 const inset = SIDES[Array.getUnsafe(sides, row % sides.length)] * (measure - held * width - (held - 1) * gap) + (index % across) * (width + gap);
-                const [start, end] = Direction.toVisual(hemistich.bidi.base(), ...Direction.toVisual(direction, inset, measure - inset - width));
+                const [start, end] = TextDirection.toVisual(hemistich.bidi.base(), ...TextDirection.toVisual(direction, inset, measure - inset - width));
                 const restyled = new Paragraph({ ...hemistich, style: ParagraphStyle.make({ ...hemistich.style, alignment, indent: { first: 0, start, end } }) });
                 return { line: Array.headNonEmpty(restyled.lines([hemistich.source.length], measure)), row, indents: { start, end } };
             }),

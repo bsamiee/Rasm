@@ -45,5 +45,39 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundAna
 
             internal static bool Elsewhere(double free) => free > 0d;
         }
+
+        [ValueObject<double>(SkipFactoryMethods = true)]
+        internal sealed partial class Sample {
+            internal static partial bool ValidateFactoryArguments(ref int other, ref double value);
+            internal static partial bool ValidateFactoryArguments(ref int other, ref double value) => value > other;
+        }
         """);
+
+    [Fact]
+    public Task RequiresEveryAcceptedPathToRejectInfinities() => VerifyThinktectureAnalyzerAsync(
+        """
+        using Thinktecture;
+
+        [ValueObject<double>]
+        internal sealed partial class BypassesFiniteness {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|#0:value|}) {
+                if (double.IsFinite(value) || value > 0d) return;
+                validationError = new ValidationError("outside");
+            }
+        }
+
+        [ValueObject<double>]
+        internal sealed partial class DisjoinedBounds {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|#1:value|}) =>
+                validationError = value > 0d || value < 1d ? null : new ValidationError("outside");
+        }
+
+        [ValueObject<double>]
+        internal sealed partial class ImpossibleBound {
+            static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value) =>
+                validationError = value > double.PositiveInfinity ? null : new ValidationError("outside");
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("value", "double"),
+        Diagnostic().WithLocation(1).WithArguments("value", "double"));
 }

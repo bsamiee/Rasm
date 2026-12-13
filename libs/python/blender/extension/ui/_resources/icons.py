@@ -10,8 +10,8 @@ import bpy
 import bpy.utils.previews
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, Reason, typed
 
@@ -42,7 +42,7 @@ class _IconSet:
 
     __slots__ = ("collection", "coverage", "tints")
 
-    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, coverage: dict[Path, npt.NDArray[np.float32]]) -> None:
+    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, coverage: dict[Path, NDArray[numpy.float32]]) -> None:
         """Holds the collection and icon coverage with no tinted preview."""
         self.collection, self.coverage = collection, coverage
         self.tints: dict[str, Color] = {}
@@ -52,11 +52,11 @@ class _IconSet:
         """Reads the alpha of every packaged SVG icon at the size the host rasterizes it, dropping each untinted preview."""
         collection = PREVIEWS[identity].collection
 
-        def alpha(entry: Path) -> tuple[Path, npt.NDArray[np.float32]]:
+        def alpha(entry: Path) -> tuple[Path, NDArray[numpy.float32]]:
             icon = Path(entry.name)
             preview = collection.load(icon.as_posix(), str(entry), "IMAGE")
             width, height = preview.image_size[0], preview.image_size[1]
-            pixels = np.empty(width * height * 4, dtype=np.float32)
+            pixels = numpy.empty(width * height * 4, dtype=numpy.float32)
             preview.image_pixels_float.foreach_get(pixels)
             del collection[icon.as_posix()]
             return icon, pixels.reshape(height, width, 4)[..., 3]
@@ -66,7 +66,7 @@ class _IconSet:
     def turned(self, identity: Identity, variants: Mapping[Path, Path]) -> Outcome[None]:
         """Adds each variant as its master turned a quarter clockwise, the host's bottom-first rows turning a quarter counterclockwise, absent fault for a master the folder lacks."""
         missing = tuple(master for master in variants.values() if master not in self.coverage)
-        self.coverage.update({variant: np.ascontiguousarray(np.rot90(self.coverage[master])) for variant, master in variants.items()} if not missing else {})
+        self.coverage.update({variant: numpy.ascontiguousarray(numpy.rot90(self.coverage[master])) for variant, master in variants.items()} if not missing else {})
         return accumulated(Error(Fault.of(Reason.ABSENT, Icons.folder(identity), member=master)) for master in missing).map(lambda _: None)
 
     def tinted(self, source: Path, place: Hashable, color: Color) -> int:
@@ -75,7 +75,7 @@ class _IconSet:
         preview = self.collection.get(name) or self.collection.new(name)
         if self.tints.get(name) != color:
             coverage = self.coverage[source]
-            filled(preview, (coverage[..., None] * np.asarray((*color[:3], 1.0), dtype=np.float32)).reshape(-1), (coverage.shape[1], coverage.shape[0]))
+            filled(preview, (coverage[..., None] * numpy.asarray((*color[:3], 1.0), dtype=numpy.float32)).reshape(-1), (coverage.shape[1], coverage.shape[0]))
             self.tints[name] = color
         return preview.icon_id
 

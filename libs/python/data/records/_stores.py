@@ -17,8 +17,8 @@ import cbor2
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from ._faults import accumulated, Fault, Outcome, Reason
 
@@ -200,7 +200,9 @@ def files_copied(pairs: Iterable[tuple[Path, Path]]) -> Outcome[tuple[Path, ...]
 def content_hash(
     scope: type[object],
     *records: object,
-    arrays: tuple[npt.NDArray[np.bool | np.int8 | np.int16 | np.int32 | np.int64 | np.uint8 | np.uint16 | np.uint32 | np.uint64 | np.float16 | np.float32 | np.float64], ...] = (),
+    arrays: tuple[
+        NDArray[numpy.bool | numpy.int8 | numpy.int16 | numpy.int32 | numpy.int64 | numpy.uint8 | numpy.uint16 | numpy.uint32 | numpy.uint64 | numpy.float16 | numpy.float32 | numpy.float64], ...
+    ] = (),
     providers: tuple[Provider, ...] = (),
 ) -> ContentHash:
     """Hashes records, arrays, and providers.
@@ -229,12 +231,12 @@ def content_hash(
     for record in records:
         framed(msgspec.to_builtins(record, builtin_types=(bytes, bytearray, memoryview, datetime), order="deterministic"))
     for array in arrays:
-        dtype = np.promote_types(array.dtype, np.int64 if np.can_cast(array.dtype, np.int64) else np.uint64).newbyteorder("<")
+        dtype = numpy.promote_types(array.dtype, numpy.int64 if numpy.can_cast(array.dtype, numpy.int64) else numpy.uint64).newbyteorder("<")
         framed((dtype.str, array.shape))
         hasher.update((array.size * dtype.itemsize).to_bytes(8))
-        with np.nditer(array, flags=("external_loop", "buffered", "zerosize_ok"), op_flags=("readonly",), op_dtypes=dtype, order="C") as chunks:
+        with numpy.nditer(array, flags=("external_loop", "buffered", "zerosize_ok"), op_flags=("readonly",), op_dtypes=dtype, order="C") as chunks:
             for chunk in chunks:
-                hasher.update(np.ascontiguousarray(chunk))
+                hasher.update(numpy.ascontiguousarray(chunk))
     for module in providers:
         framed((module.__name__, module.__version__))
     return hasher.digest()

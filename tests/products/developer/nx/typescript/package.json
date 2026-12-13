@@ -11,9 +11,11 @@
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "knip": "catalog:",
         "nx": "catalog:",
         "oxlint": "catalog:",
         "publint": "catalog:",
+        "stylelint": "catalog:",
         "vitest": "catalog:"
     }
 }

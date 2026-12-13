@@ -1,0 +1,24 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Rhino Icons">
+        <RhinoIconColor Condition="'$(RhinoIconColor)' == ''">#212529</RhinoIconColor>
+        <RhinoIconDarkColor Condition="'$(RhinoIconDarkColor)' == ''">#e1e1e1</RhinoIconDarkColor>
+        <RhinoPlugInIconColor Condition="'$(RhinoPlugInIconColor)' == ''">#868e96</RhinoPlugInIconColor>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino Icons">
+        <RhinoIconPart Include="accent" Fill="#339af0" Stroke="#0e3a67" />
+    </ItemGroup>
+
+    <ItemGroup Label="Plug-In Shells">
+        <CompilerVisibleProperty Include="PlugInBody" />
+        <CompilerVisibleProperty Include="PlugInShellTypes" />
+    </ItemGroup>
+
+    <ItemGroup Label="Analyzer Options">
+        <GlobalAnalyzerConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
+    </ItemGroup>
+</Project>

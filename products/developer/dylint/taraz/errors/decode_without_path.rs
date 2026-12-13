@@ -1,14 +1,18 @@
+use core::iter;
+
 use clippy_utils::paths::PathNS;
-use clippy_utils::{fn_def_id, sym};
+use clippy_utils::res::MaybeResPath as _;
+use clippy_utils::visitors::local_used_once;
+use clippy_utils::{fn_def_id, get_enclosing_block, sym};
 use rustc_ast::tokenstream::TokenTree;
 use rustc_attr_ir::{AttrArgs, Attribute, HasAttrs as _};
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::def::CtorKind;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Expr, ExprKind, Mutability};
+use rustc_hir::{Expr, ExprKind, Mutability, Node, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{TyCtxt, TypeVisitableExt as _};
+use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypeVisitableExt as _};
 use rustc_span::Symbol;
 
 use crate::{emit, expanded_externally, is_text, paths, result_parts};
@@ -23,11 +27,14 @@ pub(crate) struct Pass {
     track: FxHashSet<DefId>,
     json: FxHashSet<DefId>,
     str_deserializers: FxHashSet<DefId>,
+    unit_deserializers: FxHashSet<DefId>,
+    containers: FxHashSet<DefId>,
+    empty: FxHashSet<DefId>,
     deserialize_derive: FxHashSet<DefId>,
 }
 
 lint!(Pass;
-    DECODE_WITHOUT_PATH: "`Deserialize::deserialize` calls on concrete untracked deserializers, except primitives, text, `serde_json::Value`, or derived unit enums decoded by `StrDeserializer`",
+    DECODE_WITHOUT_PATH: "`Deserialize::deserialize` calls on concrete untracked deserializers that may supply nested data",
     TRAILING_JSON: "One-shot JSON deserialization that drops its deserializer without consuming the input",
 );
 
@@ -41,6 +48,13 @@ impl Pass {
             track: paths(tcx, PathNS::Value, &["serde_path_to_error::Deserializer::new"]),
             json: paths(tcx, PathNS::Value, &["serde_json::Deserializer::from_str", "serde_json::Deserializer::from_slice"]),
             str_deserializers: paths(tcx, PathNS::Type, &["serde::de::value::StrDeserializer"]),
+            unit_deserializers: paths(tcx, PathNS::Type, &["serde::de::value::UnitDeserializer", "serde_core::de::value::UnitDeserializer"]),
+            containers: paths(
+                tcx,
+                PathNS::Type,
+                &["serde::de::value::MapDeserializer", "serde_core::de::value::MapDeserializer", "serde::de::value::SeqDeserializer", "serde_core::de::value::SeqDeserializer"],
+            ),
+            empty: paths(tcx, PathNS::Type, &["core::iter::Empty"]),
             deserialize_derive: paths(tcx, PathNS::Macro, &["serde::Deserialize"]),
         }
     }
@@ -50,21 +64,37 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let ExprKind::Call(callee, [deserializer]) = expr.kind else { return };
-        let Some(called) = fn_def_id(cx, expr) else { return };
-        let ordinary = cx.tcx.opt_associated_item(called).and_then(|item| item.trait_item_or_self().ok()).filter(|item| self.deserialize.contains(item));
-        if (ordinary.is_none() && !self.tracked_read.contains(&called)) || expanded_externally(cx, expr.span) {
+        let ExprKind::Call(head, [deserializer]) = expr.kind else { return };
+        let Some(operation) = fn_def_id(cx, expr) else { return };
+        let ordinary = cx.tcx.opt_associated_item(operation).and_then(|item| item.trait_item_or_self().ok()).filter(|item| self.deserialize.contains(item));
+        if (ordinary.is_none() && !self.tracked_read.contains(&operation)) || expanded_externally(cx, expr.span) {
             return;
         }
         let input = match deserializer.kind {
-            ExprKind::Call(_, [input, _]) if fn_def_id(cx, deserializer).is_some_and(|called| self.track.contains(&called)) => input,
+            ExprKind::Call(_, [input, _]) if fn_def_id(cx, deserializer).is_some_and(|wrapper| self.track.contains(&wrapper)) => input,
             _ => deserializer,
         };
-        if let ExprKind::AddrOf(_, Mutability::Mut, fresh) = input.kind
-            && let ExprKind::Call(..) = fresh.kind
-            && fn_def_id(cx, fresh).is_some_and(|called| self.json.contains(&called))
-        {
-            emit(cx, TRAILING_JSON, expr.hir_id, fresh.span, "JSON input can contain trailing data after the decoded value", |diag| {
+        let tcx = cx.tcx;
+        let origin = iter::successors(Some(input), |read| match read.kind {
+            ExprKind::AddrOf(_, Mutability::Mut, value) | ExprKind::Unary(UnOp::Deref, value) => Some(value),
+            _ => {
+                let binding = read.res_local_id()?;
+                let Node::LetStmt(declaration) = tcx.parent_hir_node(binding) else { return None };
+                let block = get_enclosing_block(cx, binding)?;
+                (tcx.hir_enclosing_body_owner(read.hir_id) == tcx.hir_enclosing_body_owner(binding)
+                    && !tcx.hir_parent_iter(read.hir_id).take_while(|(parent, _)| *parent != block.hir_id).any(|(_, parent)| matches!(parent, Node::Expr(Expr { kind: ExprKind::Loop(..), .. })))
+                    && local_used_once(cx, block, binding).is_some_and(|only| only.hir_id == read.hir_id))
+                .then_some(declaration.init)
+                .flatten()
+            }
+        })
+        .last();
+        if origin.and_then(|candidate| fn_def_id(cx, candidate)).is_some_and(|method| self.json.contains(&method)) {
+            let span = match input.kind {
+                ExprKind::AddrOf(_, Mutability::Mut, value) => value.span,
+                _ => input.span,
+            };
+            emit(cx, TRAILING_JSON, expr.hir_id, span, "JSON input can contain trailing data after the decoded value", |diag| {
                 diag.help("keep the deserializer and call `Deserializer::end()` after successful decoding, or use a stream deserializer to read successive values");
             });
         }
@@ -82,12 +112,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .flat_map(|tokens| tokens.iter())
                 .any(|tree| matches!(tree, TokenTree::Token(token, _) if keys.iter().any(|&key| token.is_ident_named(key))))
         };
-        if let Some(called) = ordinary
+        if let Some(method) = ordinary
             && let typeck = cx.typeck_results()
             && let source = typeck.expr_ty(deserializer)
             && !source.has_param()
             && let source_adt = source.peel_refs().ty_adt_def()
-            && source_adt.is_none_or(|held| !self.tracked.contains(&held.did()))
+            && match source.peel_refs().kind() {
+                TyKind::Adt(adt, args) => {
+                    let id = adt.did();
+                    !(self.tracked.contains(&id)
+                        || self.unit_deserializers.contains(&id)
+                        || self.containers.contains(&id) && args.types().next().and_then(Ty::ty_adt_def).is_some_and(|iter| self.empty.contains(&iter.did())))
+                }
+                _ => true,
+            }
             && result_parts(cx, typeck.expr_ty(expr)).is_some_and(|(decoded, _)| {
                 let target = decoded.peel_refs();
                 !target.is_primitive()
@@ -103,14 +141,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                                     .all(|variant| variant.ctor_kind() == Some(CtorKind::Const) && !delegated(variant.def_id, &[Symbol::intern("with"), Symbol::intern("deserialize_with")]))
                                 && cx
                                     .tcx
-                                    .non_blanket_impls_for_ty(cx.tcx.parent(called), decoded)
+                                    .non_blanket_impls_for_ty(cx.tcx.parent(method), decoded)
                                     .filter(|&implementation| cx.tcx.is_automatically_derived(implementation))
                                     .any(|implementation| cx.tcx.expn_that_defined(implementation).expn_data().macro_def_id.is_some_and(|derived| self.deserialize_derive.contains(&derived))))
                     })
             })
         {
             let source = with_forced_trimmed_paths!(source.to_string());
-            emit(cx, DECODE_WITHOUT_PATH, expr.hir_id, callee.span, format!("`Deserialize::deserialize` decodes `{source}` without tracking the field path"), |diag| {
+            emit(cx, DECODE_WITHOUT_PATH, expr.hir_id, head.span, format!("`Deserialize::deserialize` decodes `{source}` without tracking the field path"), |diag| {
                 diag.help("decode through `serde_path_to_error::deserialize`");
             });
         }

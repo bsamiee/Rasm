@@ -14,11 +14,6 @@ using Grasshopper2.UI;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
-using Rasm.Rhino.Document.Units;
-using Rasm.Rhino.Persistence;
-using Rasm.Rhino.UI.Rows;
-using Rasm.Rhino.Widgets;
 using Rhino;
 using Wacton.Unicolour;
 

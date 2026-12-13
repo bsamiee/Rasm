@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Creating a formatter in `view`, `update`, or `parts` repeats locale setup whenever the callback runs. Create a stable formatter in `init` or cache formatters by locale and options outside the callback. Each call to `Function.memoize` creates a cache, and a fresh object key misses a `Map` or `WeakMap` cache on each call.
+Creating a formatter in a recurring lifecycle callback repeats locale setup. Create it in `init` or cache formatters by locale and options outside the callback. Each call to `Function.memoize` creates a cache, and a fresh object key misses a `Map` or `WeakMap` cache on each call.
 
 ## [02]-[REFUSED]
 

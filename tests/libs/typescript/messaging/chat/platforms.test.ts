@@ -23,7 +23,6 @@ import { TestClock } from 'effect/testing';
 
 const template = { name: 'order_status', language: 'en_US' };
 const stamp = { eventType: 'document_saved', payload: { document: '9' } };
-const storage = Persistence.layerBackingMemory;
 const crypto = Layer.mergeAll(Digest.layerWebCrypto, Mac.layerWebCrypto, Signature.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,7 +104,7 @@ it.effect(
             assert.deepStrictEqual(yield* first.get, Option.none());
             assert.deepStrictEqual(yield* sibling.get, Option.some(another));
         },
-        Effect.provide(Discord.layerShardStateStore('shards').pipe(Layer.provide(storage))),
+        Effect.provide(Discord.layerShardStateStore('shards').pipe(Layer.provide(Persistence.layerBackingMemory))),
     ),
 );
 
@@ -236,7 +235,7 @@ it.effect(
         const missing = new ChatError.ChatError({ platform: 'telegram', op: 'post', reason: new ChatError.NotFound({ detail: 'chat_not_found' }) });
         assert.strictEqual(yield* Effect.flip(reopened.withRemap(unrelated, () => Effect.fail(missing))), missing);
         assert.deepStrictEqual(yield* reopened.resolve(unrelated), unrelated);
-    }, Effect.provide(storage)),
+    }, Effect.provide(Persistence.layerBackingMemory)),
 );
 
 it.effect(
@@ -260,7 +259,7 @@ it.effect(
         yield* store.clear(first);
         assert.isFalse(yield* store.isOpen(first));
         assert.isTrue(yield* store.isOpen(second));
-    }, Effect.provide(storage)),
+    }, Effect.provide(Persistence.layerBackingMemory)),
 );
 
 it.effect.each([
@@ -311,7 +310,7 @@ it.effect.each([
             );
             assert.strictEqual(yield* store.isOpen(thread), open);
         },
-        Effect.provide(Layer.merge(storage, ChatTest.layer({ platform: 'whatsapp' }))),
+        Effect.provide(Layer.merge(Persistence.layerBackingMemory, ChatTest.layer({ platform: 'whatsapp' }))),
     ),
 );
 
@@ -333,5 +332,5 @@ it.effect(
         assert.deepStrictEqual(yield* Effect.forEach([old, oldPhone, next, elsewhere], directory.resolveCanonical), [next, next, next, elsewhere]);
         assert.deepStrictEqual(yield* directory.identity(oldPhone), Option.some({ phone, userId: 'US.456', canonicalThread: next }));
         assert.deepStrictEqual(yield* Ref.get(changes), [changed]);
-    }, Effect.provide(storage)),
+    }, Effect.provide(Persistence.layerBackingMemory)),
 );

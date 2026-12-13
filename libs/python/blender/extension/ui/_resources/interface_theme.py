@@ -19,7 +19,7 @@ from coloraide.everything import ColorAll
 from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason, typed
 
@@ -36,7 +36,7 @@ type _Options = Mapping[str, Any]  # type: ignore[explicit-any]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_LIGHTNESS: Final = tuple(np.linspace(0.0, 1.0, np.iinfo(np.uint8).max + 1).tolist())
+_LIGHTNESS: Final = tuple(numpy.linspace(0.0, 1.0, numpy.iinfo(numpy.uint8).max + 1).tolist())
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -203,7 +203,7 @@ def _kind(prop: bpy.types.Property, /) -> type:
 
 def _tone(value: Value, /) -> ColorAll:
     """Returns a color member's stored value as a color."""
-    *channels, alpha = display_color(np.asarray(value, np.float64))
+    *channels, alpha = display_color(numpy.asarray(value, numpy.float64))
     return ColorAll("srgb", channels, alpha)
 
 

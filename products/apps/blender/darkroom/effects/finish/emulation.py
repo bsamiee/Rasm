@@ -10,8 +10,8 @@ import bpy
 from colour.models import WEIGHTS_YCBCR
 from expression import Ok, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.blender.nodes import Component, decoded, Expr, EXPRESSIONS, Interface, InterfacePanel, math, MenuItem, mixed, rgba, Scalar, Socket, switched, vector, where, WhiteNoise, xyz
@@ -134,7 +134,7 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
         def cycled(image: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
             return (
                 pixels(image, Depth.UINT8)
-                .bind(lambda codes: images.generations(np.ascontiguousarray(codes), quality=self.quality, subsampling=self.subsampling, count=self.generations))
+                .bind(lambda codes: images.generations(numpy.ascontiguousarray(codes), quality=self.quality, subsampling=self.subsampling, count=self.generations))
                 .bind(lambda values: located(values, image))
             )
 
@@ -236,7 +236,7 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
             luma, blue_difference, red_difference = ycc(image, weights)
             luma_noise, chroma_noises = normals(_NOISE, sample_cell), normals(_CHROMA_NOISE, sample_cell)
             strength = math("SUBTRACT", luma, banded(luma, 1.0 / 377.0, 0.0)) * signaling(_CROSS_COLOR)
-            phase = math("MULTIPLY_ADD", x, 188.3, (line + pattern) * 0.5) * 2.0 * np.pi
+            phase = math("MULTIPLY_ADD", x, 188.3, (line + pattern) * 0.5) * 2.0 * numpy.pi
             green, blue = (
                 math("MULTIPLY_ADD", noise, signaling(_CHROMA_NOISE), math("MULTIPLY_ADD", strength, wave, difference))
                 for difference, wave, noise in ((blue_difference, math("COSINE", phase), chroma_noises[0]), (red_difference, math("SINE", phase), chroma_noises[1]))
@@ -248,7 +248,7 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
             packed = rgba(math("MULTIPLY_ADD", overshoot, signaling(_RINGING), band), chroma["Red"] * signaling(_SATURATION), chroma["Green"] * signaling(_SATURATION))
             amplitude = signaling(_GHOST, _ECHO)
             echoed = switched(signaling(_GHOST), packed, mixed(amplitude / (amplitude + 1.0), packed, shifted(packed, x - signaling(_GHOST, _DELAY))))
-            loss = math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", time, -0.002, y) * 2.0 * np.pi), 0.5, 0.5) * signaling(_HUM)
+            loss = math("MULTIPLY_ADD", math("SINE", math("MULTIPLY_ADD", time, -0.002, y) * 2.0 * numpy.pi), 0.5, 0.5) * signaling(_HUM)
             return switched(held(_SIGNAL), image, from_ycc(echoed["Red"] * (1.0 - loss), echoed["Green"], echoed["Blue"], weights))
 
         image = received(played(corrupted(source)))
@@ -271,7 +271,7 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
             return switched(held(_DISPLAY, _SCANLINES, _INTERLACED), raster, (raster + field) * 0.5)
 
         low, high = scanned_row(-1.0), scanned_row(1.0)
-        tau = 2.0 * np.pi
+        tau = 2.0 * numpy.pi
         darkening = held(_DISPLAY, _SCANLINES, _DARKENING)
         light = 1.0 - ((math("SINE", high * tau) - math("SINE", low * tau)) / ((high - low) * (2.0 * tau)) + 0.5) * darkening
         scanned = switched(held(_DISPLAY, _SCANLINES), glowed, vector("SCALE", glowed, light / math("MULTIPLY_ADD", darkening, -0.5, 1.0)))
@@ -337,16 +337,16 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
                 pitch = data.step[1]
                 extent = camera.bounds.top - camera.bounds.bottom
                 lower, upper, count, smoothing = (
-                    np.asarray(value, dtype=np.float64)
+                    numpy.asarray(value, dtype=numpy.float64)
                     for value in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
                 )
-                _, _, rows, taps = _canvases(lower, upper, count, smoothing, np)
+                _, _, rows, taps = _canvases(lower, upper, count, smoothing, numpy)
                 return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
 
             def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:
-                def straight(plane: npt.NDArray[np.float32]) -> Outcome[OpenImageIO.ImageBuf]:
+                def straight(plane: NDArray[numpy.float32]) -> Outcome[OpenImageIO.ImageBuf]:
                     alpha = plane[..., 3:]
-                    return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(buffers.associated(np.concatenate((rgb, alpha), axis=-1)), source))
+                    return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(buffers.associated(numpy.concatenate((rgb, alpha), axis=-1)), source))
 
                 return pixels(source).map(unassociated).bind(straight)
 

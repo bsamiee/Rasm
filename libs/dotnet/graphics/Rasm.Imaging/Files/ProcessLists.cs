@@ -108,6 +108,9 @@ public sealed partial class LutFormat {
     private const string SatNode = "SatNode";
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
+    private static readonly FrozenDictionary<string, float> s_depths = OutputDepth.Items
+        .Where(static depth => depth != OutputDepth.UInt14)
+        .ToFrozenDictionary(Token, static depth => depth.Levels.Match(Some: static levels => levels.MaxCode, None: 1f), StringComparer.Ordinal);
 
     private static LutFormat ProcessList(string key, bool ctf)
         => Xml(key,
@@ -238,7 +241,9 @@ public sealed partial class LutFormat {
     private static Fin<ColorTransform> ReadCdl(XElement node)
         => from read in (
                 Attribute(node, Style).Match(
-                    Some: static token => (CdlStyle.TryGet(token, out CdlStyle? style) ? Some(style) : None) | toSeq(CdlStyle.Items).Find(item => string.Equals(item.Clf2Name, token, StringComparison.OrdinalIgnoreCase)),
+                    Some: static token => CdlStyle.TryGet(token, out CdlStyle? style)
+                        ? Some(style)
+                        : toSeq(CdlStyle.Items).Find(item => string.Equals(item.Clf2Name, token, StringComparison.OrdinalIgnoreCase)),
                     None: static () => Some(CdlStyle.Fwd)).ToFin(Malformed(node)),
                 CorrectionValues(node))
             .Apply(static (style, values) => (Style: style, Values: values))
@@ -328,9 +333,8 @@ public sealed partial class LutFormat {
 
     private static Fin<float> Depth(XElement node, string name)
         => Attribute(node, name)
-            .Bind(static token => toSeq(OutputDepth.Items).Filter(static depth => depth.Bits is not 14).Find(depth => string.Equals(Token(depth), token, StringComparison.Ordinal)))
-            .ToFin(Malformed(node))
-            .Map(static depth => depth.Levels.Match(Some: static levels => levels.MaxCode, None: 1f));
+            .Bind(static token => s_depths.TryGetValue(token, out float scale) ? Some(scale) : None)
+            .ToFin(Malformed(node));
 
     private static Fin<(int[] Dimensions, T[] Values)> Values<T>(XElement node) where T : struct, INumberBase<T>
         => (from array in Child(node, ArrayNode)

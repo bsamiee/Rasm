@@ -10,8 +10,8 @@ from typing import Annotated, ClassVar, Final, override, Self
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import LightingReading
@@ -131,15 +131,15 @@ class Matched(Case, frozen=True, kw_only=True):
     def arranged(self, reading: LightingReading) -> Outcome[Arranged]:
         """Derives key, fill, rim, accent, and world lights up to count."""
 
-        def peak(color: npt.NDArray[np.float64]) -> float:
+        def peak(color: NDArray[numpy.float64]) -> float:
             return max(float(color.max()), Samples.floor)
 
-        def filtered(color: npt.NDArray[np.float64]) -> tuple[float, float, float]:
+        def filtered(color: NDArray[numpy.float64]) -> tuple[float, float, float]:
             values = color * self.tint / peak(color)
             return values.item(0), values.item(1), values.item(2)
 
         @catch(exception=FloatingPointError)
-        @np.errstate(over="raise", divide="raise", invalid="raise")
+        @numpy.errstate(over="raise", divide="raise", invalid="raise")
         def lit() -> Arranged:
             if (hardness := reading.hardness) <= 0.0:
                 return Arranged(lights=(), ambient=AmbientLight(color=filtered(reading.key)))
@@ -270,7 +270,7 @@ class Rig(msgspec.Struct, frozen=True, kw_only=True):
 
             def graded(color: Rgb) -> Outcome[Rgb]:
                 return catch(
-                    lambda: msgspec.convert(applied(operation, np.asarray([color], dtype=np.float32))[0].tolist(), type=tuple[Finite, Finite, Finite]), exception=msgspec.ValidationError
+                    lambda: msgspec.convert(applied(operation, numpy.asarray([color], dtype=numpy.float32))[0].tolist(), type=tuple[Finite, Finite, Finite]), exception=msgspec.ValidationError
                 )().map_error(partial(Fault.of, Reason.FAILED, color))
 
             def light_at(light: Light) -> Outcome[PlacedLight]:
@@ -319,9 +319,9 @@ def _scaled(factors: tuple[float, ...], stops: float = 0.0) -> Outcome[float]:
     """Returns product times 2**stops as float, overflow as `FAILED` fault."""
 
     @catch(exception=FloatingPointError)
-    @np.errstate(over="raise")
+    @numpy.errstate(over="raise")
     def product() -> float:
-        return float(np.prod(factors) * np.exp2(stops))
+        return float(numpy.prod(factors) * numpy.exp2(stops))
 
     return product().map_error(partial(Fault.of, Reason.FAILED, f"{factors} x 2^{stops}"))
 

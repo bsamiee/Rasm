@@ -4,13 +4,14 @@
 
 ## [01]-[REASON]
 
-A joined string key collides once a part contains the separator, and readers must split it again to recover the parts. `HashMap` and `HashSet` key by structural equality on the parts, and a nested `Map` keys by each part in turn.
+Joining key parts can hide a separator that occurs inside a part. `HashMap` and `HashSet` compare parts structurally, and nested maps preserve native key identity. Delimited text passed to a protocol has its own grammar.
 
 ## [02]-[REFUSED]
 
 ```ts
-const key = `${a}\0${b}`;
-const other = [a, b].join('\0');
+const table = new Map();
+table.get(`${a}\0${b}`);
+table.set([a, b].join(':'), value);
 ```
 
 ## [03]-[ACCEPTED]

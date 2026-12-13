@@ -1,6 +1,6 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ErrorReason: Sendable {
+public protocol ErrorReason {
     static var errorTag: String { get }
     var caseName: String { get }
     var wireCase: (label: String, words: String, values: [String]) { get }

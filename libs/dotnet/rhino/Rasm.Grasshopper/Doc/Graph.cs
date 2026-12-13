@@ -17,8 +17,6 @@ using QuikGraph.Algorithms.Condensation;
 using QuikGraph.Graphviz;
 using QuikGraph.Graphviz.Dot;
 using Rasm.Grasshopper.UI;
-using Rasm.Rhino;
-using Rasm.Rhino.Blocks;
 
 namespace Rasm.Grasshopper.Doc;
 

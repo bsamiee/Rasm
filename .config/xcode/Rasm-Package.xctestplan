@@ -36,13 +36,6 @@
     {
       "target": {
         "containerPath": "container:../..",
-        "identifier": "CDarwinTests",
-        "name": "CDarwinTests"
-      }
-    },
-    {
-      "target": {
-        "containerPath": "container:../..",
         "identifier": "KeyboardTests",
         "name": "KeyboardTests"
       }
@@ -185,6 +178,13 @@
         "containerPath": "container:../..",
         "identifier": "DarwinExportsTests",
         "name": "DarwinExportsTests"
+      }
+    },
+    {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "CDarwinTests",
+        "name": "CDarwinTests"
       }
     }
   ],

@@ -1,9 +1,11 @@
 import { dirname, join, posix, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
 import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, type Tree } from '@nx/devkit';
+import { type RawTsconfigJsonCache, walkTsconfigExtendsChain } from '@nx/js/internal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { API, type CompilerOptions, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
 import { Array, Effect, Equal, Formatter, Function, Match, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { matchOutputPaths } from 'nx/src/native';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -71,7 +73,7 @@ class TsConfigRaw extends Schema.Opaque<TsConfigRaw>()(
 
 const decodePackageManifest = Schema.decodeUnknownResult(PackageManifest);
 const decodeCompilerOptions = Schema.decodeUnknownOption(CompilerOptionsRecord);
-const decodeTsConfigRaw = Schema.decodeResult(TsConfigRaw);
+const decodeTsConfigRaw = Schema.decodeUnknownResult(TsConfigRaw);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -114,6 +116,23 @@ const collectStrings: (value: unknown) => readonly string[] = Match.type<unknown
 );
 
 const isPassthroughExport = (key: string): boolean => PASSTHROUGH_EXPORTS.has(key) || CSS_EXPORT.test(key);
+
+const includeIsInherited = (file: string, raw: TsConfigRaw, jsonCache: RawTsconfigJsonCache): boolean => {
+    const inherited = new Map<string, TsConfigRaw>();
+    walkTsconfigExtendsChain(
+        file,
+        (path, json) => {
+            const decoded = path === file ? Option.none() : Result.getSuccess(decodeTsConfigRaw(json));
+            Option.map(decoded, (config) => inherited.set(path, config));
+            return 'continue';
+        },
+        { jsonCache },
+    );
+    const selected = inherited.entries().find(([, config]) => config.include !== undefined);
+    const absolutePatterns = (path: string, patterns: readonly string[]) => new Set(patterns.map((pattern) => resolve(dirname(path), pattern)));
+    const previous = selected?.[1].include ?? (raw.files === undefined && inherited.values().every((config) => config.files === undefined) ? ['**/*'] : []);
+    return absolutePatterns(file, raw.include ?? []).symmetricDifference(absolutePatterns(selected?.[0] ?? file, previous)).size === 0;
+};
 
 const failing = (rows: readonly (readonly [failed: boolean, message: string])[]): readonly string[] => rows.flatMap(([failed, message]) => (failed ? [message] : []));
 
@@ -236,7 +255,7 @@ const check = {
             ]),
         ];
     },
-    exports: (tree: Tree, { node, manifest }: ManifestEntry, { hasTsconfig, produced }: { readonly hasTsconfig: boolean; readonly produced: readonly string[] }): readonly string[] => {
+    exports: (tree: Tree, { node, manifest }: ManifestEntry, { hasTsconfig, produced }: { readonly hasTsconfig: boolean; readonly produced: readonly string[][] }): readonly string[] => {
         const { root } = node.data;
         const exportsRecord = isPlainRecord(manifest.exports) ? manifest.exports : undefined;
         const isPrebuiltWasm = !hasTsconfig && exportsRecord !== undefined && Record.toEntries(exportsRecord).some(([key, target]) => key === './dist/*.wasm' || key === './dist/*.json' || (isPlainRecord(target) && Predicate.isString(target['default']) && target['default'].endsWith('.mjs')));
@@ -244,10 +263,10 @@ const check = {
         const nonManifestExportCount = exportKeys.filter((key) => key !== './package.json').length;
         const codeExportKeys = exportKeys.filter((key) => !isPassthroughExport(key));
         return [
-            ...collectStrings(manifest.exports)
+            ...Array.dedupe(collectStrings(manifest.exports))
                 .filter((target) => !target.includes('*'))
                 .map((target) => joinPathFragments(root, target))
-                .filter((target) => !tree.exists(target) && !produced.some((output) => NxWorkspace.isContained(posix.relative(output, target))))
+                .filter((target) => !tree.isFile(target) && (tree.exists(target) || !produced.some((outputs) => matchOutputPaths(outputs, [target])[0] === true)))
                 .map((target) => `exports names missing file ${target}`),
             ...failing([
                 [manifest.exports !== undefined && exportsRecord?.['./package.json'] !== './package.json', 'exports must expose "./package.json": "./package.json"'],
@@ -273,6 +292,7 @@ const rule = createConformanceRule<Options>({
     implementation: ({ tree, projectGraph, ruleOptions }) =>
         Effect.gen(function* () {
             const api = yield* Effect.acquireDisposable(Effect.sync(() => new API({ cwd: tree.root })));
+            const jsonCache: RawTsconfigJsonCache = new Map();
             const nodes = Record.values(projectGraph.nodes);
             const tsconfigEntries = nodes.flatMap(({ name, data: { root } }) =>
                 tree
@@ -302,15 +322,7 @@ const rule = createConformanceRule<Options>({
                                   Effect.orElseSucceed(Option.none<Record.ReadonlyRecord<string, unknown>>),
                               )
                             : Effect.succeedNone;
-                        const selectedByDefault = yield* raw.files === undefined && raw.include !== undefined
-                            ? Effect.tryPromise({
-                                  try: () => api.parseJsonConfigFileContent(Struct.omit(raw, ['include']), { configDirectory: dirname(fullPath) }),
-                                  catch: Function.constVoid,
-                              }).pipe(
-                                  Effect.map((base) => new Set(base.fileNames).symmetricDifference(new Set(parsed.fileNames)).size === 0),
-                                  Effect.orElseSucceed(Function.constFalse),
-                              )
-                            : Effect.succeed(false);
+                        const selectedByDefault = raw.include !== undefined && includeIsInherited(fullPath, raw, jsonCache);
                         const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
                         return { name, root, file, parsed, raw, effectiveOptions, inheritedOptions, isSolution, selectedByDefault, isConcrete: entry !== 'tsconfig.base.json' && !isSolution };
                     }).pipe(Effect.mapError((reason) => ({ sourceProject: name, file, message: `does not parse as a tsconfig, ${reason}` }))),
@@ -349,8 +361,10 @@ const rule = createConformanceRule<Options>({
                 ...manifests.flatMap((entry) => {
                     const projectConfigs = configsByProject[entry.node.name] ?? [];
                     const produced = [
-                        ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => NxWorkspace.relativize(tree.root, folder))),
-                        ...Record.keys(entry.node.data.targets ?? {}).flatMap((target) => getOutputsForTargetAndConfiguration({ project: entry.node.name, target }, {}, entry.node)),
+                        ...projectConfigs.flatMap(({ parsed: { options } }) => Array.fromNullishOr(options.outDir).map((folder) => [NxWorkspace.relativize(tree.root, folder)])),
+                        ...Record.collect(entry.node.data.targets ?? {}, (target, { configurations = {} }) =>
+                            [undefined, ...Record.keys(configurations)].map((configuration) => getOutputsForTargetAndConfiguration({ project: entry.node.name, target, ...(configuration !== undefined && { configuration }) }, {}, entry.node)),
+                        ).flat(),
                     ];
                     return [...check.manifest(tree, entry, { ...ruleOptions, concreteConfigs: projectConfigs.filter(({ isConcrete }) => isConcrete) }), ...check.exports(tree, entry, { hasTsconfig: projectConfigs.length > 0, produced })].map((message) => ({
                         sourceProject: entry.node.name,

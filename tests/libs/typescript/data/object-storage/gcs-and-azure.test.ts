@@ -1,8 +1,9 @@
 import { Buffer } from 'node:buffer';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { createServer } from 'node:http';
-import { layer } from '@effect/platform-node/NodeHttpServer';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
+import { join } from 'node:path';
+import { layer } from '@effect/platform-node/NodeFileSystem';
+import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { CRC32C, Storage } from '@google-cloud/storage';
@@ -10,7 +11,7 @@ import { Presigned } from '@rasm/object-storage/presigned';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { Gcs } from '@rasm/object-storage/providers/gcs.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Context, Duration, Effect, FileSystem, Formatter, Layer, Match, Path, Predicate, Redacted, Ref, Stream } from 'effect';
+import { ByteSize, Context, Duration, Effect, FileSystem, Formatter, Layer, Match, Predicate, Redacted, Ref, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { vi } from 'vitest';
 
@@ -31,7 +32,7 @@ const serveHandler = (handler: Effect.Effect<HttpServerResponse.HttpServerRespon
         disableLogger: true,
         disableListenLog: true,
     }).pipe(
-        Layer.provideMerge(layer(createServer, { port: 0, host: '127.0.0.1' })),
+        Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' })),
         Layer.build,
         Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)),
     );
@@ -185,9 +186,9 @@ it.live(
     'Gcs signs GET and create-only PUT with requested expiry, type and size, and rejects multipart signing',
     Effect.fnUntraced(function* () {
         const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const fs = yield* FileSystem.FileSystem;
         const directory = yield* fs.makeTempDirectoryScoped();
-        const account = path.join(directory, 'account.json');
+        const account = join(directory, 'account.json');
         yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', project_id: 'test-project', client_email: 'signer@test.iam.gserviceaccount.com', private_key: privateKey }));
         vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
         const signingStorage = new Storage({ projectId: 'test-project' });
@@ -208,7 +209,7 @@ it.live(
             const unsupportedSign = yield* Effect.flip(storage.sign(UploadPart.make({ key: 'doc.txt', uploadId: 'u', partNumber: 1 })));
             assert.strictEqual(unsupportedSign.reason._tag, 'Unsupported');
         }).pipe(Effect.provide(gcsSignLayer));
-    }, Effect.provide(nodeServices)),
+    }, Effect.provide(layer)),
 );
 
 it.live.each(AZURE_ERROR_CASES)(

@@ -28,5 +28,6 @@ struct Job {
 ```
 
 - Maps addressed by fixed keys can use a struct with a field per key
-- Resolve namespace URIs and prefixes through `Xot` and compare the resulting `NamespaceId` and `PrefixId`. Local-name comparisons may intentionally ignore namespaces
+- Resolve namespace URIs and prefixes through `Xot` and compare their IDs
+- Local-name comparisons can intentionally ignore namespaces
 - Diagnostics state the rewrite in their help, with no automatic fix

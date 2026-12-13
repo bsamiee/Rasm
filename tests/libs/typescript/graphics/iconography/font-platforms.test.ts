@@ -1,3 +1,4 @@
+import { layerPosix } from '@effect/platform-node/NodePath';
 import { assert, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Ico } from '@rasm/iconography/containers/ico';
@@ -11,17 +12,17 @@ import { Renderer } from '@rasm/iconography/rendition/renderer';
 import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
-import { Path as VectorPath } from '@rasm/vector/path';
+import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Region } from '@rasm/vector/region';
-import { Effect, Layer, Option, Path, Record, Schema } from 'effect';
+import { Effect, Layer, Option, Record, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 import { decode } from 'fast-png';
 import { parse } from 'opentype.js';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RENDERER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto);
+const RENDERER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Digest.layerWebCrypto);
 const BLACK = Color.of(Color.gamuts.sRGB.space, [0, 0, 0]);
 const WHITE = Color.of(Color.gamuts.sRGB.space, [1, 1, 1]);
 const ACCENT_LIGHT = Color.of(Color.gamuts.sRGB.space, [0.1, 0.4, 0.9]);
@@ -84,7 +85,7 @@ it.layer(RENDERER_LAYER, { excludeTestServices: true })('IconFont & opentype.js 
     suite.effect('rejects empty family, invalid codepoints, conflicts, translucent currentColor, and paint servers', () =>
         Effect.gen(function* () {
             const box = Box.make({ x: 0, y: 0, width: 24, height: 24 });
-            const rect = Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 })));
+            const rect = Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 })));
             const validInk = Ink.make({ canvas: box, layers: [Ink.Layer.cases.Fill.make({ region: rect, paint: Ink.Paint.cases.Current.make({}), opacity: 1 })] });
             const translucentInk = Ink.make({ canvas: box, layers: [Ink.Layer.cases.Fill.make({ region: rect, paint: Ink.Paint.cases.Current.make({}), opacity: 0.5 })] });
             const serverInk = Ink.make({ canvas: box, layers: [Ink.Layer.cases.Fill.make({ region: rect, paint: Ink.Paint.cases.Server.make({ kind: 'linearGradient' }), opacity: 1 })] });

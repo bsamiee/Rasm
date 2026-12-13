@@ -10,7 +10,7 @@ from bpy_extras import anim_utils
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 from numpy.typing import NDArray
 
 from rasm.records import accumulated, Case, Fault, Outcome, paired, Reason, typed
@@ -102,10 +102,10 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
         """
         refused = partial(Fault.of, Refusal.REFUSED, f"{block!r}.{rna(self.path)}")
 
-        def keyed(points: NDArray[np.float32], curve: bpy.types.FCurve) -> Outcome[bool]:
-            held = np.empty(len(curve.keyframe_points) * 2, np.float32)
+        def keyed(points: NDArray[numpy.float32], curve: bpy.types.FCurve) -> Outcome[bool]:
+            held = numpy.empty(len(curve.keyframe_points) * 2, numpy.float32)
             curve.keyframe_points.foreach_get(_CO.identifier, held)
-            if np.array_equal(held.reshape(-1, 2), points):
+            if numpy.array_equal(held.reshape(-1, 2), points):
                 return Ok(False)
             curve.keyframe_points.clear()
             curve.keyframe_points.add(len(points))
@@ -176,7 +176,7 @@ class Animation(msgspec.Struct, frozen=True, kw_only=True):
         curve_of: Callable[[bpy.types.AnimData, Struct, Descriptor], Outcome[bpy.types.FCurve]]
         match self.source:
             case Keys(points=points):
-                content, curve_of = Descriptor.quantized(_CO, np.asarray(points, dtype=np.float64).reshape(-1, 2)).map(lambda held: partial(keyed, held)), keyframed
+                content, curve_of = Descriptor.quantized(_CO, numpy.asarray(points, dtype=numpy.float64).reshape(-1, 2)).map(lambda held: partial(keyed, held)), keyframed
             case Driven() as source:
                 content, curve_of = Ok(partial(driven, source)), driver
 
@@ -219,16 +219,16 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
     held = tuple(frames)
     absent = partial(Fault.of, Reason.ABSENT, owner, member=rna(path))
 
-    def projected(prop: bpy.types.Property, values: NDArray[np.float32]) -> Outcome[tuple[float, ...]]:
+    def projected(prop: bpy.types.Property, values: NDArray[numpy.float32]) -> Outcome[tuple[float, ...]]:
         match prop:
             case bpy.types.BoolProperty():
-                return Ok(tuple(map(float, values > (np.float32(1) - np.spacing(np.float32(1))))))
+                return Ok(tuple(map(float, values > (numpy.float32(1) - numpy.spacing(numpy.float32(1))))))
             case bpy.types.IntProperty():
-                return Ok(tuple(map(float, values.astype(np.int64).clip(prop.hard_min, prop.hard_max))))
+                return Ok(tuple(map(float, values.astype(numpy.int64).clip(prop.hard_min, prop.hard_max))))
             case bpy.types.FloatProperty():
                 return Ok(tuple(map(float, values.clip(prop.hard_min, prop.hard_max))))
             case bpy.types.EnumProperty():
-                return Ok(tuple(map(float, values.astype(np.int64))))
+                return Ok(tuple(map(float, values.astype(numpy.int64))))
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, rna(path), type(prop).__name__, member=", ".join(kind.__name__ for kind in DTYPES)))
 
@@ -245,14 +245,14 @@ def sampled(owner: Struct, path: RnaPath, frames: Iterable[float], proposed: Opt
             case bpy.types.EnumProperty(is_enum_flag=False, enum_items=items):
                 return option.of_optional(items.get(str(descriptor.read(owner)))).map(lambda item: float(item.value)).to_result_with(absent)
             case bpy.types.BoolProperty() | bpy.types.IntProperty() | bpy.types.FloatProperty():
-                return Ok(float(np.asarray(descriptor.read(owner), np.float64).item()))
+                return Ok(float(numpy.asarray(descriptor.read(owner), numpy.float64).item()))
             case _:
                 return Error(absent())
 
     def sample(descriptor: Descriptor) -> Outcome[tuple[float, ...]]:
         return (
             curve(descriptor)
-            .map(lambda keyed: projected(descriptor.prop, np.asarray(tuple(map(keyed.evaluate, held)), dtype=np.float32)))
+            .map(lambda keyed: projected(descriptor.prop, numpy.asarray(tuple(map(keyed.evaluate, held)), dtype=numpy.float32)))
             .default_with(lambda: proposed.map(Ok).default_with(lambda: stored(descriptor)).map(lambda value: tuple(value for _ in held)))
         )
 

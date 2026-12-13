@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
@@ -28,15 +29,15 @@ internal static class Marks {
     private static readonly float[] s_coverage = [0f, 0f, 0f, 1f];
     private static readonly float[] s_luma = [FilterFunction.s_luma.X, FilterFunction.s_luma.Y, FilterFunction.s_luma.Z, 0f];
 
-    private static readonly SKRuntimeShaderBuilder s_lookup = SKRuntimeEffect.BuildShader($$"""
+    private static readonly SKRuntimeShaderBuilder s_lookup = SKRuntimeEffect.BuildShader(string.Create(CultureInfo.InvariantCulture, $$"""
         uniform shader values;
         uniform shader ramp;
         uniform float4 weights;
         half4 main(float2 p) {
             float v = dot(float4(values.eval(p)), weights);
-            return v >= 0.0 && !isinf(v) ? ramp.eval(float2((v * {{Steps - 1}}.0) + 0.5, 0.5)) : half4(0.0);
+            return v >= 0.0 && v <= {{float.MaxValue}} ? ramp.eval(float2((min(v, 1.0) * {{Steps - 1}}.0) + 0.5, 0.5)) : half4(0.0);
         }
-        """);
+        """));
 
     // --- [MARKS]
 
@@ -111,7 +112,7 @@ internal static class Marks {
                 canvas.DrawCircle(diameter / 2f, diameter / 2f, diameter / 2f, disc);
                 return unit;
             })));
-        return sheet.Map(image => pass.Cache.Atlases.GetOrAdd((key, marker, color), () => {
+        return sheet.Map(image => pass.Cache.Atlases.GetOrAdd((layout, key, marker, color), () => {
             using SKPictureRecorder recorder = new();
             recorder.BeginRecording(Reach(placed.Map(static sprite => sprite.At), diameter)).DrawAtlas(image,
                 [.. placed.Map(_ => SKRect.Create(image.Width, image.Height))],
@@ -135,7 +136,7 @@ internal static class Marks {
     // --- [FIELDS]
 
     private static void Field(SKCanvas canvas, Painter.Pass pass, LayoutNode layout, MarkKey key, Figure.Field field, Option<SKColorF> lead)
-        => pass.Cache.Fields.GetOrAdd((key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
+        => pass.Cache.Fields.GetOrAdd((layout, key, lead), () => Ramp(layout.Style.Cascaded.Scale.Match(
                 Some: scale => Resolved(layout, scale),
                 None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))))
             .Map(ramp => FieldPaint(ramp, field, key.Frame))).Iter(key.Frame.Plane.Separable
@@ -214,7 +215,7 @@ internal static class Marks {
             Pen pen = context.Pen(layout.Style);
             MarkKey key = new(label.Along, frame, pen);
             Outline.Traced along = pass.Cache.Contours.GetOrAdd(key, () => Outline.Of(path => label.Along.Edges(path, frame, pen)));
-            pass.Cache.Labels.GetOrAdd((layout.Typeset, key), () => Typesetting.Along(layout.Typeset, along.Path, label.Offset))
+            pass.Cache.Labels.GetOrAdd((layout.Typeset, key, label.Offset), () => Typesetting.Along(layout.Typeset, along.Path, label.Offset))
                 .Iter(blob => canvas.DrawText(blob, 0f, 0f, pass.Cache.Solid(color)));
         });
 }

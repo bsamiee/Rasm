@@ -12,8 +12,8 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.imaging.geometry.frames import Quad, Region
 from rasm.records import Fault, Outcome, paired, Reason
@@ -93,7 +93,7 @@ class Masks(msgspec.Struct, frozen=True, kw_only=True):
     def drawn(state: tuple[Texture[Color], ...], canvas: Canvas, /) -> None:
         """Draws each coverage over the unit frame in its tint associated with its alpha, nearest filtering past full zoom."""
         if isinstance(space := canvas.space, bpy.types.SpaceImageEditor):
-            filtered = np.asarray(space.zoom).min() < 1.0
+            filtered = numpy.asarray(space.zoom).min() < 1.0
             for texture, (red, green, blue, alpha) in state:
                 texture.filter_mode(filtered)
                 canvas.picture(texture, Rect(x=0.0, y=0.0, width=1.0, height=1.0), blend="ALPHA_PREMULT", color=(red * alpha, green * alpha, blue * alpha, alpha))
@@ -175,7 +175,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def caging(state: tuple[Quad, Rect]) -> tuple[float, ...]:
         """Returns the cage frame in the native target's column order."""
-        return tuple(map(float, np.asarray(_frame(_pixels(*state))).ravel(order="F")))
+        return tuple(map(float, numpy.asarray(_frame(_pixels(*state))).ravel(order="F")))
 
     @staticmethod
     def corner(index: int, state: tuple[Quad, Rect]) -> tuple[float, ...]:
@@ -191,12 +191,12 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 
         def rewritten(quad: Quad, frame: Rect) -> Outcome[None]:
             pixels = _pixels(quad, frame)
-            original, target = _frame(pixels), Matrix(np.reshape(values, (4, 4)).tolist()).transposed()
-            shifted = np.array_equal(np.asarray(target.to_2x2()), np.asarray(original.to_2x2()))
+            original, target = _frame(pixels), Matrix(numpy.reshape(values, (4, 4)).tolist()).transposed()
+            shifted = numpy.array_equal(numpy.asarray(target.to_2x2()), numpy.asarray(original.to_2x2()))
             return (
                 catch(original.inverted, exception=ValueError)()
                 .map_error(partial(Fault.of, Refusal.REFUSED, "mathutils.Matrix.inverted"))
-                .map(lambda inverse: np.asarray(target @ inverse))
+                .map(lambda inverse: numpy.asarray(target @ inverse))
                 .bind(lambda change: self.write(context, Quad.of(self.bounded((pixels @ change[:2, :2].T + change[:2, 3]) / (frame.width, frame.height), shifted=shifted))))
             )
 
@@ -206,7 +206,7 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
         """Writes the quad with one corner at the handle's offset."""
 
         def rewritten(quad: Quad, frame: Rect) -> Outcome[None]:
-            fractions = np.array(quad.corners)
+            fractions = numpy.array(quad.corners)
             fractions[index] = values[0] / frame.width, values[1] / frame.height
             return self.write(context, Quad.of(self.bounded(fractions, shifted=False)))
 
@@ -216,13 +216,13 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
         """Reads the quad and frame under a handle, absent fault while the owner holds none."""
         return self.held(context).bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member=self.key)))
 
-    def bounded(self, fractions: npt.NDArray[np.float64], *, shifted: bool) -> npt.NDArray[np.float64]:
+    def bounded(self, fractions: NDArray[numpy.float64], *, shifted: bool) -> NDArray[numpy.float64]:
         """Keeps corners inside the bounds, a shifted quad first moving whole as far as the bounds let it before any corner is clipped."""
         for region in self.bounds.to_list():
-            floor, ceiling = np.array((region.left, region.bottom)), np.array((region.right, region.top))
+            floor, ceiling = numpy.array((region.left, region.bottom)), numpy.array((region.right, region.top))
             lower = fractions.min(axis=0)
-            offset = np.clip(lower, floor, np.maximum(ceiling - np.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
-            return np.clip(fractions + offset, floor, ceiling)
+            offset = numpy.clip(lower, floor, numpy.maximum(ceiling - numpy.ptp(fractions, axis=0), floor)) - lower if shifted else 0.0
+            return numpy.clip(fractions + offset, floor, ceiling)
         return fractions
 
 
@@ -231,9 +231,9 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
 # --- [UPLOADS]
 
 
-def coverage(plane: npt.NDArray[np.float32]) -> Outcome[gpu.types.GPUTexture]:
+def coverage(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
     """Uploads top-first scalar coverage as an associated white RGBA texture."""
-    return uploaded(np.broadcast_to(plane[..., None], (*plane.shape, 4)))
+    return uploaded(numpy.broadcast_to(plane[..., None], (*plane.shape, 4)))
 
 
 # --- [EDITORS]
@@ -266,8 +266,8 @@ def framed(region: bpy.types.Region) -> Rect:
         Frame rectangle in region pixels.
     """
     view = region.view2d
-    origin = np.asarray(view.region_to_view(0.0, 0.0))
-    (left, bottom), (across, up) = origin, np.asarray(view.region_to_view(1.0, 1.0)) - origin
+    origin = numpy.asarray(view.region_to_view(0.0, 0.0))
+    (left, bottom), (across, up) = origin, numpy.asarray(view.region_to_view(1.0, 1.0)) - origin
     return Rect(x=-left / across, y=-bottom / up, width=1.0 / across, height=1.0 / up)
 
 
@@ -370,16 +370,16 @@ def picking[P: Picked](cursor: "rna_enums.WindowCursorItems", form: type[P], tak
 def _regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.types.Region]) -> Outcome[Region]:
     """Returns the frame region of the square around the picked image pixel, absent fault for a pick outside the image."""
     space, region = located
-    zoom_x, zoom_y = np.asarray(space.zoom)
+    zoom_x, zoom_y = numpy.asarray(space.zoom)
     frame = framed(region)
     width, height = round(frame.width / zoom_x), round(frame.height / zoom_y)
-    point = np.asarray(region.view2d.region_to_view(record.x, record.y))
+    point = numpy.asarray(region.view2d.region_to_view(record.x, record.y))
     column, row = math.floor(point[0] * width), math.floor(point[1] * height)
-    reach = np.array(((-record.radius, -record.radius), (record.radius + 1, record.radius + 1)))
+    reach = numpy.array(((-record.radius, -record.radius), (record.radius + 1, record.radius + 1)))
     return (
         Some((column, row))
         .filter(lambda pixel: 0 <= pixel[0] < width and 0 <= pixel[1] < height)
-        .map(lambda pixel: Region.bounding(np.clip((np.array(pixel) + reach) / (width, height), 0.0, 1.0)))
+        .map(lambda pixel: Region.bounding(numpy.clip((numpy.array(pixel) + reach) / (width, height), 0.0, 1.0)))
         .to_result_with(partial(Fault.of, Reason.ABSENT, space.image, member=f"pixel {column}, {row}"))
     )
 
@@ -387,12 +387,12 @@ def _regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.typ
 # --- [CAGES]
 
 
-def _pixels(quad: Quad, frame: Rect) -> npt.NDArray[np.float64]:
+def _pixels(quad: Quad, frame: Rect) -> NDArray[numpy.float64]:
     """Returns quad corners in pixels from the frame origin."""
-    return np.asarray(quad.corners) * (frame.width, frame.height)
+    return numpy.asarray(quad.corners) * (frame.width, frame.height)
 
 
-def _frame(pixels: npt.NDArray[np.float64]) -> Matrix:
+def _frame(pixels: NDArray[numpy.float64]) -> Matrix:
     """Returns the frame the cage edits: the corner mean with the mean edge across and the mean edge up, the exact rectangle of an aligned quad."""
     top_left, top_right, bottom_right, bottom_left = pixels
     (across_x, across_y), (up_x, up_y) = (top_right - top_left + bottom_right - bottom_left) / 2.0, (top_left - bottom_left + top_right - bottom_right) / 2.0

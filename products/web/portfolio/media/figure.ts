@@ -1,5 +1,5 @@
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
@@ -127,7 +127,7 @@ const MediaFigure = Html.component({
                                                   props: { open: isOpen, popupId },
                                                   onPress: MediaFigureMessage.RequestedOpen(),
                                               }).children(Icon(h, { key: 'expand', props: { icon: Expand } })),
-                                              Dialog(h, {
+                                              OverlayDialog(h, {
                                                   key: 'viewer-dialog',
                                                   props: {
                                                       open: isOpen,

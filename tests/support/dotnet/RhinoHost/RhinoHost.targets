@@ -56,7 +56,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="$(MSBuildThisFileDirectory)../Rasm.Testing/Rasm.Testing.csproj" Condition="'$(IsTestApplication)' == 'true'" />
     </ItemGroup>
 
@@ -73,7 +73,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" Link="Host/RhinoPlatform.cs" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
-        <Using Include="Rasm.Rhino.Host" />
+        <Using Include="Rasm.RhinoCommon.Host" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
@@ -83,7 +83,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" /> <!-- RhinoCommon and documents are single-threaded, so samples run on one thread -->
         <Using Include="Rasm.Testing" />
-        <Using Include="global::$(RootNamespace).SelfRegisteredExtensions" Alias="TestExtensions" />
+        <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Benchmark Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true'">

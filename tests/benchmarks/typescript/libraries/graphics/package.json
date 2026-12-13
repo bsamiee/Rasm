@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of vector geometry, color science, palettes, and icon rendition",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@material-symbols/svg-400": "catalog:",

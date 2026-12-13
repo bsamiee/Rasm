@@ -4,8 +4,8 @@ use enum_map::EnumMap;
 use indexmap::{IndexMap, IndexSet};
 use itertools::{Either, EitherOrBoth};
 use jiff::civil;
-use newtype_uuid::GenericUuid as _;
-use rasm_bcf::{BcfError, Comment, CommentUuid, Extension, Guid, Issues, Project, Text, Topic, Uuid, merge, newest};
+use newtype_uuid::TypedUuid;
+use rasm_bcf::{BcfError, Comment, Extension, Guid, Issues, Project, Text, Topic, merge, newest};
 
 use crate::{Failure, doc_uuid, doc_with, minimal_camera, sample_issues, sample_topic, sample_viewpoint, text, timestamp, topic_uuid, viewpoint_uuid};
 
@@ -15,9 +15,9 @@ use crate::{Failure, doc_uuid, doc_with, minimal_camera, sample_issues, sample_t
 fn newest_picks_later_topic_and_merges_comments_viewpoints_and_relations() -> Result<(), Failure> {
     let vid1 = viewpoint_uuid(0x4101);
     let vid2 = viewpoint_uuid(0x4102);
-    let cid_shared = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x4201));
-    let cid_left = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x4202));
-    let cid_right = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x4203));
+    let cid_shared = TypedUuid::<Comment>::from_u128(0x4201);
+    let cid_left = TypedUuid::<Comment>::from_u128(0x4202);
+    let cid_right = TypedUuid::<Comment>::from_u128(0x4203);
     let mut older = sample_topic("Older title")?;
     older.modified_date = Some(timestamp("2026-03-15T10:00:00Z")?);
     older.viewpoints.insert(vid1, sample_viewpoint(minimal_camera()?)?);
@@ -103,7 +103,7 @@ fn merge_preserves_topic_order_and_unions_documents_and_extensions() -> Result<(
 fn merge_refuses_dangling_viewpoint_introduced_by_topic_combiner() -> Result<(), Failure> {
     let tid = topic_uuid(0x5301);
     let vid = viewpoint_uuid(0x5302);
-    let cid = CommentUuid::from_untyped_uuid(Uuid::from_u128(0x5303));
+    let cid = TypedUuid::<Comment>::from_u128(0x5303);
     let mut left_topic = sample_topic("Left")?;
     left_topic.viewpoints.insert(vid, sample_viewpoint(minimal_camera()?)?);
     left_topic.comments.insert(cid, Comment { date: timestamp("2026-03-15T10:00:00Z")?, author: text("a@b.c")?, remark: EitherOrBoth::Right(vid), modified_date: None, modified_author: None });

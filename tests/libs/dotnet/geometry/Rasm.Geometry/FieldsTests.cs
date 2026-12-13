@@ -44,6 +44,12 @@ public sealed class FieldsTests {
 
         TransformsTests.Close(new(-halfRoot2, 0d, 0d), transformed.Min, 1e-12, "rotZ45 min");
         TransformsTests.Close(new(halfRoot2, 2d * halfRoot2, 1d), transformed.Max, 1e-12, "rotZ45 max");
+
+        Bounds asymmetric = Bounds.Validated(new(-2d, 1d, -4d), new(3d, 5d, -1d)).ThrowIfFail();
+        AffineMap mixed = AffineMap.Validated(new(2d, -1d, 3d), new(-1d, 4d, -2d), new(5d, -3d, 0.5d), new(-7d, 8d, 2d)).ThrowIfFail();
+        Bounds sheared = asymmetric.Transformed(mixed).ThrowIfFail();
+        TransformsTests.Close(new(-36d, 12d, -16d), sheared.Min, 1e-12, "reflected shear min");
+        TransformsTests.Close(new(-7d, 42d, 8.5d), sheared.Max, 1e-12, "reflected shear max");
     }
 
     // --- [LEAVES]
@@ -104,6 +110,20 @@ public sealed class FieldsTests {
         Expect.FailedReason(ScalarField.Uniform.Validated(double.NaN), GeometryRule.Range);
         ScalarField.Uniform uniform = ScalarField.Uniform.Validated(2.5d).ThrowIfFail();
         Assert.Equal(2.5d, uniform.Distance(new(10d, -5d, 3d)), 1e-12);
+    }
+
+    [Theory]
+    [InlineData(1e-200)]
+    [InlineData(1e200)]
+    public void FiniteFieldDistancesKeepTheirScaleWhenSquaresAreUnrepresentable(double scale) {
+        ScalarField.Ball ball = ScalarField.Ball.Validated(default, scale).ThrowIfFail();
+        ScalarField.Box box = new(Bounds.Validated(default, new(scale, scale, scale)).ThrowIfFail());
+        ScalarField.Uniform zero = ScalarField.Uniform.Validated(0d).ThrowIfFail();
+        ScalarField.Blend blend = ScalarField.Blend.Validated(zero, zero, scale).ThrowIfFail();
+
+        Assert.Equal(4d, ball.Distance(new(3d * scale, 4d * scale, 0d)) / scale, 1e-12);
+        Assert.Equal(5d, box.Distance(new(4d * scale, 5d * scale, 0d)) / scale, 1e-12);
+        Assert.Equal(-0.25d, blend.Distance(default) / scale, 1e-12);
     }
 
     // --- [COMBINATORS]

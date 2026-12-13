@@ -36,7 +36,7 @@ const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ s
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const latestSemver = (versions: readonly string[], logText: string) =>
-    Array.match(Array.getSuccesses(versions.map(SemVer.parse)), {
+    Array.match(Array.filterMap(versions, SemVer.parse), {
         onEmpty: () => null,
         onNonEmpty: (found) => ({ currentVersion: SemVer.format(Array.max(found, SemVer.Order)), logText }),
     });

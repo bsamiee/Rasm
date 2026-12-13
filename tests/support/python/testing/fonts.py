@@ -8,10 +8,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Point = tuple[int, int]
-type _Rectangle = tuple[int, int, int, int]
-type _Contour = _Rectangle | tuple[_Point, ...]
-type _Glyph = tuple[int, tuple[_Contour, ...]]
+type _Contour = tuple[int, int, int, int] | tuple[tuple[int, int], ...]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -50,7 +47,7 @@ _MARKS: tuple[tuple[int, str, tuple[int, int, int, int]], ...] = (
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _polygon(contour: _Contour, /) -> tuple[_Point, ...]:
+def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
     match contour:
         case (int(xmin), int(ymin), int(xmax), int(ymax)):
             return ((xmin, ymin), (xmin, ymax), (xmax, ymax), (xmax, ymin))
@@ -58,7 +55,9 @@ def _polygon(contour: _Contour, /) -> tuple[_Point, ...]:
             return contour
 
 
-def draw_ttf(glyphs: Mapping[str, _Glyph], cmap: Mapping[int, str], features: str = "", /, *, family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300) -> bytes:
+def draw_ttf(
+    glyphs: Mapping[str, tuple[int, tuple[_Contour, ...]]], cmap: Mapping[int, str], features: str = "", /, *, family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300
+) -> bytes:
     """Draws a 1000-unit TrueType font from glyph advances, rectangles or polygons, and feature code.
 
     Returns:

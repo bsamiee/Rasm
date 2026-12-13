@@ -17,14 +17,17 @@ public sealed class CachedInstanceAnalyzer() : RuleAnalyzer(Descriptors.s_cached
         ImmutableArray<IMethodSymbol> lifts = Members(languageExt.IOModule, "lift", "pure");
         ControlFlow flow = ControlFlow.For(compilation);
         bool Disposes(IMethodSymbol method) => disposals.Any(dispose => Implements(method, dispose));
+        static IEnumerable<IOperation> Resources(IVariableDeclarationGroupOperation group)
+            => group.Declarations.SelectMany(static declaration => declaration.Declarators)
+                .Select(static declarator => declarator.Initializer?.Value).OfType<IOperation>();
         IEnumerable<IOperation> Disposed(IOperation operation)
             => operation switch {
                 IInvocationOperation { Instance: { } receiver } call when Disposes(call.TargetMethod) => [receiver],
                 IMethodReferenceOperation { Instance: { } receiver } group when Disposes(group.Method) => [receiver],
                 IInvocationOperation call when Among(call.TargetMethod, uses) => [call.Arguments[0].Value],
-                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => group.Descendants().OfType<IVariableInitializerOperation>().Select(static initializer => initializer.Value),
+                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Resources(group),
                 IUsingOperation scope => [scope.Resources],
-                IUsingDeclarationOperation declared => declared.Descendants().OfType<IVariableInitializerOperation>().Select(static initializer => initializer.Value),
+                IUsingDeclarationOperation declared => Resources(declared.DeclarationGroup),
                 _ => [],
             };
         IEnumerable<ISymbol> Cached(IOperation disposed, CancellationToken token)

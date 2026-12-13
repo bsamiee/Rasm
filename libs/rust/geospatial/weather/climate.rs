@@ -106,7 +106,11 @@ where S: AsRef<Place>
         })
     }
 
-    pub fn integral<K, D, P>(&self, key: impl Fn(civil::DateTime, &Hour) -> Option<K>, field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>) -> Result<BTreeMap<K, Quantity<P, SI<f64>, f64>>, WeatherError>
+    pub fn integral<K, D, P>(
+        &self,
+        key: impl Fn(civil::DateTime, &Hour) -> Option<K>,
+        field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>,
+    ) -> Result<BTreeMap<K, Quantity<P, SI<f64>, f64>>, WeatherError>
     where
         K: Ord + Hash,
         D: si::Dimension + ?Sized,
@@ -123,7 +127,9 @@ where S: AsRef<Place>
         kind: DegreeDays,
         method: DegreeDayMethod,
     ) -> Result<BTreeMap<K, <TemperatureInterval as Mul<Time>>::Output>, WeatherError>
-    where K: Ord + Hash {
+    where
+        K: Ord + Hash,
+    {
         let excess = |temperature: f64, weight: f64| {
             let difference = match kind {
                 DegreeDays::Heating => base.value - temperature,
@@ -151,10 +157,7 @@ where S: AsRef<Place>
             .chunk_by(|(earlier, _), (later, _)| earlier.tomorrow().is_ok_and(|next| next == *later))
             .flat_map(|run| {
                 let recent = run.iter().rev().map(|&(_, mean)| Temperature::from_kelvin(mean)).collect_vec();
-                run.iter()
-                    .enumerate()
-                    .skip(1)
-                    .map(move |(index, &(date, _))| (date, quantity(running_mean_outdoor_temperature(&recent[run.len() - index..][..days.get().min(index)], options))))
+                run.iter().enumerate().skip(1).map(move |(index, &(date, _))| (date, quantity(running_mean_outdoor_temperature(&recent[run.len() - index..][..days.get().min(index)], options))))
             })
             .collect())
     }
@@ -169,7 +172,7 @@ where S: AsRef<Place>
         where I: IntoIterator<Item = &'hour Hour> {
             weighted(hours.into_iter().filter_map(|hour| field(hour).map(|value| (value, length(hour.interval).as_secs_f64()))))
         }
-        let parameters @ [dry_bulb, _, _]: [fn(&Hour) -> Option<f64>; 3] =
+        let parameters @ [dry_bulb, _, _]: [fn(&Hour) -> Option<f64>; _] =
             [|hour| hour.dry_bulb.map(|value| value.value), |hour| hour.global_irradiance.map(|value| value.value), |hour| hour.relative_humidity.map(|value| value.value)];
         let monthly = self
             .records
@@ -306,7 +309,9 @@ where S: AsRef<Place>
         field: impl Fn(&Hour) -> Option<Quantity<D, SI<f64>, f64>>,
         absent: impl Fn(usize) -> Option<Refusal>,
     ) -> impl Iterator<Item = Validated<(K, (f64, f64)), Refusal>>
-    where D: si::Dimension + ?Sized {
+    where
+        D: si::Dimension + ?Sized,
+    {
         self.records.iter().enumerate().filter_map(move |(index, hour)| {
             let group = key(local(self, hour), hour)?;
             match field(hour) {
@@ -361,13 +366,5 @@ pub fn wind(speed: Velocity, anemometer: Length, height: Length, profile: Profil
 
 fn grouped<K, T>(readings: impl IntoIterator<Item = Validated<(K, (f64, f64)), Refusal>>, finish: impl Fn(Vec<(f64, f64)>) -> Option<T>) -> Result<BTreeMap<K, T>, WeatherError>
 where K: Ord + Hash {
-    Ok(readings
-        .into_iter()
-        .collect::<Validated<Vec<_>, _>>()
-        .ok()?
-        .into_iter()
-        .into_group_map()
-        .into_iter()
-        .filter_map(|(key, readings)| finish(readings).map(|value| (key, value)))
-        .collect())
+    Ok(readings.into_iter().collect::<Validated<Vec<_>, _>>().ok()?.into_iter().into_group_map().into_iter().filter_map(|(key, readings)| finish(readings).map(|value| (key, value))).collect())
 }

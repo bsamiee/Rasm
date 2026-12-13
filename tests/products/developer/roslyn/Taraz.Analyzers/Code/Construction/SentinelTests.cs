@@ -87,8 +87,10 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
 
             internal sealed record Label(string Text);
 
-            internal sealed record Shown(string {|CS8907:Text|}) {
-                public string Text { get; init; } = "display";
+            internal sealed record Shown {
+                internal Shown(string text) => Text = "display";
+
+                public string Text { get; init; }
                 internal bool Missing => Text.Length == 0;
             }
 
@@ -125,6 +127,10 @@ public sealed class SentinelTests : CSharpAnalyzerVerifier<SentinelAnalyzer> {
             internal static string Qualified(Option<string> name, string channel) {
                 string prefix = name.Match(Some: static value => value + ".", None: static () => "");
                 return prefix + channel;
+            }
+            internal static string Concatenated(Option<string> name, string channel) {
+                string prefix = name.Match(Some: static value => value + ".", None: static () => "");
+                return string.Concat(prefix, channel);
             }
             internal static string Leaked(Option<string> name, string channel, bool qualify) {
                 string prefix = {|#3:name.Match(Some: static value => value + ".", None: static () => "")|};

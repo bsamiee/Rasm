@@ -29,7 +29,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
 // --- [ERRORS] --------------------------------------------------------------------------
 
 @ErrorStorage public struct AutomationError: DomainError, Equatable {
-    @CasePathable @ErrorReason public enum Reason {
+    @CasePathable @ErrorReason public enum Reason: Equatable {
         case privacy(PrivacyError)
         case alreadyRunning
         case outsideClaim

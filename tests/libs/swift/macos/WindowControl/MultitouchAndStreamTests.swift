@@ -5,6 +5,7 @@ internal import Desktop
 internal import Foundation
 internal import Synchronization
 internal import Testing
+internal import Trackpad
 
 @testable internal import WindowControl
 @testable internal import WindowServer
@@ -88,7 +89,7 @@ private func makeTouches(positions: [(Double, Double)], state: TouchContactState
 
         double.state.withLock { current in current.available = false }
         let unavailable = #expect(throws: WindowControlError.self) { try recognizer.start() }
-        #expect(unavailable?.reason.is(\.multitouchUnavailable) == true)
+        expectNoDifference(unavailable?.reason[case: \.trackpad]?.reason, .unavailable)
     }
 
     @Test func multitouchEmitsEndedOnFingerCountTransitionRejectsPalmsEnforcesTitlebarAndFiltersDockEvents() throws {

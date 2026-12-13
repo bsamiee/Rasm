@@ -23,11 +23,10 @@ fn pen(width: PositiveFinite, cap: Cap) -> Pen { Pen { width, color: Color::Srgb
 #[case::offset(Some(0.5), [[0.0, 1.5], [3.5, 5.5], [7.5, 9.5]])]
 #[case::center(None, [[0.5, 2.5], [4.5, 6.5], [8.5, 10.5]])]
 fn dash_alignment_positions_intervals_on_an_asymmetric_span(#[case] offset: Option<f64>, #[case] expected: [[f64; 2]; 3]) -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
     let line = Line::new((0.0, 0.0), (11.0, 0.0)).to_path(1.0e-4);
     let alignment = offset.map(NonNaNFinite::new).transpose()?.map_or(Alignment::Center, |dash_offset| Alignment::Start { dash_offset });
     let pattern = Linetype { dashes: Dashes::try_new(nev![2.0, 2.0])?, alignment, target: Target::Model };
-    let dashed = strokes::dash(&line, &pattern, tolerance);
+    let dashed = strokes::dash(&line, &pattern, TOLERANCE);
     let got = dashed.segments().map(|piece| [piece.start().x, piece.end().x]).collect::<Vec<_>>();
     assert_abs_diff_eq!(got.as_slice(), expected.as_slice(), epsilon = 1.0e-4);
     Ok(())
@@ -35,10 +34,9 @@ fn dash_alignment_positions_intervals_on_an_asymmetric_span(#[case] offset: Opti
 
 #[test]
 fn alignment_corners_splits_sharp_corners_and_joins_across_vertices() -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
     let square = Rect::new(0.0, 0.0, 10.0, 10.0).to_path(1.0e-4);
     let linetype = Linetype { dashes: Dashes::try_new(nev![2.0, 2.0])?, alignment: Alignment::Corners { angle: Deflection::try_new(Angle::new::<radian>(FRAC_PI_4))? }, target: Target::Model };
-    let dashed = strokes::dash(&square, &linetype, tolerance);
+    let dashed = strokes::dash(&square, &linetype, TOLERANCE);
     let corners = [Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(10.0, 10.0), Point::new(0.0, 10.0)];
     let has_corner = |corner: Point| dashed.elements().iter().filter_map(PathEl::end_point).any(|pt| pt.distance(corner) < 1.0e-3);
     assert!(corners.into_iter().all(has_corner), "every square corner must be covered by a dash");

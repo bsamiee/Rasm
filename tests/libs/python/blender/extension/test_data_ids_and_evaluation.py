@@ -5,7 +5,7 @@ from pathlib import Path
 import bpy
 from expression import NOTHING, Ok, Some
 from mathutils import Vector
-import numpy as np
+import numpy
 import PyOpenColorIO
 import pytest
 
@@ -139,8 +139,8 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
     """`normalized` flips bottom-first Blender buffers to top-first, linearizes sRGB without leaking scenes, preserves `is_data` images, and unconditionally refuses `MULTILAYER` images with `UNMET`."""
     data_img = bpy.data.images.new("DataProbe", width=3, height=2, alpha=True, float_buffer=True)
     settled(written(data_img.colorspace_settings, ("name",), "Non-Color"))
-    bottom_first = np.array(
-        [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=np.float32
+    bottom_first = numpy.array(
+        [[[0.05, 0.15, 0.25, 0.25], [0.35, 0.45, 0.55, 0.75], [0.65, 0.75, 0.85, 1.00]], [[0.10, 0.20, 0.30, 0.50], [0.40, 0.50, 0.60, 0.50], [0.70, 0.80, 0.90, 1.00]]], dtype=numpy.float32
     )
     data_img.pixels.foreach_set(bottom_first.reshape(-1))
     data_img.display_aspect = (2.0, 1.0)
@@ -148,7 +148,7 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
 
     data_out = settled(normalized(data_img, ocio_config))
     assert data_out.colorspace == "Non-Color"
-    np.testing.assert_allclose(data_out.pixels, bottom_first[::-1], atol=1e-6)
+    numpy.testing.assert_allclose(data_out.pixels, bottom_first[::-1], atol=1e-6)
 
     refused(Tag(space=Some("NoSuchColorSpaceXYZ")).members(Some(ocio_config)), Reason.ABSENT)
     settled(Tag(alpha=Some("PREMUL"), view_as_render=Some(True)).applied(data_img))
@@ -156,12 +156,12 @@ def test_images_aspect_tag_row_flip_data_passthrough_and_multilayer_refusal(tmp_
 
     byte_img = bpy.data.images.new("ByteProbe", width=2, height=1, alpha=True, float_buffer=False)
     byte_img.alpha_mode = "STRAIGHT"
-    byte_img.pixels.foreach_set(np.array([0.5, 0.25, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0], dtype=np.float32))
+    byte_img.pixels.foreach_set(numpy.array([0.5, 0.25, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0], dtype=numpy.float32))
     scenes_before = len(bpy.data.scenes)
     linearized = settled(normalized(byte_img, ocio_config))
     assert len(bpy.data.scenes) == scenes_before
     assert linearized.pixels.shape == (1, 2, 4)
-    assert np.all(np.isfinite(linearized.pixels))
+    assert numpy.all(numpy.isfinite(linearized.pixels))
     assert linearized.pixels[0, 0, 0] > linearized.pixels[0, 0, 1]
     assert linearized.pixels[0, 1, 3] == pytest.approx(0.0, abs=1e-4)
 

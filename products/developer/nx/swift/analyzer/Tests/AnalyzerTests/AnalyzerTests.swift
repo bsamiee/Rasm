@@ -183,8 +183,9 @@ private final class Workspace {
         let skipped = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme()])
         let debug = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), "Viewer.xcodeproj/xcshareddata/xcschemes/Viewer.xcscheme": Workspace.scheme([archiving])])
 
-        #expect(report([skipped.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [nil])
-        #expect(report([debug.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) == [Archive(configuration: "Debug", feed: nil)])
+        let archives = [skipped, debug].map { workspace in report([workspace.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) }
+        let expected: [[Archive?]] = [[nil], [.init(configuration: "Debug", feed: nil)]]
+        #expect(archives.elementsEqual(expected))
     }
 
     @Test func feedOfTheArchivedInfoPlist_resolvesLiteralAndBuildSettingExpressions() throws {
@@ -204,13 +205,10 @@ private final class Workspace {
             scheme: Workspace.scheme(), "Info.plist": Workspace.plist()
         ])
         let unfed = try Workspace(["Viewer.xcodeproj/project.xcproj": Workspace.project(settings: settings), scheme: Workspace.scheme(), "Info.plist": Workspace.plist()])
-        let archives = [fedLiteral, fedMacro, fedKey, unfed].flatMap { workspace in report([workspace.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) }
-
-        #expect(
-            archives == [
-                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"), Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"),
-                Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml"), Archive(configuration: "Release", feed: nil)
-            ])
+        let archives = [fedLiteral, fedMacro, fedKey, unfed].map { workspace in report([workspace.root.appending("Viewer.xcodeproj")]).containers.flatMap(\.schemes).map(\.archive) }
+        let published = Archive(configuration: "Release", feed: "https://updates.example.com/Viewer/appcast.xml")
+        let expected: [[Archive?]] = [[published], [published], [published], [.init(configuration: "Release", feed: nil)]]
+        #expect(archives.elementsEqual(expected))
     }
 
     @Test func undecodableInfoPlists_areFailuresOfTheirContainer() throws {
@@ -247,9 +245,10 @@ private final class Workspace {
     @Test func version_writesMarketingVersionAndKeepsTheRest() throws {
         let written = try XCSchema.Project(jsonRepresentation: Data(Workspace.project().utf8)).jsonRepresentation()
         let next = try versioned(written, to: "2.0.0")
+        let version = try #require(next.buildSettings[marketingSetting]?.text)
 
         #expect(try versioned(written, to: nil).buildSettings[marketingSetting]?.text == "0.1.0")
-        #expect(next.buildSettings[marketingSetting]?.text == "2.0.0")
+        #expect(version == "2.0.0")
         #expect(try next.jsonRepresentation() == Data(try #require(String(bytes: written, encoding: .utf8)).replacing(#""MARKETING_VERSION": "0.1.0""#, with: #""MARKETING_VERSION": "2.0.0""#).utf8))
     }
 

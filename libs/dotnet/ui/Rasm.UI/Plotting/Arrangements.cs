@@ -255,7 +255,7 @@ public static class Arrangements {
         return thresholds.Bind(Seq<(Seq<Vector2> Outer, Seq<Seq<Vector2>> Holes, float Threshold)> (threshold) => {
             Coordinate Crossed(long edge) {
                 long low = edge / 2;
-                long high = edge % 2 is 0 ? low + 1 : low + columns + 2;
+                long high = long.IsEvenInteger(edge) ? low + 1 : low + columns + 2;
                 (float from, float to) = (Height((int)(low % (columns + 2)) - 1, (int)(low / (columns + 2)) - 1), Height((int)(high % (columns + 2)) - 1, (int)(high / (columns + 2)) - 1));
                 float along = (float.IsFinite(from), float.IsFinite(to)) switch {
                     (false, _) => 1f,
@@ -273,7 +273,7 @@ public static class Arrangements {
                                 let shape = corners.Map((height, bit) => height >= threshold ? 1 << bit : 0).Fold(0, static (mask, bit) => mask | bit)
                                 let origin = Node(column, row)
                                 let edges = Seq(2 * origin, (2 * Node(column + 1, row)) + 1, 2 * Node(column, row + 1), (2 * origin) + 1)
-                                from cut in (TensorPrimitives.Sum<float>([.. corners]) / 4f >= threshold ? s_joined.Find(shape) : None).IfNone(() => s_cuts[shape])
+                                from cut in (s_joined.Find(shape) is { IsSome: true } joined && TensorPrimitives.Average([.. corners]) >= threshold ? joined : None).IfNone(() => s_cuts[shape])
                                 select (Geometry)GeometryFactory.Default.CreateLineString([Crossed(edges[cut.From]), Crossed(edges[cut.To])])]);
             return toSeq(polygonizer.GetPolygons()).Choose(static geometry => geometry is Polygon polygon ? Some(polygon) : None)
                 .Map(polygon => (
@@ -288,7 +288,7 @@ public static class Arrangements {
         SKPoint origin = frame.Box.Location;
         Seq<SKPoint> Corners(SKPoint center) => toSeq(Range(0, 6)).Map(corner => MathF.SinCos((MathF.PI / 6f) + (corner * MathF.PI / 3f)) switch { var (sin, cos) => center + new SKPoint(cos * size, sin * size) });
         return toSeq(frame.Points(points).Filter(static at => float.IsFinite(at.X) && float.IsFinite(at.Y)).GroupBy(at => Binned(at - origin, across, down)))
-            .Choose(bin => (origin + new SKPoint((bin.Key.Column + ((bin.Key.Row & 1) / 2f)) * across, bin.Key.Row * down)) switch {
+            .Choose(bin => (origin + new SKPoint((bin.Key.Column + (int.IsOddInteger(bin.Key.Row) ? 0.5f : 0f)) * across, bin.Key.Row * down)) switch {
                 var middle => (frame.Valued(middle), Unframed(frame, Corners(middle)))
                     .Apply((center, corners) => new Arranged(new Key.Ordinal(unchecked((ushort)bin.Key.Column | ((uint)(ushort)bin.Key.Row << 16))), center, bin.Count(), new Figure.Path(corners) { Closed = true })).As(),
             });
@@ -297,12 +297,13 @@ public static class Arrangements {
     private static (int Column, int Row) Binned(SKPoint at, float across, float down) {
         float row = at.Y / down;
         int j = (int)MathF.Round(row, MidpointRounding.ToEven);
-        float column = (at.X / across) - ((j & 1) / 2f);
+        float stagger = int.IsOddInteger(j) ? 0.5f : -0.5f;
+        float column = (at.X / across) - float.Max(stagger, 0f);
         int i = (int)MathF.Round(column, MidpointRounding.ToEven);
         float rowOffset = row - j;
         (float otherI, int otherJ) = (i + ((column < i ? -1f : 1f) / 2f), j + (row < j ? -1 : 1));
         bool farther = MathF.Abs(rowOffset) * 3f > 1f && ((column - i) * (column - i)) + (rowOffset * rowOffset) > ((column - otherI) * (column - otherI)) + ((row - otherJ) * (row - otherJ));
-        return farther ? ((int)MathF.Round(otherI + ((j & 1) is 1 ? 0.5f : -0.5f), MidpointRounding.ToEven), otherJ) : (i, j);
+        return farther ? ((int)MathF.Round(otherI + stagger, MidpointRounding.ToEven), otherJ) : (i, j);
     }
 
     // --- [DISTRIBUTIONS]

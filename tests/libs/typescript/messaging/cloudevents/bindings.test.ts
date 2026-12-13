@@ -5,7 +5,7 @@ import { WebSocketBinding } from '@rasm/cloudevents/bindings/websocket';
 import { CloudEvent } from '@rasm/cloudevents/event';
 import { JsonFormat } from '@rasm/cloudevents/formats/json';
 import { ProtobufFormat } from '@rasm/cloudevents/formats/protobuf';
-import { CloudEvent as CncfEvent, HTTP } from 'cloudevents';
+import cloudevents, { HTTP } from 'cloudevents';
 import { Array, ByteSize, Effect, Option, Ref, Result, Schema, Stream } from 'effect';
 import { HttpClientRequest, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { Socket } from 'effect/socket';
@@ -38,7 +38,7 @@ it.each([
 });
 
 it('interoperates in HTTP binary mode with the independent CNCF SDK', () => {
-    const reference = new CncfEvent({ ...attributes, time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
+    const reference = new cloudevents.CloudEvent({ ...attributes, time: '2018-04-05T17:31:00Z', datacontenttype: 'application/json', data });
     const { headers, body } = HTTP.binary(reference);
     const incoming = Result.getOrThrow(ProtocolBinding.http.decode(headers, encoder.encode(Schema.decodeUnknownSync(Schema.String)(body))));
     assert.deepStrictEqual(incoming.data, Option.some(data));
@@ -89,7 +89,7 @@ it.each([
 it.effect(
     'decodes both HTTP structured and batched envelopes with media-type parameters',
     Effect.fnUntraced(function* () {
-        const reference = new CncfEvent({ ...attributes, time: '2018-04-05T17:31:00Z', data, datacontenttype: 'application/json' });
+        const reference = new cloudevents.CloudEvent({ ...attributes, time: '2018-04-05T17:31:00Z', data, datacontenttype: 'application/json' });
         const wire = yield* Schema.decodeUnknownEffect(Schema.String)(HTTP.structured(reference).body);
         const structured = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://example.org/events').pipe(HttpClientRequest.bodyText(wire, 'application/cloudevents+json; charset=utf-8')));
         const first = yield* HttpBinding.decode(structured);

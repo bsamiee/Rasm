@@ -2,7 +2,7 @@ import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Array, Number, Record, Schema } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
@@ -82,7 +82,7 @@ const Lightbox = Html.component({
                 .disabled(target(by) === index)
                 .on('click', Message.Moved({ index: target(by) }))
                 .children(Icon(h, { key: name, props: { icon, directional: true } }));
-        return Dialog(h, {
+        return OverlayDialog(h, {
             key: 'dialog',
             props: { open, title: label, presentation: 'fullscreen' },
             onEmit: { RequestedClose: () => Message.Closed(), Settled: ({ open: shown }) => (shown ? undefined : Message.Hidden()) },

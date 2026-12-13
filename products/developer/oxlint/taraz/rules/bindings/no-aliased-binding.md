@@ -4,9 +4,9 @@
 
 ## [01]-[REASON]
 
-Aliases hide readers from searches and renames. Keep renames for reserved words, keys without valid binding names, keys dropped before a rest element, and names shadowed at a reader. A local snapshot of an imported binding keeps the value it had when the snapshot was taken.
+Aliases hide readers from searches and renames. When an import name collides with a declaration local to the module, give that declaration its own name. Reserved words, keys without valid binding names, keys dropped before a rest element, and externally owned names can require a rename. A local snapshot of a live import keeps the value it had when taken.
 
-Local copies of imported Effect members can use their module name where every reader can see that import.
+Use primitive types, qualified references, and type imports directly. A generic rename passes the same unconstrained parameters in the same order. Local copies of Effect members use the original module where every reader can see it.
 
 ## [02]-[REFUSED]
 

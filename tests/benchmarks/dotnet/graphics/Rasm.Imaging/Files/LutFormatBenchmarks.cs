@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
@@ -35,7 +36,7 @@ public class LutFormatBenchmarks {
     public void Prepare() {
         _transform = LutFormat.Cube.Decode(ProceduralFixtures.CreateCubeLutBytes(Case.Edge)).ThrowIfFail();
         Encode();
-        _source = _stream.GetBuffer()[..(int)_stream.Length];
+        _source = _stream.GetReadOnlySequence().ToArray();
         _expected = Digests();
     }
 

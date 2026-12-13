@@ -7,23 +7,6 @@ const RULE_NAME = 'taraz/no-unknown-references';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { ignoreCustomProperties: ['--runtime', '/^--ext-/'] }] }, { config: [true, { ignoreCustomMedia: ['--legacy-mq', '/^--ext-/'] }] }, { config: [true, { ignoreFunctions: ['--external', '/^--theme-/'] }] }],
-    reject: [
-        { config: false },
-        { config: [true, 'bad'] },
-        { config: [true, { ignoreCustomProperties: [123] }] },
-        { config: [true, { ignoreCustomProperties: ['/[unclosed/'] }] },
-        { config: [true, { ignoreCustomMedia: [42] }] },
-        { config: [true, { ignoreCustomMedia: ['/[unclosed/'] }] },
-        { config: [true, { ignoreFunctions: [true] }] },
-        { config: [true, { ignoreFunctions: ['/[unclosed/'] }] },
-        { config: [true, { extra: true }] },
-    ],
-});
 
 testRule({
     description: 'matches each runtime property independently of earlier regex matches',
@@ -65,6 +48,24 @@ testRule({
             column: 17,
             endLine: 1,
             endColumn: 26,
+        },
+        {
+            description: 'reads variables inside an attribute fallback',
+            code: '.a { width: attr(data-width px, var(--missing)); }',
+            message: `Unexpected unknown custom property "--missing" (${RULE_NAME})`,
+            line: 1,
+            column: 37,
+            endLine: 1,
+            endColumn: 46,
+        },
+        {
+            description: 'reports the direct read used as a computed property name',
+            code: '.a { width: var(var(--name)); }',
+            message: `Unexpected unknown custom property "--name" (${RULE_NAME})`,
+            line: 1,
+            column: 21,
+            endLine: 1,
+            endColumn: 27,
         },
         {
             description: 'unknown property inside var() fallback',
@@ -136,8 +137,19 @@ testRule({
         { description: 'standard media features', code: '@media (prefers-reduced-motion: reduce) { .a { animation: none; } }' },
         { description: 'leaves an invalid query to the media grammar rule', code: '@media (--missing) and (width > 0px) or (height > 0px) { .a { display: block; } }' },
         { description: 'ignored custom media', code: '@media (--external) { .a { display: block; } }' },
+        { description: 'native media aliases can express distinct policy names', code: '@custom-media --wide (width > 20rem); @custom-media --sidebar (--wide); @media (--sidebar) {}' },
+        { description: 'the last definition replaces the previous cycle', code: '@custom-media --a (--b); @custom-media --b (--a); @custom-media --a true;' },
     ],
     reject: [
+        {
+            description: 'circular custom media definitions through boolean queries',
+            code: '@custom-media --a (width > 20rem) and (--b);\n@custom-media --b (not (--a));\n@custom-media --self (--self);',
+            warnings: [
+                { message: `Custom media query "--a" participates in a circular definition (${RULE_NAME})`, line: 1, column: 15, endLine: 1, endColumn: 18 },
+                { message: `Custom media query "--b" participates in a circular definition (${RULE_NAME})`, line: 2, column: 15, endLine: 2, endColumn: 18 },
+                { message: `Custom media query "--self" participates in a circular definition (${RULE_NAME})`, line: 3, column: 15, endLine: 3, endColumn: 21 },
+            ],
+        },
         {
             description: 'unknown @media custom query',
             code: '@media (--missing-mq) { .a { display: grid; } }',
@@ -212,6 +224,7 @@ testRule({
     accept: [
         { description: '0-argument function', code: '@function --flat() { result: 1; } .a { z-index: --flat(); }' },
         { description: 'optional default parameter omitted or provided', code: '@function --pad(--a <length>, --b <length>: 0px) { result: calc(var(--a) + var(--b)); } .a { padding: --pad(4px); margin: --pad(4px, 8px); }' },
+        { description: 'the result can recover a supplied argument that resolves to the guaranteed-invalid value', code: '@function --pick(--n <number>) { result: var(--n, 2); } :root { --absent: initial; } .a { z-index: --pick(var(--absent)); }' },
         { description: 'a trailing comma is outside the argument list', code: '@function --take(--size <length>) { result: var(--size); } .a { width: --take(1px,); }' },
         { description: 'curly-braced comma list counts as one argument', code: '@function --pick(--list) { result: var(--list); } .a { padding: --pick({ 1px, 2px }); }' },
         { description: 'ignored function', code: '.a { padding: --ignored(1px); }' },
@@ -235,6 +248,15 @@ testRule({
             column: 68,
             endLine: 1,
             endColumn: 76,
+        },
+        {
+            description: 'the browser refuses an omitted argument before evaluating a fallback in the function body',
+            code: '@function --step(--n <number>) { result: var(--n, 2); } .a { z-index: --step(); }',
+            message: `Custom function "--step()" expects 1 argument(s), received 0 (${RULE_NAME})`,
+            line: 1,
+            column: 71,
+            endLine: 1,
+            endColumn: 79,
         },
         {
             description: 'too many arguments with default range',

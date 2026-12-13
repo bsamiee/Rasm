@@ -9,14 +9,15 @@ Stylelint's native unknown custom property and media rules also read reference f
 Each message names its case:
 - `customProperty` -> `var()` or `@container style()` reads a custom property no declaration or `@function` parameter in scope defines
 - `customMedia` -> media query names a `--` feature no `@custom-media` defines
+- `customMediaCycle` -> the effective `@custom-media` definitions in the sheet and its reference files depend on one another in a cycle
 - `function` -> dashed function call no `@function` defines
-- `functionArity` -> a call that ends before the last required parameter or supplies more arguments than declared
+- `functionArity` -> a call that ends before the last parameter without a default or supplies more arguments than declared
 - `functionArguments` -> custom function call whose arguments fail to parse
 - `functionArgumentType` -> a concrete argument outside its parameter type when the result depends on it and no fallback supplies the value
 - `functionDefaultType`, `functionReturnType` -> a concrete default or result outside its declared CSS type
 - `functionSignature` -> concrete arguments that invalidate the result of every applicable definition of the function
 
-References inside `attr()` and `url()` stay unread. Values that require runtime substitution, such as `var()` and `if()`, have no static type verdict.
+Attribute names in `attr()` are independent of custom properties. The rule checks substitutions in the arguments and skips `url()` contents. Values requiring runtime substitution have no static type verdict.
 
 ## [02]-[OPTIONS]
 
@@ -32,7 +33,7 @@ Rejected:
 
 ```css
 .a { color: var(--missing); }
-@function --pick(--first, --second) { result: var(--first); }
+@function --pick(--first, --second) { result: var(--second); }
 .b { padding: --pick(1px); }
 @function --gap(--size <length>: red) returns <length> { result: var(--size); }
 .c { padding: --gap(2rem 4rem); }

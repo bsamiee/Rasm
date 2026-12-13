@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Analyzer.Utilities;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -13,7 +15,7 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
         bool HasSwitch(INamedTypeSymbol owner)
-            => generated.Closed(owner) is not null && owner.GetMembers("Switch").OfType<IMethodSymbol>().Any(static method => !method.IsStatic);
+            => generated.Closed(owner) is not null && Members(owner, "Switch").Any(method => !method.IsStatic && generated.Emitted(method));
         INamedTypeSymbol? Owned(ITypeSymbol type)
             => type switch {
                 INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).FirstOrDefault(static owner => owner is not null),
@@ -21,16 +23,18 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
                 INamedTypeSymbol named when HasSwitch(named) => named,
                 _ => null,
             };
-        INamedTypeSymbol? Subject(IOperation value)
+        (INamedTypeSymbol Owner, IOperation Value)? Subject(IOperation value)
             => Stripped(value) switch {
-                IPropertyReferenceOperation { Instance.Type: INamedTypeSymbol owner, Property.Type.SpecialType: SpecialType.System_Object }
-                    when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } && Derives(union, adHoc) && HasSwitch(owner) => owner,
-                { Type: { } type } => Owned(type),
+                IPropertyReferenceOperation { Instance: { Type: INamedTypeSymbol owner } receiver, Property: var payload }
+                    when generated.AdHoc is { } adHoc && generated.Closed(owner) is { AttributeClass: { } union } mark && Derives(union, adHoc)
+                    && string.Equals(payload.Name, mark.NamedArguments.FirstOrDefault(static setting => setting.Key is "ValueMemberName").Value.Value as string ?? "Value", StringComparison.Ordinal)
+                    && generated.Emitted(payload) && HasSwitch(owner) => (owner, Stripped(receiver)),
+                { Type: { } type } held when Owned(type) is { } owner => (owner, held),
                 _ => null,
             };
         bool Case(INamedTypeSymbol owner, ISymbol? held)
             => held switch {
-                ITypeSymbol type => Among(type, generated.Cases(owner)) || (!Same(type, owner) && Derives(type, owner)),
+                ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!Same(type, owner) && Derives(type, owner)),
                 IFieldSymbol { IsStatic: true, Type: var item } => Same(item, owner),
                 _ => false,
             };
@@ -38,7 +42,7 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && HasSwitch(owner) =>
                     (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is { } owner => (owner, test => Case(owner, test switch {
+                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, test switch {
                     IPatternOperation pattern => pattern.NarrowedType,
                     IFieldReferenceOperation field => field.Field,
                     _ => null,
@@ -57,8 +61,8 @@ public sealed class ClosedCatchAllAnalyzer() : RuleAnalyzer(Descriptors.s_closed
                 IConversionOperation { Operand: var value, Type: { } narrowed } => (value, narrowed),
                 _ => default,
             }) is ( { } tested, { } held)
-            && Subject(tested) is { } owner && Case(owner, held)
-                ? (test, Stripped(tested), owner, held)
+            && Subject(tested) is (var owner, var subject) && Case(owner, held)
+                ? (test, subject, owner, held)
                 : null;
         return [
             new Rule.Operations<IOperation>([OperationKind.SwitchExpression, OperationKind.Switch], (operation, _) =>
@@ -114,14 +118,15 @@ public sealed class ThrowingFactoryAnalyzer() : RuleAnalyzer(Descriptors.s_throw
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
         bool Throwing(IMethodSymbol method)
             => method is { IsStatic: true, ContainingType: { } owner } && Same(method.ReturnType, owner) && generated.ValueObject(owner) is { } mark
+            && generated.Emitted(method)
             && owner.GetMembers(mark.NamedArguments.FirstOrDefault(setting => string.Equals(setting.Key, factories, StringComparison.Ordinal)).Value.Value as string ?? "Create").Any(factory => Same(factory, method))
             && owner.GetMembers(validator).OfType<IMethodSymbol>().Any(validate => validate is { IsStatic: true, Parameters: [.., { RefKind: RefKind.Out } made] } && Same(made.Type, owner))
-            && owner.GetMembers(Generated.Hook).OfType<IMethodSymbol>().Any(static hook => hook.PartialImplementationPart is not null || !hook.IsPartialDefinition);
+            && owner.GetMembers(Generated.Hook).OfType<IMethodSymbol>().Any(hook => generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null);
         INamedTypeSymbol? exception = types.GetOrCreateTypeByMetadataName("System.Exception");
         INamedTypeSymbol? parsable = types.GetOrCreateTypeByMetadataName("System.IParsable`1");
         bool Raising(IMethodSymbol method)
             => method.IsStatic && ((exception is not null && Derives(method.ContainingType, exception)) || Throwing(method)
-                || (Same(method.ReturnType, method.ContainingType) && generated.SmartEnum(method.ContainingType) && method.ContainingType.GetMembers(lookup).Any(found => Same(found, method)))
+                || (Same(method.ReturnType, method.ContainingType) && generated.SmartEnum(method.ContainingType) && string.Equals(method.Name, lookup, StringComparison.Ordinal) && generated.Emitted(method))
                 || (method is { Name: nameof(DateTime.Parse) or nameof(DateTime.ParseExact) } && method.ContainingType.AllInterfaces.Any(face => Same(face, parsable))));
         static string Passed(IMethodReferenceOperation group)
             => (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } && Receiver(call) is { } receiver
@@ -132,11 +137,11 @@ public sealed class ThrowingFactoryAnalyzer() : RuleAnalyzer(Descriptors.s_throw
         const string Assigned = "assign `validationError` and return";
         static string Returned(IMethodSymbol method) => $"return `Fin<{method.ContainingType.Name}>` through `Validate`";
         return [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Throw, OperationKind.Conversion], (operation, analysis) =>
-            (operation, analysis.ContainingSymbol is IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } && generated.ValueObject(owner) is not null) switch {
+            (operation, generated.ValidationHook(analysis.ContainingSymbol) is not null) switch {
                 (IThrowOperation, true) => [Diagnostic.Create(Descriptors.s_throwingFactory, operation.Syntax.GetLocation(), "throw", Hooked, Assigned)],
                 (IInvocationOperation { TargetMethod: var method }, true) when Raising(method) => [Diagnostic.Create(Descriptors.s_throwingFactory, operation.Syntax.GetLocation(), Label(method), Hooked, Assigned)],
                 (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName } method }, true) when Same(method.ReturnType, method.ContainingType)
-                    && (generated.ValueObject(method.ContainingType) is not null || generated.SmartEnum(method.ContainingType)) =>
+                    && generated.Emitted(method) && (generated.ValueObject(method.ContainingType) is not null || generated.SmartEnum(method.ContainingType)) =>
                     [Diagnostic.Create(Descriptors.s_throwingFactory, operation.Syntax.GetLocation(), $"({method.ContainingType.Name})", Hooked, Assigned)],
                 (_, var hooked) when hooked || !lifting || Member(Enclosing(analysis.ContainingSymbol)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } => [],
                 (IInvocationOperation invocation, _) when Throwing(invocation.TargetMethod)
@@ -156,48 +161,127 @@ public sealed class OneSidedBoundAnalyzer() : RuleAnalyzer(Descriptors.s_oneSide
             "M:System.Numerics.INumberBase`1.IsFinite(`0)", "M:System.Numerics.INumberBase`1.IsNormal(`0)", "M:System.Numerics.INumberBase`1.IsInfinity(`0)",
             "M:System.Numerics.INumberBase`1.IsPositiveInfinity(`0)", "M:System.Numerics.INumberBase`1.IsNegativeInfinity(`0)");
         Generated generated = Generated.For(compilation);
-        bool Finite(IMethodSymbol method)
-            => Among(method, finiteness) || method.ContainingType.AllInterfaces.SelectMany(static face => face.GetMembers()).Any(member => Among(member, finiteness) && Implements(method, member));
         return !finiteness.IsEmpty && WellKnownTypeProvider.GetOrCreate(compilation).GetOrCreateTypeByMetadataName("System.Numerics.IFloatingPointIeee754`1") is { } floating
             ? [new BlockRule(block =>
-                block.OwningSymbol is IMethodSymbol { Name: Generated.Hook, IsStatic: true, ContainingType: { } owner } hook && generated.ValueObject(owner) is not null
-                && block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf()).ToImmutableArray() is var operations
-                    ? hook.Parameters
-                        .Where(value => value.Type.AllInterfaces.Any(face => Same(face, floating))
-                            && !operations.OfType<IInvocationOperation>().Any(call => Finite(call.TargetMethod) && call.Arguments.Any(argument => Refers(argument.Value, value)))
-                            && operations.SelectMany(operation => Sides(operation, value)).Distinct().Count() is 1)
-                        .Select(static value => Diagnostic.Create(Descriptors.s_oneSidedBound, value.Locations.FirstOrDefault(), value.Name, value.Type.ToDisplayString(s_shown)))
+                generated.ValidationHook(block.OwningSymbol) is { Parameters: [var error, .. var inputs] }
+                    ? inputs.Where(input => input.Type.AllInterfaces.Any(face => Same(face, floating))
+                            && block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf()).ToImmutableArray() is var operations
+                            && !operations.Any(held => Refers(held, input) && Written(held))
+                            && operations.Any(held => Bounded(held, input))
+                            && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity =>
+                                block.OperationBlocks.SelectMany(body => Validation(body, accepted: true, error, input, infinity)).Any(static result => result.Accepted is true)))
+                        .Select(static input => Diagnostic.Create(Descriptors.s_oneSidedBound, input.Locations.FirstOrDefault(), input.Name, input.Type.ToDisplayString(s_shown)))
                     : [])]
             : [];
 
-        static bool Refers(IOperation operation, IParameterSymbol value)
-            => operation switch {
-                IConversionOperation conversion => Refers(conversion.Operand, value),
-                IParameterReferenceOperation read => SymbolEqualityComparer.Default.Equals(read.Parameter, value),
-                _ => false,
-            };
-
-        static bool Lower(BinaryOperatorKind kind) => kind is BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;
-
-        static IOperation? Tested(IOperation pattern)
-            => pattern.Parent switch {
-                IIsPatternOperation test => test.Value,
-                ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation switched } => switched.Value,
-                IPatternCaseClauseOperation { Parent: ISwitchCaseOperation { Parent: ISwitchOperation switched } } => switched.Value,
-                IPatternOperation combined when combined is IBinaryPatternOperation or INegatedPatternOperation => Tested(combined),
+        bool? Condition(IOperation operation, IParameterSymbol input, double infinity)
+            => Stripped(operation) switch {
+                { ConstantValue.Value: bool known } => known,
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !Condition(test, input, infinity),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both =>
+                    Both(Condition(both.LeftOperand, input, infinity), Condition(both.RightOperand, input, infinity)),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr or BinaryOperatorKind.Or, OperatorMethod: null } either =>
+                    !Both(!Condition(either.LeftOperand, input, infinity), !Condition(either.RightOperand, input, infinity)),
+                IBinaryOperation binary => Compare(binary.OperatorKind, Number(binary.LeftOperand, input, infinity), Number(binary.RightOperand, input, infinity)),
+                IIsPatternOperation { Value: var value, Pattern: var pattern } => Pattern(pattern, Number(value, input, infinity)),
+                IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method }
+                    when Refers(value, input) && Fulfills(method, held => Among(held, finiteness)) => method.Name switch {
+                        "IsInfinity" => true,
+                        "IsPositiveInfinity" => double.IsPositiveInfinity(infinity),
+                        "IsNegativeInfinity" => double.IsNegativeInfinity(infinity),
+                        _ => false,
+                    },
                 _ => null,
             };
 
-        static IEnumerable<bool> Sides(IOperation operation, IParameterSymbol value)
+        IEnumerable<(bool? Accepted, bool Returned)> Validation(IOperation operation, bool? accepted, IParameterSymbol error, IParameterSymbol input, double infinity)
             => operation switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual } compared =>
-                    (Refers(compared.LeftOperand, value), Refers(compared.RightOperand, value)) switch {
-                        (true, _) => [Lower(compared.OperatorKind)],
-                        (_, true) => [!Lower(compared.OperatorKind)],
-                        _ => [],
-                    },
-                IRelationalPatternOperation pattern when Tested(pattern) is { } tested && Refers(tested, value) => [Lower(pattern.OperatorKind)],
-                _ => [],
+                IMethodBodyBaseOperation { BlockBody: { } body } => Validation(body, accepted, error, input, infinity),
+                IMethodBodyBaseOperation { ExpressionBody: { } body } => Validation(body, accepted, error, input, infinity),
+                IBlockOperation body => body.Operations.Aggregate(ImmutableArray.Create((Accepted: accepted, Returned: false)),
+                    (paths, step) => paths.SelectMany(path => path.Returned ? [path] : Validation(step, path.Accepted, error, input, infinity)).Distinct().ToImmutableArray()),
+                IExpressionStatementOperation statement => Validation(statement.Operation, accepted, error, input, infinity),
+                IConditionalOperation { Type: null } branch =>
+                    Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
+                        .SelectMany(step => step is null ? [(accepted, false)] : Validation(step, accepted, error, input, infinity)),
+                ISimpleAssignmentOperation { Target: var target, Value: var value } when Refers(target, error) =>
+                    Assigned(value, input, infinity).Select(static result => (result, false)),
+                IReturnOperation => [(accepted, true)],
+                IThrowOperation => [],
+                IAnonymousFunctionOperation or ILocalFunctionOperation => [(accepted, false)],
+                _ when operation.DescendantsAndSelf().Any(held => held is IReturnOperation or IThrowOperation || (Refers(held, error) && Written(held))) => [(null, false)],
+                _ => [(accepted, false)],
+            };
+
+        IEnumerable<bool?> Assigned(IOperation operation, IParameterSymbol input, double infinity)
+            => Stripped(operation) switch {
+                IConditionalOperation branch => Choices(Condition(branch.Condition, input, infinity), branch.WhenTrue, branch.WhenFalse)
+                    .OfType<IOperation>().SelectMany(held => Assigned(held, input, infinity)),
+                ISwitchExpressionOperation dispatched => dispatched.Arms.Aggregate(
+                    (Matches: Enumerable.Empty<bool?>(), Remaining: true), (held, arm) =>
+                        (held.Remaining, Both(Pattern(arm.Pattern, Number(dispatched.Value, input, infinity)),
+                            arm.Guard is null ? true : Condition(arm.Guard, input, infinity))) switch {
+                            (false, _) or (_, false) => held,
+                            (_, true) => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), false),
+                            _ => (held.Matches.Concat(Assigned(arm.Value, input, infinity)), true),
+                        }).Matches,
+                { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
+                IObjectCreationOperation => [false],
+                IThrowOperation => [],
+                _ => [null],
+            };
+
+        static IEnumerable<IOperation?> Choices(bool? condition, IOperation whenTrue, IOperation? otherwise)
+            => condition switch { true => [whenTrue], false => [otherwise], null => [whenTrue, otherwise] };
+
+        static bool? Both(bool? left, bool? right)
+            => (left, right) switch { (false, _) or (_, false) => false, (true, true) => true, _ => null };
+
+        static bool Refers(IOperation operation, IParameterSymbol parameter)
+            => Stripped(operation) is IParameterReferenceOperation read && Same(read.Parameter, parameter);
+
+        static double? Number(IOperation operation, IParameterSymbol input, double infinity)
+            => Refers(operation, input) ? infinity : Constant(operation);
+
+        static double? Constant(IOperation operation)
+            => Stripped(operation).ConstantValue.Value switch {
+                double value => value,
+                float value => value,
+                int value => value,
+                _ => null,
+            };
+
+        static bool Ordered(BinaryOperatorKind kind) => kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
+            or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;
+
+        static bool? Compare(BinaryOperatorKind kind, double? left, double? right)
+            => (left, right) is (var first and not null, var second and not null) ? kind switch {
+                BinaryOperatorKind.LessThan => first < second,
+                BinaryOperatorKind.LessThanOrEqual => first <= second,
+                BinaryOperatorKind.GreaterThan => first > second,
+                BinaryOperatorKind.GreaterThanOrEqual => first >= second,
+                BinaryOperatorKind.Equals => first == second,
+                BinaryOperatorKind.NotEquals => first != second,
+                _ => null,
+            } : null;
+
+        static bool? Pattern(IPatternOperation pattern, double? number)
+            => pattern switch {
+                IDiscardPatternOperation => true,
+                INegatedPatternOperation negated => !Pattern(negated.Pattern, number),
+                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Both(Pattern(both.LeftPattern, number), Pattern(both.RightPattern, number)),
+                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => !Both(!Pattern(either.LeftPattern, number), !Pattern(either.RightPattern, number)),
+                IRelationalPatternOperation relational => Compare(relational.OperatorKind, number, Constant(relational.Value)),
+                IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, number, Constant(constant.Value)),
+                _ => null,
+            };
+
+        static bool Bounded(IOperation operation, IParameterSymbol input)
+            => operation switch {
+                IBinaryOperation binary when Ordered(binary.OperatorKind) => Refers(binary.LeftOperand, input) || Refers(binary.RightOperand, input),
+                IIsPatternOperation test when Refers(test.Value, input) => test.Pattern.DescendantsAndSelf().Any(static pattern => pattern is IRelationalPatternOperation),
+                ISwitchExpressionOperation test when Refers(test.Value, input) => test.Arms.Any(static arm => arm.Pattern.DescendantsAndSelf().Any(static pattern => pattern is IRelationalPatternOperation)),
+                _ => false,
             };
     }
 }
@@ -207,6 +291,7 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         Generated generated = Generated.For(compilation);
         WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        LanguageExtTypes languageExt = LanguageExtTypes.For(compilation);
         ImmutableArray<ISymbol> listings = Declared(compilation, "P:Thinktecture.ISmartEnum`3.Items");
         ImmutableArray<string> searches = [nameof(Enumerable.First), nameof(Enumerable.FirstOrDefault), nameof(Enumerable.Single), nameof(Enumerable.SingleOrDefault), nameof(Enumerable.Any)];
         ImmutableArray<IMethodSymbol> lookups = listings.IsEmpty
@@ -214,8 +299,11 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
             : [
                 .. Members(types.Resolved(typeof(Enumerable)), searches),
                 .. Members(types.GetOrCreateTypeByMetadataName("System.Linq.ImmutableArrayExtensions"), searches),
-                .. LanguageExtTypes.For(compilation).Methods("Find", "Exists"),
+                .. languageExt.Methods("Find", "Exists"),
             ];
+        ImmutableArray<IMethodSymbol> filters = Members(types.Resolved(typeof(Enumerable)), nameof(Enumerable.Where));
+        ImmutableArray<IMethodSymbol> sequences = Members(languageExt.Prelude, "toSeq");
+        ImmutableArray<ISymbol> keys = Declared(compilation, "M:Thinktecture.IConvertible`1.ToValue");
         ImmutableArray<ISymbol> stringEquals = Declared(compilation,
             "M:System.String.Equals(System.String,System.StringComparison)", "M:System.String.Equals(System.String,System.String,System.StringComparison)");
         ImmutableArray<ISymbol> ordinaryEquals = Declared(compilation,
@@ -230,10 +318,23 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
             => property.IsStatic && listings.Any(member => string.Equals(member.Name, property.Name, StringComparison.Ordinal))
             && property.ContainingType.AllInterfaces.SelectMany(face => face.GetMembers(property.Name))
                 .Any(contract => Among(contract, listings) && Same(property.ContainingType.FindImplementationForInterfaceMember(contract), property));
+        IPropertySymbol? Items(IOperation source) => Stripped(source) switch {
+            IPropertyReferenceOperation { Property: var property } when Listed(property) => property,
+            IInvocationOperation { TargetMethod: var method, Arguments: [{ Value: var input }] } when Among(method, sequences)
+                && Stripped(input) is IPropertyReferenceOperation { Property: var property } && Listed(property) => property,
+            _ => null,
+        };
         bool Equates(IMethodSymbol method) => Fulfills(method, held => Among(held, ordinaryEquals));
+        bool ReadsKey(IOperation read, IParameterSymbol item, ITypeSymbol owner) => Stripped(read) switch {
+            IMemberReferenceOperation { Instance: { } instance, Member: var member } => Same(Variable(Stripped(instance)), item) && generated.KeyMember(owner, member),
+            IInvocationOperation { Instance: { } instance, TargetMethod: var method } when Among(method, keys)
+                && owner is INamedTypeSymbol named && named.FindImplementationForInterfaceMember(method) is IMethodSymbol implementation
+                && generated.Emitted(implementation) =>
+                Same(Variable(Stripped(instance is IConversionOperation { Conversion.IsReference: true, Operand: var operand } ? operand : instance)), item),
+            _ => false,
+        };
         bool Keyed(IOperation read, IOperation value, IParameterSymbol item, ITypeSymbol owner, StringComparison comparison)
-            => Stripped(read) is IMemberReferenceOperation { Instance: { } instance, Member: var member, Type: { } type }
-            && Same(Variable(Stripped(instance)), item) && generated.KeyMember(owner, member)
+            => Stripped(read).Type is { } type && ReadsKey(read, item, owner)
             && Stripped(value) is { } probe && SymbolEqualityComparer.Default.Equals(probe.Type, type)
             && (probe is ILocalReferenceOperation or IParameterReferenceOperation || probe.ConstantValue.HasValue)
             && !Same(Variable(probe), item)
@@ -247,36 +348,80 @@ public sealed class EnumScanAnalyzer() : RuleAnalyzer(Descriptors.s_enumScan) {
                 _ => false,
             };
         (IOperation Left, IOperation Right, StringComparison Comparison)? Compared(IOperation? body)
-            => body switch {
+            => body is IInvocationOperation call
+                ? (call, call.Arguments.Sort(static (first, second) => Nullable.Compare(first.Parameter?.Ordinal, second.Parameter?.Ordinal))) switch {
+                    ({ Instance: { } read, TargetMethod: var method }, [var right, { Value.ConstantValue.Value: int kind }])
+                        when Among(method, stringEquals) => (read, right.Value, (StringComparison)kind),
+                    ({ Instance: null, TargetMethod: var method }, [var left, var right, { Value.ConstantValue.Value: int kind }])
+                        when Among(method, stringEquals) => (left.Value, right.Value, (StringComparison)kind),
+                    ({ Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
+                        when Among(method, comparerEquals) && Among(comparer, ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
+                    ({ Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
+                        when Among(method, comparerEquals) && Among(comparer, ordinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
+                    ({ Instance: { } read, TargetMethod: var method }, [var probe]) when Equates(method) => (read, probe.Value, StringComparison.Ordinal),
+                    ({ Instance: null, TargetMethod: var method }, [var left, var right]) when Equates(method) => (left.Value, right.Value, StringComparison.Ordinal),
+                    _ => null,
+                } : body switch {
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, LeftOperand: var left, RightOperand: var right } => (left, right, StringComparison.Ordinal),
                 IIsPatternOperation { Value: var read, Pattern: IConstantPatternOperation { Value: var probe } } => (read, probe, StringComparison.Ordinal),
-                IInvocationOperation { Instance: { } read, Arguments: [var right, { Parameter.Ordinal: 1, Value.ConstantValue.Value: int kind }], TargetMethod: var method }
-                    when Among(method, stringEquals) => (read, right.Value, (StringComparison)kind),
-                IInvocationOperation { Instance: null, Arguments: [var left, var right, { Parameter.Ordinal: 2, Value.ConstantValue.Value: int kind }], TargetMethod: var method }
-                    when Among(method, stringEquals) => (left.Value, right.Value, (StringComparison)kind),
-                IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var comparer }, Arguments: [var left, var right], TargetMethod: var method }
-                    when Among(method, comparerEquals) && Among(comparer, ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
-                IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var comparer }, Arguments: [var left, var right], TargetMethod: var method }
-                    when Among(method, comparerEquals) && Among(comparer, ordinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
-                IInvocationOperation { Instance: { } read, Arguments: [var probe], TargetMethod: var method }
-                    when Equates(method) => (read, probe.Value, StringComparison.Ordinal),
-                IInvocationOperation { Instance: null, Arguments: [var left, var right], TargetMethod: var method }
-                    when Equates(method) => (left.Value, right.Value, StringComparison.Ordinal),
                 _ => null,
             };
         return listings.IsEmpty
             ? []
             : [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
                 Among(call.TargetMethod, lookups) && Receiver(call) is { } receiver
-                && Stripped(receiver) is IPropertyReferenceOperation { Property: var listed } && Listed(listed)
-                && (call.Arguments switch {
-                    [var only] => only,
-                    [var first, var second] => first.Value == receiver ? second : first,
-                    _ => null,
-                }) is { } predicate
+                && (Stripped(receiver) is IInvocationOperation { TargetMethod: var filter } filtered && Among(filter, filters)
+                    ? Parameterless(call) && Receiver(filtered) is { } input ? (Source: input, Predicate: Predicate(filtered, input)) : default
+                    : (Source: receiver, Predicate: Predicate(call, receiver))) is ({ } source, { } predicate)
+                && Items(source) is { } listed
                 && Lambda(predicate.Value) is { Symbol.Parameters: [var item] } function && Compared(Sole(function.Body)) is (var left, var right, var comparison)
                 && (Keyed(left, right, item, listed.ContainingType, comparison) || Keyed(right, left, item, listed.ContainingType, comparison))
                     ? [Diagnostic.Create(Descriptors.s_enumScan, call.Syntax.GetLocation(), call.TargetMethod.Name, listed.ContainingType.Name)]
+                    : [])];
+
+        static IArgumentOperation? Predicate(IInvocationOperation call, IOperation source) => call.Arguments switch {
+            [var only] when only.Value != source => only,
+            [var first, var second] when first.Value == source => second,
+            [var first, var second] when second.Value == source => first,
+            _ => null,
+        };
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class SpanKeyLookupAnalyzer() : RuleAnalyzer(Descriptors.s_spanKeyLookup) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        Generated generated = Generated.For(compilation);
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        INamedTypeSymbol? readOnlySpan = types.Resolved(typeof(ReadOnlySpan<>));
+        INamedTypeSymbol? comparer = types.GetOrCreateTypeByMetadataName("Thinktecture.KeyMemberEqualityComparerAttribute`2");
+        INamedTypeSymbol? accessors = types.GetOrCreateTypeByMetadataName("Thinktecture.ComparerAccessors");
+        ImmutableArray<ISymbol> texts = Declared(compilation, "M:System.ReadOnlySpan`1.ToString", "M:System.Span`1.ToString");
+        ImmutableHashSet<string> lookups = Declared(compilation, "M:Thinktecture.ISmartEnum`3.Get(`0)", "M:Thinktecture.ISmartEnum`3.TryGet(`0,`1@)",
+            "M:Thinktecture.IObjectFactory`3.Validate(`1,System.IFormatProvider,`0@)").Select(static method => method.Name).ToImmutableHashSet(StringComparer.Ordinal);
+        return readOnlySpan is null || comparer is null || accessors is null || texts.IsEmpty || lookups.IsEmpty
+            ? []
+            : [new SyntaxRule([SyntaxKind.InvocationExpression], (node, analysis) =>
+                node is InvocationExpressionSyntax syntax && (syntax.Expression switch {
+                    MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+                    SimpleNameSyntax bare => bare.Identifier.ValueText,
+                    _ => "",
+                }) is var name && lookups.Contains(name)
+                && analysis.SemanticModel.GetOperation(syntax, analysis.CancellationToken) is IInvocationOperation { TargetMethod: {
+                    IsStatic: true, IsGenericMethod: false, ContainingType: var owner, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..],
+                } method } call
+                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value is IInvocationOperation {
+                    Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } }, TargetMethod: var materialize,
+                } copy && Among(materialize, texts) && generated.SmartEnum(owner) && generated.Emitted(method)
+                && (Marked(owner, comparer) switch {
+                    null => true,
+                    { AttributeClass.TypeArguments: [INamedTypeSymbol { ContainingType: var enclosing }, _] } => Same(enclosing, accessors),
+                    _ => false,
+                })
+                && analysis.SemanticModel.GetSpeculativeSymbolInfo(syntax.SpanStart, syntax.ReplaceNode(copy.Syntax, span), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol {
+                    ContainingType: var target, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } key }, ..],
+                } candidate && Same(target, owner) && Same(key, readOnlySpan) && generated.Emitted(candidate)
+                    ? [Diagnostic.Create(Descriptors.s_spanKeyLookup, copy.Syntax.GetLocation(), Label(method))]
                     : [])];
     }
 }

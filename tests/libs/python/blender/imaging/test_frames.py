@@ -3,8 +3,8 @@
 import math
 
 from hypothesis import given, strategies
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
@@ -35,11 +35,11 @@ def test_region_rejects_inverted_sides(kwargs: dict[str, float]) -> None:
 )
 def test_region_mask_matches_strict_pixel_center_inclusion(region: Region, height: int, width: int) -> None:
     """Window and mask include exactly the pixels whose centers lie strictly inside the region."""
-    cx = (np.arange(width) + 0.5) / width
-    cy = 1.0 - (np.arange(height) + 0.5) / height
+    cx = (numpy.arange(width) + 0.5) / width
+    cy = 1.0 - (numpy.arange(height) + 0.5) / height
     expected = (cx[None, :] > region.left) & (cx[None, :] < region.right) & (cy[:, None] > region.bottom) & (cy[:, None] < region.top)
-    np.testing.assert_array_equal(region.mask(height, width), expected)
-    pts = np.array([[region.left, region.bottom, 5.0], [region.right, region.top, -2.0]])
+    numpy.testing.assert_array_equal(region.mask(height, width), expected)
+    pts = numpy.array([[region.left, region.bottom, 5.0], [region.right, region.top, -2.0]])
     assert Region.bounding(pts) == region
 
 
@@ -53,9 +53,9 @@ def test_raster_rejects_zero_area_bounds(bounds: Region) -> None:
 def test_raster_corners_and_centers_are_top_first_with_exact_steps() -> None:
     """Row 0 lies along the top edge and column 0 along the left edge."""
     raster = Raster(bounds=Region(left=-2.0, bottom=10.0, right=6.0, top=16.0), shape=(3, 4))
-    np.testing.assert_allclose(raster.step, [2.0, 2.0])
-    np.testing.assert_allclose(raster.corners[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
-    np.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
+    numpy.testing.assert_allclose(raster.step, [2.0, 2.0])
+    numpy.testing.assert_allclose(raster.corners[[0, -1], [0, -1]], [[-2.0, 14.0], [4.0, 10.0]])
+    numpy.testing.assert_allclose(raster.centers[[0, -1], [0, -1]], [[-1.0, 15.0], [5.0, 11.0]])
 
 
 # --- [QUAD_AND_HOMOGRAPHY]
@@ -83,20 +83,20 @@ def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u:
     """Homography maps unit corners to quad corners, inverts inside the quad, and drops points past the vanishing line."""
     quad = Quad(corners=((0.2, 0.9), (0.8, 0.85), (0.95, 0.1), (0.05, 0.15)))
     (homography,) = settled(Homography.of(quad)).to_list()
-    np.testing.assert_allclose(homography.to_image(Quad().samples), quad.samples, atol=1e-11)
+    numpy.testing.assert_allclose(homography.to_image(Quad().samples), quad.samples, atol=1e-11)
 
-    sample = np.array([[u, v, 1.0]], dtype=np.float64)
+    sample = numpy.array([[u, v, 1.0]], dtype=numpy.float64)
     img = homography.to_image(sample)
     assert img[0, 2] == 1.0
     back = homography.to_plane(img)
-    np.testing.assert_allclose(back, sample, atol=1e-10)
+    numpy.testing.assert_allclose(back, sample, atol=1e-10)
 
-    inv_last = np.linalg.inv(homography.matrix)[2]
+    inv_last = numpy.linalg.inv(homography.matrix)[2]
     t_vanish = -(inv_last[2] + 0.5 * inv_last[0]) / inv_last[1]
-    beyond = np.array([[0.5, t_vanish + math.copysign(1.0, -inv_last[1]), 1.0]], dtype=np.float64)
+    beyond = numpy.array([[0.5, t_vanish + math.copysign(1.0, -inv_last[1]), 1.0]], dtype=numpy.float64)
     out = homography.to_plane(beyond)
     assert out[0, 2] == 0.0
-    assert np.all(np.isfinite(out))
+    assert numpy.all(numpy.isfinite(out))
 
 
 # --- [WARPS_AND_FIELDS]
@@ -105,15 +105,20 @@ def test_homography_roundtrips_perspective_quad_and_masks_past_vanishing_line(u:
 @pytest.mark.parametrize("wrap", [OpenImageIO.Wrap.Black, OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Periodic, OpenImageIO.Wrap.Mirror])
 def test_stmap_warp_honors_all_four_oiio_wrap_modes(wrap: OpenImageIO.Wrap) -> None:
     """Shifting coordinates outside [0, 1] produces exact Black, Clamp, Periodic, and Mirror samples."""
-    axis = (np.arange(8, dtype=np.float32) + 0.5) / 8
-    plane = np.stack((*np.meshgrid(axis, axis), np.ones((8, 8), dtype=np.float32)), axis=-1)
+    axis = (numpy.arange(8, dtype=numpy.float32) + 0.5) / 8
+    plane = numpy.stack((*numpy.meshgrid(axis, axis), numpy.ones((8, 8), dtype=numpy.float32)), axis=-1)
 
-    def shifted(samples: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        return samples + np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    def shifted(samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        return samples + numpy.array([1.0, 0.0, 0.0], dtype=numpy.float64)
 
     warped = settled(StMap.bake(8, 8, shifted, (wrap, wrap), source_size=(8, 8)).warp(plane))
-    expected = {OpenImageIO.Wrap.Black: np.zeros_like(plane), OpenImageIO.Wrap.Clamp: np.repeat(plane[:, -1:], 8, axis=1), OpenImageIO.Wrap.Periodic: plane, OpenImageIO.Wrap.Mirror: plane[:, ::-1]}
-    np.testing.assert_allclose(warped, expected[wrap], atol=1e-5)
+    expected = {
+        OpenImageIO.Wrap.Black: numpy.zeros_like(plane),
+        OpenImageIO.Wrap.Clamp: numpy.repeat(plane[:, -1:], 8, axis=1),
+        OpenImageIO.Wrap.Periodic: plane,
+        OpenImageIO.Wrap.Mirror: plane[:, ::-1],
+    }
+    numpy.testing.assert_allclose(warped, expected[wrap], atol=1e-5)
 
 
 def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
@@ -123,21 +128,21 @@ def test_slope_tapped_softened_and_displaced_match_analytic_fields() -> None:
     x, y = centers[..., 0], centers[..., 1]
 
     linear = 2.5 * x - 1.25 * y + 7.0
-    np.testing.assert_allclose(slope(linear, raster)[1:-1, 1:-1], np.broadcast_to([2.5, -1.25], (7, 9, 2)), atol=1e-12)
+    numpy.testing.assert_allclose(slope(linear, raster)[1:-1, 1:-1], numpy.broadcast_to([2.5, -1.25], (7, 9, 2)), atol=1e-12)
 
     bilinear = 1.5 * x + 0.75 * y - 0.5 * x * y + 3.0
-    probes = np.array([[0.3, 3.4], [2.7, 4.8], [-0.2, 2.9]], dtype=np.float64)
+    probes = numpy.array([[0.3, 3.4], [2.7, 4.8], [-0.2, 2.9]], dtype=numpy.float64)
     expected_tap = 1.5 * probes[:, 0] + 0.75 * probes[:, 1] - 0.5 * probes[:, 0] * probes[:, 1] + 3.0
-    np.testing.assert_allclose(tapped(bilinear, raster, probes), expected_tap, atol=1e-12)
+    numpy.testing.assert_allclose(tapped(bilinear, raster, probes), expected_tap, atol=1e-12)
 
-    spike = np.zeros(raster.shape, dtype=np.float64)
+    spike = numpy.zeros(raster.shape, dtype=numpy.float64)
     spike[4, 5] = 1.0
     blurred = softened(spike, raster, radius=0.35)
     assert float(blurred.sum()) == pytest.approx(1.0, abs=1e-6)
     assert float(blurred[4, 5]) < 1.0
     assert float(blurred.min()) >= 0.0
-    np.testing.assert_allclose(softened(np.full(raster.shape, 3.25), raster, radius=0.8), 3.25, atol=1e-12)
+    numpy.testing.assert_allclose(softened(numpy.full(raster.shape, 3.25), raster, radius=0.8), 3.25, atol=1e-12)
 
-    rgb = np.stack((x, y, x + y), axis=-1).astype(np.float32)
-    identity = settled(displaced(rgb, raster, centers, np.ones(raster.shape, dtype=np.float64), (OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Clamp)))
-    np.testing.assert_allclose(identity, rgb, atol=1e-5)
+    rgb = numpy.stack((x, y, x + y), axis=-1).astype(numpy.float32)
+    identity = settled(displaced(rgb, raster, centers, numpy.ones(raster.shape, dtype=numpy.float64), (OpenImageIO.Wrap.Clamp, OpenImageIO.Wrap.Clamp)))
+    numpy.testing.assert_allclose(identity, rgb, atol=1e-5)

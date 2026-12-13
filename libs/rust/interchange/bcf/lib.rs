@@ -1,10 +1,9 @@
 #![feature(deref_patterns, mut_restriction)]
 
 use core::cell::RefCell;
-use core::fmt;
 use core::num::{ParseFloatError, ParseIntError, TryFromIntError};
 use core::str::FromStr;
-use core::{array, convert, iter};
+use core::{array, convert, fmt, iter};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
@@ -14,7 +13,7 @@ use enum_map::EnumMap;
 use imagesize::{ImageError, ImageType};
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools as _;
-use newtype_uuid_macros::impl_typed_uuid_kinds;
+use newtype_uuid::{TypedUuid, TypedUuidKind, TypedUuidTag};
 use nonempty_collections::NEVec;
 use sha2::digest::Output;
 use sha2::{Digest as _, Sha256};
@@ -29,28 +28,38 @@ use self::xml::{Codec, Keyed, Reader, Simple, Writer, archive_error, codec, docu
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-impl_typed_uuid_kinds! {
-    kinds = {
-        Topic = {},
-        Comment = {},
-        Viewpoint = {},
-        Document = {},
-        DocumentReference = {},
-    },
+impl TypedUuidKind for Topic {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("topic") } }
+}
+
+impl TypedUuidKind for Comment {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("comment") } }
+}
+
+impl TypedUuidKind for Viewpoint {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("viewpoint") } }
+}
+
+impl TypedUuidKind for Document {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document") } }
+}
+
+impl TypedUuidKind for DocumentReference {
+    fn tag() -> TypedUuidTag { const { TypedUuidTag::new("document_reference") } }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, derive_more::From, derive_more::Display)]
 pub enum Guid {
     #[display("topic {_0}")]
-    Topic(TopicUuid),
+    Topic(TypedUuid<Topic>),
     #[display("comment {_0}")]
-    Comment(CommentUuid),
+    Comment(TypedUuid<Comment>),
     #[display("viewpoint {_0}")]
-    Viewpoint(ViewpointUuid),
+    Viewpoint(TypedUuid<Viewpoint>),
     #[display("document {_0}")]
-    Document(DocumentUuid),
+    Document(TypedUuid<Document>),
     #[display("document reference {_0}")]
-    DocumentReference(DocumentReferenceUuid),
+    DocumentReference(TypedUuid<DocumentReference>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, enum_map::Enum, strum::IntoStaticStr)]
@@ -121,9 +130,11 @@ impl FromStr for IfcGuid {
             None => s.parse().map(Self).map_err(|source| BcfError::Uuid { text: s.into(), source }),
             Some(text) => {
                 let mut bytes = [0; 18];
-                IFC_GUID
-                    .decode_mut(&array::from_fn::<u8, 24, _>(|index| index.checked_sub(2).map_or(b'0', |at| text[at])), &mut bytes)
-                    .map_err(|source| BcfError::Encoded { text: s.into(), alphabet: Alphabet::IfcGuid, source: source.error })?;
+                IFC_GUID.decode_mut(&array::from_fn::<u8, 24, _>(|index| index.checked_sub(2).map_or(b'0', |at| text[at])), &mut bytes).map_err(|source| BcfError::Encoded {
+                    text: s.into(),
+                    alphabet: Alphabet::IfcGuid,
+                    source: source.error,
+                })?;
                 match bytes {
                     [0, 0, uuid @ ..] => Ok(Self(Uuid::from_bytes(uuid))),
                     _ => Err(BcfError::Constrained(Constraint::IfcGuid(s.into()))),
@@ -195,16 +206,16 @@ impl Codec for Image {
 pub struct Issues {
     pub mut(self) project: Option<Project>,
     pub mut(self) extensions: EnumMap<Extension, IndexSet<Text>>,
-    pub mut(self) documents: IndexMap<DocumentUuid, Document>,
-    pub mut(self) topics: IndexMap<TopicUuid, Topic>,
+    pub mut(self) documents: IndexMap<TypedUuid<Document>, Document>,
+    pub mut(self) topics: IndexMap<TypedUuid<Topic>, Topic>,
 }
 
 impl Issues {
     pub fn new(
         project: Option<Project>,
         extensions: EnumMap<Extension, IndexSet<Text>>,
-        documents: IndexMap<DocumentUuid, Document>,
-        topics: IndexMap<TopicUuid, Topic>,
+        documents: IndexMap<TypedUuid<Document>, Document>,
+        topics: IndexMap<TypedUuid<Topic>, Topic>,
     ) -> Result<Self, NEVec<BcfError>> {
         let dangling = topics
             .iter()
@@ -266,8 +277,8 @@ impl Codec for EnumMap<Extension, IndexSet<Text>> {
     }
 }
 
-impl Keyed<DocumentUuid> for Document {
-    fn read_keyed(reader: &Reader<'_>, node: Node, key: DocumentUuid) -> Validated<Self, BcfError> {
+impl Keyed<TypedUuid<Self>> for Document {
+    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError> {
         reader.element(node, &[], FILENAME).map3(reader.element(node, &[], DESCRIPTION), Validated::from(reader.file(&document_entry(key))), |filename, description, content| Self {
             filename,
             description,
@@ -275,7 +286,7 @@ impl Keyed<DocumentUuid> for Document {
         })
     }
 
-    fn write_keyed(&self, key: DocumentUuid, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { filename, description, content } = self;
         writer.element(node, &[], FILENAME, filename)?;
         writer.element(node, &[], DESCRIPTION, description)?;
@@ -356,7 +367,7 @@ pub enum BcfError {
     #[error("BCF entry {entry} repeats {guid}")]
     Duplicate { entry: Box<str>, guid: Guid },
     #[error("BCF topic {topic} names absent {guid}")]
-    Dangling { topic: TopicUuid, guid: Guid },
+    Dangling { topic: TypedUuid<Topic>, guid: Guid },
 }
 
 impl From<BcfError> for NEVec<BcfError> {
@@ -371,6 +382,7 @@ pub fn read<R>(stream: R) -> Result<Issues, NEVec<BcfError>>
 where R: Read + Seek {
     const UPGRADED_RELEASE: &str = "2.1";
     let zip = ZipArchive::new(stream).map_err(archive_error(CENTRAL_DIRECTORY))?;
+    zip.has_duplicate_names().then(|| BcfError::Entry { entry: CENTRAL_DIRECTORY.into(), placement: Placement::Ambiguous }).map_or(Ok(()), Err)?;
     let entry_names = zip
         .file_names()
         .enumerate()
@@ -389,7 +401,7 @@ where R: Read + Seek {
         Ok(content.into_boxed_slice())
     };
     let found = required(document(&open, None, VERSION, |reader, root| reader.attribute::<Text>(root, &[], VERSION_ID)), VERSION.0).ok()?;
-    let upgraded = RefCell::<IndexMap<DocumentUuid, Document>>::default();
+    let upgraded = RefCell::<IndexMap<TypedUuid<Document>, Document>>::default();
     let upgrade = match found.as_str() {
         RELEASE => Ok(None),
         UPGRADED_RELEASE => Ok(Some(&upgraded)),
@@ -400,7 +412,7 @@ where R: Read + Seek {
         .filter(|name| name.split_once('/').is_some_and(|(_, file)| file == MARKUP.0))
         .map(|entry| {
             required(
-                document(&open, upgrade, (entry, MARKUP.1), |reader, root| reader.attribute::<TopicUuid>(root, &[TOPIC], GUID).map2(Topic::read(reader, root), |guid, topic| (guid, topic))),
+                document(&open, upgrade, (entry, MARKUP.1), |reader, root| reader.attribute::<TypedUuid<Topic>>(root, &[TOPIC], GUID).map2(Topic::read(reader, root), |guid, topic| (guid, topic))),
                 entry,
             )
         })
@@ -516,9 +528,7 @@ where W: Write + Seek {
         });
     predefined.values().any(|values| !values.is_empty()).then(|| stored(&store, EXTENSIONS, |writer, root| predefined.write(writer, root))).transpose()?;
     project.iter().try_for_each(|info| stored(&store, PROJECT_INFO, |writer, root| writer.element(root, &[], PROJECT, info)))?;
-    (!documents.is_empty())
-        .then(|| directory(DOCUMENTS).and_then(|()| stored(&store, DOCUMENT_INFO, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents))))
-        .transpose()?;
+    (!documents.is_empty()).then(|| directory(DOCUMENTS).and_then(|()| stored(&store, DOCUMENT_INFO, |writer, root| writer.keyed(root, &[DOCUMENTS], DOCUMENT, None, documents)))).transpose()?;
     topics.iter().try_for_each(|(guid, topic)| {
         let folder = guid.to_string();
         directory(&folder)?;
@@ -548,7 +558,7 @@ where F: FnMut(Topic, Topic) -> Topic {
 
 // --- [NAMES]
 
-fn document_entry(guid: DocumentUuid) -> String { format!("{DOCUMENTS}/{guid}") }
+fn document_entry(guid: TypedUuid<Document>) -> String { format!("{DOCUMENTS}/{guid}") }
 
 const fn names(kind: Extension) -> [&'static str; 2] {
     match kind {

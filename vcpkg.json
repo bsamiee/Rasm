@@ -13,7 +13,8 @@
     "benchmark": {
       "description": "Microbenchmark runner and statistical counters for C++ targets",
       "dependencies": [
-        "benchmark"
+        "benchmark",
+        "magic-enum"
       ]
     },
     "boost-container": {

@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Rasm.Rhino.Render.Settings;
+using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -267,7 +267,29 @@ public static partial class Scene {
                     doc.AnimationProperties = animation;
                 }
 
-                Require(doc.SaveAs(scene), "Could not save the scratch scene");
+                Command.EndCommand += SceneSaved;
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_-SaveAs \"{scene}\" _Enter", echo: true), "Rhino refused the save macro");
+            } catch (Exception error) when (HostFailure(error)) {
+                Published(error.ToString());
+            }
+        }
+
+        void SceneSaved(object? sender, CommandEventArgs args) {
+            if (args.CommandEnglishName is not nameof(RhinoDoc.SaveAs))
+                return;
+            Command.EndCommand -= SceneSaved;
+            if (args.CommandResult is not Result.Success) {
+                Published($"Rhino returned {args.CommandResult} saving {scene}.");
+                return;
+            }
+
+            RhinoApp.Idle += Send;
+        }
+
+        void Send(object? sender, EventArgs args) {
+            RhinoApp.Idle -= Send;
+            try {
+                RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing saved scratch document");
                 Require(File.Exists(scene) && !string.IsNullOrEmpty(doc.Path)
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;

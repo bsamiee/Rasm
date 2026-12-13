@@ -111,7 +111,7 @@ GPU clock state decides `gpu_ns` as much as the kernel does:
 
 Dead work and correctness:
 - GPU drivers run every encoded dispatch, so elimination risk sits in the encoding: a zero grid, an early return, a failed pipeline, or a cache hit
-- Cases read output after the measured loop and require finite, non-uniform pixels matching the warmup digest (`DigestValidator`, `verify_oracle`)
+- Cases read output after the measured loop and require finite, non-uniform pixels matching the warmup digest (`DigestValidator`, `verify_oracle`). The .NET local tone pass checks each channel because parallel sums in the tone grid can round differently. Alpha must match exactly and each RGB channel must satisfy `abs(actual - expected) <= 1e-5 * max(1, abs(expected))`
 - Command buffer status `Completed` or a nil feedback `error`, a nonzero start, and an end at or past the start hold for every sample
 
 Samples come from per-iteration GPU intervals:
@@ -269,22 +269,7 @@ Benchmark("ComputeEffect.encode", configuration: mode.configuration(tags: ["effe
 
 `Surface.warmed` compiles pipelines, requests residency, builds alternating source frames, and submits until `gpu_ns` windows agree; `render` submits through `FrameRing` and awaits the `GPUCommitMetrics` of the commit before it, and `next` alternates frames. `measureGPU(from:to:)` is the `BenchmarkSupport` extension recording `(to - from) * 1e9` rounded as `gpu_ns`, so it takes host seconds and neither support package depends on `Rendering`. `mode`, `effect`, `label`, `resolution`, `width`, and `height` come from the enclosing registration.
 
-.NET cases pick their input inside the benchmark body, keeping BenchmarkDotNet's pilot stage and back-to-back invocations:
-
-```csharp
-[BenchmarkCategory("Metal", "Denoiser")]
-public class DenoiserBenchmarks : MetalFixtureBenchmarks {
-    [ParamsAllValues] public DenoiseWorkload Workload { get; init; }
-
-    [GlobalSetup] public void PrepareAovs() => Prepare(MetalPassFixture.Alternating(Workload.Extent(), Workload.Pass(), seeds: [231u, 232u]));
-
-    [Benchmark] public MTLCommandBufferStatus DenoiseGuidedHdr() => Fixture.RunNext();
-
-    [GlobalCleanup] public void Cleanup() => VerifyAndDispose();
-}
-```
-
-`MetalPassFixture.Alternating` builds one frame per seed, warms the pass, and records each digest, `RunNext` runs the next frame and reports its command buffers to `MetalGpuDiagnoser`, and `Extent` and `Pass` map a workload to its frame size and `PixelPass`.
+.NET cases prepare their inputs in `FramePassBenchmarks.Start`. The [frame ring](../../tests/benchmarks/dotnet/graphics/Rasm.Metal/MetalFixtures.cs) primes the cache before recording each frame's output and command buffer segments. `Submit` advances the ring inside the benchmark body so BenchmarkDotNet can run consecutive invocations. `Verify` waits for the last submission and checks each output before releasing the textures.
 
 Anti-patterns:
 

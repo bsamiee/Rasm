@@ -1,6 +1,7 @@
 use core::future::ready;
 use core::hint::black_box;
 
+use cavalier_contours::static_aabb2d_index::{Control, StaticAABB2DIndexBuilder};
 use clap::Parser;
 use tokio::sync::watch;
 
@@ -43,4 +44,20 @@ fn main() {
     let selected;
     selected = previous.max(total);
     black_box((selected, changed, projected, mapped));
+
+    let mut bounds = StaticAABB2DIndexBuilder::new(2);
+    bounds.add(1.0_f64, 0.0, 1.0, 0.0);
+    bounds.add(3.0, 0.0, 3.0, 0.0);
+    let index = bounds.build().unwrap_or_else(|failure| panic!("{failure}"));
+    let mut nearest = f64::INFINITY;
+    let mut visited = 0_usize;
+    let outcome = index.visit_neighbors(0.0, 0.0, &mut |_, squared| match squared {
+        beyond if beyond > nearest => Control::Break(nearest),
+        distance => {
+            nearest = distance;
+            visited = visited.strict_add(1); //~ statement_control_flow `visited` is reassigned
+            Control::Continue
+        }
+    });
+    black_box((outcome, visited));
 }

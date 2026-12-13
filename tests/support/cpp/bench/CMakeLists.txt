@@ -7,11 +7,12 @@ project(rasm-bench LANGUAGES CXX)
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_package(benchmark CONFIG REQUIRED GLOBAL)
+find_package(magic_enum CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-bench STATIC allocation_tracker.cpp barriers.cpp pmu_counters.cpp)
-target_link_libraries(rasm-bench PUBLIC benchmark::benchmark)
+target_link_libraries(rasm-bench PUBLIC benchmark::benchmark PRIVATE magic_enum::magic_enum)
 
 if(APPLE)
     enable_language(OBJCXX)

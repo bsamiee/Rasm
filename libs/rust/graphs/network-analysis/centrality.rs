@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use petgraph::Direction::{self, Incoming, Outgoing};
 use petgraph::EdgeType;
 use petgraph::graph::Graph;
-use petgraph::visit::{EdgeRef as _, IntoEdgesDirected, Reversed};
+use petgraph::visit::{IntoEdgesDirected, Reversed};
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustworkx_core::centrality::{eigenvector_centrality, katz_centrality};
 use typed_floats::tf64::{PositiveFinite, StrictlyPositiveFinite};
@@ -52,30 +52,30 @@ where
         (true, _) | (false, false) => 1.0,
     };
     let blank = || vec![Centrality::default(); graph.node_bound()];
-    let pass = |(mut total, mut dependency): (Vec<Centrality>, Vec<f64>), &origin: &G::NodeId| {
-        let tree = search(graph, origin, &cost, &extent, catchment);
+    let pass = |(mut total, mut dependency): (Vec<Centrality>, Vec<(f64, f64)>), &origin: &G::NodeId| {
+        let tree = search(graph, origin, &cost, &extent, drop, catchment);
         dependency.clear();
-        dependency.resize(tree.len(), 0.0);
-        let own = tree.iter().enumerate().skip(1).rev().fold(Centrality::default(), |own, (position, (&node, reached))| {
+        dependency.resize(tree.labels.len(), (0.0, 0.0));
+        let own = tree.destinations().skip(1).fold(Centrality::default(), |own, (node, distance, arrivals)| {
             let weight = held(node);
-            let carried = weight.mul_add(counted(node), dependency[position]);
-            reached.predecessors.iter().filter_map(|edge| {
-                tree.get_full(&match (edge.source(), edge.target()) {
-                    (source, target) if source == node => target,
-                    (source, _) => source,
-                })
-            }).for_each(|(index, _, before)| {
-                let share = &mut dependency[index];
-                *share = (before.paths / reached.paths).mul_add(carried, *share);
+            let pair = weight * counted(node);
+            let paths = arrivals.clone().map(|index| tree.labels[index].1.paths).sum::<f64>();
+            arrivals.for_each(|index| {
+                dependency[index].0 = pair * (tree.labels[index].1.paths / paths);
             });
-            own + Centrality { reach: weight, farness: weight * reached.distance, gravity: weight * decay(reached.distance), ..Centrality::default() }
+            own + Centrality { reach: weight, farness: weight * distance, gravity: weight * decay(distance), ..Centrality::default() }
         });
         let carrier = held(origin);
-        iter::once((origin, own))
-            .chain(tree.keys().zip(dependency.iter().copied()).skip(1).map(|(&node, share)| (node, Centrality { betweenness: carrier * share, ..Centrality::default() })))
-            .for_each(|(node, part)| {
-                total[graph.to_index(node)] += part;
+        tree.labels.iter().enumerate().skip(1).rev().for_each(|(position, (node, reached))| {
+            let (endpoint, subsequent) = dependency[position];
+            reached.predecessors.iter().for_each(|&(index, ())| {
+                let share = &mut dependency[index].1;
+                *share = (tree.labels[index].1.paths / reached.paths).mul_add(endpoint + subsequent, *share);
             });
+            let between = &mut total[graph.to_index(*node)].betweenness;
+            *between = carrier.mul_add(subsequent, *between);
+        });
+        total[graph.to_index(origin)] += own;
         (total, dependency)
     };
     let total = origins.par_iter().fold(|| (blank(), Vec::new()), pass).map(|(total, _)| total).reduce(blank, |mut total, other| {

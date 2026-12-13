@@ -9,16 +9,16 @@ from types import MappingProxyType
 from typing import Final, Protocol, Self, TypeIs
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, identity, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Fault, Faults, merge, Outcome, Owner, Reason, transfer, Tree
 
 from .._lifecycle.reports import Refusal
 from .descriptors import Descriptor, effective, LEADING, sequenced, Value
-from .paths import defined, id_path, Native, NativeOwner, rna, rna_definition, RnaPath, Struct, struct_at
+from .paths import defined, id_path, is_collection, Native, NativeOwner, rna, rna_definition, RnaPath, Struct, struct_at
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -44,8 +44,8 @@ class _Elements(Protocol):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _ADDED: Final[Mapping[type[Struct], Callable[[_Elements, Mapping[str, object]], object]]] = MappingProxyType({
-    bpy.types.CurveMapPoint: lambda items, values: items.new(*np.asarray(values["location"], dtype=np.float64)),
-    bpy.types.CurveProfilePoint: lambda items, values: items.add(*np.asarray(values["location"], dtype=np.float64)),
+    bpy.types.CurveMapPoint: lambda items, values: items.new(*numpy.asarray(values["location"], dtype=numpy.float64)),
+    bpy.types.CurveProfilePoint: lambda items, values: items.add(*numpy.asarray(values["location"], dtype=numpy.float64)),
     bpy.types.ColorRampElement: lambda items, values: items.new(values["position"]),
     bpy.types.FreestyleLineSet: lambda items, values: items.new(str(values.get("name", "LineSet"))),
 })
@@ -134,7 +134,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
             Snapshot, refused fault for a removed struct.
         """
 
-        def stored(descriptor: Descriptor, struct: Native, _: frozenset[tuple[int, str]], _compound: Option[Tree[Value, RnaPath, RnaPath]]) -> Option[Value]:
+        def stored(descriptor: Descriptor, struct: Native, _compound: Option[Tree[Value, RnaPath, RnaPath]]) -> Option[Value]:
             match descriptor.prop, descriptor.read(struct):
                 case bpy.types.EnumProperty(is_enum_flag=False), "":
                     return NOTHING
@@ -155,7 +155,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         """Writes snapshot to owner in host order."""
         match rna_definition(owner).identifier:
             case self.struct:
-                return applied_tree(owner, self.tree, lambda _, value: value)
+                return applied_tree(owner, self.tree, identity)
             case identifier:
                 return Applied.refused(Fault.of(Reason.OUTSIDE, owner, self.struct, member=identifier))
 
@@ -267,7 +267,7 @@ class Capture[W]:
     def __init__(
         self,
         owner: Native,
-        read: Callable[[Descriptor, Native, frozenset[tuple[int, str]], Option[Tree[W, RnaPath, RnaPath]]], Option[W]],
+        read: Callable[[Descriptor, Native, Option[Tree[W, RnaPath, RnaPath]]], Option[W]],
         selection: Option[tuple[Descriptor, ...]] = NOTHING,
         *,
         prior: Option[Tree[W, RnaPath, RnaPath]] = NOTHING,
@@ -281,7 +281,7 @@ class Capture[W]:
 
         Args:
             owner: Struct the capture started from, root of native references.
-            read: Value of one member from its descriptor, holder, enclosing addresses, and expanded compound tree, Nothing to leave it out.
+            read: Value of one member from its descriptor, holder, and expanded compound tree, Nothing to leave it out.
             selection: Members to capture, every saved member when Nothing.
             prior: Tree whose values the walk keeps.
             native: Whether the walk holds compounds whole and keys top-level rows by ID session.
@@ -328,15 +328,19 @@ class Capture[W]:
 
     def _read(self, descriptor: Descriptor, struct: Native, inside: frozenset[tuple[int, str]], values: list[W]) -> _Walk:
         """Expands native compounds before reading one member into values."""
-        enclosing = self.enclosing | inside
         compound: Option[Tree[W, RnaPath, RnaPath]] = NOTHING
         if self.native and descriptor.compound:
             trees: list[Tree[W, RnaPath, RnaPath]] = []
             yield Capture(
-                self.owner, self.read, nested=Some((struct, Descriptor(root=type(struct), prop=descriptor.prop), enclosing)), owned=self.owned, valued=Some(self.valued), inactive=self.inactive
+                self.owner,
+                self.read,
+                nested=Some((struct, Descriptor(root=type(struct), prop=descriptor.prop), self.enclosing | inside)),
+                owned=self.owned,
+                valued=Some(self.valued),
+                inactive=self.inactive,
             ).captured(trees)
             compound = Some(trees[0])
-        values.extend(self.read(descriptor, struct, enclosing, compound).to_list())
+        values.extend(self.read(descriptor, struct, compound).to_list())
 
     def _branched(self, struct: Native, key: RnaPath, prop: bpy.types.Property, inside: frozenset[tuple[int, str]], keys: list[RnaPath]) -> _Walk:
         """Appends pointer or collection child keys in native order."""
@@ -396,7 +400,7 @@ class Capture[W]:
             self._picked(Descriptor(root=type(self.source), owner=path, prop=descriptor.prop, coordinates=at), inside, [])
             for descriptor in members
             if self.arrayed(descriptor.prop, previous)
-            for at in np.ndindex(*Descriptor.dimensions(descriptor.prop))
+            for at in numpy.ndindex(*Descriptor.dimensions(descriptor.prop))
         )
         keys.append(key)
 
@@ -405,7 +409,7 @@ class Capture[W]:
         if (struct := descriptor.owner_of(self.source, inactive=self.inactive).to_optional()) is None:
             return
         inside = above | {self.address(struct)}
-        if self.native and self.expanded.is_none() and isinstance(self.source, bpy.types.bpy_struct) and isinstance(struct, bpy.types.bpy_struct):
+        if self.native and self.expanded.is_none() and not is_collection(self.source) and not is_collection(struct):
             enclosing = (
                 Descriptor(root=type(self.source), owner=at[len(base) :], prop=found.prop)
                 for base, path in id_path(self.source).map2(lambda base, own: (base, (*own, descriptor.prop.identifier)), id_path(struct)).to_list()
@@ -430,7 +434,7 @@ class Capture[W]:
                 keys.append(key)
                 return
             if not descriptor.coordinates and self.arrayed(descriptor.prop, values):
-                yield from (self._picked(copy.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in np.ndindex(*Descriptor.dimensions(descriptor.prop)))
+                yield from (self._picked(copy.replace(descriptor, coordinates=coordinates), above, keys) for coordinates in numpy.ndindex(*Descriptor.dimensions(descriptor.prop)))
                 return
             read: list[W] = []
             yield self._read(descriptor, struct, inside, read)
@@ -499,20 +503,23 @@ def _walk(steps: _Walk) -> None:
 
 def referenced(owner: Native, struct: Native, path: RnaPath) -> NativeOwner:
     """Returns struct as its ID and path, a collection through owner's ID path, else struct itself under an empty path."""
-    match struct, owner:
-        case bpy.types.bpy_struct(id_data=bpy.types.ID() as block), _:
-            found = id_path(struct).map(lambda at: (block, at))
-        case bpy.types.bpy_prop_collection(), bpy.types.bpy_struct(id_data=bpy.types.ID() as block):
-            found = id_path(owner).map(lambda at: (block, (*at, *path)))
+    source, suffix = (owner, path) if is_collection(struct) else (struct, ())
+    match source:
+        case bpy.types.bpy_struct(id_data=bpy.types.ID() as block):
+            return id_path(source).map(lambda at: (block, (*at, *suffix))).default_value((struct, ()))
         case _:
-            found = NOTHING
-    return found.default_value((struct, ()))
+            return struct, ()
 
 
 # --- [WRITES]
 
 
-def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[Descriptor, W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
+def is_compound[W](value: Value | Struct | Tree[W, RnaPath, RnaPath], /) -> TypeIs[Tree[W, RnaPath, RnaPath]]:
+    """Distinguishes a captured subtree from the scalar or struct held at a leaf."""
+    return isinstance(value, Tree)
+
+
+def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
     """Writes stored or native values in host order, every write, resize, and skip reported once.
 
     `LEADING` members go first across every owner, then each root writes its members, resizes its collections, and descends.
@@ -548,11 +555,12 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                     return struct
 
         def member(struct: Native, key: RnaPath, descriptor: Descriptor, value: W, answers: list[Applied]) -> _Walk:
-            match projected(descriptor, value):
-                case Tree() as desired:
-                    yield application(current(struct), desired, answers)
-                case desired:
-                    answers.append(Applied.reported((*key, *descriptor.path), descriptor.write(current(struct), desired)))
+            desired = projected(value)
+            holder = current(struct)
+            if is_compound(desired):
+                yield application(holder, desired, answers)
+            else:
+                answers.append(Applied.reported((*key, *descriptor.path), descriptor.write(holder, desired)))
 
         @catch(exception=RuntimeError)
         def changed(
@@ -570,12 +578,7 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
                 return Applied()
             held = rna_definition(fixed).properties
             rows = tuple(
-                {
-                    identifier: projected(Descriptor(root=type(fixed), prop=held[identifier]), value)
-                    for name, value in values[at].items()
-                    for identifier in name[:1]
-                    if len(name) == 1 and isinstance(identifier, str) and identifier in held
-                }
+                {identifier: projected(value) for name, value in values[at].items() for identifier in name[:1] if len(name) == 1 and isinstance(identifier, str) and identifier in held}
                 for at in collection.children
             )
             items = getattr(struct, prop.identifier)

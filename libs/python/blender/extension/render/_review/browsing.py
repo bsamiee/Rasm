@@ -9,15 +9,15 @@ from typing import Annotated, ClassVar
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.imaging.color.processors import converted_image, DisplayView
 from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.images import ImageFile
-from rasm.records import ContentHash, Deleted, diff, Edit, Fault, Inserted, Moved, Outcome, paired, Reason, Reparametrized
+from rasm.records import ContentHash, Deleted, diff, Edit, Fault, Inserted, Moved, Outcome, paired, Reason
 
 from ...commands.invocations import Popup
 from ...commands.operators import Answer, answered, Call, called, Done, Empty, Operator
@@ -166,7 +166,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def side(
         self, identity: Identity, context: bpy.types.Context, baseline: Baseline, shown: tuple[bpy.types.Image, ImageFile, CompletedRender]
-    ) -> Outcome[tuple[npt.NDArray[np.float32], str, str, DisplayView]]:
+    ) -> Outcome[tuple[NDArray[numpy.float32], str, str, DisplayView]]:
         """Returns the projected baseline and the selected OCIO view forming the shown buffer."""
         config = PyOpenColorIO.GetCurrentConfig()
         view = Some(shown[1].header.get_string_attribute("view")).filter(bool)
@@ -214,7 +214,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Compares the shown frame with its baseline in the editor's display encoding."""
         config = PyOpenColorIO.GetCurrentConfig()
 
-        def compared(side: tuple[npt.NDArray[np.float32], str, str, DisplayView]) -> Outcome[Comparison]:
+        def compared(side: tuple[NDArray[numpy.float32], str, str, DisplayView]) -> Outcome[Comparison]:
             before, _, _, view = side
             output = view.display_colorspace(config).or_else_with(lambda: view.colorspace(config).filter(lambda space: not space.isData()))
             colorspace = output.to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{view.display}/{view.view}"))
@@ -278,16 +278,17 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def compare_settings(self, call: Call[Empty]) -> Outcome[Answer]:
         """Report settings changed since stored render."""
 
-        def noted[V](edit: Edit[V, RnaPath, RnaPath]) -> str:
+        def noted(edit: Edit[Value, RnaPath, RnaPath]) -> str:
             match edit:
-                case Reparametrized(key=key, before=before, after=after):
-                    return f"{rna(key)} changed {', '.join(sorted(map(rna, before.keys() | after.keys())))}"
                 case Inserted(key=key):
                     return f"{rna(key)} added"
                 case Deleted(key=key):
                     return f"{rna(key)} removed"
                 case Moved(key=key):
                     return f"{rna(key)} moved"
+                case changed:
+                    paths = frozenset(changed.before).union(changed.after)
+                    return f"{rna(changed.key)} changed {', '.join(sorted(map(rna, paths)))}"
 
         return (
             self

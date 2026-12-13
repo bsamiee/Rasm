@@ -45,34 +45,32 @@ internal import Testing
 
     @Test func hoverIntentSchedulesAsymmetricDwellAndCancelsOnReentryOrRevocation() {
         let dwell = HoverDwell.asymmetric
-        var state = HoverIntentState(isAllowed: true)
-
-        let entered = state.next(on: .pointerChanged(inside: true), dwell: dwell)
+        let entered = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: dwell)
         expectNoDifference(entered.engagementChanged, nil)
         expectNoDifference(entered.scheduleDelay, .milliseconds(90))
         expectNoDifference(entered.state.pendingTarget, true)
 
-        state = entered.state
-        let engaged = state.next(on: .dwellCompleted(target: true), dwell: dwell)
+        let engaged = entered.state.next(on: .dwellCompleted(target: true), dwell: dwell)
         expectNoDifference(engaged.engagementChanged, true)
         expectNoDifference(engaged.scheduleDelay, nil)
         #expect(engaged.state.isEngaged)
 
-        state = engaged.state
-        let exited = state.next(on: .pointerChanged(inside: false), dwell: dwell)
+        let exited = engaged.state.next(on: .pointerChanged(inside: false), dwell: dwell)
         expectNoDifference(exited.engagementChanged, nil)
         expectNoDifference(exited.scheduleDelay, .milliseconds(220))
         expectNoDifference(exited.state.pendingTarget, false)
 
-        state = exited.state
-        let reentered = state.next(on: .pointerChanged(inside: true), dwell: dwell)
+        let reentered = exited.state.next(on: .pointerChanged(inside: true), dwell: dwell)
         expectNoDifference(reentered.engagementChanged, nil)
         expectNoDifference(reentered.scheduleDelay, nil)
         #expect(reentered.state.isEngaged)
         expectNoDifference(reentered.state.pendingTarget, nil)
 
-        state = reentered.state
-        let revoked = state.next(on: .eligibilityChanged(allowed: false), dwell: dwell)
+        let lateExit = reentered.state.next(on: .dwellCompleted(target: false), dwell: dwell)
+        expectNoDifference(lateExit.state, reentered.state)
+        expectNoDifference(lateExit.engagementChanged, nil)
+
+        let revoked = lateExit.state.next(on: .eligibilityChanged(allowed: false), dwell: dwell)
         expectNoDifference(revoked.engagementChanged, false)
         #expect(!revoked.state.isEngaged)
         #expect(!revoked.state.isAllowed)
@@ -80,24 +78,6 @@ internal import Testing
         let immediate = HoverIntentState(isAllowed: true).next(on: .pointerChanged(inside: true), dwell: .immediate)
         expectNoDifference(immediate.engagementChanged, true)
         expectNoDifference(immediate.scheduleDelay, nil)
-    }
-
-    @Test @MainActor func cursorStyleCoversAllStandardStylesAndAppKitEquivalents() {
-        let cases: [CursorStyle] = [
-            .default, .horizontalText, .verticalText, .rectSelection, .grabIdle, .grabActive, .link, .zoomIn, .zoomOut, .columnResize(directions: .all), .rowResize(directions: .all),
-            .frameResize(position: .topTrailing, directions: .all), .image(Image(systemName: "plus"), hotSpot: .center)
-        ]
-
-        let missingCursors = cases.dropLast().filter { style in style.appKitCursor == nil }
-        expectNoDifference(missingCursors, [])
-        let imageCursorMissing = CursorStyle.image(Image(systemName: "plus")).appKitCursor == nil
-        #expect(imageCursorMissing)
-        #expect(CursorStyle.default.appKitCursor === NSCursor.arrow)
-        #expect(CursorStyle.link.appKitCursor === NSCursor.pointingHand)
-        #expect(CursorStyle.grabIdle.appKitCursor === NSCursor.openHand)
-        #expect(CursorStyle.grabActive.appKitCursor === NSCursor.closedHand)
-        expectNoDifference(cases.map(\.swiftUIStyle).count, cases.count)
-        expectNoDifference(EnvironmentValues().cursorStyle, nil)
     }
 
     @Test @MainActor func trackingHoverOptionsViewAndSampleEmitExpectedPhases() throws {

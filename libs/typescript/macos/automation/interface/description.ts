@@ -1,5 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, flow, HashMap, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, flow, HashMap, Iterable, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
 import { AutomationError } from '#/errors';
@@ -204,7 +204,9 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                     onUndefined: Effect.fnUntraced(function* () {
                         const exits = yield* Effect.forEach(sources, (source) => Effect.exit(source.describe({})), { concurrency: 'unbounded' });
                         yield* Exit.asVoidAll(exits);
-                        return InterfaceDescription.make(Struct.makeReducer<InterfaceDescription>({ containers: Array.getReadonlyReducerConcat(), pointer: overlay }, { omitKeyWhen: Predicate.isUndefined }).combineAll(Array.filterMap(exits, Exit.filterValue)));
+                        const descriptions = Array.filterMap(exits, Exit.filterValue);
+                        const pointer = overlay.combineAll(Iterable.map(descriptions, Struct.get('pointer')));
+                        return InterfaceDescription.make({ containers: Array.flatMap(descriptions, Struct.get('containers')), ...UndefinedOr.map(pointer, (held) => ({ pointer: held })) });
                     }),
                 }),
             operate: (payload) => Effect.flatMap(owner(payload.locator), (source) => source.operate(payload)),

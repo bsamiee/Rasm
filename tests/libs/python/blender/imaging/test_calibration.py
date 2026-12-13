@@ -3,7 +3,7 @@
 import math
 
 from expression import NOTHING
-import numpy as np
+import numpy
 import PyOpenColorIO
 import pytest
 
@@ -23,11 +23,11 @@ from rasm.testing import refused, settled
 def test_published_charts_provide_24_positive_patches_with_monotonic_gray_ramp(ocio_config: PyOpenColorIO.Config, chart: PublishedChart) -> None:
     """ColorChecker Classic and SpyderCheckr 24 have 6x4 grids, neutral index 21, and monotonic gray ramps."""
     assert (tuple(chart.shape), chart.neutral) == ((6, 4), 21)
-    rgb = np.array(settled(chart.values(ocio_config, REC709_SCENE)), dtype=np.float64)
+    rgb = numpy.array(settled(chart.values(ocio_config, REC709_SCENE)), dtype=numpy.float64)
     assert rgb.shape == (24, 3)
-    assert np.isfinite(rgb).all()
+    assert numpy.isfinite(rgb).all()
     grays = rgb[18:24].mean(axis=1)
-    assert np.all(np.diff(grays) < 0.0)
+    assert numpy.all(numpy.diff(grays) < 0.0)
     assert 0.15 <= grays[3] <= 0.22
 
 
@@ -58,28 +58,28 @@ def test_chart_placement_findings_detect_reversed_skewed_wide_and_clipped_geomet
 
 def test_chart_placement_means_recovers_exact_patch_colors_from_perspective_warped_chart(ocio_config: PyOpenColorIO.Config) -> None:
     """Synthetic perspective-warped 24-patch chart recovers every patch RGB mean accurately."""
-    truth = np.array(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=np.float32)
+    truth = numpy.array(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=numpy.float32)
     quad = Quad(corners=((0.18, 0.86), (0.82, 0.80), (0.90, 0.18), (0.12, 0.24)))
     (homography,) = settled(Homography.of(quad)).to_list()
 
     height, width = 240, 320
-    s = (np.arange(width, dtype=np.float64) + 0.5) / width
-    t = 1.0 - (np.arange(height, dtype=np.float64) + 0.5) / height
-    uv = homography.to_plane(np.stack((*np.meshgrid(s, t), np.ones((height, width))), axis=-1))
-    inside = (uv[..., 2] > 0.0) & np.all((uv[..., :2] >= 0.0) & (uv[..., :2] < 1.0), axis=-1)
-    col, row = np.moveaxis(np.floor(uv[..., :2] * [6, -4] + [0, 4]).astype(np.intp), -1, 0)
-    plane = np.zeros((height, width, 4), dtype=np.float32)
-    plane[inside] = np.column_stack((truth[6 * np.clip(row[inside], 0, 3) + col[inside]], np.ones(np.count_nonzero(inside))))
+    s = (numpy.arange(width, dtype=numpy.float64) + 0.5) / width
+    t = 1.0 - (numpy.arange(height, dtype=numpy.float64) + 0.5) / height
+    uv = homography.to_plane(numpy.stack((*numpy.meshgrid(s, t), numpy.ones((height, width))), axis=-1))
+    inside = (uv[..., 2] > 0.0) & numpy.all((uv[..., :2] >= 0.0) & (uv[..., :2] < 1.0), axis=-1)
+    col, row = numpy.moveaxis(numpy.floor(uv[..., :2] * [6, -4] + [0, 4]).astype(numpy.intp), -1, 0)
+    plane = numpy.zeros((height, width, 4), dtype=numpy.float32)
+    plane[inside] = numpy.column_stack((truth[6 * numpy.clip(row[inside], 0, 3) + col[inside]], numpy.ones(numpy.count_nonzero(inside))))
 
     placement = ChartPlacement(chart=PublishedChart.COLORCHECKER_CLASSIC, quad=quad, footprint=0.5)
     (_, measured) = settled(placement.means(plane)).to_list()[0]
-    np.testing.assert_allclose(measured, truth, atol=2e-3)
+    numpy.testing.assert_allclose(measured, truth, atol=2e-3)
 
     pano_quad = Quad(corners=((0.42, 0.62), (0.58, 0.60), (0.59, 0.44), (0.43, 0.45)))
     (framed,) = ChartPlacement(quad=pano_quad).framed(0.75).to_list()
     (viewed,) = framed.viewed.to_list()
     realigned = framed.realigned(viewed)
-    np.testing.assert_allclose(realigned.quad.samples, pano_quad.samples, atol=1e-10)
+    numpy.testing.assert_allclose(realigned.quad.samples, pano_quad.samples, atol=1e-10)
 
 
 # --- [CALIBRATION]
@@ -87,21 +87,21 @@ def test_chart_placement_means_recovers_exact_patch_colors_from_perspective_warp
 
 def test_calibration_fit_recovers_exact_matrix_inverts_normalizes_and_refuses_singular_or_ill_conditioned(ocio_config: PyOpenColorIO.Config) -> None:
     """Cheung 2004 recovers known 3x3 color matrices, inverts and factors exposure, and refuses degenerate fits."""
-    reference = np.array(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=np.float64)
-    truth = np.array([[1.15, -0.08, 0.03], [0.05, 0.92, 0.04], [-0.02, 0.07, 1.08]], dtype=np.float64)
-    measured = reference @ np.linalg.inv(truth).T
+    reference = numpy.array(settled(PublishedChart.COLORCHECKER_CLASSIC.values(ocio_config, REC709_SCENE)), dtype=numpy.float64)
+    truth = numpy.array([[1.15, -0.08, 0.03], [0.05, 0.92, 0.04], [-0.02, 0.07, 1.08]], dtype=numpy.float64)
+    measured = reference @ numpy.linalg.inv(truth).T
     pairs = tuple((tuple(m.tolist()), tuple(r.tolist())) for m, r in zip(measured, reference))
 
     fit = settled(Calibration.fit(pairs))
-    np.testing.assert_allclose(fit.color_matrix, truth, atol=1e-9)
-    np.testing.assert_allclose(np.array(fit.inverted.color_matrix) @ np.array(fit.color_matrix), np.eye(3), atol=1e-11)
+    numpy.testing.assert_allclose(fit.color_matrix, truth, atol=1e-9)
+    numpy.testing.assert_allclose(numpy.array(fit.inverted.color_matrix) @ numpy.array(fit.color_matrix), numpy.eye(3), atol=1e-11)
     assert fit.inverted.exposure == -fit.exposure
 
-    np.testing.assert_allclose(settled(converted(ocio_config, fit.transform, measured.astype(np.float32))), reference, atol=1e-5)
+    numpy.testing.assert_allclose(settled(converted(ocio_config, fit.transform, measured.astype(numpy.float32))), reference, atol=1e-5)
 
     (norm,) = settled(fit.normalized((0.2, 0.2, 0.2), (0.8, 0.8, 0.8), ocio_config)).to_list()
     assert norm.exposure == pytest.approx(2.0, abs=1e-12)
-    np.testing.assert_allclose(norm.matrix, np.array(fit.color_matrix) * 0.25, atol=1e-12)
+    numpy.testing.assert_allclose(norm.matrix, numpy.array(fit.color_matrix) * 0.25, atol=1e-12)
     assert settled(fit.normalized((0.0, 0.0, 0.0), (0.5, 0.5, 0.5), ocio_config)) is NOTHING
 
     degenerate = (((1.0, 0.0, 0.0), (0.5, 0.5, 0.5)), ((0.0, 1.0, 0.0), (0.5, 0.5, 0.5)), ((0.0, 0.0, 1.0), (0.5, 0.5, 0.5)))
@@ -115,8 +115,8 @@ def test_converted_colors_matches_ocio_and_refuses_overflow(ocio_config: PyOpenC
     """converted_colors transforms finite rows accurately and refuses float32 overflow."""
     rows = ((0.5, 0.25, 0.125), (0.18, 0.18, 0.18))
     converted_rows = settled(converted_colors(ocio_config, REC709_SCENE, "ACEScg", rows))
-    expected = np.array(rows, dtype=np.float32)
+    expected = numpy.array(rows, dtype=numpy.float32)
     ocio_config.getProcessor(REC709_SCENE, "ACEScg").getDefaultCPUProcessor().applyRGB(expected)
-    np.testing.assert_allclose(converted_rows, expected, atol=1e-6)
+    numpy.testing.assert_allclose(converted_rows, expected, atol=1e-6)
 
     assert len(refused(converted_colors(ocio_config, REC709_SCENE, "ACEScg", ((1e300, 0.0, 0.0),)), Reason.FAILED)) == 1

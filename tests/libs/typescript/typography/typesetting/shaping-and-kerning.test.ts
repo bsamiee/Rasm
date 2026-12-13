@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assert, describe, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
+import { SyntheticFont } from '@rasm/testing/typography/synthetic-font';
 import { Face } from '@rasm/typography/font/face';
 import { OpticalKerning } from '@rasm/typography/kerning/optical';
 import { Outline } from '@rasm/typography/shaping/outline';
@@ -11,7 +12,6 @@ import { Span } from '@rasm/typography/text/span';
 import { Point } from '@rasm/vector/primitives/point';
 import { Effect, Layer, Option, Schema, Stream } from 'effect';
 import { Digest } from 'effect/crypto';
-import { SyntheticFont } from '#/synthetic-font';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

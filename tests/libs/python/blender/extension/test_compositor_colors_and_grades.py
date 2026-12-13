@@ -7,8 +7,8 @@ import bpy
 from colour.models.rgb.transfer_functions.st_2084 import eotf_inverse_ST2084, eotf_ST2084
 from expression import Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import Identity
@@ -81,9 +81,9 @@ class _LutGrade(CompositorRecord, frozen=True, kw_only=True):
 def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -> None:
     """`ycc`/`from_ycc` round-trip, `nonnegative` clamps negative channels without lowering mean, `preserved` conserves channel sum, and `matrixed` matches OCIO matrix."""
     weights = (0.2126, 0.7152, 0.0722)
-    rgb = np.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2], [0.5, 0.5, 0.5]], dtype=np.float32)
-    neg_rgb = np.array([[0.6, -0.2, 0.2], [0.4, 0.3, 0.2], [-0.1, -0.2, -0.3], [0.2, 0.2, 0.2]], dtype=np.float32)
-    shaped = np.power(rgb, 1.4).astype(np.float32)
+    rgb = numpy.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2], [0.5, 0.5, 0.5]], dtype=numpy.float32)
+    neg_rgb = numpy.array([[0.6, -0.2, 0.2], [0.4, 0.3, 0.2], [-0.1, -0.2, -0.3], [0.2, 0.2, 0.2]], dtype=numpy.float32)
+    shaped = numpy.power(rgb, 1.4).astype(numpy.float32)
 
     c = column("c", bpy.types.NodeSocketVector)
     neg = column("neg", bpy.types.NodeSocketVector)
@@ -100,29 +100,29 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     red, green, blue, offset = (xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
     mat_out = matrixed(c, (red, green, blue), offset)
 
-    out_ycc, out_nn, out_pres, out_mat = settled(sampled(identity, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": np.ones(len(rgb), dtype=np.float32)}, ycc_rt, nn, pres, mat_out))
+    out_ycc, out_nn, out_pres, out_mat = settled(sampled(identity, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, ycc_rt, nn, pres, mat_out))
 
-    np.testing.assert_allclose(out_ycc, rgb, atol=1e-5)
+    numpy.testing.assert_allclose(out_ycc, rgb, atol=1e-5)
     assert float(out_nn.min()) >= -1e-6
-    np.testing.assert_allclose(out_nn[1], neg_rgb[1], atol=1e-5)
-    np.testing.assert_allclose(out_nn[2], np.zeros(3), atol=1e-5)
+    numpy.testing.assert_allclose(out_nn[1], neg_rgb[1], atol=1e-5)
+    numpy.testing.assert_allclose(out_nn[2], numpy.zeros(3), atol=1e-5)
 
-    def hue_share(values: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
-        ordered = np.sort(values, axis=-1)
+    def hue_share(values: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
+        ordered = numpy.sort(values, axis=-1)
         span = ordered[..., 2] - ordered[..., 0]
-        return np.where(span > 1e-6, (ordered[..., 1] - ordered[..., 0]) / np.where(span > 1e-6, span, 1.0), 0.0)
+        return numpy.where(span > 1e-6, (ordered[..., 1] - ordered[..., 0]) / numpy.where(span > 1e-6, span, 1.0), 0.0)
 
-    np.testing.assert_allclose(hue_share(out_pres[:3]), hue_share(rgb[:3]), atol=1e-4)
+    numpy.testing.assert_allclose(hue_share(out_pres[:3]), hue_share(rgb[:3]), atol=1e-4)
 
     ocio_mat = settled(converted(PyOpenColorIO.Config.CreateRaw(), mat_tx, rgb))
-    np.testing.assert_allclose(out_mat, ocio_mat, atol=1e-5)
+    numpy.testing.assert_allclose(out_mat, ocio_mat, atol=1e-5)
 
 
 def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(identity: Identity) -> None:
     """`grades.cdl`, `grades.primary`, `grades.gamut_compression`, `grades.st2084`, and `grades.eetf` match PyOpenColorIO and colour-science reference implementations."""
     config = PyOpenColorIO.Config.CreateRaw()
-    rgb = np.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=np.float32)
-    pos_rgb = np.array([[0.01, 0.1, 0.5], [0.001, 0.18, 1.0], [0.25, 0.75, 0.95], [0.0, 0.0, 0.0]], dtype=np.float32)
+    rgb = numpy.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=numpy.float32)
+    pos_rgb = numpy.array([[0.01, 0.1, 0.5], [0.001, 0.18, 1.0], [0.25, 0.75, 0.95], [0.0, 0.0, 0.0]], dtype=numpy.float32)
 
     c = column("c", bpy.types.NodeSocketVector)
     col_c = rgba(c["X"], c["Y"], c["Z"])
@@ -139,7 +139,7 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
 
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.2, 0.9, 1.05], offset=[0.03, -0.02, 0.01], power=[1.1, 0.95, 1.02], sat=1.15)
     cdl_tx.setStyle(PyOpenColorIO.CDL_NO_CLAMP)
-    np.testing.assert_allclose(out_cdl, settled(converted(config, cdl_tx, rgb)), atol=1e-4)
+    numpy.testing.assert_allclose(out_cdl, settled(converted(config, cdl_tx, rgb)), atol=1e-4)
 
     prim_val = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_LIN)
     prim_val.offset = PyOpenColorIO.GradingRGBM(0.02, -0.01, 0.01, 0.0)
@@ -148,29 +148,29 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     prim_val.pivot = 0.25
     prim_val.saturation = 1.1
     prim_tx = PyOpenColorIO.GradingPrimaryTransform(prim_val, PyOpenColorIO.GRADING_LIN)
-    np.testing.assert_allclose(out_prim, settled(converted(config, prim_tx, rgb)), atol=2e-4)
+    numpy.testing.assert_allclose(out_prim, settled(converted(config, prim_tx, rgb)), atol=2e-4)
 
     rgc_tx = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
-    np.testing.assert_allclose(out_rgc[:, :3], settled(converted(config, rgc_tx, rgb)), atol=2e-4)
+    numpy.testing.assert_allclose(out_rgc[:, :3], settled(converted(config, rgc_tx, rgb)), atol=2e-4)
 
-    np.testing.assert_allclose(out_pq_fwd, eotf_inverse_ST2084(pos_rgb * 10000.0).astype(np.float32), atol=1e-4)
-    np.testing.assert_allclose(out_pq_rt, pos_rgb, atol=2e-4)
-    assert np.all(np.isfinite(out_eetf))
+    numpy.testing.assert_allclose(out_pq_fwd, eotf_inverse_ST2084(pos_rgb * 10000.0).astype(numpy.float32), atol=1e-4)
+    numpy.testing.assert_allclose(out_pq_rt, pos_rgb, atol=2e-4)
+    assert numpy.all(numpy.isfinite(out_eetf))
     target_peak_code = float(eotf_inverse_ST2084(1000.0))
     assert float(out_eetf.max()) <= target_peak_code + 1e-4
     assert float(eotf_ST2084(out_eetf[2, 2])) <= 1000.5
 
 
 def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
-    eval_effect: Callable[[CompositorRecord, npt.NDArray[np.float32], Mix], npt.NDArray[np.float32]], ocio_config: PyOpenColorIO.Config
+    eval_effect: Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]], ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Real compositor execution of `logarithmic`, `hsy`, `tone`, `latticed` tetrahedral LUT, and `pointwise_color` zero-alpha preservation matches PyOpenColorIO."""
-    plane = np.array(
+    plane = numpy.array(
         [
             [[0.05, 0.18, 0.50, 1.0], [0.40, 0.20, 0.08, 0.5], [0.18, 0.18, 0.18, 1.0], [0.30, 0.12, 0.06, 0.0]],
             [[0.90, 0.30, 0.10, 1.0], [0.02, 0.08, 0.25, 1.0], [1.50, 0.80, 0.40, 1.0], [0.12, 0.24, 0.36, 0.0]],
         ],
-        dtype=np.float32,
+        dtype=numpy.float32,
     )
 
     log_rt = eval_effect(_LogRoundtrip(), plane, Mix.STRAIGHT)
@@ -182,9 +182,9 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
 
     hsy_rt = eval_effect(_HsyRoundtrip(), plane, Mix.STRAIGHT)
     assert_pixels_close(hsy_rt[:, :3, :3], plane[:, :3, :3], atol=3e-3, label="hsy-roundtrip")
-    assert_pixels_close(hsy_rt[:, 3, 3], np.zeros(2, dtype=np.float32), atol=1e-5, label="hsy-zero-alpha")
+    assert_pixels_close(hsy_rt[:, 3, 3], numpy.zeros(2, dtype=numpy.float32), atol=1e-5, label="hsy-zero-alpha")
 
-    opaque = np.concatenate([plane[..., :3], np.ones((*plane.shape[:2], 1), dtype=np.float32)], axis=-1)
+    opaque = numpy.concatenate([plane[..., :3], numpy.ones((*plane.shape[:2], 1), dtype=numpy.float32)], axis=-1)
     tone_out = eval_effect(_ToneGrade(), opaque, Mix.REPLACE)
     gt = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
     gt.blacks = PyOpenColorIO.GradingRGBMSW(1.05, 0.98, 1.0, 1.04, 0.0, 4.0)
@@ -197,16 +197,16 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
     ocio_tone = settled(converted(ocio_config, tone_tx, opaque[..., :3].reshape(-1, 3))).reshape((*opaque.shape[:2], 3))
     assert_pixels_close(tone_out[..., :3], ocio_tone, atol=3e-3, label="tone-vs-ocio")
 
-    unit_plane = np.clip(opaque, 0.0, 1.0)
+    unit_plane = numpy.clip(opaque, 0.0, 1.0)
     lut_out = eval_effect(_LutGrade(), unit_plane, Mix.REPLACE)
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
     ocio_cdl = settled(converted(ocio_config, cdl_tx, unit_plane[..., :3].reshape(-1, 3))).reshape((*unit_plane.shape[:2], 3))
     assert_pixels_close(lut_out[..., :3], ocio_cdl, atol=5e-3, label="tetrahedral-lut-vs-ocio")
 
     r_pts, g_pts, b_pts = settled(curved(ocio_config, cdl_tx, (0.0, 1.0), count=33))
-    ramp_in = np.repeat(np.linspace(0.0, 1.0, 33, dtype=np.float32)[:, None], 3, axis=-1)
+    ramp_in = numpy.repeat(numpy.linspace(0.0, 1.0, 33, dtype=numpy.float32)[:, None], 3, axis=-1)
     expected_curves = settled(converted(ocio_config, cdl_tx, ramp_in))
     for channel, pts in enumerate((r_pts, g_pts, b_pts)):
-        xs, ys = np.asarray(pts, dtype=np.float32).T
-        np.testing.assert_allclose(xs, ramp_in[:, 0], atol=1e-6)
-        np.testing.assert_allclose(ys, expected_curves[:, channel], atol=1e-4)
+        xs, ys = numpy.asarray(pts, dtype=numpy.float32).T
+        numpy.testing.assert_allclose(xs, ramp_in[:, 0], atol=1e-6)
+        numpy.testing.assert_allclose(ys, expected_curves[:, channel], atol=1e-4)

@@ -21,7 +21,7 @@ public class TitleBlockBenchmarks {
                 + Seq<TitleField>(TitleField.Custom.ProjectName, TitleField.Custom.Client, TitleField.Custom.Checker)
                 + toSeq(Range(1, Fields)).Map(static TitleField (index) => TitleField.Custom.Validated(string.Create(CultureInfo.InvariantCulture, $"Attribute {index}"), mandatory: false, TitleFormat.Text).ThrowIfFail()))
             .Take(Fields).Strict();
-        _entries = toHashMap(_fields.Map(static (field, index) => (Field: field, Filled: field.Mandatory || index % 2 is 0))
+        _entries = toHashMap(_fields.Map(static (field, index) => (Field: field, Filled: field.Mandatory || int.IsEvenInteger(index)))
             .Filter(static slot => slot.Filled)
             .Map(static slot => (slot.Field, s_entries.Find(entry => entry.Format.Equals(slot.Field.Format)).Map(static entry => entry.Text).IfNone(() => $"{slot.Field.Name} entry"))));
         Verify();

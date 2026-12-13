@@ -8,8 +8,8 @@ import struct
 from expression import NOTHING, Option
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
 import tifffile
@@ -31,9 +31,9 @@ class PixelLayer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Pixel layer in unassociated color with alpha."""
 
     name: str
-    color: npt.NDArray[Coded]
-    alpha: npt.NDArray[Coded]
-    mask: Option[npt.NDArray[Coded]] = NOTHING
+    color: NDArray[Coded]
+    alpha: NDArray[Coded]
+    mask: Option[NDArray[Coded]] = NOTHING
     mode: psdtags.PsdBlendMode = psdtags.PsdBlendMode.NORMAL
     opacity: float = 1.0
     visible: bool = True
@@ -53,7 +53,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Layers bottom first and density in pixels per meter."""
 
     layers: DocumentLayers
-    composite: npt.NDArray[Coded]
+    composite: NDArray[Coded]
     colorspace: str
     density: float
 
@@ -66,14 +66,14 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         height, width = self.composite.shape[:2]
         canvas, void = psdtags.PsdRectangle(0, 0, height, width), psdtags.PsdRectangle(0, 0, 0, 0)
         ids = (*(psdtags.PsdChannelId(index) for index in range(3)), psdtags.PsdChannelId.TRANSPARENCY_MASK)
-        empty = tuple(zip(ids, (np.zeros((0, 0), dtype=self.composite.dtype),) * 4))
+        empty = tuple(zip(ids, (numpy.zeros((0, 0), dtype=self.composite.dtype),) * 4))
 
         def record(
             name: str,
             *,
             blend: tuple[psdtags.PsdBlendMode, float],
             visible: bool,
-            channels: tuple[tuple[psdtags.PsdChannelId, npt.NDArray[Coded]], ...],
+            channels: tuple[tuple[psdtags.PsdChannelId, NDArray[Coded]], ...],
             rectangle: psdtags.PsdRectangle,
             mask: psdtags.PsdLayerMask,
             info: tuple[psdtags.PsdKeyABC, ...],
@@ -107,7 +107,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         source = psdtags.TiffImageSourceData(
             psdformat=psdtags.PsdFormat.LE32BIT,
             layers=psdtags.PsdLayers(
-                key=next(key for key, char in psdtags.PsdLayers.TYPES.items() if np.dtype(char) == self.composite.dtype),
+                key=next(key for key, char in psdtags.PsdLayers.TYPES.items() if numpy.dtype(char) == self.composite.dtype),
                 layers=[layer for node in self.layers for layer in records(node)],
                 has_transparency=True,
             ),
@@ -127,7 +127,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     planarconfig=tifffile.PLANARCONFIG.CONTIG,
                     extrasamples=(tifffile.EXTRASAMPLE.UNASSALPHA,),
                     compression=tifffile.COMPRESSION.ADOBE_DEFLATE,
-                    predictor=tifffile.PREDICTOR.HORIZONTAL if np.issubdtype(self.composite.dtype, np.integer) else tifffile.PREDICTOR.NONE,
+                    predictor=tifffile.PREDICTOR.HORIZONTAL if numpy.issubdtype(self.composite.dtype, numpy.integer) else tifffile.PREDICTOR.NONE,
                     iccprofile=pair[1].to_optional(),
                     resolution=(self.density * 0.0254, self.density * 0.0254),
                     resolutionunit=tifffile.RESUNIT.INCH,
@@ -149,7 +149,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
     exposure: Finite = 0.0
     optics: Option[Optics] = NOTHING
 
-    def written(self, path: pathlib.Path, frame: npt.NDArray[np.float32], basis: npt.NDArray[np.float64]) -> Outcome[pathlib.Path]:
+    def written(self, path: pathlib.Path, frame: NDArray[numpy.float32], basis: NDArray[numpy.float64]) -> Outcome[pathlib.Path]:
         """Writes C-contiguous `(height, width, 3)` scene-linear frame as Linear Raw DNG, `basis` the frame's linear RGB-to-XYZ D65 matrix.
 
         Returns:
@@ -157,10 +157,10 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def signed(*values: float) -> tuple[tuple[int, int], ...]:
-            bound = int(np.iinfo(np.int32).max)
+            bound = int(numpy.iinfo(numpy.int32).max)
             return tuple(fractions.Fraction(value).limit_denominator(min(bound, int(bound / abs(value)))).as_integer_ratio() if value else (0, 1) for value in values)
 
-        def tags(matrix: npt.NDArray[np.float64]) -> list[tuple[str, int, int, object, bool]]:
+        def tags(matrix: NDArray[numpy.float64]) -> list[tuple[str, int, int, object, bool]]:
             rows = (
                 ("Make", tifffile.DATATYPE.ASCII, 0, self.make),
                 ("Model", tifffile.DATATYPE.ASCII, 0, self.model),
@@ -183,7 +183,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
             return [(name, kind, count, value, True) for name, kind, count, value in rows]
 
         return (
-            catch(np.linalg.inv, exception=np.linalg.LinAlgError)(basis)
+            catch(numpy.linalg.inv, exception=numpy.linalg.LinAlgError)(basis)
             .map_error(functools.partial(Fault.of, Reason.FAILED, basis))
             .bind(
                 lambda inverse: written(
@@ -197,7 +197,7 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
                         metadata=None,
                         software=False,
                         bigtiff=False,
-                        extratags=tags(np.asarray(inverse, dtype=np.float64)),
+                        extratags=tags(numpy.asarray(inverse, dtype=numpy.float64)),
                     ),
                 )
             )

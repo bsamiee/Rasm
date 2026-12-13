@@ -320,10 +320,10 @@ seq.iter(zip(scans, headers, strict=True), lambda pair: posed(*pair))
 XYZ, PTS, PLY, and PCD imports cast coordinates to float32 uncentered, and projected text clouds shift to site-local meters before import:
 
 ```python
-import numpy as np
+import numpy
 
-cloud = np.loadtxt("<cloud>", skiprows=<header lines>)
-np.savetxt("<local cloud>", np.column_stack((cloud[:, :3] - (<crs x>, <crs y>, <site elevation>), cloud[:, 3:])), fmt="%.4f", header="<PTS point count, empty for XYZ>", comments="")
+cloud = numpy.loadtxt("<cloud>", skiprows=<header lines>)
+numpy.savetxt("<local cloud>", numpy.column_stack((cloud[:, :3] - (<crs x>, <crs y>, <site elevation>), cloud[:, 3:])), fmt="%.4f", header="<PTS point count, empty for XYZ>", comments="")
 ```
 
 ## [11]-[SHAPEFILE]

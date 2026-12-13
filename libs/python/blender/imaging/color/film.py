@@ -8,8 +8,8 @@ from typing import Annotated, ClassVar
 from expression import Error, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.special import exprel
 
@@ -65,40 +65,40 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [DEVELOPMENT]
 
-    def developed(self, values: npt.NDArray[np.float32]) -> Outcome[npt.NDArray[np.float32]]:
+    def developed(self, values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
         """Develops scene-linear Rec.709 RGB into display-linear Rec.709 RGB."""
 
-        def logged(value: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-            return np.log2(value, out=np.full_like(value, -np.inf), where=value > 0.0)
+        def logged(value: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            return numpy.log2(value, out=numpy.full_like(value, -numpy.inf), where=value > 0.0)
 
-        sectors = (np.array([5.0, 3.0, 1.0]) + 6.0 * (np.arange(3)[:, None] / 3.0 + np.array(self.rotations)[:, None] / math.tau)) % 6.0
-        primaries = 1.0 - np.clip(np.minimum(sectors, 4.0 - sectors), 0.0, 1.0) / np.array(self.scales)[:, None]
+        sectors = (numpy.array([5.0, 3.0, 1.0]) + 6.0 * (numpy.arange(3)[:, None] / 3.0 + numpy.array(self.rotations)[:, None] / math.tau)) % 6.0
+        primaries = 1.0 - numpy.clip(numpy.minimum(sectors, 4.0 - sectors), 0.0, 1.0) / numpy.array(self.scales)[:, None]
         matrix = primaries / primaries.sum(axis=1, keepdims=True)
         log_matrix = logged(matrix)
-        log_weights = np.log2(self.weights)
-        log_weights -= np.logaddexp2.reduce(log_weights)
-        weights = np.exp2(log_weights)
-        log_gains = np.log2(self.gains)
-        pre = np.array(self.pre_filter)
-        log_backlight = np.logaddexp2.reduce(log_matrix + np.log2(self.backlight), axis=-1) + log_gains
+        log_weights = numpy.log2(self.weights)
+        log_weights -= numpy.logaddexp2.reduce(log_weights)
+        weights = numpy.exp2(log_weights)
+        log_gains = numpy.log2(self.gains)
+        pre = numpy.array(self.pre_filter)
+        log_backlight = numpy.logaddexp2.reduce(log_matrix + numpy.log2(self.backlight), axis=-1) + log_gains
         log_toe = math.log(self.up) - math.log(self.across) + math.log(self.toe_x) - math.log(self.toe_y) + math.log1p(-self.toe_y) - math.log1p(-self.toe_x)
         log_shoulder = math.log(self.up) - math.log(self.across) + math.log1p(-self.across) - math.log1p(-self.up)
         log_maximum = math.log(sys.float_info.max)
 
-        def powered(ratio: npt.NDArray[np.float64], logarithm: float) -> npt.NDArray[np.float64]:
+        def powered(ratio: NDArray[numpy.float64], logarithm: float) -> NDArray[numpy.float64]:
             """Evaluates a power from its exponent's logarithm, including endpoint limits."""
-            magnitude = -np.log(ratio, out=np.full_like(ratio, -np.inf), where=ratio > 0.0)
-            exponent = logarithm + np.log(magnitude, out=np.full_like(magnitude, -np.inf), where=magnitude > 0.0)
-            return np.asarray(np.exp(-np.exp(exponent, out=np.full_like(exponent, np.inf), where=exponent < log_maximum)), dtype=np.float64)
+            magnitude = -numpy.log(ratio, out=numpy.full_like(ratio, -numpy.inf), where=ratio > 0.0)
+            exponent = logarithm + numpy.log(magnitude, out=numpy.full_like(magnitude, -numpy.inf), where=magnitude > 0.0)
+            return numpy.asarray(numpy.exp(-numpy.exp(exponent, out=numpy.full_like(exponent, numpy.inf), where=exponent < log_maximum)), dtype=numpy.float64)
 
-        def density(light: npt.NDArray[np.float64], stock: FilmStock) -> npt.NDArray[np.float64]:
+        def density(light: NDArray[numpy.float64], stock: FilmStock) -> NDArray[numpy.float64]:
             """Develops logarithmic light into the shared characteristic's density fraction."""
-            u = np.clip(np.logaddexp2(light + stock.exposure, self.low) - self.low, 0.0, self.span) / self.span
+            u = numpy.clip(numpy.logaddexp2(light + stock.exposure, self.low) - self.low, 0.0, self.span) / self.span
             relative = (u - self.toe_x) / (1.0 - self.toe_x)
-            toe = powered(np.divide(u, self.toe_x, out=np.ones_like(u), where=u < self.toe_x), log_toe)
-            shoulder = powered(np.divide(1.0 - relative, 1.0 - self.across, out=np.ones_like(u), where=relative >= self.across), log_shoulder)
-            line = np.divide(relative, self.across, out=np.ones_like(u), where=(u >= self.toe_x) & (relative < self.across))
-            return np.select(
+            toe = powered(numpy.divide(u, self.toe_x, out=numpy.ones_like(u), where=u < self.toe_x), log_toe)
+            shoulder = powered(numpy.divide(1.0 - relative, 1.0 - self.across, out=numpy.ones_like(u), where=relative >= self.across), log_shoulder)
+            line = numpy.divide(relative, self.across, out=numpy.ones_like(u), where=(u >= self.toe_x) & (relative < self.across))
+            return numpy.select(
                 (u < self.toe_x, relative < self.across),
                 (self.toe_y * toe, self.toe_y + (1.0 - self.toe_y) * self.up * line),
                 default=self.toe_y + (1.0 - self.toe_y) * (self.up + (1.0 - self.up) * (1.0 - shoulder)),
@@ -107,39 +107,39 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
         black = density(log_backlight, self.positive)
         white = density(log_backlight - self.negative.density, self.positive)
         interval = black - white
-        if (floor := option.of_optional(self.black_point)).is_none() and not np.any(interval):
+        if (floor := option.of_optional(self.black_point)).is_none() and not numpy.any(interval):
             return Error(Fault.of(Reason.OUTSIDE, type(self), (black, white), member="black and white print densities that differ"))
-        light = np.maximum(values.astype(np.float64), 0.0)
+        light = numpy.maximum(values.astype(numpy.float64), 0.0)
         log_light = logged(light)
         log_pre = logged(pre)
-        filtered = np.add(log_light, log_pre, out=np.full_like(light, -np.inf), where=pre > 0.0) + self.pre_exposure
-        extended = np.logaddexp2.reduce(np.add(filtered[..., None, :], log_matrix, out=np.full((*light.shape[:-1], 3, 3), -np.inf), where=matrix > 0.0), axis=-1) + log_gains
+        filtered = numpy.add(log_light, log_pre, out=numpy.full_like(light, -numpy.inf), where=pre > 0.0) + self.pre_exposure
+        extended = numpy.logaddexp2.reduce(numpy.add(filtered[..., None, :], log_matrix, out=numpy.full((*light.shape[:-1], 3, 3), -numpy.inf), where=matrix > 0.0), axis=-1) + log_gains
         printed = density(log_backlight - self.negative.density * density(extended, self.negative), self.positive)
         log_printed = -self.positive.density * (printed - white)
-        log_mono = np.logaddexp2.reduce(log_printed + log_weights, axis=-1, keepdims=True)
+        log_mono = numpy.logaddexp2.reduce(log_printed + log_weights, axis=-1, keepdims=True)
         match floor:
             case Some(level):
-                log_luminance = logged(np.clip((np.exp2(log_mono) - level) / (1.0 - level), 0.0, 1.0))
+                log_luminance = logged(numpy.clip((numpy.exp2(log_mono) - level) / (1.0 - level), 0.0, 1.0))
             case _:
                 scale = -math.log(2.0) * self.positive.density
                 rise = black - printed
-                denominator = np.logaddexp2.reduce(logged(interval) + np.log2(exprel(scale * interval)) + log_weights)
-                numerator = np.logaddexp2.reduce(log_printed + logged(rise) + np.log2(exprel(scale * rise)) + log_weights, axis=-1, keepdims=True)
-                log_luminance = np.minimum(numerator - denominator, 0.0)
+                denominator = numpy.logaddexp2.reduce(logged(interval) + numpy.log2(exprel(scale * interval)) + log_weights)
+                numerator = numpy.logaddexp2.reduce(log_printed + logged(rise) + numpy.log2(exprel(scale * rise)) + log_weights, axis=-1, keepdims=True)
+                log_luminance = numpy.minimum(numerator - denominator, 0.0)
         log_right = log_printed - log_mono - log_gains + log_luminance
-        log_scale = -np.maximum(log_right.max(axis=-1, keepdims=True), 0.0)
-        right = np.exp2(log_right + log_scale)
+        log_scale = -numpy.maximum(log_right.max(axis=-1, keepdims=True), 0.0)
+        right = numpy.exp2(log_right + log_scale)
 
-        def finished(solved: npt.NDArray[np.float64]) -> npt.NDArray[np.float32]:
-            formed: npt.NDArray[np.float64] = np.exp2(np.minimum(logged(np.maximum(solved.T.reshape(light.shape), 0.0)) + logged(np.array(self.post_filter)) - log_scale, 0.0))
+        def finished(solved: NDArray[numpy.float64]) -> NDArray[numpy.float32]:
+            formed: NDArray[numpy.float64] = numpy.exp2(numpy.minimum(logged(numpy.maximum(solved.T.reshape(light.shape), 0.0)) + logged(numpy.array(self.post_filter)) - log_scale, 0.0))
             peak = formed.max(axis=-1, keepdims=True)
             chroma = peak - formed
             width = chroma.max(axis=-1, keepdims=True)
-            saturated = peak - np.minimum(chroma * self.saturation, peak * np.divide(chroma, width, out=np.zeros_like(chroma), where=width > 0.0))
-            blend = np.maximum(1.0 - np.abs((formed @ weights)[..., None] - 0.5) / 0.45, 0.0)
-            return np.asarray(formed + (saturated - formed) * blend, dtype=np.float32)
+            saturated = peak - numpy.minimum(chroma * self.saturation, peak * numpy.divide(chroma, width, out=numpy.zeros_like(chroma), where=width > 0.0))
+            blend = numpy.maximum(1.0 - numpy.abs((formed @ weights)[..., None] - 0.5) / 0.45, 0.0)
+            return numpy.asarray(formed + (saturated - formed) * blend, dtype=numpy.float32)
 
-        return catch(lambda: np.linalg.solve(matrix, right.reshape(-1, 3).T), exception=np.linalg.LinAlgError)().map(finished).map_error(partial(Fault.of, Reason.FAILED, matrix))
+        return catch(lambda: numpy.linalg.solve(matrix, right.reshape(-1, 3).T), exception=numpy.linalg.LinAlgError)().map(finished).map_error(partial(Fault.of, Reason.FAILED, matrix))
 
     # --- [TABLES]
 

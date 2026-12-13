@@ -10,8 +10,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from mathutils import Matrix
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.calibration import ChartPlacement, Clipped, Finding, PublishedChart, Reversed, Skewed, Wide
@@ -99,7 +99,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return self.located(call.identity, call.context).bind(lambda found: kept(*found))
 
-    def moved[T: bpy.types.PropertyGroup](self, move: Callable[[Call[T], npt.NDArray[np.float64]], Outcome[npt.NDArray[np.float64]]], call: Call[T]) -> Outcome[Answer]:
+    def moved[T: bpy.types.PropertyGroup](self, move: Callable[[Call[T], NDArray[numpy.float64]], Outcome[NDArray[numpy.float64]]], call: Call[T]) -> Outcome[Answer]:
         """Writes the shown chart's corners as a move places them in its alignment frame."""
         return self.edited(
             lambda each, image, record: record.placement.aligned.bind(
@@ -177,22 +177,22 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
     @staticmethod
-    def flip_chart(call: Call[Flipping], samples: npt.NDArray[np.float64]) -> Outcome[npt.NDArray[np.float64]]:
+    def flip_chart(call: Call[Flipping], samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
         """Mirror patch order inside chart corners."""
         return Ok(samples[list(Mirror[call.properties.mirror].value)])
 
     @staticmethod
-    def turn_chart(_call: Call[Empty], samples: npt.NDArray[np.float64]) -> Outcome[npt.NDArray[np.float64]]:
+    def turn_chart(_call: Call[Empty], samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
         """Rotate patch order a quarter turn."""
-        return Ok(np.roll(samples, 1, axis=0))
+        return Ok(numpy.roll(samples, 1, axis=0))
 
     @staticmethod
-    def center_chart(call: Call[Empty], samples: npt.NDArray[np.float64]) -> Outcome[npt.NDArray[np.float64]]:
+    def center_chart(call: Call[Empty], samples: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
         """Center chart in visible frame."""
 
-        def middle(region: bpy.types.Region) -> npt.NDArray[np.float64]:
+        def middle(region: bpy.types.Region) -> NDArray[numpy.float64]:
             frame = framed(region)
-            return np.array(((region.width / 2 - frame.x) / frame.width, (region.height / 2 - frame.y) / frame.height, 1.0), np.float64)
+            return numpy.array(((region.width / 2 - frame.x) / frame.width, (region.height / 2 - frame.y) / frame.height, 1.0), numpy.float64)
 
         return rooted(bpy.types.Region, call.context).map(lambda region: samples + (middle(region) - samples.mean(axis=0)) * (1.0, 1.0, 0.0))
 
@@ -206,7 +206,7 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             width = max(1, math.ceil(plane.shape[1] * view.view.field_of_view / math.tau))
             height = max(1, math.ceil(width / view.view.aspect))
 
-            def warped() -> Outcome[Option[npt.NDArray[np.float32]]]:
+            def warped() -> Outcome[Option[NDArray[numpy.float32]]]:
                 return StMap.bake(width, height, view.to_panorama, view.source.extension, source_size=(plane.shape[1], plane.shape[0])).warp(plane).map(Some)
 
             return (

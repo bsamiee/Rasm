@@ -4,26 +4,10 @@ import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Record, Struct } from 'effect';
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { describe, expect, onTestFinished, vi } from 'vitest';
+import { Record } from 'effect';
+import { describe, expect, vi } from 'vitest';
 import { test } from '#/fixtures';
-
-const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
-
-vi.mock(import('@rasm/nx/runtime'), async (actual) => {
-    const { Runtime: actualRuntime } = await actual();
-    const provide = <A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? run : Effect.provideService(run, HttpClient.HttpClient, transport.client));
-    return {
-        Runtime: Object.assign(<A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => provide(run).pipe(Effect.runPromise), {
-            layer: actualRuntime.layer,
-            provide,
-            normalizeError: actualRuntime.normalizeError,
-        }),
-    };
-});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -50,21 +34,6 @@ const CLOSURES = [
 ] as const;
 const PUBLISHED = 'publish --package app --locked';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const mockHttp = (client: HttpClient.HttpClient, cleanup: typeof onTestFinished) => {
-    transport.client = client;
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
-        Effect.gen(function* () {
-            const response = yield* client.execute(HttpClientRequest.fromWeb(input instanceof Request ? input : new Request(input, init)));
-            return new Response(yield* response.arrayBuffer, { status: response.status, headers: Struct.keys(response.headers).map((header): [string, string] => [header, response.headers[header] ?? '']) });
-        }).pipe(Effect.runPromise),
-    );
-    cleanup(() => {
-        transport.client = undefined;
-    });
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('tagged', ({ workspace }) =>
@@ -75,10 +44,7 @@ const it = test.extend('tagged', ({ workspace }) =>
             .committed(...tags);
         const graph = await workspace.graph(rust);
         Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
-        mockHttp(
-            HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, request.url === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })))),
-            onTestFinished,
-        );
+        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => Promise.resolve(new Request(input, init).url === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
         vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
         return existsSync(join(workspace.root, 'cargo.txt')) ? readFileSync(join(workspace.root, 'cargo.txt'), 'utf-8').trim().split('\n') : [];
@@ -147,12 +113,11 @@ describe('nx-release-publish', () => {
             })
             .committed('app@0.2.0');
         const graph = await workspace.graph(rust);
-        const receiver = vi.fn<(request: HttpClientRequest.HttpClientRequest) => Effect.Effect<HttpClientResponse.HttpClientResponse>>((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status: 200 }))));
-        mockHttp(HttpClient.make(receiver), onTestFinished);
+        const receiver = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected registry request')).mockResolvedValueOnce(new Response('{"name":"app","vers":"0.2.0","yanked":false}\n'));
         vi.stubEnv('CARGO_REGISTRIES_PRIVATE_TOKEN', 'token');
 
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });
 
-        expect(receiver.mock.calls.map(([{ url }]) => url)).toStrictEqual(['https://registry.example.com/api/index/3/a/app']);
+        expect(receiver.mock.calls.map(([input, init]) => new Request(input, init).url)).toStrictEqual(['https://registry.example.com/api/index/3/a/app']);
     });
 });

@@ -6,7 +6,7 @@ use core::hint::black_box;
 use core::num::{NonZero, ParseIntError};
 use core::pin::pin;
 
-use tokio::pin as pinned;
+use tokio::pin as pinned; //~ needless_import_rename
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

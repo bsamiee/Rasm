@@ -21,7 +21,7 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnaly
         internal sealed record Label(string? Text);
 
         internal sealed record Held {
-            internal string Text { get; init; } = "";
+            internal string Text { get; set; } = "";
         }
 
         internal readonly record struct DisplayText(string Text) {
@@ -48,6 +48,12 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnaly
             internal static Tag Tagged(Type type) => new({|#3:type.Name|});
             internal static Label Overridden(RenderedType type) => new({|#4:type.ToString()|});
             internal static Held Initialized(Type type) => new() { Text = {|#5:type.Name|} };
+            internal static Held Assigned(Type type) {
+                Held held = new();
+                held.Text = {|#6:type.AssemblyQualifiedName|} ?? "unknown";
+                return held;
+            }
+
             internal static Label Hidden(DisplayType type) => new(type.ToString());
             internal static Label MethodName(MethodInfo method) => new(method.Name);
             internal static Label Counted(Type type) => new(type.Name.Length.ToString());
@@ -71,7 +77,8 @@ public sealed class TypeNameTextTests : CSharpAnalyzerVerifier<TypeNameTextAnaly
         Diagnostic().WithLocation(2).WithArguments("type.FullName", "Label"),
         Diagnostic().WithLocation(3).WithArguments("type.Name", "Tag"),
         Diagnostic().WithLocation(4).WithArguments("type.ToString()", "Label"),
-        Diagnostic().WithLocation(5).WithArguments("type.Name", "Held"));
+        Diagnostic().WithLocation(5).WithArguments("type.Name", "Held"),
+        Diagnostic().WithLocation(6).WithArguments("type.AssemblyQualifiedName", "Held"));
 
     // --- [FLOW]
 

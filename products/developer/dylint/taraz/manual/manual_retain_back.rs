@@ -1,22 +1,33 @@
 use core::ops::ControlFlow;
 
 use clippy_utils::higher::{ForLoop, Range, RangeTy, While};
+use clippy_utils::paths::PathNS;
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::sugg::Sugg;
 use clippy_utils::visitors::for_each_expr_without_closures;
 use clippy_utils::{eq_expr_value, fn_def_id, is_integer_literal, peel_blocks_with_stmt, peel_hir_expr_while, sym};
 use rustc_ast::BinOpKind;
+use rustc_attr_ir::RustcVersion;
 use rustc_errors::Applicability;
 use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, Node, Pat, PatKind, PathSegment, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, std_or_core};
+use rustc_middle::ty::TyCtxt;
 use rustc_span::{Ident, Spanned, Symbol, SyntaxContext};
 
 use super::repeatable;
-use crate::{associated_trait, emit, expanded_externally, impl_owner, suggest};
+use crate::{Gate, associated_trait, emit, expanded_externally, impl_owner, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-lint!(MANUAL_RETAIN_BACK: "`pop_front` loops and `drain` calls keeping the last `n` elements of a `VecDeque`");
+pub(crate) struct Pass {
+    retain: Gate,
+}
+
+lint!(Pass; MANUAL_RETAIN_BACK: "`pop_front` loops and `drain` calls keeping the last `n` elements of a `VecDeque`");
+
+impl Pass {
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self { Self { retain: Gate::item(tcx, msrv, path(tcx, PathNS::Value, "alloc::collections::VecDeque::retain_back")) } }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,7 +56,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         }
 
         fn bound<'hir>(cx: &LateContext<'_>, condition: &'hir Expr<'hir>, longer: BinOpKind) -> Option<(&'hir Expr<'hir>, &'hir Expr<'hir>)> {
-            let ExprKind::Binary(operator, left, right) = condition.kind else { return None };
+            let ExprKind::Binary(operator, left, right) = condition.kind else {
+                return None;
+            };
             match (longer, operator.node) {
                 (BinOpKind::Gt, BinOpKind::Gt) | (BinOpKind::Le, BinOpKind::Le) => deque_call(cx, left, sym::len).map(|(deque, _)| (deque, right)),
                 (BinOpKind::Gt, BinOpKind::Lt) | (BinOpKind::Le, BinOpKind::Ge) => deque_call(cx, right, sym::len).map(|(deque, _)| (deque, left)),
@@ -87,6 +100,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             matches!(body.kind, ExprKind::Block(Block { stmts: [statement], expr: None, .. }, _) if popping_statement(cx, ctxt, statement, deque))
         }
 
+        if !self.retain.open() {
+            return;
+        }
         let ctxt = expr.span.source_callsite().ctxt();
         let statement = matches!(cx.tcx.parent_hir_node(expr.hir_id), Node::Stmt(_) | Node::Block(_));
         let kept = if let Some(looped) = While::hir(expr)

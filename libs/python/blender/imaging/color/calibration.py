@@ -13,8 +13,8 @@ from colour.characterisation.datasets.colour_checkers.chromaticity_coordinates i
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -69,9 +69,9 @@ class PublishedChart(IntEnum):
                     "E5 (Neutral 3.5)": (0.0807065939, 0.0838392766, 0.0677486804),
                     "E6 (Black 2)": (0.0248551698, 0.0258980980, 0.0222499522),
                 }
-                values = np.array(tuple(patches.values()), dtype=np.float64)
-                white = np.asarray(colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"], dtype=np.float64)
-                return ColourChecker("SpyderCheckr 24", dict(zip(patches, np.unstack(colour.XYZ_to_xyY(values)))), white, 4, 6)
+                values = numpy.array(tuple(patches.values()), dtype=numpy.float64)
+                white = numpy.asarray(colour.CCS_ILLUMINANTS["CIE 1931 2 Degree Standard Observer"]["D50"], dtype=numpy.float64)
+                return ColourChecker("SpyderCheckr 24", dict(zip(patches, numpy.unstack(colour.XYZ_to_xyY(values)))), white, 4, 6)
 
     @property
     def neutral(self) -> int:
@@ -79,16 +79,16 @@ class PublishedChart(IntEnum):
         return 21
 
     @property
-    def shape(self) -> npt.NDArray[np.int64]:
+    def shape(self) -> NDArray[numpy.int64]:
         """Patch columns and rows of chart grid."""
         checker = self.checker
-        return np.array((checker.columns, checker.rows), dtype=np.int64)
+        return numpy.array((checker.columns, checker.rows), dtype=numpy.int64)
 
     def values(self, config: PyOpenColorIO.Config, colorspace: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Colors]:
         """Returns white-adapted patch RGB in `colorspace`."""
         checker = self.checker
-        patches = colour.xyY_to_XYZ(np.array(tuple(checker.data.values()), dtype=np.float64))
-        white = np.asarray(colour.xy_to_XYZ(checker.illuminant), dtype=np.float64)
+        patches = colour.xyY_to_XYZ(numpy.array(tuple(checker.data.values()), dtype=numpy.float64))
+        white = numpy.asarray(colour.xy_to_XYZ(checker.illuminant), dtype=numpy.float64)
         return (
             basis(config, PyOpenColorIO.ROLE_SCENE_LINEAR)
             .bind(
@@ -98,7 +98,7 @@ class PublishedChart(IntEnum):
                         matrix(adaptation(white, working.sum(axis=1))),
                         PyOpenColorIO.GroupTransform([xyz(config, colorspace)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE),
                     ]),
-                    patches.astype(np.float32),
+                    patches.astype(numpy.float32),
                 )
             )
             .bind(_colors)
@@ -109,7 +109,7 @@ type Finding = Reversed | Skewed | Wide | Clipped
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CEILING: Final = 1.0 / (3 * float(np.finfo(np.float64).eps))
+_CEILING: Final = 1.0 / (3 * float(numpy.finfo(numpy.float64).eps))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -150,14 +150,14 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
     panorama: PanoramaView | None = None
 
     @property
-    def footprints(self) -> npt.NDArray[np.float64]:
+    def footprints(self) -> NDArray[numpy.float64]:
         """Clockwise footprint corners in chart coordinates, top-left patch first."""
         checker = self.chart.checker
-        shape = np.array((checker.columns, checker.rows), dtype=np.int64)
-        rows, columns = np.divmod(np.arange(len(checker.data)), shape[0])
-        centers = (np.stack((columns, rows), axis=-1) + 0.5) / shape * (1.0, -1.0) + (0.0, 1.0)
-        planar = centers[:, np.newaxis] + (Quad().samples[:, :2] - 0.5) * self.footprint / shape
-        return np.concatenate((planar, np.ones_like(planar[..., :1])), axis=-1)
+        shape = numpy.array((checker.columns, checker.rows), dtype=numpy.int64)
+        rows, columns = numpy.divmod(numpy.arange(len(checker.data)), shape[0])
+        centers = (numpy.stack((columns, rows), axis=-1) + 0.5) / shape * (1.0, -1.0) + (0.0, 1.0)
+        planar = centers[:, numpy.newaxis] + (Quad().samples[:, :2] - 0.5) * self.footprint / shape
+        return numpy.concatenate((planar, numpy.ones_like(planar[..., :1])), axis=-1)
 
     @property
     def extension(self) -> tuple[OpenImageIO.Wrap, OpenImageIO.Wrap]:
@@ -170,7 +170,7 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
         return (
             option
             .of_optional(self.panorama)
-            .map(lambda panorama: Some(panorama.to_view(self.quad.samples)).filter(lambda corners: bool(np.all(corners[:, 2] > 0.0))).map(Quad.of))
+            .map(lambda panorama: Some(panorama.to_view(self.quad.samples)).filter(lambda corners: bool(numpy.all(corners[:, 2] > 0.0))).map(Quad.of))
             .default_value(Some(self.quad))
         )
 
@@ -179,7 +179,7 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
         """Convex chart map in alignment frame, absent for undefined or nonconvex corners."""
         return self.viewed.map(Homography.of).default_value(Ok(NOTHING))
 
-    def mapping(self, homography: Homography) -> Callable[[npt.NDArray[np.float64]], npt.NDArray[np.float64]]:
+    def mapping(self, homography: Homography) -> Callable[[NDArray[numpy.float64]], NDArray[numpy.float64]]:
         """Returns chart-to-source map for aligned homography."""
         return option.of_optional(self.panorama).map(lambda panorama: lambda samples: panorama.to_panorama(homography.to_image(samples))).default_value(homography.to_image)
 
@@ -188,17 +188,17 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
     ) -> Outcome[Option[tuple[Finding, ...]]]:
         """Returns findings against corner angle and panorama field-of-view limits, or absence when chart cannot align."""
         view = option.of_optional(self.panorama).map(lambda panorama: panorama.view)
-        clip = np.array([axis == OpenImageIO.Wrap.Black for axis in self.extension])
+        clip = numpy.array([axis == OpenImageIO.Wrap.Black for axis in self.extension])
 
         def listed(homography: Homography) -> tuple[Finding, ...]:
             corners = homography.quad.samples[:, :2] * (view.map(lambda held: held.aspect).default_value(aspect), 1.0)
-            following = np.roll(corners, -1, axis=0)
-            before, after = np.roll(corners, 1, axis=0) - corners, following - corners
-            angles = np.arctan2(np.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]), np.vecdot(before, after))
+            following = numpy.roll(corners, -1, axis=0)
+            before, after = numpy.roll(corners, 1, axis=0) - corners, following - corners
+            angles = numpy.arctan2(numpy.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]), numpy.vecdot(before, after))
             least, most = float(angles.min()), float(angles.max())
             area = float((corners[:, 0] * following[:, 1] - corners[:, 1] * following[:, 0]).sum() / 2.0)
             positions = self.mapping(homography)(self.footprints)
-            clipped = tuple(np.flatnonzero(np.any((((positions[..., :2] < 0.0) | (positions[..., :2] > 1.0)) & clip), axis=(1, 2)) | np.any(positions[..., 2] <= 0.0, axis=1)).tolist())
+            clipped = tuple(numpy.flatnonzero(numpy.any((((positions[..., :2] < 0.0) | (positions[..., :2] > 1.0)) & clip), axis=(1, 2)) | numpy.any(positions[..., 2] <= 0.0, axis=1)).tolist())
             return (
                 *((Reversed(area=area),) if area > 0.0 else ()),
                 *((Skewed(narrowest=least, widest=most),) if least < narrowest or most > widest else ()),
@@ -208,29 +208,29 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
 
         return self.aligned.map(lambda aligned: aligned.map(listed))
 
-    def means(self, plane: npt.NDArray[np.float32]) -> Outcome[Option[tuple[Homography, Colors]]]:
+    def means(self, plane: NDArray[numpy.float32]) -> Outcome[Option[tuple[Homography, Colors]]]:
         """Returns the solved chart map and alpha-weighted patch means, or absence when chart cannot align."""
         shape, channels = self.chart.shape, plane.shape[2]
-        repeat = np.array([axis == OpenImageIO.Wrap.Periodic for axis in self.extension])
+        repeat = numpy.array([axis == OpenImageIO.Wrap.Periodic for axis in self.extension])
 
-        def cells(samples: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        def cells(samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
             grid = samples[..., :2] * shape
-            return np.concatenate(((np.floor(grid) + 0.5 + (grid % 1.0 - 0.5) * self.footprint) / shape, samples[..., 2:]), axis=-1)
+            return numpy.concatenate(((numpy.floor(grid) + 0.5 + (grid % 1.0 - 0.5) * self.footprint) / shape, samples[..., 2:]), axis=-1)
 
         def sampled(homography: Homography) -> Outcome[tuple[Homography, Colors]]:
             mapping = self.mapping(homography)
             corners = mapping(Quad().samples)[:, :2]
-            edges = np.roll(corners, -1, axis=0) - corners
-            lengths = np.hypot.reduce(np.where(repeat, (edges + 0.5) % 1.0 - 0.5, edges) * plane.shape[1::-1], axis=1)
-            side = max(1, math.ceil(self.footprint * float(np.min((lengths[:2] + lengths[2:]) / (2.0 * shape)))))
+            edges = numpy.roll(corners, -1, axis=0) - corners
+            lengths = numpy.hypot.reduce(numpy.where(repeat, (edges + 0.5) % 1.0 - 0.5, edges) * plane.shape[1::-1], axis=1)
+            side = max(1, math.ceil(self.footprint * float(numpy.min((lengths[:2] + lengths[2:]) / (2.0 * shape)))))
             width, height = (int(size) * side for size in shape)
 
             return (
                 StMap
                 .bake(width, height, lambda samples: mapping(cells(samples)), self.extension, source_size=(plane.shape[1], plane.shape[0]))
                 .warp(plane)
-                .map(lambda warped: warped.reshape(shape[1], side, shape[0], side, channels).sum(axis=(1, 3), dtype=np.float64).reshape(-1, channels))
-                .map(lambda sums: np.divide(sums[:, :3], sums[:, 3:], out=np.zeros_like(sums[:, :3]), where=sums[:, 3:] > 0.0))
+                .map(lambda warped: warped.reshape(shape[1], side, shape[0], side, channels).sum(axis=(1, 3), dtype=numpy.float64).reshape(-1, channels))
+                .map(lambda sums: numpy.divide(sums[:, :3], sums[:, 3:], out=numpy.zeros_like(sums[:, :3]), where=sums[:, 3:] > 0.0))
                 .bind(_colors)
                 .map(lambda colors: (homography, colors))
             )
@@ -263,12 +263,12 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def fit(cls, samples: tuple[tuple[Rgb, Rgb], ...]) -> Outcome[Self]:
         """Returns the Cheung 2004 linear fit of measured onto reference colors, `FAILED` fault for a singular fit, or `OUTSIDE` fault for an ill-conditioned one."""
-        source, target = np.unstack(np.array(samples, dtype=np.float64).reshape(-1, 2, 3), axis=1)
+        source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
         return (
-            catch(colour.matrix_colour_correction, exception=np.linalg.LinAlgError)(source, target, method="Cheung 2004")
+            catch(colour.matrix_colour_correction, exception=numpy.linalg.LinAlgError)(source, target, method="Cheung 2004")
             .map_error(functools.partial(Fault.of, Reason.FAILED, source))
             .bind(
-                lambda found: catch(lambda: msgspec.convert({"color_matrix": np.asarray(found, dtype=np.float64).tolist()}, cls), exception=msgspec.ValidationError)().map_error(
+                lambda found: catch(lambda: msgspec.convert({"color_matrix": numpy.asarray(found, dtype=numpy.float64).tolist()}, cls), exception=msgspec.ValidationError)().map_error(
                     functools.partial(Fault.of, Reason.OUTSIDE, cls, member=f"matrix condition below {_CEILING:.3g}")
                 )
             )
@@ -277,20 +277,20 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def condition(self) -> float:
         """Condition number of the RGB rows."""
-        return float(np.linalg.cond(np.array(self.color_matrix, dtype=np.float64)))
+        return float(numpy.linalg.cond(numpy.array(self.color_matrix, dtype=numpy.float64)))
 
     @property
     def inverted(self) -> Self:
         """Calibration undoing this one, its exposure negated."""
-        return msgspec.convert({"color_matrix": np.linalg.inv(np.array(self.color_matrix, dtype=np.float64)).tolist(), "exposure": -self.exposure}, type(self))
+        return msgspec.convert({"color_matrix": numpy.linalg.inv(numpy.array(self.color_matrix, dtype=numpy.float64)).tolist(), "exposure": -self.exposure}, type(self))
 
     def normalized(
         self, source: Rgb, target: Rgb, config: PyOpenColorIO.Config, *, source_space: str = PyOpenColorIO.ROLE_SCENE_LINEAR, target_space: str = PyOpenColorIO.ROLE_SCENE_LINEAR
     ) -> Outcome[Option[Self]]:
         """Returns calibration with neutral luminance ratio as exposure, or absence for nonpositive luminance or a ratio past the stop range."""
 
-        def factored(matrices: tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]) -> Option[Self]:
-            source_luma, target_luma = (float(held[1] @ np.asarray(sample)) for held, sample in zip(matrices, (source, target)))
+        def factored(matrices: tuple[NDArray[numpy.float64], NDArray[numpy.float64]]) -> Option[Self]:
+            source_luma, target_luma = (float(held[1] @ numpy.asarray(sample)) for held, sample in zip(matrices, (source, target)))
             return (
                 catch(lambda: msgspec.convert(math.log2(target_luma) - math.log2(source_luma), Stops), exception=msgspec.ValidationError)().to_option()
                 if source_luma > 0.0 and target_luma > 0.0
@@ -300,30 +300,30 @@ class Calibration(msgspec.Struct, frozen=True, kw_only=True):
         return paired(basis(config, source_space), basis(config, target_space)).map(factored)
 
     @property
-    def matrix(self) -> npt.NDArray[np.float64]:
+    def matrix(self) -> NDArray[numpy.float64]:
         """RGB rows without factored exposure."""
-        return np.array(self.color_matrix, dtype=np.float64) * math.exp2(-self.exposure)
+        return numpy.array(self.color_matrix, dtype=numpy.float64) * math.exp2(-self.exposure)
 
     @property
     def transform(self) -> PyOpenColorIO.MatrixTransform:
         """OCIO matrix transform with exposure."""
-        return matrix(np.array(self.color_matrix, dtype=np.float64))
+        return matrix(numpy.array(self.color_matrix, dtype=numpy.float64))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@np.errstate(over="raise")
+@numpy.errstate(over="raise")
 def converted_colors(config: PyOpenColorIO.Config, source: str, target: str, values: Colors) -> Outcome[Colors]:
     """Returns finite RGB rows converted from `source` to `target`, or `FAILED` and `INVALID` faults."""
     return (
-        catch(lambda: np.array(values, dtype=np.float32).reshape(-1, 3), exception=FloatingPointError)()
+        catch(lambda: numpy.array(values, dtype=numpy.float32).reshape(-1, 3), exception=FloatingPointError)()
         .map_error(functools.partial(Fault.of, Reason.FAILED, target))
         .bind(lambda rows: called(lambda: config.getProcessor(source, target).getDefaultCPUProcessor().applyRGB(rows), target).bind(lambda _: _colors(rows)))
     )
 
 
-def _colors(values: npt.NDArray[np.float32 | np.float64]) -> Outcome[Colors]:
+def _colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[Colors]:
     return catch(lambda: msgspec.convert(values.tolist(), tuple[Rgb, ...]), exception=msgspec.ValidationError)().map_error(functools.partial(Fault.of, Reason.INVALID, Colors))
 
 

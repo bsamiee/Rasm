@@ -14,22 +14,20 @@ lazy from refurb.error import Error
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.parametrize("version", ["3.13", "3.14", "3.15"], scope="module")
-
 RULES = (ErrorChainFlattening, ErrorLiteralMappingProxy, ErrorUnsubscriptableBuiltin)
 CASES = frozendict(
     flattened=dedent("""\
-        from itertools import chain
+        from itertools import chain as joined
 
-        def flat(rows: tuple[dict[str, int], ...]) -> tuple[object, ...]:
+        def flat(partitions: tuple[dict[str, int], ...]) -> tuple[object, ...]:
             return (
-                chain.from_iterable(rows),
-                chain(*rows),  # expect: TRZ107 `chain.from_iterable(rows)`
-                list(chain.from_iterable(rows)),  # expect: 3.15 TRZ107 `[*row for row in rows]`
-                [item for row in rows for item in row],  # expect: 3.15 TRZ107 `[*row for row in rows]`
-                {item for row in rows for item in row},  # expect: 3.15 TRZ107 `{*row for row in rows}`
-                (item for row in rows for item in row),  # expect: 3.15 TRZ107 `(*row for row in rows)`
-                {key: value for row in rows for key, value in row.items()},  # expect: 3.15 TRZ107 `{**row for row in rows}`
+                joined.from_iterable(partitions),
+                joined(*partitions),  # expect: TRZ107 `joined.from_iterable(partitions)`
+                list(joined.from_iterable(partitions)),  # expect: 3.15 TRZ107 `[*row for row in partitions]`
+                [name for mapping in partitions for name in mapping],  # expect: 3.15 TRZ107 `[*mapping for mapping in partitions]`
+                {name for mapping in partitions for name in mapping},  # expect: 3.15 TRZ107 `{*mapping for mapping in partitions}`
+                (name for mapping in partitions for name in mapping),  # expect: 3.15 TRZ107 `(*mapping for mapping in partitions)`
+                {key: value for mapping in partitions for key, value in mapping.items()},  # expect: 3.15 TRZ107 `{**mapping for mapping in partitions}`
             )
     """),
     reshaped=dedent("""\
@@ -74,6 +72,11 @@ CASES = frozendict(
 
         def exported() -> MappingProxyType[str, int]:
             return MappingProxyType({"a": 1})
+
+        def branched(live: dict[str, int], snapshot: bool) -> Mapping[str, int]:
+            if snapshot:
+                return MappingProxyType({"sample": 7})  # expect: 3.15 TRZ108 `frozendict(<mapping>)`
+            return MappingProxyType(live)
     """),
     subscripted=dedent("""\
         import ctypes
@@ -96,7 +99,7 @@ CASES = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["flattened", "reshaped", "proxied", "subscripted"])
+@pytest.mark.parametrize("version", ["3.13", "3.14", "3.15"], scope="module")
 def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """Each rewrite keeps the source expression's evaluation policy and uses only syntax its target interpreter supports."""
     assert unmatched[case] == ((), ())
@@ -106,6 +109,7 @@ def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched
 @example(rows=[])
 @example(rows=[{}, {"a": 0}])
 @example(rows=[{"a": 0, "b": 1}, {"a": 2}])
+@pytest.mark.parametrize("version", ["3.15"], scope="module")
 def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(findings: frozendict[str, tuple[Error, ...]], rows: list[dict[str, int]]) -> None:
     """Comprehensions retain their container, values, order, and duplicate handling."""
     expressions = {case: {(node.lineno, node.col_offset): ast.unparse(node) for node in reversed(tuple(ast.walk(ast.parse(source)))) if isinstance(node, ast.expr)} for case, source in CASES.items()}
@@ -124,22 +128,21 @@ def test_a_proposed_flattening_yields_what_the_expression_it_replaces_yields(fin
     assert [
         f"{expression} against {message}"
         for expression, message in flagged
-        if not agreed(eval(expression, {"chain": chain, "rows": tuple(rows)}), eval(message.split("`")[1], {"chain": chain, "rows": tuple(rows)}))
+        for scope in ({"joined": chain, "partitions": tuple(rows)},)
+        if not agreed(eval(expression, scope), eval(message.split("`")[1], scope))
     ] == []
 
 
-def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str, tuple[Error, ...]], version: str) -> None:
+@pytest.mark.parametrize("version", ["3.15"], scope="module")
+def test_generator_unpacking_keeps_late_source_failure(findings: frozendict[str, tuple[Error, ...]]) -> None:
     """Constructing the iterator and taking one item leaves the later failing row untouched."""
-    def rows() -> Iterable[tuple[int, ...]]:
+
+    def partitions() -> Iterable[tuple[int, ...]]:
         yield (7, 11)
         raise LookupError("later row")
 
-    match version:
-        case "3.15":
-            message = next(error.msg for error in findings["flattened"] if "(*row for row in rows)" in error.msg)
-            flattened = eval(message.split("`")[1], {"rows": rows()})
-            assert (next(flattened), next(flattened)) == (7, 11)
-            with pytest.raises(LookupError, match="later row"):
-                next(flattened)
-        case _:
-            pytest.skip("generator unpacking starts in Python 3.15")
+    message = next(error.msg for error in findings["flattened"] if "(*mapping for mapping in partitions)" in error.msg)
+    flattened = eval(message.split("`")[1], {"partitions": partitions()})
+    assert (next(flattened), next(flattened)) == (7, 11)
+    with pytest.raises(LookupError, match="later row"):
+        next(flattened)

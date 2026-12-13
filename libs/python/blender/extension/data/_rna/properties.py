@@ -13,7 +13,7 @@ import bpy
 from expression import Ok, Option, option
 from expression.extra.result import catch
 from makefun import create_function
-import numpy as np
+import numpy
 
 from rasm.records import Fault, Outcome, reached, words
 
@@ -98,7 +98,7 @@ def choices(rows: Iterable[bpy.types.EnumPropertyItem | tuple[str, str, str | No
     Raises:
         ValueError: External rows give one identifier different values or distinct identifiers one generated value.
     """
-    mask = (1 << (np.finfo(np.float32).nmant + 1)) - 1
+    mask = (1 << (numpy.finfo(numpy.float32).nmant + 1)) - 1
 
     def hashed(identifier: str) -> int:
         return zlib.crc32(identifier.encode()) & mask
@@ -179,7 +179,7 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
                     "description": prop.description,
                     "translation_context": prop.translation_context,
                     **(
-                        {"size": shape, "default": np.resize(np.asarray(prop.default_array), shape).tolist(), "subtype": prop.subtype if arrayed else "NONE"}
+                        {"size": shape, "default": numpy.resize(numpy.asarray(prop.default_array), shape).tolist(), "subtype": prop.subtype if arrayed else "NONE"}
                         if shape
                         else {"default": prop.default, "subtype": "NONE" if arrayed else prop.subtype}
                     ),

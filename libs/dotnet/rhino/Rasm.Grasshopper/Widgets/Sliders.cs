@@ -5,8 +5,6 @@ using Grasshopper2.UI;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Slider;
-using Rasm.Rhino;
-using Rasm.Rhino.UI.Rows;
 
 namespace Rasm.Grasshopper.Widgets;
 

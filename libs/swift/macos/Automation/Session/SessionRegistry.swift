@@ -459,13 +459,7 @@ public actor SessionRegistry {
     nonisolated func release(_ process: ProcessInstance, matching session: ApplicationSession? = nil) async { await detach(process, owner: nil, matching: session) }
 
     private nonisolated func detach(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {
-        await withTaskCancellationShield {
-            switch await Result(catching: { () async throws(CancellationError) in
-                try await admissions.perform(for: process, cancelled: CancellationError(), cancellation: .shield) { await self.drop(process, owner: owner, matching: session) }
-            }) {
-            case .success, .failure: ()
-            }
-        }
+        await withTaskCancellationShield { _ = try? await admissions.perform(for: process, cancellation: .shield) { await self.drop(process, owner: owner, matching: session) } }
     }
 
     private func drop(_ process: ProcessInstance, owner: UUID?, matching session: ApplicationSession?) async {

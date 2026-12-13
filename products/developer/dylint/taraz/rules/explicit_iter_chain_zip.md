@@ -9,11 +9,11 @@ Reports `chain` and `zip` calls on a value converted through `into_iter`, `iter`
 ## [02]-[REWRITE]
 
 ```rust
-fn joined(left: Vec<u32>, right: Vec<u32>) -> Vec<u32> { left.into_iter().chain(right).collect() }
+fn joined(left: Vec<u32>, right: Vec<u32>) -> impl Iterator<Item = u32> { left.into_iter().chain(right) }
 ```
 
 ```rust
-fn joined(left: Vec<u32>, right: Vec<u32>) -> Vec<u32> { iter::chain(left, right).collect() }
+fn joined(left: Vec<u32>, right: Vec<u32>) -> impl Iterator<Item = u32> { iter::chain(left, right) }
 ```
 
 - Diagnostics hold the rewrite as a suggestion to review, as it can change meaning in some reported cases

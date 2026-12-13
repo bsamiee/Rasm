@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of shell parsing and expansion and terminal list placement",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/ui-opentui": "catalog:",

@@ -376,9 +376,7 @@ public actor PipelineLibrary {
             try validateFunctionNames(CollectionOfOne(functionName))
             let descriptor = Self.makeComputePipelineDescriptor(key, library: library)
             let mapError: (NSError) -> RenderingError.Reason = { error in .pipelineCompilationFailed(functionName, error) }
-            return try RenderingError.bridging(as: mapError) {
-                try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil)
-            }
+            return try RenderingError.bridging(as: mapError) { try compiler.makeComputePipelineState(descriptor: descriptor, compilerTaskOptions: nil) }
         }
     }
 

@@ -386,9 +386,10 @@ TEST_CASE("enumeration decoding refuses holes between cases and values outside t
 }
 
 TEST_CASE("headless flag decoding accepts the empty set and every union of the two known bits", "[rhino][decoding]") {
-    constexpr auto documents = rasm_rhino_headless_flags_documents;
-    constexpr auto application = rasm_rhino_headless_flags_application;
-    const auto flags = GENERATE_COPY(rasm_rhino_headless_flags_none, documents, application, static_cast<rasm_rhino_headless_flags>(std::to_underlying(documents) | std::to_underlying(application)));
+    const auto flags = GENERATE_COPY(rasm_rhino_headless_flags_none,
+        rasm_rhino_headless_flags_documents,
+        rasm_rhino_headless_flags_application,
+        static_cast<rasm_rhino_headless_flags>(std::to_underlying(rasm_rhino_headless_flags_documents) | std::to_underlying(rasm_rhino_headless_flags_application)));
     CAPTURE(std::to_underlying(flags));
     CHECK_THAT(rasm::rhino::flag_set_of(flags), expected_value(flags));
 }

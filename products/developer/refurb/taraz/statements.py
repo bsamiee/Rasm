@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 
 from mypy.nodes import (
+    AssignmentExpr,
     AssignmentStmt,
     AwaitExpr,
     Block,
@@ -46,7 +47,7 @@ from mypy.nodes import (
 from refurb.error import Error
 
 from .findings import called, Finding, fullname, spelled
-from .traversal import Collected, descended
+from .traversal import Collected, descended, evaluated
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -242,13 +243,32 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case _:
                 return False
 
-    def reads(scope: Node, path: Expression) -> bool:
+    def rewrites(target: Expression, path: Expression) -> bool:
+        return (
+            same(target, path)
+            or (isinstance(path, MemberExpr) and rewrites(target, path.expr))
+            or (isinstance(target, TupleExpr | ListExpr) and any(rewrites(part, path) for part in target.items))
+            or (isinstance(target, StarExpr) and rewrites(target.expr, path))
+        )
+
+    def reads(scopes: tuple[Node, ...], path: Expression) -> bool:
         """Whether a resolved filesystem operation reads the tested binding."""
+        relevant = tuple(found for scope in scopes for found in evaluated(scope, CallExpr, AssignmentStmt, AssignmentExpr))
+        reassigned = min(
+            (
+                (line, column)
+                for found in relevant
+                if (line := found.end_line) is not None and (column := found.end_column) is not None
+                if any(rewrites(target, path) for target in (found.lvalues if isinstance(found, AssignmentStmt) else (found.target,) if isinstance(found, AssignmentExpr) else ()))
+            ),
+            default=None,
+        )
         return any(
             (isinstance(call.callee, MemberExpr) and owner in _PATH_OWNERS and call.callee.name in _METHODS and same(call.callee.expr, path))
             or (resolved in _FUNCTIONS and bool(call.args) and same(call.args[0], path))
-            for call in Collected(scope, (CallExpr,)).nodes
+            for call in relevant
             if isinstance(call, CallExpr)
+            if reassigned is None or (call.line, call.column) < reassigned
             for resolved in (called(call.callee),)
             for owner, _, _ in (resolved.rpartition("."),)
         )
@@ -256,11 +276,11 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def guarded(found: Node) -> tuple[tuple[Node, Expression], ...]:
         match found:
             case ConditionalExpr(cond=test, if_expr=taken, else_expr=other):
-                return (*((found, path) for path in paths(test, present=True) if reads(taken, path)), *((found, path) for path in paths(test, present=False) if reads(other, path)))
+                return (*((found, path) for path in paths(test, present=True) if reads((taken,), path)), *((found, path) for path in paths(test, present=False) if reads((other,), path)))
             case IfStmt(expr=tests, body=branches, else_body=other):
                 return (
-                    *((test, path) for test, taken in zip(tests, branches) for path in paths(test, present=True) if reads(taken, path)),
-                    *((test, path) for test in tests for path in paths(test, present=False) if other is not None and reads(other, path)),
+                    *((test, path) for test, taken in zip(tests, branches) for path in paths(test, present=True) if reads((taken,), path)),
+                    *((test, path) for test in tests for path in paths(test, present=False) if other is not None and reads((other,), path)),
                 )
             case _:
                 return ()
@@ -272,7 +292,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             for index, statement in enumerate(body)
             if isinstance(statement, IfStmt) and statement.else_body is None and isinstance(next(reversed(statement.body[0].body), None), ReturnStmt | RaiseStmt | ContinueStmt | BreakStmt)
             for path in paths(statement.expr[0], present=False)
-            if any(reads(later, path) for later in body[index + 1 :])
+            if reads(tuple(body[index + 1 :]), path)
         )
 
     errors.extend((

@@ -4,9 +4,9 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import PropertyBased
-internal import Testing
-internal import TestSupport
 import Search
+internal import TestSupport
+internal import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -105,7 +105,7 @@ private enum Role: String, Sendable { case button = "AXButton" }
 
 @TaggedEncodable @TaggedDecodable private enum Event: Equatable {
     case opened(Numbered)
-    case moved(window: Int, title: String?, extra: Optional<Int>)
+    case moved(window: Int, title: String?, extra: Int?)
     case prompting(default: Int?, cancel: Int?)
     case colliding(encoder: String, fields: [Int], tag: Bool)
     case closed
@@ -137,15 +137,15 @@ private enum Role: String, Sendable { case button = "AXButton" }
 
 public enum PublicExtensionTaggedHost: Sendable {}
 
-public extension PublicExtensionTaggedHost {
+extension PublicExtensionTaggedHost {
     #if true
-        @TaggedEncodable @TaggedDecodable enum Nested: Equatable, Sendable { case ping(id: Int) }
+        @TaggedEncodable @TaggedDecodable public enum Nested: Equatable, Sendable { case ping(id: Int) }
     #endif
 }
 
 package enum PackageExtensionTaggedHost {}
 
-package extension PackageExtensionTaggedHost { @TaggedEncodable @TaggedDecodable enum Nested: Equatable { case pong(name: String) } }
+extension PackageExtensionTaggedHost { @TaggedEncodable @TaggedDecodable package enum Nested: Equatable { case pong(name: String) } }
 
 @TaggedEncodable @TaggedDecodable private enum GenericEvent<Value: Equatable, Phantom>: Equatable { case entry(value: Value) }
 
@@ -481,8 +481,7 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         expectNoDifference(String(data: dateOk, encoding: .utf8), #""1970-01-01T00:00:00.250Z""#)
 
         let failed = try encoder.encode(EncodedResult(Result<Numbered, SampleError>.failure(SampleError(.failed(2), recoverySuggestion: "retry"))))
-        expectNoDifference(
-            String(data: failed, encoding: .utf8), #"{"$error":{"_tag":"SampleError","message":"failed 2","reason":"failed","recoverySuggestion":"retry","values":["2"]}}"#)
+        expectNoDifference(String(data: failed, encoding: .utf8), #"{"$error":{"_tag":"SampleError","message":"failed 2","reason":"failed","recoverySuggestion":"retry","values":["2"]}}"#)
     }
 
     @Test func capsEncodedErrorCausesAtDepthTwoAndHoistsShallowestSearchErrorEvenAfterWideDepthOne() throws {
@@ -556,11 +555,11 @@ private func nested(_ depth: Int) -> Data { Data((String(repeating: "[", count: 
         let prettyEncoder = JSONEncoder(outputFormatting: .withoutEscapingSlashes)
         prettyEncoder.outputFormatting = [.prettyPrinted]
         let pretty = #expect(throws: CodingError.self) { try JSONLines.encode(Numbered(number: 1), using: prettyEncoder) }
-        #expect(pretty?.reason.is(\.prettyPrinted) == true)
+        expectNoDifference(pretty?.reason.is(\.prettyPrinted), true)
 
         let malformedUnreadUTF8 = Data(Array("{\"number\":1,\"unread\":\"".utf8) + [0xFF, 0xFE] + Array("\"}\n".utf8))
         let malformed = #expect(throws: CodingError.self) { try JSONLines.decode(Numbered.self, from: malformedUnreadUTF8) }
-        #expect(malformed?.reason.is(\.invalidUTF8) == true)
+        expectNoDifference(malformed?.reason.is(\.invalidUTF8), true)
     }
 
     @Test func coercesNonFiniteFloatsAndDoublesToZeroAndForwardsWideIntegers() throws {

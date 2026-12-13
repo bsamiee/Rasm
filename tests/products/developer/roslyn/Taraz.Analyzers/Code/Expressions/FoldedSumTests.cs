@@ -10,6 +10,29 @@ namespace Taraz.Analyzers.Tests.Code.Expressions;
 public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumAnalyzer, ExpressionsCodeFix> {
 
     [Fact]
+    public Task RewritesBothNestedFoldsInOneFixAllPass() => VerifyAsync(new() {
+        NumberOfFixAllIterations = 1,
+        TestCode = """
+            using System.Collections.Generic;
+            using System.Linq;
+
+            internal static class Totals {
+                internal static double Read(IEnumerable<IEnumerable<double>> rows) =>
+                    rows.{|TRZ3122:Aggregate(0d, static (total, row) => total + row.{|TRZ3122:Aggregate(0d, static (subtotal, value) => subtotal + value)|})|};
+            }
+            """,
+        FixedCode = """
+            using System.Collections.Generic;
+            using System.Linq;
+
+            internal static class Totals {
+                internal static double Read(IEnumerable<IEnumerable<double>> rows) =>
+                    rows.Sum(static row => row.Sum(static value => value));
+            }
+            """,
+    });
+
+    [Fact]
     public Task RewritesCheckedIntegerAndDecimalFoldsToBoundSelectors() => VerifyCodeFixAsync(
         """
         using System.Collections.Generic;
@@ -33,10 +56,12 @@ public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumAnalyzer, Ex
         """);
 
     [Fact]
-    public Task PreservesOverflowPrecisionSeedAndResultProjection() => VerifyAnalyzerAsync(
+    public Task PreservesOverflowPrecisionSeedResultProjectionAndQuotedCalls() => VerifyAnalyzerAsync(
         """
+        using System;
         using System.Collections.Generic;
         using System.Linq;
+        using System.Linq.Expressions;
 
         internal static class Totals {
             internal static int Wrapping(IEnumerable<int> values) => values.Aggregate(0, static (sum, item) => unchecked(sum + item));
@@ -45,6 +70,8 @@ public sealed class FoldedSumTests : CSharpCodeFixVerifier<FoldedSumAnalyzer, Ex
             internal static decimal ScaledSeed(IEnumerable<decimal> values) => values.Aggregate(0.00m, static (sum, item) => sum + item);
             internal static int ScaledTerm(IEnumerable<int> values) => values.Aggregate(0, static (sum, item) => checked(sum + item * 2));
             internal static decimal WithProjection(IEnumerable<decimal> values) => values.Aggregate(0m, static (sum, item) => sum + item, static sum => sum * 2);
+            internal static Expression<Func<IEnumerable<decimal>, decimal>> Quoted() =>
+                values => values.Aggregate(0m, (sum, item) => sum + item);
         }
         """);
 

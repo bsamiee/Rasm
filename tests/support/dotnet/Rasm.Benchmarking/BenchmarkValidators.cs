@@ -1,8 +1,8 @@
 using System.Collections.Generic;
-using BenchmarkDotNet.Validators;
-using ValidationError = BenchmarkDotNet.Validators.ValidationError;
 
 namespace Rasm.Benchmarking;
+
+using BenchmarkDotNet.Validators;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

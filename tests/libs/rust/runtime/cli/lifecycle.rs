@@ -36,6 +36,8 @@ enum Failure {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
+    JsonField(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error(transparent)]
     Utf8(#[from] core::str::Utf8Error),
     #[error("fixture {0:?} missing")]
     Missing(Missing),
@@ -56,8 +58,10 @@ fn command(folder: &TempDir) -> Command {
 
 async fn invoked(command: &mut Command) -> Result<Value, Failure> {
     let output = timeout(Duration::from_secs(10), command.output()).await??;
-    let decoded = output.status.success().then(|| serde_json::from_slice(&output.stdout));
-    decoded.ok_or(Failure::Exited(output))?.map_err(Failure::from)
+    let Some(bytes) = output.status.success().then_some(&output.stdout) else { return Err(Failure::Exited(output)) };
+    let mut input = serde_json::Deserializer::from_slice(bytes);
+    let decoded = serde_path_to_error::deserialize(&mut input)?;
+    input.end().map(|()| decoded).map_err(Failure::from)
 }
 
 #[tokio::test]
@@ -167,7 +171,9 @@ async fn registered_signals_reach_work(#[case] signal: nix::sys::signal::Signal)
     let mut child = command(&folder).args(["--required", "go", "--wait"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Failure::Missing(Missing::Stdout))?).lines();
     let ready = timeout(Duration::from_secs(10), lines.next_line()).await??.ok_or(Failure::Missing(Missing::Ready))?;
-    let actual: Value = serde_json::from_str(&ready)?;
+    let mut input = serde_json::Deserializer::from_str(&ready);
+    let actual: Value = serde_path_to_error::deserialize(&mut input)?;
+    input.end()?;
     assert_eq!(actual["required"], "go");
     let pid = child.id().and_then(|id| i32::try_from(id).ok()).ok_or(Failure::Missing(Missing::Pid))?;
     nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), signal)?;

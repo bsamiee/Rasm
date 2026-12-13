@@ -4,25 +4,23 @@
 
 ## [01]-[REASON]
 
-`Logger.layer([...])` replaces every default logger, `Logger.tracerLogger` included, so in a module that sets up tracing (`NodeSdk.layer`) spans lose their log events. The list keeps `Logger.tracerLogger`, or `{ mergeWithExisting: true }` adds the loggers beside the defaults.
+In a layer that composes logging and tracing, a replacement list of console loggers drops `Logger.tracerLogger`. Include it in the list or merge the console loggers with the current loggers to preserve span events.
 
 ## [02]-[REFUSED]
 
 ```ts
-import { NodeSdk } from '@effect/opentelemetry';
-import { Logger } from 'effect';
+import { OtelTracer } from '@effect/opentelemetry';
+import { Layer, Logger } from 'effect';
 
-NodeSdk.layer(config);
-Logger.layer([Logger.consoleJson]);
+Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson]));
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
-import { NodeSdk } from '@effect/opentelemetry';
-import { Logger } from 'effect';
+import { OtelTracer } from '@effect/opentelemetry';
+import { Layer, Logger } from 'effect';
 
-NodeSdk.layer(config);
-Logger.layer([Logger.consoleJson, Logger.tracerLogger]);
-Logger.layer([Logger.consoleJson], { mergeWithExisting: true });
+Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson, Logger.tracerLogger]));
+Layer.merge(OtelTracer.layerGlobal, Logger.layer([Logger.consoleJson], { mergeWithExisting: true }));
 ```

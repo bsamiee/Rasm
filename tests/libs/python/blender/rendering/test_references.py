@@ -2,7 +2,7 @@
 
 import math
 
-import numpy as np
+import numpy
 import pytest
 
 from rasm.records import Reason
@@ -68,17 +68,17 @@ def test_uniform_base_and_zero_sharpness_glow_return_contiguous_float32_rgb(imag
     """Base intensity and a zero-sharpness additive highlight yield uniform radiance independent of position."""
     plane = settled(image.plane(size))
     assert plane.shape == (size, size, 3)
-    assert plane.dtype == np.float32
+    assert plane.dtype == numpy.float32
     assert plane.flags.c_contiguous
-    assert np.allclose(plane, np.array(rgb, dtype=np.float32), atol=1e-6)
+    assert numpy.allclose(plane, numpy.array(rgb, dtype=numpy.float32), atol=1e-6)
 
 
 def test_centered_gaussian_highlight_is_radially_symmetric_and_matches_analytic_profile() -> None:
     """A centered highlight is invariant under both axis flips and matches level + intensity * exp(-4 * sharpness * r^2)."""
     image = ReferenceImage(level=0.0, highlights=(Highlight(position=(0.5, 0.5), sharpness=2.0, intensity=1.5, color=(1.0, 0.5, 0.25)),))
     plane = settled(image.plane(9))
-    assert np.allclose(plane, plane[::-1], atol=1e-6)
-    assert np.allclose(plane, plane[:, ::-1], atol=1e-6)
+    assert numpy.allclose(plane, plane[::-1], atol=1e-6)
+    assert numpy.allclose(plane, plane[:, ::-1], atol=1e-6)
     assert float(plane[4, 4, 0]) == pytest.approx(1.5, rel=1e-6)
     corner_offset = 0.5 / 9.0 - 0.5
     expected_corner = 1.5 * math.exp(-4.0 * 2.0 * (2.0 * corner_offset**2))
@@ -91,9 +91,9 @@ def test_gradient_ramps_positively_and_clamps_negative_values_at_zero() -> None:
     horizontal = settled(ReferenceImage(level=0.0, gradient=(1.0, 0.0)).plane(8))
     vertical = settled(ReferenceImage(level=0.0, gradient=(0.0, 1.0)).plane(8))
     negative = settled(ReferenceImage(level=0.2, gradient=(-1.0, -1.0)).plane(8))
-    assert np.all(np.diff(horizontal[0, :, 0]) > 0.0)
-    assert np.all(np.diff(vertical[:, 0, 0]) < 0.0)
-    assert np.allclose(negative, 0.2, atol=1e-6)
+    assert numpy.all(numpy.diff(horizontal[0, :, 0]) > 0.0)
+    assert numpy.all(numpy.diff(vertical[:, 0, 0]) < 0.0)
+    assert numpy.allclose(negative, 0.2, atol=1e-6)
 
 
 def test_dapple_is_identity_at_zero_count_and_deterministic_by_seed() -> None:
@@ -103,10 +103,10 @@ def test_dapple_is_identity_at_zero_count_and_deterministic_by_seed() -> None:
     first = settled(ReferenceImage(level=0.1, dapple=Dapple(count=8, seed=5)).plane(12))
     again = settled(ReferenceImage(level=0.1, dapple=Dapple(count=8, seed=5)).plane(12))
     other = settled(ReferenceImage(level=0.1, dapple=Dapple(count=8, seed=6)).plane(12))
-    assert np.array_equal(empty, base)
-    assert np.array_equal(first, again)
-    assert not np.array_equal(first, other)
-    assert np.all(first >= base)
+    assert numpy.array_equal(empty, base)
+    assert numpy.array_equal(first, again)
+    assert not numpy.array_equal(first, other)
+    assert numpy.all(first >= base)
     assert float(first.max()) > float(base.max())
 
 
@@ -115,7 +115,7 @@ def test_blinds_modulate_rows_between_shade_and_unity() -> None:
     base = settled(ReferenceImage(level=0.8).plane(16))
     transparent = settled(ReferenceImage(level=0.8, blinds=Blinds(cycles=4.0, shade=1.0)).plane(16))
     shaded = settled(ReferenceImage(level=0.8, blinds=Blinds(cycles=4.0, shade=0.25)).plane(16))
-    assert np.allclose(transparent, base, atol=1e-6)
+    assert numpy.allclose(transparent, base, atol=1e-6)
     unique_rows = {round(float(value), 4) for value in shaded[:, 0, 0]}
     assert unique_rows == {0.2, 0.8}
 
@@ -156,7 +156,7 @@ def test_every_catalog_reference_synthesizes_a_finite_nonnegative_plane(name: st
     _, recipe = entry
     plane = settled(recipe.plane(16))
     assert plane.shape == (16, 16, 3), name
-    assert plane.dtype == np.float32, name
-    assert np.all(np.isfinite(plane)), name
+    assert plane.dtype == numpy.float32, name
+    assert numpy.all(numpy.isfinite(plane)), name
     assert float(plane.min()) >= 0.0, name
     assert float(plane.max()) > 0.0, name

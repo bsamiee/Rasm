@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/blink-compositor-traps';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { nestedBackdropFilter: true, shadowRootAtProperty: false, allowSharedSheets: [String.raw`/shared\.css$/`] }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { nestedBackdropFilter: 'yes' }] }, { config: [true, { allowSharedSheets: ['/[unclosed/'] }] }, { config: [true, { unknownOption: true }] }],
-});
 
 testRule({
     description: 'catches Blink compositor traps while allowing canonical workarounds',
@@ -31,6 +24,7 @@ testRule({
         { description: 'Light DOM @property alongside ::part selector', code: '@property --tone { syntax: "<color>"; inherits: false; initial-value: black; } x-card::part(title) { color: var(--tone); }' },
         { description: 'bounded field-sizing: content', code: 'textarea { field-sizing: content; max-inline-size: 40ch; }' },
         { description: '@starting-style with allow-discrete', code: '.popover { transition: display 200ms allow-discrete, opacity 200ms; @starting-style { opacity: 0; } }' },
+        { description: 'a later all reset cancels the starting-style transition', code: '.dialog { transition: display 200ms; all: unset; @starting-style { opacity: 0; } }' },
         { description: 'scroll-state() with matching container-type', code: '.sticky { container-type: scroll-state; } @container scroll-state(stuck: top) { .bar { opacity: 0.9; } }' },
         { description: 'named scroll-state container query ignored', code: '@container header scroll-state(stuck: top) { .bar { opacity: 0.9; } }' },
     ],

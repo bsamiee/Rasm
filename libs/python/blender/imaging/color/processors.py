@@ -7,8 +7,8 @@ from typing import Annotated, Final, Self
 from expression import Error, NOTHING, Nothing, Ok, Option, option, Some
 from expression.collections import Block, Seq
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.linalg import block_diag
 
@@ -19,7 +19,7 @@ from ..files.images import ImageFile
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Stops = Annotated[float, msgspec.Meta(ge=-float(np.finfo(np.float32).maxexp), le=float(np.finfo(np.float32).maxexp))]
+type Stops = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).maxexp), le=float(numpy.finfo(numpy.float32).maxexp))]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -76,7 +76,7 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def inverse_gamma(self) -> float:
         """Exponent of the display gamma, a zero gamma held at the smallest float32 step."""
-        return 1.0 / max(self.gamma, float(np.spacing(np.float32(1))))
+        return 1.0 / max(self.gamma, float(numpy.spacing(numpy.float32(1))))
 
     def colorspace(self, config: PyOpenColorIO.Config) -> Option[PyOpenColorIO.ColorSpace]:
         """Returns view colorspace, resolving shared view display-name token."""
@@ -99,11 +99,11 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True):
         built.setDisplayCC(PyOpenColorIO.ExponentTransform([self.inverse_gamma] * 3 + [1.0]) if self.gamma != 1.0 else PyOpenColorIO.GroupTransform())
         return called(built.getProcessor, self, config)
 
-    def form(self, config: PyOpenColorIO.Config, values: npt.NDArray[np.float32], source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[npt.NDArray[np.float32]]:
+    def form(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float32]]:
         """Returns associated display colors of associated `values` in `source`."""
         return self.processor(config, source).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
-    def image(self, config: PyOpenColorIO.Config, values: npt.NDArray[np.float32], source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[ImageFile]:
+    def image(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], source: str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[ImageFile]:
         """Returns associated `values` in `source` formed into an image tagged with the view colorspace."""
         return paired(self.form(config, values, source), self.colorspace(config).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName() or config, member=f"{self.display}/{self.view}"))).map(
             lambda found: ImageFile(pixels=found[0], colorspace=found[1].getName())
@@ -136,7 +136,7 @@ def xyz(config: PyOpenColorIO.Config, space: str) -> PyOpenColorIO.Transform:
             ])
 
 
-def matrix(values: npt.NDArray[np.float64]) -> PyOpenColorIO.MatrixTransform:
+def matrix(values: NDArray[numpy.float64]) -> PyOpenColorIO.MatrixTransform:
     """Returns OCIO transform of 3 by 3 color matrix, alpha passed through."""
     return PyOpenColorIO.MatrixTransform(matrix=block_diag(values, [1.0]).ravel().tolist())
 
@@ -164,7 +164,7 @@ def processor(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform) 
     return called(config.getProcessor, type(transform), transform)
 
 
-def converted(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, values: npt.NDArray[np.float32]) -> Outcome[npt.NDArray[np.float32]]:
+def converted(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
     """Applies `transform` to associated colors through its CPU processor, or `FAILED` fault."""
     return processor(config, transform).map(lambda built: applied(built.getDefaultCPUProcessor(), values))
 
@@ -202,14 +202,14 @@ def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, 
 # --- [READS]
 
 
-def basis(config: PyOpenColorIO.Config, space: str) -> Outcome[npt.NDArray[np.float64]]:
+def basis(config: PyOpenColorIO.Config, space: str) -> Outcome[NDArray[numpy.float64]]:
     """Returns linear RGB-to-XYZ D65 matrix of `space`, or `FAILED` and `INVALID` faults."""
 
-    def held(group: PyOpenColorIO.GroupTransform) -> Outcome[npt.NDArray[np.float64]]:
+    def held(group: PyOpenColorIO.GroupTransform) -> Outcome[NDArray[numpy.float64]]:
         match tuple(group):
             case ():
-                return Ok(np.eye(3))
-            case (PyOpenColorIO.MatrixTransform() as op,) if not any(op.getOffset()) and np.isfinite(values := np.asarray(op.getMatrix(), dtype=np.float64).reshape(4, 4)[:3, :3]).all():
+                return Ok(numpy.eye(3))
+            case (PyOpenColorIO.MatrixTransform() as op,) if not any(op.getOffset()) and numpy.isfinite(values := numpy.asarray(op.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3]).all():
                 return Ok(values)
             case _:
                 return Error(Fault.of(Reason.INVALID, space, group, member="linear RGB geometry"))
@@ -217,20 +217,20 @@ def basis(config: PyOpenColorIO.Config, space: str) -> Outcome[npt.NDArray[np.fl
     return processor(config, xyz(config, space)).map(lambda built: built.getOptimizedProcessor(PyOpenColorIO.OPTIMIZATION_DEFAULT).createGroupTransform()).bind(held)
 
 
-def rendering_basis(config: PyOpenColorIO.Config, space: str) -> Outcome[npt.NDArray[np.float64]]:
+def rendering_basis(config: PyOpenColorIO.Config, space: str) -> Outcome[NDArray[numpy.float64]]:
     """Returns the RGB-to-XYZ basis of `space` when its primaries hold positive luminance and one white sign with an invertible white-normalized matrix, else `FAILED` or `INVALID` fault."""
 
-    @np.errstate(all="ignore")
-    def invertible(values: npt.NDArray[np.float64]) -> bool:
+    @numpy.errstate(all="ignore")
+    def invertible(values: NDArray[numpy.float64]) -> bool:
         sums = values.sum(axis=0)
         normalized = values / sums
-        finite = np.isfinite([sums.sum(), *values.sum(axis=1), *normalized.flat]).all()
-        return bool((values[1] > 0.0).all() and abs(np.sign(sums).sum()) == sums.size and finite and abs(np.linalg.slogdet(normalized).sign) == 1.0)
+        finite = numpy.isfinite([sums.sum(), *values.sum(axis=1), *normalized.flat]).all()
+        return bool((values[1] > 0.0).all() and abs(numpy.sign(sums).sum()) == sums.size and finite and abs(numpy.linalg.slogdet(normalized).sign) == 1.0)
 
     return basis(config, space).filter_with(invertible, lambda values: Fault.of(Reason.INVALID, space, values, member="positive luminance and invertible white-normalized RGB geometry"))
 
 
-def luma(config: PyOpenColorIO.Config) -> Outcome[npt.NDArray[np.float64]]:
+def luma(config: PyOpenColorIO.Config) -> Outcome[NDArray[numpy.float64]]:
     """Returns scene-linear luminance coefficients, the Y row of its RGB-to-XYZ matrix, or `FAILED` and `INVALID` faults."""
     return basis(config, PyOpenColorIO.ROLE_SCENE_LINEAR).map(lambda matrix: matrix[1])
 

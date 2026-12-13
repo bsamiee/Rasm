@@ -13,15 +13,13 @@ pnpm workspace layout, compiler configuration, Vitest suites, and package publis
 
 ## [01]-[STANDARDS]
 
-Workspace rules and root configuration:
+The workspace root owns shared tools and package selection.
 - Packages join through folders matching `pnpm-workspace.yaml` `packages` globs and import siblings through `node_modules` links and `exports`
 - `libs/typescript/web/` holds browser and web-server capabilities naming no vendor, one concept per folder named `@rasm/web-<concept>`
-- Manifests specify versions only through `catalog:` and `workspace:` and hold no `scripts` or `project.json`
+- Member packages declare the dependencies they import or resolve, including test tools. Keep shared version choices in `pnpm-workspace.yaml` and targets in `package.json` under `nx`
 - Root `devDependencies` hold shared tools, workspace Nx plugins, and `types` packages root config files load
 - Root `package.json` sets `"nx": { "includedScripts": [] }` so `prepare` never becomes an Nx target
 - Upstream artifact aggregates (`build`, `codegen`, `typegen`) omit `params: 'forward'` so heterogeneous tools never leak CLI flags
-
-Catalog and dependency specifiers:
 
 | [INDEX] | [SPECIFIER]     | [PUBLISHED_AS]        | [USE]                                                         |
 | :-----: | :-------------- | :-------------------- | :------------------------------------------------------------ |
@@ -30,22 +28,21 @@ Catalog and dependency specifiers:
 |  [03]   | `catalog:`      | Catalog version       | Every external dependency                                     |
 |  [04]   | `catalog:peers` | Catalog range         | Peer dependency on host packages (`effect`, frameworks)       |
 
-- Default `catalog` holds exact versions and named `peers` holds peer ranges; `catalogMode: strict` enforces catalog usage on `pnpm add`
+- The default catalog pins versions. The `peers` catalog holds ranges. `catalogMode: strict` enforces catalog use on `pnpm add`
 - Aliases replaced by a workspace package use `workspace:<package>@*` while keeping original import names
-- `pnpm pack` and `pnpm publish` resolve every `catalog:` entry so committed manifests hold no literal version
+- `pnpm pack` and `pnpm publish` resolve catalog and workspace specifiers for consumers
 - Runtime imports go in `dependencies`, peers repeat in `devDependencies`, and `peerDependenciesMeta.<name>.optional` marks subpath peers
-- `npm:` aliases install parallel versions (`@typescript/native`, `typescript`), and `link:` or `file:` stay in test fixtures
+- `npm:` installs the native and classic TypeScript compilers together. `infra` links generated Pulumi SDKs with `link:`
 
 ## [02]-[MANIFESTS]
 
-Library `package.json` template:
+A published library exposes its source modules directly in the workspace.
 
 ```json
 {
     "name": "@scope/<package>",
     "version": "0.1.0",
-    "private": true,
-    "description": "<what package is for>",
+    "description": "<what the package provides>",
     "files": ["dist/**/*.js", "dist/**/*.d.ts"],
     "type": "module",
     "sideEffects": false,
@@ -54,65 +51,38 @@ Library `package.json` template:
         "./<module>": "./<module>.ts",
         "./package.json": "./package.json"
     },
-    "publishConfig": {
-        "imports": { "#/*": "./dist/*.js" },
-        "exports": {
-            "./<module>": "./dist/<module>.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
-    },
     "devDependencies": { "effect": "catalog:" },
     "peerDependencies": { "effect": "catalog:peers" }
 }
 ```
 
-Manifest fields:
-
-| [INDEX] | [FIELD]         | [VALUE]                           | [REASON]                                             |
-| :-----: | :-------------- | :-------------------------------- | :--------------------------------------------------- |
-|  [01]   | `version`       | Package release version           | Release tooling reads and writes it in each manifest |
-|  [02]   | `private`       | `true` where no upload is wanted  | Blocks `pnpm publish`                                |
-|  [03]   | `description`   | Non-empty summary                 | No trailing period, article opener, or banned word   |
-|  [04]   | `license`       | `"MIT"` on published manifests    | Registry shows the SPDX license of the package       |
-|  [05]   | `repository`    | Git URL and folder, published     | Provenance verifies the source repository            |
-|  [06]   | `files`         | `dist` `.js` and `.d.ts` globs    | Tarball allowlist                                    |
-|  [07]   | `type`          | `"module"`                        | Node treats `.js` as CommonJS without it             |
-|  [08]   | `sideEffects`   | `false`, or files that register   | Bundlers drop unused modules                         |
-|  [09]   | `imports`       | `#/*` and explicit asset patterns | Package files reach each other through `#/`          |
-|  [10]   | `exports`       | Closed 1:1 entry per subpath      | Sorted alphabetically with `./package.json` last     |
-|  [11]   | `publishConfig` | `imports` and `exports` to `dist` | Replaces source entries at pack                      |
-|  [12]   | `nx`            | Facts no manifest row states      | Holds metadata and target options                    |
-
-Exports and internal `#/` imports:
-- `exports` point directly to `.ts` sources (`./a/b` -> `./a/b.ts` -> `./dist/a/b.js`) with zero remapped aliases
-- Single-module libs and Nx plugins expose `.` (`./plugin.ts`), and conditional entries (`./server` `{ workerd, default }`) mirror `publishConfig`
-- Manifests omit legacy `main`, `module`, and top-level `types`
-- Multi-runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) belong only in multi-runtime packages, exported 1:1 with suffix, never `.shared.ts`
-- Internal imports use `#/<path>` (extensionless for `.ts`, explicit extension for `.json`/`.css`/`.svg`); unused `imports` keys fail knip
-- `@rasm/vite/checks` resolves Vite-queried `#/` specifiers (`#/style.css?inline`), and oxlint enforces `#/` extensions over relative paths
-- `sideEffects` names basenames (`host.*`) or asset globs (`./styles/*.css`) so one entry covers source and `dist`
-- Test suites and apps omit `files` and `publishConfig`, while any sibling referenced via `workspace:` by a release package states a `version`
+- Release tooling owns `version`. Private projects set `private: true` and omit the release version and tarball allowlist
+- Write a specific `description` without an opening article or trailing period
+- Sort public subpaths with `./package.json` last. Nx and lint plugins expose their entry at `.`. Omit legacy `main`, `module` and top-level `types`
+- Map each public module to its source, preserving runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`) in multi-runtime packages. Conditional exports put specific runtimes such as `workerd` before `default`
+- Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
+- `@rasm/vite/checks` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
+- Use `sideEffects: false` for pure modules. List registration files (`host.*`) and asset globs (`./styles/*.css`) when importing them has effects
+- Keep `nx` for metadata and target options that Nx cannot infer
 
 ## [03]-[TSCONFIG]
 
-Program layout rules:
-- One tsconfig defines one program with one `types` list, `lib`, root folder, and emit decision; secondary configs exist only where those differ
-- Shared options live in root `tsconfig.base.json` using `${configDir}` path templates; runtime bases live in `@rasm/uxp` and `@rasm/claude-harness`
-- Type checking runs as an explicit Nx task because Vite, Vitest, and bundlers strip types unchecked
+Each program owns a file set, runtime globals and emit policy. Vite and Vitest strip types, so Nx runs type checking separately.
 
-tsconfig layout:
+| [INDEX] | [FILE]                    | [ROLE]                                                                                      |
+| :-----: | :------------------------ | :------------------------------------------------------------------------------------------ |
+|  [01]   | Root `tsconfig.base.json` | Shared compiler options with `${configDir}` paths and no input files or ambient types        |
+|  [02]   | Root `tsconfig.json`      | Extends the base for Nx solution detection and references workspace projects with `files: []` |
+|  [03]   | Root `tsconfig.node.json` | Checks root tooling, the pnpm hook and its JSON import, skill scripts and Derang fixtures    |
+|  [04]   | Package program           | Extends the workspace base and selects runtime options, file boundaries and dependencies     |
+|  [05]   | Package solution          | Lists child programs in `references` with `files: []` and only `composite: true` in options   |
+|  [06]   | UXP `tsconfig.base.json`  | Self-contained published options for the UXP runtime, applied after the workspace base       |
+|  [07]   | Hook `tsconfig.base.json` | Extends the workspace base and includes generated declarations from `.artifacts/claude-code` |
 
-| [INDEX] | [FILE]                    | [HOLDS]                                                                                         |
-| :-----: | :------------------------ | :---------------------------------------------------------------------------------------------- |
-|  [01]   | Root `tsconfig.base.json` | Shared compiler options, no `include`, `files` or ambient types                                 |
-|  [02]   | Root `tsconfig.json`      | `extends` base, `"files": []`, `references` to workspace projects                               |
-|  [03]   | Package `tsconfig.json`   | `extends` base, `references`, runtime `types` and `lib`                                         |
-|  [04]   | Root `tsconfig.node.json` | `noEmit: true` over root configs, skill scripts, and derang fixtures                            |
-|  [05]   | UXP `tsconfig.base.json`  | `extends` root base, UXP `lib`, `module: "preserve"`, `types` in `@rasm/uxp`                    |
-|  [06]   | Hook `tsconfig.base.json` | `extends` root base, `module: "preserve"`, `.artifacts/claude-code` `files` in `claude-harness` |
-
-Written compiler options and project references:
+- A single program uses `tsconfig.json`. A package with multiple programs uses that filename for its solution and `tsconfig.<runtime>.json` for each program
+- Omit `include` when the compiler already selects the right files. Explicit lists cover runtime splits, generated declarations and imported local JSON in composite programs
+- For browser and Worker tests, match the Vitest glob recursively in both the runtime program's `include` and the Node program's `exclude`
+- See [Compiler](typescript/Compiler.md) for the runtime base paths and project reference constraints
 
 | [INDEX] | [OPTION]                             | [VALUE]                   | [REASON]                                                        |
 | :-----: | :----------------------------------- | :------------------------ | :-------------------------------------------------------------- |
@@ -130,20 +100,21 @@ Written compiler options and project references:
 |  [12]   | `types`                              | Per program, default `[]` | Scopes ambient globals (`node`, `@cloudflare/workers-types`)    |
 
 - Defaults stay omitted (`strict`, `moduleResolution`, `isolatedModules`, `esModuleInterop`, `moduleDetection`, `declarationMap`)
-- `"composite": false` and `compilerOptions.paths` stay banned; UXP apps declare `./with-protocol` `types`
+- Keep `composite` enabled and resolve packages through their manifests. UXP apps inherit `@adobe-uxp-types/uxp/with-protocol` from the runtime base
 - ExtendScript programs use `lib: ["es5"]` over ES3 with `es5-shim` and `es5-sham`; Vite and swc targets derive from `UxpManifest.engine`
 - Worker configs import constructors from `@cloudflare/config/public`. Run `nx typegen <project>` to write `.cloudflare/types/index.d.ts`
 - Claude Code hook programs list generated `.artifacts/claude-code` declarations from `@rasm/claude-harness:typegen` in `files`
-- Packages with `>= 1` concrete tsconfig include `@types/node` in `devDependencies` iff `'node'` is in `types` or `codegen` runs `node`/`tsdown`
-- `@nx/js:typescript-sync` updates `references` on `nx sync` (`nx.json` `sync.applyChanges: true`); non-standard configs maintain own `references`
-- Multi-program web apps (`products/web/portfolio`) use `"outDir": "${configDir}/.types"` so `.d.ts` and `.tsbuildinfo` skip Vite `dist/`
+- Declare `@types/node` in `devDependencies` when a program requests Node globals or code generation runs `node` or `tsdown`
+- `nx sync` updates references through `@nx/js:typescript-sync`. Maintain references explicitly in custom configs such as `tsconfig.node.json`, `tsconfig.browser.json` and `tsconfig.worker.json`
+- Web apps under `products/web` use `"outDir": "${configDir}/.types"` to keep declarations and build info outside Vite's `dist/`
 
 ## [04]-[TESTING]
 
-Vitest configurations and `@rasm/nx-vitest` inference
+`@rasm/testing/vitest` owns suite discovery and shared options. `@rasm/nx-vitest` infers Nx targets.
 - Root `vitest.config.ts` discovers portable suites through `@rasm/testing/vitest` under `tests/{libs,products,tools,e2e}/`
 - `tests/benchmarks/typescript/vitest.config.ts` discovers benchmark packages and preserves their names, roots, and Nx targets
-- Suites splitting into Vitest projects (Workers, container, or browser runs) keep a local `vitest.config.ts`, and root `vitest run` skips them
+- Suites with a local `vitest.config.ts` run separately from root discovery. Keep theme, Cloudflare and container setup local
+- `withBrowser` prebundles the Effect UI testing modules for Chromium. Browser and Worker projects select `**/*.browser.test.ts` and `**/*.workers.test.ts` respectively
 - Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config
 - Inline projects share `threads`, and `nx.metadata.vitestIsolate`, a `global-setup.ts`, or an `nx` or `@nx/devkit` dependency select isolated `forks`
 - `nx.metadata.vitestLong`, a `global-setup.ts`, or a container, WebDriver, or MCP conformance dependency select `vitestConfig.long` timeouts
@@ -157,8 +128,6 @@ Vitest configurations and `@rasm/nx-vitest` inference
 
 ## [05]-[PUBLISHING]
 
-Build and check strategy by product kind:
-
 | [INDEX] | [PRODUCT]              | [BUILD]                                 | [CHECK]                                      |
 | :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
 |  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
@@ -166,11 +135,11 @@ Build and check strategy by product kind:
 |  [03]   | Hybrid TS and Vite app | `build--typescript` and `build--vite`   | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
-Emit and bundling:
-- Libraries publish ES modules via `tsc` into `dist/`, preserving `#/` specifiers rewritten through `publishConfig.imports` and `exports`
-- `files` allowlists `dist/**/*.js` and `dist/**/*.d.ts` so source maps, `.ts`, tests, and `*.tsbuildinfo` stay out of tarballs
-- Apps and CLIs bundle with Vite (Rolldown and Oxc), listing `@rasm/vite/checks` first among their plugins
-- Server and CLI bundles inline `devDependencies` (`noExternal: true`), disable mangling (`mangle: false`), and emit external source maps
-- `@rasm/telemetry` reads external source maps lazily on first error, leaving `--enable-source-maps` off
-- `@rasm/vite/single-executable` packs VFS archives via `effect/encoding` `Zip`, sets `NODE_COMPILE_CACHE`, and signs macOS binaries
-- Projects depending on a hybrid TS and Vite package depend on its `build--typescript`, and on `build` of other emitting dependencies
+- `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
+- `.config/pnpmfile.mjs` rewrites TypeScript targets in `exports` and `imports` at pack time, including conditional entries. For example, `./a/b.ts` becomes `./dist/a/b.js`. Declaration and asset paths stay intact
+- The same hook copies `license` and `repository` from the root manifest and derives `repository.directory` from the package path. Taraz plugins also read their source repository fields to build rule links
+- `pnpm-workspace.yaml` sets public access. Keep `publishConfig` for package-specific behavior such as `executableFiles` on the Swift analyzer
+- Use `defineConfig` from `vite` for inline configs and preset calls. The local import lets TypeScript name the exported `UserConfig` without a path into another package's `node_modules`
+- Place `@rasm/vite/checks` first in the plugin list
+- `@rasm/vite/single-executable` bundles dependencies with `noExternal: true`, keeps names with `mangle: false`, packs VFS assets with `Zip` and enables external source maps with `--enable-source-maps`
+- Projects depending on a hybrid TS and Vite package depend on its `build--typescript` and on `build` of other emitting dependencies

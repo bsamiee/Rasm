@@ -337,8 +337,8 @@ catalogs:
       specifier: 4.2.1
       version: 4.2.1
     '@effect/tsgo':
-      specifier: 0.77.1
-      version: 0.77.1
+      specifier: 0.78.0
+      version: 0.78.0
     '@effect/ui-devtools':
       specifier: 4.2.1
       version: 4.2.1
@@ -990,10 +990,6 @@ catalogs:
     yaml:
       specifier: 3.0.0-2
       version: 3.0.0-2
-  peers:
-    '@playwright/test':
-      specifier: ^1.66.0-0
-      version: 1.66.0-alpha-2026-12-10
 
 overrides:
   '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': ^9.0.0 || ^10.0.0
@@ -1043,7 +1039,7 @@ patchedDependencies:
   paper@1.0.0-rc.2: 67b55623c0883eeb3d10ea0420884bdad9b43f089e076fe3cf2e6b3ed3d6c979
   ppu-paddle-ocr@6.11.0: 6a04a7254f3814bcf8686b682b10e361e3b3fa73275e09cdc35e513f23c9f812
   spectral.js@3.0.0: bab6db74aec727b9445b1f156020fc6f776243e5ab4e836695b2ef4652256141
-  stylelint-order@9.0.0: 58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6
+  stylelint-order@9.0.0: ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f
   woff-lib@0.1.0: e8a782154455586d56610d43d0f1d9c70b4f5158193cf16d67995c473361ecdb
 
 importers:
@@ -1070,7 +1066,7 @@ importers:
         version: 4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0))
       '@effect/tsgo':
         specifier: 'catalog:'
-        version: 0.77.1
+        version: 0.78.0
       '@effect/ui-devtools':
         specifier: 'catalog:'
         version: 4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))
@@ -1235,7 +1231,7 @@ importers:
         version: 18.2.0(@types/css-tree@3.2.0)
       stylelint-config-recess-order:
         specifier: 'catalog:'
-        version: 7.10.2(stylelint-order@9.0.0(patch_hash=58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0))
+        version: 7.10.2(stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-config-standard:
         specifier: 'catalog:'
         version: 41.1.0(stylelint@18.2.0(@types/css-tree@3.2.0))
@@ -1250,7 +1246,7 @@ importers:
         version: 2.1.0(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-order:
         specifier: 'catalog:'
-        version: 9.0.0(patch_hash=58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6)(stylelint@18.2.0(@types/css-tree@3.2.0))
+        version: 9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0))
       stylelint-plugin-defensive-css:
         specifier: 'catalog:'
         version: 2.10.0(stylelint@18.2.0(@types/css-tree@3.2.0))
@@ -1599,6 +1595,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
       vite:
         specifier: 'catalog:'
         version: 8.4.2(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@3.0.0-2)
@@ -3376,9 +3375,6 @@ importers:
 
   products/developer/nx/playwright:
     dependencies:
-      '@playwright/test':
-        specifier: catalog:peers
-        version: 1.66.0-alpha-2026-12-10
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../libs/typescript/developer/nx
@@ -3389,6 +3385,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))
+      '@playwright/test':
+        specifier: 'catalog:'
+        version: 1.66.0-alpha-2026-12-10
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -4580,6 +4579,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
 
   tests/benchmarks/typescript/varaq:
     devDependencies:
@@ -5291,6 +5293,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))
+      '@nx/js':
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -5855,21 +5860,18 @@ importers:
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.1
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
-      '@types/opentype.js':
-        specifier: 'catalog:'
-        version: 1.3.10(patch_hash=05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517)
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
       harfbuzzjs:
         specifier: 'catalog:'
         version: link:../../../../../libs/typescript/typography/harfbuzz
-      opentype.js:
-        specifier: 'catalog:'
-        version: 2.0.0(patch_hash=171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.2)
@@ -5918,6 +5920,9 @@ importers:
       '@rasm/search':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/data/search
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript
       '@rasm/typography':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/typography/typesetting
@@ -6239,6 +6244,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-cpp':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/cpp
@@ -6497,6 +6505,9 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      knip:
+        specifier: 'catalog:'
+        version: 6.55.0(@clack/prompts@1.7.0)
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2)
@@ -6506,6 +6517,9 @@ importers:
       publint:
         specifier: 'catalog:'
         version: 0.3.25
+      stylelint:
+        specifier: 'catalog:'
+        version: 18.2.0(@types/css-tree@3.2.0)
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.2)(@vitest/ui@5.2.0-beta.2)(vite@8.4.2)
@@ -6777,6 +6791,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      '@types/opentype.js':
+        specifier: 'catalog:'
+        version: 1.3.10(patch_hash=05a078795b95ff191d0e451f9682b122b3d6ed3e0743c967ca30ffd38ad60517)
       '@vitest/browser-playwright':
         specifier: 'catalog:'
         version: 5.2.0-beta.2(playwright@1.66.0-alpha-2026-12-10)(vite@8.4.2)(vitest@5.2.0-beta.2)
@@ -6786,12 +6803,18 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
+      harfbuzzjs:
+        specifier: 'catalog:'
+        version: link:../../../libs/typescript/typography/harfbuzz
       html-validate:
         specifier: 'catalog:'
         version: 11.28.0(vitest@5.2.0-beta.2)
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2)
+      opentype.js:
+        specifier: 'catalog:'
+        version: 2.0.0(patch_hash=171fc692935c8cffbc65783ad8e5a6bf6e0ea730e2faa1136f11c7d672e2d88e)
       tinybench:
         specifier: 'catalog:'
         version: 6.2.5
@@ -6834,6 +6857,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))
+      '@nx/js':
+        specifier: 'catalog:'
+        version: 24.2.0-canary.20261208-a946edc(@babel/traverse@7.29.14(supports-color@10.2.2))(@typescript/typescript6@6.0.2)(nx@24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2))(supports-color@10.2.2)
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../libs/typescript/developer/nx
@@ -6852,6 +6878,9 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-canary.20261208-a946edc(patch_hash=ffab6b2a61c1a06e201fba0342785195843abbf073f6a3f7896b456894bf1c6b)(@typescript/typescript6@6.0.2)
+      sh-syntax:
+        specifier: 'catalog:'
+        version: 0.8.7
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -8617,43 +8646,43 @@ packages:
       '@types/effect__wa-sqlite':
         optional: true
 
-  '@effect/tsgo-darwin-arm64@0.77.1':
-    resolution: {integrity: sha512-1mnBCy0J5GZHx3BIfuMO/Dxl+OLjFJhn0SDt/2Xa+zfIp/jru5jjeO6cCjrbW1wQVo7h9twiFLJ8PMq91YZMEw==}
+  '@effect/tsgo-darwin-arm64@0.78.0':
+    resolution: {integrity: sha512-hsyULCq2S5DM6FGiEKFkqFBzHlLctmejfoI+BgSKIlUwkcWTx56E1J0wzxmD1SA9JfVYVeJh+LpM6UnBGUiU/A==}
     cpu: [arm64]
     os: [darwin]
 
-  '@effect/tsgo-darwin-x64@0.77.1':
-    resolution: {integrity: sha512-u9Jow7muqJ/OH3zvgskvGRpaPcX+zM9ffEX/brw8SsxG5D4V6CofVz53x+pp62hX4FPaBSrk3+rTidgfG1rBWg==}
+  '@effect/tsgo-darwin-x64@0.78.0':
+    resolution: {integrity: sha512-GN+iL/DV5Y9kWaVcV16SxgF+rR2ghxBbXN1vBetm8sulIx/9ES+rFaK/0Ot58IkYM1FRw7ySdlfACIL2/bGyQA==}
     cpu: [x64]
     os: [darwin]
 
-  '@effect/tsgo-linux-arm64@0.77.1':
-    resolution: {integrity: sha512-KhsCJ1fNqEfhmTetiD2rb0c4tOs/qDU8YwvAq1XKJsFp+CoQu9RG6AKK41yw1gr0iOtsCCMRXvyMeQkThkBCxA==}
+  '@effect/tsgo-linux-arm64@0.78.0':
+    resolution: {integrity: sha512-+li742yJIryPvsPoo9my/RGmbB4eDmIzJVqbZVFTHdkuu4HFwxZEa43j/QpjG0m2PvwVQDkOB3VgZxJUDr+n1w==}
     cpu: [arm64]
     os: [linux]
 
-  '@effect/tsgo-linux-arm@0.77.1':
-    resolution: {integrity: sha512-u2PwADSWo4eo4Lg3jhkUy7wVtYq327Tbd9270aXxQykmbtydQN6KtRZU0X3vW3rl+KWAGyiAD7FiGAXDNKsxxw==}
+  '@effect/tsgo-linux-arm@0.78.0':
+    resolution: {integrity: sha512-9QfBQJFfCb7EFDV+hk3ifW4MzTJA1chiu1eB2/fXTAx9fbpKo5SLW6pqRQyGBdelspqdlnU2B+olASBqVSaCHQ==}
     cpu: [arm]
     os: [linux]
 
-  '@effect/tsgo-linux-x64@0.77.1':
-    resolution: {integrity: sha512-2+PdJ8+fAsWEcA7CGWB5i6XPdpx8oGHkMLfJ7/k5o2hMzKwMYOqLed53XpUj990inLYs4P8fOP9hGPn5AooJZg==}
+  '@effect/tsgo-linux-x64@0.78.0':
+    resolution: {integrity: sha512-KUZuy8wkP7+dWmZDt352kS+OkBDXSvFFkA8LkzvyXZ+Gr1FW5CgmC4try+qlQqLE7gL+ALBIS/FLYMZO079x3g==}
     cpu: [x64]
     os: [linux]
 
-  '@effect/tsgo-win32-arm64@0.77.1':
-    resolution: {integrity: sha512-4nBFIiCkmgLthEWdIhGtb6ZC7LP24yIdKdS4yeBns59xw6MVetgmAX0IS5UkMfIvXad/tprYrP8qbdN+Qm5/7A==}
+  '@effect/tsgo-win32-arm64@0.78.0':
+    resolution: {integrity: sha512-Tx72eHZeZyUbb7VAWXBCAfjEWlWs/ElliUmAeCXFCzsh6GmbfNQyKmshAAD73lcy9JSLx4enf3RqIUWDP5LyFA==}
     cpu: [arm64]
     os: [win32]
 
-  '@effect/tsgo-win32-x64@0.77.1':
-    resolution: {integrity: sha512-anhR1adD4fdeWDEo9A61tT1rATZhfcuHSmD940FgauJJcTcTH2ldluNJpT1MMS5Jtw0JpQjScm5qrdfrTwZwvA==}
+  '@effect/tsgo-win32-x64@0.78.0':
+    resolution: {integrity: sha512-DHK6Howbhu+x6y8S6NA6mPah7bKCoNwfSoYVazQfLH/qwE8XGB6P4Xyupax8gR3MYjitM1+lkrGwtCW7cqJEzw==}
     cpu: [x64]
     os: [win32]
 
-  '@effect/tsgo@0.77.1':
-    resolution: {integrity: sha512-q2R5JNJwHiSu8SL/M28mN3mA4NgDIBfza5ARYhMUmqt0VrRgEizOXim5CIMup60gueULI7gH78t8+38FIppOXA==}
+  '@effect/tsgo@0.78.0':
+    resolution: {integrity: sha512-GuUyBmwZoyxvcdW7QRQWM0d1PJ4+UXQfwA3+E69J1TTP1MWS4/cfCD20B+i39l9J6wiDRX8JLOQJMQ2NmN1fug==}
     hasBin: true
 
   '@effect/ui-devtools@4.2.1':
@@ -18915,36 +18944,36 @@ snapshots:
       '@effect/wa-sqlite': 0.2.1
       effect: 4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430)
 
-  '@effect/tsgo-darwin-arm64@0.77.1':
+  '@effect/tsgo-darwin-arm64@0.78.0':
     optional: true
 
-  '@effect/tsgo-darwin-x64@0.77.1':
+  '@effect/tsgo-darwin-x64@0.78.0':
     optional: true
 
-  '@effect/tsgo-linux-arm64@0.77.1':
+  '@effect/tsgo-linux-arm64@0.78.0':
     optional: true
 
-  '@effect/tsgo-linux-arm@0.77.1':
+  '@effect/tsgo-linux-arm@0.78.0':
     optional: true
 
-  '@effect/tsgo-linux-x64@0.77.1':
+  '@effect/tsgo-linux-x64@0.78.0':
     optional: true
 
-  '@effect/tsgo-win32-arm64@0.77.1':
+  '@effect/tsgo-win32-arm64@0.78.0':
     optional: true
 
-  '@effect/tsgo-win32-x64@0.77.1':
+  '@effect/tsgo-win32-x64@0.78.0':
     optional: true
 
-  '@effect/tsgo@0.77.1':
+  '@effect/tsgo@0.78.0':
     optionalDependencies:
-      '@effect/tsgo-darwin-arm64': 0.77.1
-      '@effect/tsgo-darwin-x64': 0.77.1
-      '@effect/tsgo-linux-arm': 0.77.1
-      '@effect/tsgo-linux-arm64': 0.77.1
-      '@effect/tsgo-linux-x64': 0.77.1
-      '@effect/tsgo-win32-arm64': 0.77.1
-      '@effect/tsgo-win32-x64': 0.77.1
+      '@effect/tsgo-darwin-arm64': 0.78.0
+      '@effect/tsgo-darwin-x64': 0.78.0
+      '@effect/tsgo-linux-arm': 0.78.0
+      '@effect/tsgo-linux-arm64': 0.78.0
+      '@effect/tsgo-linux-x64': 0.78.0
+      '@effect/tsgo-win32-arm64': 0.78.0
+      '@effect/tsgo-win32-x64': 0.78.0
 
   '@effect/ui-devtools@4.2.1(@effect/platform-node@4.2.1(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))(redis@6.3.1(@opentelemetry/api@1.10.0)))(effect@4.2.1(patch_hash=a214b6d5ae76f056cb44a11c3e2e186945b1413a0f7d672356dcdea5056ce430))':
     dependencies:
@@ -26125,10 +26154,10 @@ snapshots:
 
   stubs@3.0.0: {}
 
-  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0)):
+  stylelint-config-recess-order@7.10.2(stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)))(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
       stylelint: 18.2.0(@types/css-tree@3.2.0)
-      stylelint-order: 9.0.0(patch_hash=58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6)(stylelint@18.2.0(@types/css-tree@3.2.0))
+      stylelint-order: 9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0))
 
   stylelint-config-recommended@19.1.0(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
@@ -26153,7 +26182,7 @@ snapshots:
       postcss-value-parser: 4.2.0
       stylelint: 18.2.0(@types/css-tree@3.2.0)
 
-  stylelint-order@9.0.0(patch_hash=58c9339540ad83ba0a814fd514f8032e046beb649b9164b654c5e38025c53ff6)(stylelint@18.2.0(@types/css-tree@3.2.0)):
+  stylelint-order@9.0.0(patch_hash=ba17014a6b48d25a2fd3085531db1cef1e49e9972f0025867344fd6147571f6f)(stylelint@18.2.0(@types/css-tree@3.2.0)):
     dependencies:
       postcss: 8.5.34
       postcss-sorting: 11.0.0(postcss@8.5.34)

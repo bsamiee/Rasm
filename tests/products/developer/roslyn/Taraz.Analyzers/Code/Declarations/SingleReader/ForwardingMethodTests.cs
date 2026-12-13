@@ -51,4 +51,34 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderA
         """,
         Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Shift", "Source.Step"),
         Diagnostic("TRZ3023").WithLocation(1).WithArguments("Forward.Identity", "Source.Same"));
+
+    [Fact]
+    public Task KeepsCallsWhoseIdentityOrSpellingIsObserved() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Linq.Expressions;
+        using System.Runtime.CompilerServices;
+
+        internal static class Source {
+            internal static int Step(int value) => value + 1;
+        }
+
+        internal static class Forward {
+            internal static int Quoted(int value) => Source.Step(value);
+            internal static int Spelled(int value) => Source.Step(value);
+            internal static int Receiver(int value) => Source.Step(value);
+            internal static int {|#0:Explicit|}(int value) => Source.Step(value);
+        }
+
+        internal static class Consumer {
+            internal static Expression<Func<int, int>> Query() => value => Forward.Quoted(value);
+            internal static int Execute(int value) => Forward.Quoted(value);
+            internal static string Explain(int value) => Captured(Forward.Spelled(value)) + Captured(Forward.Spelled(value + 1));
+            internal static string Extension(int value) => Forward.Receiver(value).Captured() + Forward.Receiver(value + 1).Captured();
+            internal static string Authored(int value) => Captured(Forward.Explicit(value), "authored") + Captured(Forward.Explicit(value + 1), "authored");
+
+            private static string Captured(this int value, [CallerArgumentExpression(nameof(value))] string text = "") => text;
+        }
+        """,
+        Diagnostic("TRZ3023").WithLocation(0).WithArguments("Forward.Explicit", "Source.Step"));
 }

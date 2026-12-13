@@ -1,6 +1,6 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { CharacterStyle } from '@rasm/typography/style/character';
-import { Array, type Brand, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct, UndefinedOr } from 'effect';
+import { Array, type Brand, Effect, Match, Option, Predicate, Record, Schema, SchemaAST, Struct, UndefinedOr, identity } from 'effect';
 import { Inspection } from '#/inspection/views';
 import { preflight } from '#/preflight';
 import { FindChangeMode } from '#/search/mode';
@@ -172,8 +172,9 @@ const describeObjects = (node: SchemaAST.Objects, seen = new WeakMap<SchemaAST.A
         node.encodingChecks,
     );
 const describeSettings = (ast: SchemaAST.AST, seen = new WeakMap<SchemaAST.AST, SchemaAST.AST>()): SchemaAST.AST =>
-    Option.fromUndefinedOr(seen.get(ast)).pipe(
-        Option.getOrElse(() => {
+    UndefinedOr.match(seen.get(ast), {
+        onDefined: identity,
+        onUndefined: () => {
             const descend = (node: SchemaAST.AST) => describeSettings(node, seen);
             const encoding = rebuildEncoding(ast, descend);
             const rebuilt =
@@ -189,8 +190,8 @@ const describeSettings = (ast: SchemaAST.AST, seen = new WeakMap<SchemaAST.AST, 
                       );
             seen.set(ast, rebuilt);
             return rebuilt;
-        }),
-    );
+        },
+    });
 
 // --- [MODELS] --------------------------------------------------------------------------
 

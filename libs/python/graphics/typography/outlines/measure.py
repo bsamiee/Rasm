@@ -5,8 +5,8 @@ lazy import math
 import msgspec
 lazy from fontTools.pens.perimeterPen import PerimeterPen
 lazy from fontTools.pens.statisticsPen import StatisticsPen
-lazy import numpy as np
-lazy import numpy.typing as npt
+lazy import numpy
+lazy from numpy.typing import NDArray
 lazy from pathops import Path, PathOp
 lazy from scipy.optimize import minimize_scalar
 lazy from shapely import build_area, linestrings, maximum_inscribed_circle, MultiLineString, multilinestrings, MultiPolygon, node, Polygon
@@ -79,25 +79,25 @@ def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
 # --- [DISTANCES]
 
 
-def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.intp]]:
+def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.intp]]:
     """Points of the outline's lines and quadratics flattened within a quarter unit with the segment each lies on, a quadratic cut into as many steps as the square root of its second difference length, a line held as a quadratic with its middle as control."""
-    held = np.array(
+    held = numpy.array(
         tuple(segment if len(segment) == 3 else (segment[0], ((segment[0][0] + segment[1][0]) / 2, (segment[0][1] + segment[1][1]) / 2), segment[1]) for segment in paths.segments(outline)),
-        dtype=np.float64,
+        dtype=numpy.float64,
     ).reshape(-1, 3, 2)
-    steps = np.maximum(1, np.ceil(np.sqrt(np.hypot(*(held[:, 0] - 2 * held[:, 1] + held[:, 2]).T)))).astype(np.intp)
-    runs = np.repeat(np.arange(len(held)), steps + 1)
-    t = ((np.arange(len(runs)) - np.repeat(np.cumsum(steps + 1) - steps - 1, steps + 1)) / np.repeat(steps, steps + 1))[:, None]
+    steps = numpy.maximum(1, numpy.ceil(numpy.sqrt(numpy.hypot(*(held[:, 0] - 2 * held[:, 1] + held[:, 2]).T)))).astype(numpy.intp)
+    runs = numpy.repeat(numpy.arange(len(held)), steps + 1)
+    t = ((numpy.arange(len(runs)) - numpy.repeat(numpy.cumsum(steps + 1) - steps - 1, steps + 1)) / numpy.repeat(steps, steps + 1))[:, None]
     start, control, end = held[runs].transpose(1, 0, 2)
     return ((1 - t) ** 2 * start + 2 * t * (1 - t) * control + t**2 * end, runs)
 
 
-def _strung(points: npt.NDArray[np.float64], runs: npt.NDArray[np.intp], /) -> MultiLineString:
+def _strung(points: NDArray[numpy.float64], runs: NDArray[numpy.intp], /) -> MultiLineString:
     """Flattened segments as one geometry through the array constructors, an empty one for none, `TypeError` for a geometry the constructors return in place of an array or a multi line."""
     match linestrings(points, indices=runs) if len(points) else None:
         case None:
             return MultiLineString()
-        case np.ndarray() as lines if isinstance(strung := multilinestrings(lines), MultiLineString):
+        case numpy.ndarray() as lines if isinstance(strung := multilinestrings(lines), MultiLineString):
             return strung
         case other:
             raise TypeError(other)
@@ -133,14 +133,14 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
         case ():
             return min(
                 (
-                    float(np.min(np.abs(vertices[:, None, 1] - start[None, :, 1] - (vertices[:, None, 0] - start[None, :, 0]) * slope[None, :]), initial=math.inf, where=inside))
+                    float(numpy.min(numpy.abs(vertices[:, None, 1] - start[None, :, 1] - (vertices[:, None, 0] - start[None, :, 0]) * slope[None, :]), initial=math.inf, where=inside))
                     for vertices, spans, ids in ((points, others, sides), (others, points, runs))
                     for start, end in ((spans[:-1][ids[1:] == ids[:-1]], spans[1:][ids[1:] == ids[:-1]]),)
-                    for slope in (np.divide(end[:, 1] - start[:, 1], end[:, 0] - start[:, 0], out=np.zeros(len(start)), where=end[:, 0] != start[:, 0]),)
+                    for slope in (numpy.divide(end[:, 1] - start[:, 1], end[:, 0] - start[:, 0], out=numpy.zeros(len(start)), where=end[:, 0] != start[:, 0]),)
                     for inside in (
                         (end[None, :, 0] != start[None, :, 0])
-                        & (np.minimum(start[None, :, 0], end[None, :, 0]) <= vertices[:, None, 0])
-                        & (vertices[:, None, 0] <= np.maximum(start[None, :, 0], end[None, :, 0])),
+                        & (numpy.minimum(start[None, :, 0], end[None, :, 0]) <= vertices[:, None, 0])
+                        & (vertices[:, None, 0] <= numpy.maximum(start[None, :, 0], end[None, :, 0])),
                     )
                 ),
                 default=math.inf,

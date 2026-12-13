@@ -9,7 +9,7 @@ import { Profile } from '#/kerning/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import type { CharacterStyle } from '#/style/character';
 import { BidiInfo } from '#/text/bidi';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 
@@ -105,7 +105,7 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
     const pairs = Array.filterMap(Array.cartesian(units, units), ([left, right]) =>
         Result.map(
             Result.liftPredicate(`${left.text}${right.text}`, (text) => LETTER.test(text), Function.constVoid),
-            (text) => ({ left, right, text, stated: readStated(...Direction.toVisual(BidiInfo.base(text), left.text, right.text)) }),
+            (text) => ({ left, right, text, stated: readStated(...TextDirection.toVisual(BidiInfo.base(text), left.text, right.text)) }),
         ),
     );
     const [rows, loose] = Array.partition(

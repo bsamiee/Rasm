@@ -1,11 +1,12 @@
 """Scene-linear exposure: gain in stops with the opacity-weighted gain of later exposure entries other effects read, lamp flicker along a noise, black and white levels measured from the entering frame, and bilateral local exposure about middle gray."""
 
+from collections.abc import Iterable
 from typing import Final, override
 
 import bpy
 from expression import Ok, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data import Animation, id_path, Identity, Keys, sampled
@@ -95,7 +96,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Scales the straight stage input by its local gain about the base, detail scaled by clarity, alpha unchanged."""
         highlights, shadows, clarity, smoothing, reach = map(shell.input, (_HIGHLIGHTS, _SHADOWS, _CLARITY, _SMOOTHING, _REACH))
-        source, frame, gray = shell.color, shell.space, float(np.log2(GRAY))
+        source, frame, gray = shell.color, shell.space, float(numpy.log2(GRAY))
         alpha = source["Alpha"]
 
         def built(level: Expr) -> Expr:
@@ -118,7 +119,7 @@ class LocalExposure(CompositorRecord, frozen=True, kw_only=True):
 # --- [GAIN]
 
 
-def _products(identity: Identity, held: tuple[bpy.types.SceneCompositorEffect, ...], frames: tuple[float, ...], *, enabled: Enabled = Enabled.RENDER) -> Outcome[npt.NDArray[np.float64]]:
+def _products(identity: Identity, held: Iterable[bpy.types.SceneCompositorEffect], frames: tuple[float, ...], *, enabled: Enabled = Enabled.RENDER) -> Outcome[NDArray[numpy.float64]]:
     """Products over frames of the held Exposure entries' gains, each mixed by its opacity and enable flag."""
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
@@ -127,9 +128,9 @@ def _products(identity: Identity, held: tuple[bpy.types.SceneCompositorEffect, .
             sampled(entry, (enabled.value,), frames),
         ))
 
-    def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> npt.NDArray[np.float64]:
-        values, weights, flags = np.asarray(found, dtype=np.float64).reshape(-1, 3, len(frames)).transpose(1, 0, 2)
-        return np.asarray(np.prod(1.0 + weights * flags * (np.exp2(values) - 1.0), axis=0), dtype=np.float64)
+    def product(found: tuple[tuple[tuple[float, ...], ...], ...]) -> NDArray[numpy.float64]:
+        values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(-1, 3, len(frames)).transpose(1, 0, 2)
+        return numpy.asarray(numpy.prod(1.0 + weights * flags * (numpy.exp2(values) - 1.0), axis=0), dtype=numpy.float64)
 
     return accumulated(map(samples, held)).map(product)
 
@@ -141,13 +142,13 @@ def later(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneComp
     following = ordered[ordered.index(entry) + 1 :]
     return paired(
         entry_input(identity, entry, LATER).bind(lambda held: id_path(held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member="value"))),
-        _products(identity, tuple(held for held in exposure.entries(identity, scene) if held in following), frames),
+        _products(identity, (held for held in exposure.entries(identity, scene) if held in following), frames),
     ).map(lambda pair: (Animation(path=(*pair[0], "value"), source=Keys(points=tuple(zip(frames, map(float, pair[1]))))),))
 
 
 def gain(identity: Identity, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.RENDER) -> Outcome[float]:
     """Returns the stops of the Exposure entries' opacity-weighted gains under an enable flag at the current frame, zero without an entry."""
-    return _products(identity, exposure.entries(identity, scene), (scene.frame_current_final,), enabled=enabled).map(lambda product: float(np.log2(product[0])))
+    return _products(identity, exposure.entries(identity, scene), (scene.frame_current_final,), enabled=enabled).map(lambda product: float(numpy.log2(product[0])))
 
 
 # --- [LEVELS]
@@ -160,7 +161,7 @@ def auto_levels(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sc
             samples
             .extent()
             .filter(lambda extent: extent.white > extent.low)
-            .map(lambda extent: entered(identity, entry, {_BLACK.key: extent.low, _WHITE.key: float(np.log2(extent.white - extent.low))}))
+            .map(lambda extent: entered(identity, entry, {_BLACK.key: extent.low, _WHITE.key: float(numpy.log2(extent.white - extent.low))}))
             .default_value(Ok(False))
         )
     )

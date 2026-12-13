@@ -1,9 +1,10 @@
 import type { Definition, ESTree, Reference, Scope, SourceCode, Variable } from '@oxlint/plugins';
+import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Static = { readonly value: string | number | boolean | null | undefined };
+type Static = { readonly value: string | number | bigint | boolean | null | undefined };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,6 +13,22 @@ const GLOBALS = new Map<string, Static>([
     ['Infinity', { value: Number.POSITIVE_INFINITY }],
 ]);
 const indexes = new WeakMap<ESTree.Program, ReadonlyMap<ESTree.Node, Reference>>();
+const ARRAY_COPIES = new Set(['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with']);
+const ARRAY_BUILDERS = new Map([
+    ['copy', 1],
+    ['empty', 0],
+    ['filter', 2],
+    ['filterMap', 2],
+    ['flatMap', 2],
+    ['getSomes', 1],
+    ['make', 0],
+    ['makeBy', 2],
+    ['map', 2],
+    ['range', 2],
+    ['reverse', 1],
+    ['sort', 2],
+    ['sortWith', 3],
+]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -23,14 +40,14 @@ const evaluate = (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<E
 };
 
 const READERS: Partial<Record<ESTree.Node['type'], (sourceCode: SourceCode, node: ESTree.Node, seen: ReadonlySet<ESTree.Node>) => Static | undefined>> = {
-    Literal: (_sourceCode, node) => (node.type === 'Literal' && !('regex' in node) && !('bigint' in node) ? { value: node.value } : undefined),
+    Literal: (_sourceCode, node) => (node.type === 'Literal' && !('regex' in node) ? { value: node.value } : undefined),
     TemplateLiteral: (_sourceCode, node) => {
         const cooked = node.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0]?.value.cooked : undefined;
         return cooked === undefined || cooked === null ? undefined : { value: cooked };
     },
     UnaryExpression: (sourceCode, node, seen) => {
         const operand = node.type === 'UnaryExpression' && node.operator === '-' ? evaluate(sourceCode, node.argument, seen)?.value : undefined;
-        return typeof operand === 'number' ? { value: -operand } : undefined;
+        return typeof operand === 'number' || typeof operand === 'bigint' ? { value: -operand } : undefined;
     },
     Identifier: (sourceCode, node, seen) => {
         const init = Scopes.initializer(sourceCode, node);
@@ -48,6 +65,18 @@ const Scopes = {
     resolve: (sourceCode: SourceCode, node: ESTree.Node): Variable | undefined => index(sourceCode).get(node)?.resolved ?? undefined,
     declared: (sourceCode: SourceCode, node: ESTree.Node | null | undefined): Variable | undefined => (node?.type === 'Identifier' ? sourceCode.getScope(node).set.get(node.name) : undefined),
     reads: (variable: Variable | undefined): readonly ESTree.Node[] => (variable?.references ?? []).filter(({ init }) => !init).map(({ identifier }) => identifier),
+    uses: (sourceCode: SourceCode, node: ESTree.Node): readonly ESTree.Node[] => {
+        const { parent } = node;
+        const wrapper = parent !== null && (parent.type === 'TSAsExpression' || parent.type === 'TSSatisfiesExpression' || parent.type === 'TSNonNullExpression' || parent.type === 'TSInstantiationExpression') && parent.expression === node;
+        const alias = parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier' && parent.init === node && parent.parent.type === 'VariableDeclaration' && (parent.parent.kind === 'const' || parent.parent.kind === 'let') ? parent : undefined;
+        const declaration = node.type === 'FunctionDeclaration' ? node : alias;
+        const declared = declaration === undefined ? [] : sourceCode.getDeclaredVariables(declaration);
+        return [
+            node,
+            ...(wrapper ? Scopes.uses(sourceCode, parent) : []),
+            ...declared.filter(({ identifiers, references }) => identifiers.some((identifier) => identifier === declaration?.id) && references.every((reference) => reference.init || !reference.isWrite())).flatMap((binding) => Scopes.reads(binding).flatMap((read) => Scopes.uses(sourceCode, read))),
+        ];
+    },
     definition: (variable: Variable | undefined): Definition | undefined => variable?.defs.find(({ node }) => node.type !== 'TSTypeAliasDeclaration' && node.type !== 'TSInterfaceDeclaration') ?? variable?.defs[0],
     initializer: (sourceCode: SourceCode, node: ESTree.Node): ESTree.Node | undefined => {
         const held = Scopes.definition(Scopes.resolve(sourceCode, node))?.node;
@@ -63,6 +92,34 @@ const Scopes = {
             return revisited ? undefined : origin;
         };
         return node === null || node === undefined ? undefined : read(node, new Set());
+    },
+    array: (sourceCode: SourceCode, node: ESTree.Node, mode: 'array' | 'fresh' = 'array'): boolean => {
+        const subject = Nodes.unwrap(node);
+        const origin = Scopes.origin(sourceCode, subject);
+        const initial = origin === subject || (origin !== undefined && origin.range[1] <= subject.range[0]) ? origin : undefined;
+        const value = initial?.type === 'AwaitExpression' ? Nodes.unwrap(initial.argument) : initial;
+        const awaited = value !== initial;
+        const construction = value?.type === 'CallExpression' || value?.type === 'NewExpression' ? value : undefined;
+        const callee = construction?.callee;
+        const method = Nodes.key(callee);
+        const member = Members.of(sourceCode, callee);
+        const arity = member?.module === 'Array' && construction?.type === 'CallExpression' ? construction.arguments.length : undefined;
+        const input = construction?.arguments[0];
+        const built = member === undefined ? undefined : ARRAY_BUILDERS.get(member.name);
+        const converted = member?.name === 'fromIterable' && arity === 1;
+        const independentlyOwned = input?.type === 'NewExpression' && ['Set', 'Map'].some((name) => Scopes.isGlobal(sourceCode, input.callee, name));
+        const annotation = mode === 'fresh' ? undefined : Scopes.definition(Scopes.resolve(sourceCode, subject))?.name.typeAnnotation?.typeAnnotation;
+        const type = annotation?.type === 'TSTypeOperator' && annotation.operator === 'readonly' ? annotation.typeAnnotation : annotation;
+        const named = type?.type === 'TSTypeReference' && type.typeName.type === 'Identifier' ? type.typeName.name : undefined;
+        return (
+            (!awaited && value?.type === 'ArrayExpression') ||
+            (callee !== undefined && !awaited && Scopes.isGlobal(sourceCode, callee, 'Array')) ||
+            (callee?.type === 'MemberExpression' && method !== undefined && ((Scopes.isGlobal(sourceCode, callee.object, 'Array') && (awaited ? method === 'fromAsync' : method === 'from' || method === 'of')) || (!awaited && ARRAY_COPIES.has(method) && Scopes.array(sourceCode, callee.object)))) ||
+            (!awaited && arity !== undefined && ((built !== undefined && arity >= built) || (converted && (mode === 'array' || independentlyOwned || (input !== undefined && Scopes.array(sourceCode, input, 'fresh')))))) ||
+            type?.type === 'TSArrayType' ||
+            type?.type === 'TSTupleType' ||
+            ((named === 'Array' || named === 'ReadonlyArray') && !Scopes.binds(sourceCode.getScope(subject), named))
+        );
     },
     property: (sourceCode: SourceCode, node: ESTree.Node | null | undefined, name: string): ESTree.Node | null | undefined => {
         const read = (value: ESTree.Node | null | undefined, seen: ReadonlySet<ESTree.Node>): ESTree.Node | null | undefined => {

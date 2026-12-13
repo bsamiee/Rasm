@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use proptest::property_test;
 use rasm_ifc::composition::{compose, federate};
 use rasm_ifc::edits::{diff, effective_diff, merge, overlay};
-use rasm_ifc::{DataType, IfcError, Node, Value};
+use rasm_ifc::{ArrayRestrictions, DataType, IfcError, Node, Value, ValueDescription};
 use serde_json::json;
 
 use crate::{Failure, composed, header, layer, name, path, schema};
@@ -15,15 +15,23 @@ use crate::{Failure, composed, header, layer, name, path, schema};
 
 #[test]
 fn overlay_validates_against_model_and_prunes_unreachable_schemas() -> Result<(), Failure> {
-    let base_schemas = IndexMap::from([("used".into(), schema(DataType::Integer)), ("unused".into(), schema(DataType::String))]);
+    let refined = ValueDescription { inherits: vec!["basis".into()], ..schema(DataType::Integer).value };
+    let value = ValueDescription { inherits: vec!["refined".into()], ..schema(DataType::Integer).value };
+    let used = schema(DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(1), max: Some(1), value }) });
+    let base_schemas = IndexMap::from([
+        ("used".into(), used),
+        ("refined".into(), rasm_ifc::Schema { uri: None, value: refined }),
+        ("basis".into(), schema(DataType::Integer)),
+        ("unused".into(), schema(DataType::String)),
+    ]);
     let model = composed(layer("base", base_schemas, vec![Node::new(path("W")?)]))?;
     let extra = IndexMap::from([("extra_used".into(), schema(DataType::Boolean)), ("extra_unused".into(), schema(DataType::String))]);
     let mut edit = Node::new(path("W")?);
-    edit.attributes.insert("used".into(), Some(Value::Integer(42)));
+    edit.attributes.insert("used".into(), Some(Value::Array(vec![Value::Integer(42)])));
     edit.attributes.insert("extra_used".into(), Some(Value::Boolean(true)));
     let ov = overlay(&model, header("ov"), &extra, Vec::new(), vec![edit])?;
-    assert_eq!(ov.schemas.keys().map(|key| &**key).collect::<std::collections::BTreeSet<_>>(), std::collections::BTreeSet::from(["extra_unused", "extra_used", "used"]));
-    assert_eq!(ov.data[0].attributes, IndexMap::from([("used".into(), Some(json!(42))), ("extra_used".into(), Some(json!(true)))]));
+    assert_eq!(ov.schemas.keys().map(|key| &**key).collect::<Vec<_>>(), ["used", "refined", "basis", "extra_used", "extra_unused"]);
+    assert_eq!(ov.data[0].attributes, IndexMap::from([("used".into(), Some(json!([42]))), ("extra_used".into(), Some(json!(true)))]));
     Ok(())
 }
 

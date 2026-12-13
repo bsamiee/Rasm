@@ -1,9 +1,10 @@
 using System.Globalization;
 using System.Numerics;
 using MathNet.Numerics;
-using UnitsNet;
 
 namespace Rasm.Drafting;
+
+using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

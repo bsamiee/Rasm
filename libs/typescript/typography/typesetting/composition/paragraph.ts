@@ -11,7 +11,7 @@ import { CharacterStyle } from '#/style/character';
 import { ParagraphStyle } from '#/style/paragraph';
 import { BidiInfo } from '#/text/bidi';
 import { Breaks } from '#/text/breaks';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
@@ -168,7 +168,7 @@ class Paragraph extends Data.Class<{
                 Order.Number,
             ),
         );
-        const levelAt = (at: number) => Option.getOrElse(Array.get(bidi.levels, at), () => Direction.level(bidi.base()));
+        const levelAt = (at: number) => Option.getOrElse(Array.get(bidi.levels, at), () => TextDirection.level(bidi.base()));
         const limits = style.hyphenateLimitChars;
         return new Paragraph({
             source,
@@ -387,7 +387,7 @@ class Paragraph extends Data.Class<{
                 }),
             );
             const slack = width + hang.start + hang.end - (pen - indent);
-            const [left] = Direction.toVisual(bidi.base(), { indent, hang: hang.start, fraction: alignment.fraction }, { indent: style.indent.end, hang: hang.end, fraction: 1 - alignment.fraction });
+            const [left] = TextDirection.toVisual(bidi.base(), { indent, hang: hang.start, fraction: alignment.fraction }, { indent: style.indent.end, hang: hang.end, fraction: 1 - alignment.fraction });
             return Line.make({ ...draft, runs, slack, offset: left.indent - left.hang + slack * left.fraction });
         });
     }
@@ -403,7 +403,7 @@ const tiled = (pieces: readonly { readonly source: string; readonly text: string
 const narrowed = (shaping: Shaping, span: Span, level: number): Shaping => ({
     ...shaping,
     script: ScriptRun.make({ ...shaping.script, span }),
-    run: { ...shaping.run, item: Option.some(span), direction: Option.some(Direction.ofLevel(level)), kerns: shaping.run.kerns.filter(({ index }) => span.contains(index - 1)) },
+    run: { ...shaping.run, item: Option.some(span), direction: Option.some(TextDirection.ofLevel(level)), kerns: shaping.run.kerns.filter(({ index }) => span.contains(index - 1)) },
 });
 const signed = (shaping: Shaping, span: Span): Shaping => {
     const sign = shaping.face.covers('\u{2010}') ? '\u{2010}' : '-';
@@ -461,7 +461,7 @@ const list = ({ text, style, items, bidi }: Paragraph, breaks: readonly Break[])
                 onSome: ({ rest, first, glyphs, drawn }) => {
                     const credit = (code: keyof ProtrusionCodes, table: ProtrusionTable) => {
                         const glyph = EDGES[code].glyph(glyphs);
-                        return Option.match(shaping.face.layout.opticalBound(shaping.font.font, glyph.glyph, Direction.toPhysical(bidi.base(), EDGES[code].edge)), {
+                        return Option.match(shaping.face.layout.opticalBound(shaping.font.font, glyph.glyph, TextDirection.toPhysical(bidi.base(), EDGES[code].edge)), {
                             onSome: (bound) => -bound * shaping.style.size,
                             onNone: () => ((protrusionCodes(table, String.fromCodePoint(drawn.text.codePointAt(glyph.cluster) ?? 0))?.[code] ?? 0) / 1000) * glyph.xAdvance,
                         });

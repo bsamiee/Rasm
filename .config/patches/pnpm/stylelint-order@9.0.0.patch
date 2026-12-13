@@ -1,15 +1,20 @@
 diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-order/checkNodeForOrder.js
+index a776eb1ef9a6fa643380db2dc4add6d79a4a3c57..52dccbbb82cdd7f9939081b0aa8c8efc4c467b8f 100644
 --- a/rules/properties-order/checkNodeForOrder.js
 +++ b/rules/properties-order/checkNodeForOrder.js
-@@ -1,3 +1,4 @@
+@@ -1,85 +1,105 @@
 +import postcss from 'postcss';
  import stylelint from 'stylelint';
  import { sortNodeProperties } from 'postcss-sorting';
  import { isProperty } from '../../utils/isProperty.js';
-@@ -8,78 +9,72 @@
++import { shorthandData } from '../../utils/shorthandData.js';
+ import { checkOrder } from './checkOrder.js';
+ import { getNodeData } from './getNodeData.js';
+ import { createFlatOrder } from './createFlatOrder.js';
+ import { ruleName } from './ruleName.js';
  import { messages } from './messages.js';
  
- export function checkNodeForOrder({ node, primaryOption, unspecified, result, expectedOrder }) {
+-export function checkNodeForOrder({ node, primaryOption, unspecified, result, expectedOrder }) {
 -	/*
 -		Solution is not ideal.
 -
@@ -20,14 +25,7 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 -		3. Fixing an order piece by piece is complicated, because it affects multiple properties. With fixing one by one it is possible that one property if fixed, but then another property, which related to the first one, is fixed, and that introduce a new error with the first property.
 -
 -		Given all that this is what code does:
-+	const barriers = node.nodes.flatMap((child, index) =>
-+		child.type === 'rule' || child.type === 'atrule' ? [index] : [],
-+	);
-+	const order = {
-+		order: createFlatOrder(primaryOption),
-+		unspecifiedPropertiesPosition: unspecified === 'ignore' ? 'bottom' : unspecified,
-+	};
- 
+-
 -		- Check order of properties
 -		- If order is correct, do nothing
 -		- If order is incorrect, run fixer
@@ -36,28 +34,65 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 -		- Because Stylelint runs fixer for every violation, but we already fixed the whole file, skip the fixer for the next violations
 -	*/
 -	let hasRunFixer = false;
-+	[...barriers, node.nodes.length].forEach((end, index) => {
-+		const start = (barriers[index - 1] ?? -1) + 1;
-+		let hasRunFixer = false;
- 
+-
 -	checkAndReport(fixer);
-+		checkAndReport(fixer);
- 
+-
 -	function checkAndReport(fix) {
 -		const allPropertiesData = node.nodes
 -			.filter((item) => isProperty(item))
 -			.map((item) => getNodeData(item, expectedOrder));
-+		function checkAndReport(fix) {
-+			const properties = node.nodes
-+				.slice(start, end)
-+				.filter(isProperty)
-+				.map((item) => getNodeData(item, expectedOrder));
- 
+-
 -		allPropertiesData.forEach((propertyData, index, listOfProperties) => {
 -			// Skip first decl
 -			if (index === 0) {
 -				return;
 -			}
++const affected = (name, path = []) => path.includes(name)
++	? []
++	: [name, ...(Object.hasOwn(shorthandData, name)
++		? shorthandData[name].flatMap((longhand) => affected(longhand, [...path, name]))
++		: [])];
++const effects = new Map(Object.keys(shorthandData).map((name) => [name, [...new Set(affected(name))]]));
+ 
+-			const previousPropertyData = listOfProperties[index - 1];
++export function checkNodeForOrder({ node, primaryOption, unspecified, result, expectedOrder }) {
++	const barriers = node.nodes.flatMap((child, index) =>
++		child.type === 'rule' || child.type === 'atrule' || (child.type === 'decl' && child.prop.toLowerCase() === 'all') ? [index] : [],
++	);
++	const order = {
++		order: createFlatOrder(primaryOption),
++		unspecifiedPropertiesPosition: unspecified === 'ignore' ? 'bottom' : unspecified,
++	};
++
++	const ranges = [...barriers, node.nodes.length].flatMap((end, index) => {
++		const start = (barriers[index - 1] ?? -1) + 1;
++		const writes = node.nodes.slice(start, end).flatMap((child, offset) => {
++			const { name, unprefixedName } = getNodeData(child, expectedOrder);
++			return name === undefined ? [] : (effects.get(unprefixedName) ?? [unprefixedName]).map((property) => ({
++				key: child.important ? `${property}!` : property,
++				name: name.toLowerCase(),
++				index: start + offset,
++			}));
++		}).toSorted((left, right) => left.key.localeCompare(right.key, 'en'));
++		const cuts = writes.flatMap(({ key, name, index }, at) =>
++			writes[at - 1]?.key === key && writes[at - 1]?.name !== name ? [index] : [],
++		);
++		const starts = [start, ...new Set(cuts)].toSorted((left, right) => left - right);
++
++		return starts.map((begin, at) => [begin, starts[at + 1] ?? end]);
++	});
++
++	ranges.forEach(([start, end]) => {
++		let hasRunFixer = false;
++
++		checkAndReport(fixer);
++
++		function checkAndReport(fix) {
++			const properties = node.nodes
++				.slice(start, end)
++				.filter(isProperty)
++				.map((item) => getNodeData(item, expectedOrder));
++
 +			properties.slice(1).forEach((propertyData, index) => {
 +				const checked = checkOrder({
 +					firstPropertyData: properties[index],
@@ -66,15 +101,14 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 +					allPropertiesData: properties.slice(0, index + 1),
 +				});
  
--			const previousPropertyData = listOfProperties[index - 1];
-+				if (!checked.isCorrect) {
-+					const { orderData } = checked.secondNode;
- 
 -			const checkedOrder = checkOrder({
 -				firstPropertyData: previousPropertyData,
 -				secondPropertyData: propertyData,
 -				unspecified,
 -				allPropertiesData: listOfProperties.slice(0, index),
++				if (!checked.isCorrect) {
++					const { orderData } = checked.secondNode;
++
 +					stylelint.utils.report({
 +						message: messages.expected(
 +							checked.secondNode.name,
@@ -92,10 +126,7 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
  
 -			if (!checkedOrder.isCorrect) {
 -				const { orderData } = checkedOrder.secondNode;
-+		function fixer() {
-+			if (hasRunFixer) return;
-+			hasRunFixer = true;
- 
+-
 -				stylelint.utils.report({
 -					message: messages.expected(
 -						checkedOrder.secondNode.name,
@@ -107,7 +138,11 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 -					ruleName,
 -					fix,
 -				});
-+			if (barriers.length === 0) {
++		function fixer() {
++			if (hasRunFixer) return;
++			hasRunFixer = true;
++
++			if (start === 0 && end === node.nodes.length) {
 +				sortNodeProperties(node, order);
 +			} else {
 +				const boundary = node.nodes[end];
@@ -141,3 +176,15 @@ diff --git a/rules/properties-order/checkNodeForOrder.js b/rules/properties-orde
 -	}
 +	});
  }
+diff --git a/utils/shorthandData.js b/utils/shorthandData.js
+index ccf8ee838ac6497b01f895d724000e63b1aa91e4..a134b48f53511f716e2e869597af9fcbcf6727c6 100644
+--- a/utils/shorthandData.js
++++ b/utils/shorthandData.js
+@@ -192,6 +192,7 @@ export const shorthandData = {
+ 		'font-variant-emoji',
+ 	],
+ 	border: [
++		'border-image',
+ 		'border-inline',
+ 		'border-block',
+ 		'border-top',

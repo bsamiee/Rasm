@@ -6,6 +6,7 @@ import { Schema } from 'effect';
 
 const decodeMonolith = Schema.decodeUnknownSync(
     Schema.Struct({
+        backgroundColor: Schema.String,
         backdropFilter: Schema.String,
         borderStyle: Schema.String,
     }),
@@ -70,7 +71,7 @@ const it = FixtureServer.test.extend<{
             extension
                 .evaluate(
                     page,
-                    "(() => { const host = document.querySelector('varaq-switcher'); const popover = (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector(':popover-open'); const style = popover && getComputedStyle(popover, '::before'); return style && { backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
+                    "(() => { const host = document.querySelector('varaq-switcher'); const popover = (host && browser.dom.openOrClosedShadowRoot(host))?.querySelector(':popover-open'); const style = popover && getComputedStyle(popover, '::before'); return style && { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
                 )
                 .then(decodeMonolith),
         ),

@@ -36,7 +36,7 @@ pub struct Propagation<'graph, 'id, N, E> {
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
     pub fn finish(&mut self, Ready { node, .. }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {
-        let released = self.settle(node, outcome);
+        let released = self.settle(node, outcome).collect();
         self.advance(released)
     }
 
@@ -44,36 +44,35 @@ impl<'id, N, E> Propagation<'_, 'id, N, E> {
 
     pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
 
-    fn settle(&mut self, node: NodeIndex, outcome: Outcome) -> Vec<NodeIndex> {
+    fn settle(&mut self, node: NodeIndex, outcome: Outcome) -> impl Iterator<Item = NodeIndex> {
         let slot = &mut self.pending[node.index()];
         *slot = slot.filter(|_| outcome == Outcome::Failed).map(|(inputs, _)| (inputs, outcome));
         let graph = self.graph;
-        graph
-            .neighbors_directed(node, Direction::Outgoing)
-            .filter(|&target| match self.pending.get_mut(target.index()).and_then(Option::as_mut) {
-                Some(pending) => {
-                    *pending = (pending.0 - 1, pending.1.max(outcome));
-                    pending.0 == 0
-                }
-                None if outcome == Outcome::Changed => {
-                    self.dirty.insert(target);
-                    false
-                }
-                None => false,
-            })
-            .collect()
+        graph.neighbors_directed(node, Direction::Outgoing).filter(move |&target| match self.pending.get_mut(target.index()).and_then(Option::as_mut) {
+            Some(pending) => {
+                *pending = (pending.0 - 1, pending.1.max(outcome));
+                pending.0 == 0
+            }
+            None if outcome == Outcome::Changed => {
+                self.dirty.insert(target);
+                false
+            }
+            None => false,
+        })
     }
 
     fn advance(&mut self, mut released: Vec<NodeIndex>) -> Vec<Ready<'id>> {
-        gen move {
-            while let Some(node) = released.pop() {
-                match at(&self.pending, node) {
-                    Some((_, Outcome::Changed)) => yield Ready { node, brand: PhantomData },
-                    Some((_, received @ (Outcome::Unchanged | Outcome::Failed))) => released.extend(self.settle(node, received)),
-                    None => {}
+        iter::from_fn(|| {
+            released.pop().map(|node| match at(&self.pending, node) {
+                Some((_, Outcome::Changed)) => Some(Ready { node, brand: PhantomData }),
+                Some((_, received @ (Outcome::Unchanged | Outcome::Failed))) => {
+                    released.extend(self.settle(node, received));
+                    None
                 }
-            }
-        }
+                None => None,
+            })
+        })
+        .flatten()
         .collect()
     }
 }

@@ -110,10 +110,11 @@ fn set_fields_removes_only_requested_application_and_accumulates_invalid_page_in
     let now: Timestamp = "2026-06-15T12:00:00Z".parse()?;
     let initial = BTreeMap::from([(Arc::from("k"), Arc::from("v"))]);
     let retained = BTreeMap::from([(Arc::from("number"), Arc::from("17"))]);
-    let with_fields = set_fields(&doc, "app", [(0, initial.clone())], now)?;
-    assert_eq!(fields(&with_fields, "app")?, vec![initial]);
+    let replacement = BTreeMap::from([(Arc::from("updated"), Arc::from("value"))]);
+    let with_fields = set_fields(&doc, "app", [(0, initial.clone()), (0, replacement.clone())], now)?;
+    assert_eq!(fields(&with_fields, "app")?, vec![replacement]);
     let with_both = set_fields(&with_fields, "other", [(0, retained.clone())], now)?;
-    let cleared = set_fields(&with_both, "app", [(0, BTreeMap::new())], now)?;
+    let cleared = set_fields(&with_both, "app", [(0, initial), (0, BTreeMap::new())], now)?;
     assert_eq!(fields(&cleared, "app")?, vec![BTreeMap::new()]);
     assert_eq!(fields(&cleared, "other")?, vec![retained]);
 

@@ -147,6 +147,17 @@ class Value extends Data.Class<{ readonly node: Declaration | AtRule; readonly s
 
     // --- [READS]
 
+    static variable(fn: FunctionNode) {
+        const separator = fn.value.findIndex((item) => isTokenNode(item) && isTokenComma(item.value));
+        const name = Value.significant(separator === -1 ? fn.value : fn.value.slice(0, separator));
+        const [literal] = name;
+        return {
+            name,
+            target: name.length === 1 && literal !== undefined ? Value.dashed(literal) : Option.none<Read>(),
+            fallback: separator === -1 ? undefined : fn.value.slice(separator + 1),
+        };
+    }
+
     static reads<A>(
         nodes: readonly ComponentValue[],
         {
@@ -279,7 +290,7 @@ class Reader<A> extends Data.Class<{
     // --- [DISPATCH]
 
     static readonly #calls = new Map<string, <Output>(fn: FunctionNode, reader: Reader<Output>) => Visit<Output>>([
-        ['attr', () => SKIP],
+        ['attr', (fn, reader) => ({ emit: reader.fallback(fn.value), recurse: false })],
         ['url', () => SKIP],
         ['var', (fn, reader) => ({ emit: reader.reference(fn), recurse: false })],
         ['style', (fn, reader) => ({ emit: reader.style(fn.value), recurse: false })],
@@ -293,10 +304,8 @@ class Reader<A> extends Data.Class<{
     // --- [WALK]
 
     reference(fn: FunctionNode): readonly A[] {
-        return Array.matchLeft(Value.args(fn), {
-            onEmpty: Array.empty,
-            onNonEmpty: (first, fallbacks) => [...(this.guarded || Array.isReadonlyArrayEmpty(fallbacks) ? first.flatMap((node) => Option.toArray(Value.dashed(node)).flatMap(this.property)) : []), ...this.fallback(fallbacks.flat())],
-        });
+        const { name, target, fallback } = Value.variable(fn);
+        return [...this.fallback(name), ...(this.guarded || fallback === undefined ? Option.toArray(target).flatMap(this.property) : []), ...this.fallback(fallback ?? [])];
     }
 
     fallback(nodes: readonly ComponentValue[]): readonly A[] {

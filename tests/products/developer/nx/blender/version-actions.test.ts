@@ -1,34 +1,18 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { effect } from '@effect/vitest';
 import type { ProjectGraph } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import blender from '@rasm/nx-blender';
 import BlenderVersionActions from '@rasm/nx-blender/version-actions';
 import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
-import type { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Schema, Stream, Struct } from 'effect';
-import { Zip } from 'effect/encoding';
-import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
+import { Effect, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { FsTree } from 'nx/src/generators/tree';
-import { assert, describe, expect, onTestFinished, vi } from 'vitest';
+import { assert, describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
-const transport = vi.hoisted((): { client?: HttpClient.HttpClient | undefined } => ({}));
-
-vi.mock(import('@rasm/nx/runtime'), async (actual) => {
-    const { Runtime: actualRuntime } = await actual();
-    const provide = <A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => actualRuntime.provide(transport.client === undefined ? run : Effect.provideService(run, HttpClient.HttpClient, transport.client));
-    return {
-        Runtime: Object.assign(<A, E>(run: Effect.Effect<A, E, Runtime['Services']>) => provide(run).pipe(Effect.runPromise), {
-            layer: actualRuntime.layer,
-            provide,
-            normalizeError: actualRuntime.normalizeError,
-        }),
-    };
-});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -53,32 +37,16 @@ const inferred = Effect.fnUntraced(function* (workspace: Workspace, text: string
     return { actions, tree };
 });
 
-const packArchive = async (workspace: Workspace, archive: string, manifestText: string) => {
-    const destination = join(workspace.root, archive);
-    mkdirSync(dirname(destination), { recursive: true });
-    const bytes = await Stream.fromIterable([Zip.file('blender_manifest.toml', new TextEncoder().encode(manifestText))]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array, Effect.runPromise);
-    writeFileSync(destination, bytes);
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = it
     .extend('log', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('store', ({}) => {
         const answers = new Map<string, Response>();
-        const client = HttpClient.make((request) => {
-            const key = `${request.method} ${request.url}`;
-            return Effect.succeed(HttpClientResponse.fromWeb(request, answers.get(key)?.clone() ?? Response.json({ error: `${key} is unknown` }, { status: 404 })));
-        });
-        transport.client = client;
-        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) =>
-            Effect.gen(function* () {
-                const response = yield* client.execute(HttpClientRequest.fromWeb(input instanceof Request ? input : new Request(input, init)));
-                return new Response(yield* response.arrayBuffer, { status: response.status, headers: Struct.keys(response.headers).map((header): [string, string] => [header, response.headers[header] ?? '']) });
-            }).pipe(Effect.runPromise),
-        );
-        onTestFinished(() => {
-            transport.client = undefined;
+        vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+            const { method, url } = new Request(input, init);
+            const found = method === 'GET' ? answers.get(url) : undefined;
+            return Promise.resolve(found?.clone() ?? Response.json({ error: `${method} ${url} is unknown` }, { status: 404 }));
         });
         return answers;
     });
@@ -105,10 +73,10 @@ describe('@rasm/nx-blender/version-actions', () => {
 
     test('reads highest matching version from extensions.blender.org per archive platform and notes hand-submission when unlisted', async ({ workspace, store }) => {
         const { actions, tree } = await Effect.runPromise(inferred(workspace, RENDER('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n')));
-        await packArchive(workspace, 'out/marker_tools-1.2.3-linux_x64.zip', RENDER('1.2.3', 'platforms = ["linux-x64"]\n'));
-        await packArchive(workspace, 'out/marker_tools-1.2.3-macos_arm64.zip', RENDER('1.2.3', 'platforms = ["macos-arm64"]\n'));
+        await workspace.zip('out/marker_tools-1.2.3-linux_x64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["linux-x64"]\n') });
+        await workspace.zip('out/marker_tools-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["macos-arm64"]\n') });
         store.set(
-            'GET https://extensions.blender.org/api/v1/extensions/',
+            'https://extensions.blender.org/api/v1/extensions/',
             Response.json({
                 data: [
                     { id: PROJECT, version: '1.2.2', platforms: ['linux-x64', 'macos-arm64'] },
@@ -120,7 +88,7 @@ describe('@rasm/nx-blender/version-actions', () => {
         const linux = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
         const macos = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-macos_arm64.zip' });
 
-        store.set('GET https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [] }));
+        store.set('https://extensions.blender.org/api/v1/extensions/', Response.json({ data: [] }));
         const unlisted = await actions.readCurrentVersionFromRegistry(tree, { file: 'out/marker_tools-1.2.3-linux_x64.zip' });
 
         expect(linux?.currentVersion).toBe('1.2.3');
@@ -131,7 +99,7 @@ describe('@rasm/nx-blender/version-actions', () => {
 
     test('refuses corrupt archive whose blender_manifest.toml does not decode and distinguishes non-zip archives', async ({ workspace }) => {
         const { actions, tree } = await Effect.runPromise(inferred(workspace, RENDER('1.2.3')));
-        await packArchive(workspace, 'out/marker_tools-1.2.3.zip', 'id = "torn\n');
+        await workspace.zip('out/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'id = "torn\n' });
         workspace.write({ 'out/not-a-zip.zip': 'plain text bytes' });
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: join(workspace.root, 'out/marker_tools-1.2.3.zip') })).rejects.toThrow(/marker_tools-1\.2\.3\.zip\/blender_manifest\.toml: undecodable/u);
@@ -150,8 +118,8 @@ describe('@rasm/nx-blender/version-actions', () => {
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
                 [FILE]: RENDER('1.2.3', 'platforms = ["linux-x64", "macos-arm64"]\n'),
             });
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', RENDER('1.2.3', 'platforms = ["linux-x64"]\n'));
-        await packArchive(workspace, '.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip', RENDER('1.2.3', 'platforms = ["macos-arm64"]\n'));
+        await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-linux_x64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["linux-x64"]\n') });
+        await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': RENDER('1.2.3', 'platforms = ["macos-arm64"]\n') });
         const graph = await workspace.graph(blender, { outputPath: '.artifacts/blender/{projectName}' });
 
         const git = workspace.committed();
@@ -161,7 +129,7 @@ describe('@rasm/nx-blender/version-actions', () => {
 
         git('tag', '--annotate', `${PROJECT}@1.2.3`, '--message', `${PROJECT}@1.2.3`);
         store.set(
-            'GET https://extensions.blender.org/api/v1/extensions/',
+            'https://extensions.blender.org/api/v1/extensions/',
             Response.json({
                 data: [
                     { id: PROJECT, version: '1.2.3', platforms: ['linux-x64'] },

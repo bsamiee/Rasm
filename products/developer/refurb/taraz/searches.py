@@ -54,8 +54,7 @@ _LAZY = frozenset((fullname(filter), "builtins.map", fullname(filterfalse)))
 _LENGTH = frozenset((fullname(len),))
 _TRUTH = frozenset((fullname(bool),))
 _FINDALL = frozenset((fullname(findall), f"{fullname(Pattern)}.{Pattern.findall.__name__}", "regex.findall", "regex.Pattern.findall"))
-_FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.finditer.__name__}", "regex.finditer", "regex.Pattern.finditer"))
-_MATCHERS = _FINDALL | _FINDITER
+_MATCHERS = _FINDALL | frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.finditer.__name__}", "regex.finditer", "regex.Pattern.finditer"))
 _PATH_GLOB = f"{pathlib.__name__}.{Path.glob.__qualname__}"
 _LITERAL_PATTERNS = frozenset((_PATH_GLOB, fullname(glob), fullname(iglob)))
 _LISTINGS = _LITERAL_PATTERNS | frozenset((f"{pathlib.__name__}.{Path.rglob.__qualname__}", f"{pathlib.__name__}.{Path.iterdir.__qualname__}", "os.listdir", "os.scandir"))
@@ -246,26 +245,25 @@ def check(node: MypyFile, errors: list[Error]) -> None:
         return any(read in zeroed for read in reads) and all(read not in writes and (read in zeroed or read in truths) for read in reads)
 
     def regexes(found: Node) -> tuple[tuple[Node, str], ...]:
-        def selected(site: Node, source: Expression) -> tuple[tuple[Node, str], ...]:
-            return ((
+        match found, first(found, materialized):
+            case AssignmentStmt(lvalues=[NameExpr(node=Var() as variable) as target], rvalue=value), _ if (source := materialized(value)) is not None and held(target, variable):
+                site = value
+            case _, Expression() as source:
+                site = found
+            case _, _ if ((count := population(found)) is not None and (part := calling(count, _LENGTH)) is not None and materialized(part) is not None) or (
+                isinstance(found, Expression) and found in truths and materialized(found) is not None
+            ):
+                return ((found, "test `search` against `None` for an existence check"),)
+            case _:
+                return ()
+        return (
+            (
                 site,
                 "use `finditer` to stop at the first match and preserve the capture shape and no-match behavior"
                 if match_call(source, _FINDALL) is not None
                 else "use `search` for the first match and preserve the no-match behavior",
-            ),)
-
-        first_match = first(found, materialized)
-        match found, first_match:
-            case AssignmentStmt(lvalues=[NameExpr(node=Var() as variable) as target], rvalue=value), _ if (source := materialized(value)) is not None and held(target, variable):
-                return selected(value, source)
-            case _, Expression() as source:
-                return selected(found, source)
-            case _, _ if (count := population(found)) is not None and (part := calling(count, _LENGTH)) is not None and materialized(part) is not None:
-                return ((found, "test `search` against `None` for an existence check"),)
-            case Expression(), _ if found in truths and materialized(found) is not None:
-                return ((found, "test `search` against `None` for an existence check"),)
-            case _:
-                return ()
+            ),
+        )
 
     def listings(found: Node) -> tuple[tuple[Node, Expression], ...]:
         match found:
@@ -290,10 +288,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 return (found,) if isinstance(found, Expression) and found in truths and built(found) and materialized(found) is None else ()
 
     errors.extend((
-        *(
-            ErrorCollectedSearch.from_node(found, f"`{spelled(node, found)}` collects every regex match, {advice}")
-            for found, advice in dict.fromkeys(chain.from_iterable(map(regexes, nodes)))
-        ),
+        *(ErrorCollectedSearch.from_node(found, f"`{spelled(node, found)}` collects every regex match, {advice}") for found, advice in dict.fromkeys(chain.from_iterable(map(regexes, nodes)))),
         *(
             ErrorCollectedSearch.from_node(
                 found, f"Path taken from `{spelled(node, search)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`"

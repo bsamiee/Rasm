@@ -1,0 +1,136 @@
+using MathNet.Numerics;
+using Rasm.RhinoCommon.Document.Files;
+using Rhino.PlugIns;
+using Rhino.UI;
+
+namespace Rasm.RhinoCommon.Persistence;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[ValueObject<string>(SkipIParsable = true)]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
+[KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
+[ValidationError<Fault<RhinoReason>>]
+public sealed partial class PresetName {
+    public static Fin<PresetName> Validated(string value) => TryCreate(value, out PresetName? name, out Fault<RhinoReason>? fault) ? name : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => (validationError, value) = value.TrimOrNullify() is { } trimmed && !trimmed.AsSpan().ContainsAny(NamePart.s_reserved)
+            ? (default(Fault<RhinoReason>?), trimmed)
+            : (Fault.Of(RhinoReason.Unqualified, value), value);
+}
+
+public sealed record Preset(PresetName Name, Fin<ValueSet> Values) {
+    public Option<FileInfo> File { get; internal init; }
+
+    internal Fin<FileInfo> Saved => File.ToFin(Fault.Of(RhinoReason.Missing, Name));
+
+    public static Preset Of(PresetName name, Seq<ValueSet> parts) => new(name, ValueSet.Of(parts));
+}
+
+public sealed record PresetShelf(Seq<Preset> Stock, Map<PresetName, Preset> User) {
+    public Seq<Preset> Listed => Stock + Sorted(toSeq(User.Filter((name, _) => Stock.ForAll(preset => preset.Name != name)).Values));
+
+    public Option<Preset> Find(PresetName name) => Stock.Find(preset => preset.Name == name) | User.Find(name);
+
+    public Option<Preset> Current(ValueSet captured, HashSet<EntryKey> locks)
+        => Listed.Find(preset => preset.Values.Exists(values => Matches(values, captured, locks)));
+
+    public static ValueDiff Preview(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
+        => captured.Diff(new ValueSet(values.Entries.Intersect(captured.Entries.Keys)).Over(captured, locks));
+
+    public static bool Matches(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
+        => values.Entries.Exists((key, _) => captured.Entries.ContainsKey(key) && !locks.Contains(key)) && Preview(values, captured, locks).Changes.IsEmpty;
+
+    private static Seq<Preset> Sorted(Seq<Preset> presets)
+        => toSeq(presets.OrderBy(static preset => (string)preset.Name, System.Collections.Generic.Comparer<string>.Create(Localization.LogicalSort)));
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+public sealed record PresetBinding(DirectoryInfo Folder, Seq<Preset> Stock, IO<ValueSet> Shown, IO<HashSet<EntryKey>> Locked, Func<ValueSet, IO<ValueDiff>> Commit) {
+
+    // --- [READS]
+
+    public IO<PresetShelf> Shelf
+        => from saved in Listed(Folder)
+           select new PresetShelf(Stock, saved);
+
+    public IO<Option<Preset>> Current => Shelf.Bind(CurrentIn);
+
+    private IO<Option<Preset>> CurrentIn(PresetShelf shelf)
+        => from captured in Shown
+           from locks in Locked
+           select shelf.Current(captured, locks);
+
+    // --- [WRITES]
+
+    public IO<ValueDiff> Apply(Preset preset) => IO.lift(preset.Values).Bind(Commit);
+
+    public IO<ValueDiff> Stepped(int steps)
+        => from shelf in Shelf
+           from current in CurrentIn(shelf)
+           let listed = shelf.Listed
+           let at = current.Map(held => listed.TakeWhile(preset => preset != held).Count).IfNone(steps > 0 ? -1 : 0)
+           from diff in Some(listed).Filter(static rows => !rows.IsEmpty).Bind(rows => rows.At(Euclid.Modulus(at + steps, rows.Count)))
+               .Match(Some: Apply, None: static () => IO.pure(ValueDiff.Unchanged))
+           select diff;
+
+    public IO<Preset> Save(PresetName name) => Added(name, Shown);
+
+    public IO<Preset> Replace(Preset preset)
+        => from file in IO.lift(preset.Saved)
+           from values in Shown
+           from written in Written(file, values, overwrite: true)
+           select preset with { Values = values };
+
+    public IO<Preset> Rename(Preset preset, PresetName to)
+        => from shelf in Shelf
+           from file in IO.lift(preset.Saved)
+           from free in IO.lift(Free(shelf.Find(to).Filter(other => other.File.ForAll(held => !string.Equals(held.FullName, file.FullName, StringComparison.Ordinal))), to))
+           let target = Named(to)
+           from moved in IO.lift(() => File.Move(file.FullName, target.FullName))
+           select preset with { Name = to, File = Some(target) };
+
+    public static IO<Unit> Delete(Preset preset) => IO.lift(preset.Saved).Bind(static file => IO.lift(file.Delete));
+
+    public IO<Preset> Import(FileInfo source)
+        => IO.lift(PresetName.Validated(Path.GetFileNameWithoutExtension(source.Name))).Bind(name => Added(name, IO.lift(() => Read(source))));
+
+    public static IO<Unit> Export(Preset preset, FileInfo target)
+        => IO.lift(() => preset.File.Match(Some: Read, None: () => preset.Values)).Bind(values => Written(target, values, overwrite: true));
+
+    private IO<Preset> Added(PresetName name, IO<ValueSet> read)
+        => from shelf in Shelf
+           from free in IO.lift(Free(shelf.Find(name), name))
+           from values in read
+           let file = Named(name)
+           from written in Written(file, values, overwrite: false)
+           select new Preset(name, values) { File = Some(file) };
+
+    private static Fin<Unit> Free(Option<Preset> held, PresetName name) => Fault.Unless(held.IsNone, RhinoReason.Taken, name);
+
+    // --- [FILES]
+
+    private const string Extension = ".json";
+
+    public static DirectoryInfo SettingsFolder(PlugIn plugIn, string owner) => new(Path.Combine(plugIn.SettingsDirectory, "Presets", owner));
+
+    private FileInfo Named(PresetName name) => new(Path.Combine(Folder.FullName, name + Extension));
+
+    private static IO<Map<PresetName, Preset>> Listed(DirectoryInfo folder)
+        => from files in IO.lift(() => toSeq(folder.EnumerateFiles($"*{Extension}")).Strict())
+            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FileInfo>()))
+           from rows in IO.lift(Conversions.Unique(
+               files.Choose(static file => PresetName.Validated(Path.GetFileNameWithoutExtension(file.Name)).ToOption()
+                   .Map(name => (Name: name, Preset: new Preset(name, Read(file)) { File = Some(file) }))).Strict(),
+               static row => row.Name))
+           select toMap(rows);
+
+    private static Fin<ValueSet> Read(FileInfo file)
+        => Try.lift(() => File.ReadAllText(file.FullName)).Run()
+            .Bind(text => ValueSet.Read(text).MapFail(cause => Fault.Of(RhinoReason.Unreadable, file.FullName, inner: cause)));
+
+    private static IO<Unit> Written(FileInfo file, ValueSet values, bool overwrite)
+        => IO.lift(OutputPath.Of(file.FullName)).Bind(path => FilePublication.Write(path, values, ValueSetContext.Default.ValueSet, overwrite));
+}

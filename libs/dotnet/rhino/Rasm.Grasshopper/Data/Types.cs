@@ -15,8 +15,7 @@ using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
-using Rasm.Rhino;
-using Rasm.Rhino.PlugIns;
+using SuperLinq;
 using UUIDNext;
 using static Rhino.Geometry.BoundingBox;
 
@@ -165,16 +164,17 @@ file sealed class GeometricAssistant<TValue, TKey, TError>(ITypeAssistant<TKey> 
     // --- [POINTS]
 
     public override bool ClosestPoint(TValue instance, Point3d locus, out Point3d site)
-        => Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.ClosestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach), out site);
+        => Reached(instance, locus, static (part, at) => (part.Assistant.ClosestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach), out site);
 
     public override bool FurthestPoint(TValue instance, Point3d locus, out Point3d site)
-        => Reached(instance, locus, static (part, at) => Conversions.Present(part.Assistant.FurthestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach), out site);
+        => Reached(instance, locus, static (part, at) => (part.Assistant.FurthestPoint(part.Shape, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach), out site);
 
     private static bool Reached(
-        TValue instance, Point3d locus, Func<(ITypeAssistant Assistant, GeometryBase Shape), Point3d, Option<Point3d>> find, Func<Seq<Point3d>, Func<Point3d, double>, Point3d> pick, out Point3d site) {
-        Seq<Point3d> sites = Shapes(instance).Choose(part => find(part, locus)).Strict();
-        site = sites.IsEmpty ? locus : pick(sites, at => at.DistanceToSquared(locus));
-        return !sites.IsEmpty;
+        TValue instance, Point3d locus, Func<(ITypeAssistant Assistant, GeometryBase Shape), Point3d, (bool Found, Point3d? Site)> find,
+        Func<IEnumerable<Point3d?>, Func<Point3d?, double>, Point3d?> pick, out Point3d site) {
+        Point3d? found = pick(Shapes(instance).AsEnumerable().Choose(part => find(part, locus)), at => at.GetValueOrDefault().DistanceToSquared(locus));
+        site = found ?? locus;
+        return found.HasValue;
     }
 
     // --- [MEASURES]

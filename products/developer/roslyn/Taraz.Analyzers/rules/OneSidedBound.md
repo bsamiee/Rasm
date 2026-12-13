@@ -15,7 +15,7 @@ Validation bounds a floating value from one side, add the other side or a finite
 
 ## [02]-[REFUSES]
 
-Relational tests on a floating value hold for the infinity past their open side, a validated value takes a bound on each side or a finiteness test.
+In the `ValidateFactoryArguments` partial hook, a lower bound alone admits positive infinity. An upper bound alone admits negative infinity. Check both bounds or call `IsFinite`.
 
 ## [03]-[MESSAGE]
 

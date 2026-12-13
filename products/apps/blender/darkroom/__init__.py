@@ -1,6 +1,17 @@
-"""Darkroom extension registration."""
+"""Darkroom registration over preferences, effects, renders, color, and review."""
 
-from .registration import register, unregister
+from rasm.blender.data import Registration
+from rasm.blender.ui import PreferencesPage
+
+from . import catalog
+from .color import looks, luts, response
+from .render import renders
+from .review import calibration, metering, results
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+_registration = Registration(__name__, (PreferencesPage(), *catalog.rows, *renders.rows, *luts.rows, *looks.rows, *response.rows, *metering.rows, *calibration.rows, *results.rows))
+register, unregister = _registration.register, _registration.unregister
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

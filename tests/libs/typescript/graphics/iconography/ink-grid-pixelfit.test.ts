@@ -1,3 +1,4 @@
+import { layerPosix } from '@effect/platform-node/NodePath';
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { Icon } from '@rasm/iconography/icon';
@@ -8,18 +9,18 @@ import { Renderer } from '@rasm/iconography/rendition/renderer';
 import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Master } from '@rasm/iconography/source/master';
 import { Stroke } from '@rasm/vector/painting/stroke';
-import { Path as VectorPath } from '@rasm/vector/path';
+import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Effect, Layer, Option, Path } from 'effect';
+import { Effect, Layer, Option } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const RENDERER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(Path.layer)), Digest.layerWebCrypto);
+const RENDERER_LAYER = Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Digest.layerWebCrypto);
 const CANVAS_24 = Box.make({ x: 0, y: 0, width: 24, height: 24 });
-const ROUND_ENDS = { cap: 'round' as const, join: VectorPath.Join.cases.Round.make({}) };
+const ROUND_ENDS = { cap: 'round' as const, join: Path.Join.cases.Round.make({}) };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -92,7 +93,7 @@ describe(Grid, () => {
             keylines: [Grid.Keyline.cases.Rect.make({ box: Box.make({ x: 3, y: 3, width: 18, height: 18 }), radius: 2 })],
         });
 
-        const cleanPath = VectorPath.fromCommands([VectorPath.Command.Move({ to: Point.of(6, 12) }), VectorPath.Command.Line({ to: Point.of(18, 12) })]);
+        const cleanPath = Path.fromCommands([Path.Command.Move({ to: Point.of(6, 12) }), Path.Command.Line({ to: Point.of(18, 12) })]);
         const cleanStroke = Stroke.make({ width: 2, ...ROUND_ENDS });
         const cleanInk = Ink.make({ canvas: CANVAS_24, layers: [Ink.Layer.cases.Stroke.make({ path: cleanPath, stroke: cleanStroke, paint: Ink.Paint.cases.Current.make({}), opacity: 1 })] });
         assert.deepStrictEqual(outlineGrid.audit(cleanInk), []);
@@ -101,13 +102,13 @@ describe(Grid, () => {
             canvas: Box.make({ x: 0, y: 0, width: 32, height: 32 }),
             layers: [
                 Ink.Layer.cases.Stroke.make({
-                    path: VectorPath.fromCommands([VectorPath.Command.Move({ to: Point.of(0.3, 12) }), VectorPath.Command.Line({ to: Point.of(23.7, 12) })]),
-                    stroke: Stroke.make({ width: 1.5, cap: 'butt', join: VectorPath.Join.cases.Bevel.make({}) }),
+                    path: Path.fromCommands([Path.Command.Move({ to: Point.of(0.3, 12) }), Path.Command.Line({ to: Point.of(23.7, 12) })]),
+                    stroke: Stroke.make({ width: 1.5, cap: 'butt', join: Path.Join.cases.Bevel.make({}) }),
                     paint: Ink.Paint.cases.Current.make({}),
                     opacity: 1,
                 }),
-                Ink.Layer.cases.Fill.make({ region: Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 5, y: 5, width: 4, height: 4 }))), paint: Ink.Paint.cases.Fixed.make({ color: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) }), opacity: 1 }),
-                Ink.Layer.cases.Text.make({ region: Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 10, y: 10, width: 2, height: 2 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 }),
+                Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 5, y: 5, width: 4, height: 4 }))), paint: Ink.Paint.cases.Fixed.make({ color: Color.of(Color.gamuts.sRGB.space, [0, 0, 0]) }), opacity: 1 }),
+                Ink.Layer.cases.Text.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 10, y: 10, width: 2, height: 2 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 }),
             ],
         });
         const outlineTags = new Set(outlineGrid.audit(violatingInk).map(({ _tag }) => _tag));
@@ -123,7 +124,7 @@ describe(Grid, () => {
         });
         const badOpacityInk = Ink.make({
             canvas: CANVAS_24,
-            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 6, y: 6, width: 12, height: 12 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 0.7 })],
+            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 6, y: 6, width: 12, height: 12 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 0.7 })],
         });
         assert.deepStrictEqual(silhouetteGrid.audit(badOpacityInk), [Grid.Finding.cases.Opacity.make({ received: 0.7 })]);
     });
@@ -134,7 +135,7 @@ describe(PixelFit, () => {
         const fitter = PixelFit.make({ scale: 1, origin: Point.zero, minimum: 1 });
         const crispInk = Ink.make({
             canvas: CANVAS_24,
-            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 })],
+            layers: [Ink.Layer.cases.Fill.make({ region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4, y: 4, width: 16, height: 16 }))), paint: Ink.Paint.cases.Current.make({}), opacity: 1 })],
         });
         const crisp = fitter.crispness(crispInk);
         assert.closeTo(crisp.edges, 0, 1e-6);
@@ -145,13 +146,13 @@ describe(PixelFit, () => {
             canvas: CANVAS_24,
             layers: [
                 Ink.Layer.cases.Stroke.make({
-                    path: VectorPath.fromCommands([VectorPath.Command.Move({ to: Point.of(4.3, 8.2) }), VectorPath.Command.Line({ to: Point.of(19.7, 8.2) })]),
-                    stroke: Stroke.make({ width: 1.4, cap: 'butt', join: VectorPath.Join.cases.Miter.make({ limit: 4 }) }),
+                    path: Path.fromCommands([Path.Command.Move({ to: Point.of(4.3, 8.2) }), Path.Command.Line({ to: Point.of(19.7, 8.2) })]),
+                    stroke: Stroke.make({ width: 1.4, cap: 'butt', join: Path.Join.cases.Miter.make({ limit: 4 }) }),
                     paint: Ink.Paint.cases.Current.make({}),
                     opacity: 1,
                 }),
                 Ink.Layer.cases.Fill.make({
-                    region: Region.of(VectorPath.fromShape(VectorPath.Shape.cases.Rect.make({ x: 4.35, y: 12.4, width: 14.3, height: 3.4 }))),
+                    region: Region.of(Path.fromShape(Path.Shape.cases.Rect.make({ x: 4.35, y: 12.4, width: 14.3, height: 3.4 }))),
                     paint: Ink.Paint.cases.Current.make({}),
                     opacity: 1,
                 }),

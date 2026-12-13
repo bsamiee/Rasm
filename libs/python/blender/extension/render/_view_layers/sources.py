@@ -12,8 +12,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import mathutils
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.imaging.files.buffers import Depth, unassociated
 from rasm.imaging.files.documents import Document, LayerGroup, PixelLayer
@@ -162,7 +162,7 @@ def _named(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> tuple[tuple[s
     return tuple(
         (name, block, (float(red), float(green), float(blue)))
         for name, block in sorted(blocks.items())
-        for red, green, blue, _ in (np.asarray(block.diffuse_color if isinstance(block, bpy.types.Material) else block.color),)
+        for red, green, blue, _ in (numpy.asarray(block.diffuse_color if isinstance(block, bpy.types.Material) else block.color),)
     )
 
 
@@ -190,7 +190,7 @@ def ids_recolor(call: Call[Recoloring]) -> Outcome[Answer]:
                 return colors(len(held), saturation=1.0, value=1.0)
             case Recolor.SHUFFLE:
                 shuffled = list(held)
-                rng(content_hash(Routing, arrays=(np.asarray(held),))).shuffle(shuffled)
+                rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)
                 return tuple(shuffled)
 
     def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[Answer]:
@@ -228,7 +228,7 @@ def exported(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outco
                     Storage(depth=Depth.HALF, compression=Some(Deflate())),
                     (spec.width, spec.height),
                     identity.manifest.stamp,
-                    lambda held: matte.filled(frozenset({held.layer}), np.asarray(known[held.layer])),
+                    lambda held: matte.filled(frozenset({held.layer}), numpy.asarray(known[held.layer])),
                 )
             )
             .map(str)
@@ -252,26 +252,30 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
     first = next(iter(frame.parts.values()))
     size = (first.height, first.width)
 
-    def grouped(index: int, matte: Matte) -> Outcome[tuple[LayerGroup, Option[npt.NDArray[np.float32]]]]:
+    def grouped(index: int, matte: Matte) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
         spec = matte.file.parts[matte.ranks[0].part]
         size = (spec.height, spec.width)
 
-        def cover(name: str, color: tuple[float, float, float]) -> Outcome[tuple[str, tuple[float, float, float], npt.NDArray[np.float32]]]:
+        def cover(name: str, color: tuple[float, float, float]) -> Outcome[tuple[str, tuple[float, float, float], NDArray[numpy.float32]]]:
             shown = mathutils.Color(color).from_scene_linear_to_srgb()
             return matte.coverage(frozenset({name})).map(lambda plane: (name, (shown.r, shown.g, shown.b), plane))
 
-        def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[tuple[str, tuple[float, float, float], npt.NDArray[np.float32]], ...]]:
+        def covered(layer: bpy.types.ViewLayer, entity: CryptomatteKind) -> Outcome[tuple[tuple[str, tuple[float, float, float], NDArray[numpy.float32]], ...]]:
             return accumulated(cover(name, color) for name, _, color in _named(layer, entity))
 
-        def layered(name: str, color: tuple[float, float, float], plane: npt.NDArray[np.float32]) -> Outcome[PixelLayer]:
-            return paired(depth.coded(np.broadcast_to(np.asarray(color, dtype=np.float32), (*size, 3))), depth.coded(plane)).map(lambda codes: PixelLayer(name=name, color=codes[0], alpha=codes[1]))
+        def layered(name: str, color: tuple[float, float, float], plane: NDArray[numpy.float32]) -> Outcome[PixelLayer]:
+            return paired(depth.coded(numpy.broadcast_to(numpy.asarray(color, dtype=numpy.float32), (*size, 3))), depth.coded(plane)).map(
+                lambda codes: PixelLayer(name=name, color=codes[0], alpha=codes[1])
+            )
 
         return _located(scene, matte).bind(
             lambda pair: covered(*pair).bind(
                 lambda rows: accumulated(itertools.starmap(layered, rows)).map(
                     lambda layers: (
                         LayerGroup(name=matte.view.map(lambda view: f"{matte.name} ({view})").default_value(matte.name), visible=index == 0, layers=layers),
-                        Some(sum((plane[..., None] * np.asarray((*color, 1.0), dtype=np.float32) for _, color, plane in rows), start=np.zeros((*size, 4), np.float32))) if index == 0 else NOTHING,
+                        Some(sum((plane[..., None] * numpy.asarray((*color, 1.0), dtype=numpy.float32) for _, color, plane in rows), start=numpy.zeros((*size, 4), numpy.float32)))
+                        if index == 0
+                        else NOTHING,
                     )
                 )
             )
@@ -279,7 +283,7 @@ def document(_identity: Identity, scene: bpy.types.Scene, frame: Multilayer, dep
 
     return Matte.found(frame, header=first).bind(
         lambda mattes: accumulated(itertools.starmap(grouped, enumerate(mattes))).bind(
-            lambda groups: depth.coded(unassociated(next((composite for _, composite in groups), NOTHING).default_with(lambda: np.zeros((*size, 4), np.float32)))).map(
+            lambda groups: depth.coded(unassociated(next((composite for _, composite in groups), NOTHING).default_with(lambda: numpy.zeros((*size, 4), numpy.float32)))).map(
                 lambda composite: Document(layers=tuple(group for group, _ in groups), composite=composite, colorspace="sRGB", density=scene.render.ppm_factor / scene.render.ppm_base)
             )
         )

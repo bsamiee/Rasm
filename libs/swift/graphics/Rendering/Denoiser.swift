@@ -166,19 +166,26 @@ public struct Denoiser: Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-@safe private final class DenoiserHandle: @unchecked Sendable {
+private final class DenoiserHandle: Sendable {
     private let runtime: DenoiserRuntime
     private let queue: any MTLCommandQueue
-    private let lock = Mutex<Void>(())
-    @unsafe private let pointer: OpaquePointer
+    private let handle: Mutex<UInt>
 
     init(runtime: DenoiserRuntime, queue: any MTLCommandQueue) throws(RenderingError) {
-        try unsafe self.pointer = runtime.create(commandQueue: queue)
+        let raw = try unsafe runtime.create(commandQueue: queue)
+        self.handle = Mutex(UInt(bitPattern: raw))
         self.runtime = runtime
         self.queue = queue
     }
 
-    deinit { unsafe runtime.destroy(pointer) }
+    deinit {
+        handle.withLock { address in
+            switch unsafe OpaquePointer(bitPattern: address) {
+            case let raw?: unsafe runtime.destroy(raw)
+            case nil: ()
+            }
+        }
+    }
 
     func run(_ job: Denoiser.Job, quality: Denoiser.Quality) throws(RenderingError) {
         let (kind, flags, inputScale, albedo, normal): (DenoiseKind, DenoiseFlags, Float, (any MTLBuffer)?, (any MTLBuffer)?) =
@@ -201,19 +208,23 @@ public struct Denoiser: Sendable {
                 imageBuffer: Unmanaged.passUnretained(job.image as AnyObject).toOpaque(), outputBuffer: job.output.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
                 albedoBuffer: albedo.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() }, normalBuffer: normal.map { unsafe Unmanaged.passUnretained($0 as AnyObject).toOpaque() },
                 width: width, height: height, inputScale: inputScale, format: job.format.native, kind: kind, quality: quality.native, flags: flags, reserved: 0)
-            try lock.withLock { _ throws(RenderingError) in
-                try unsafe runtime.execute(pointer, request: request)
-                try unsafe runtime.sync(pointer)
+            try handle.withLock { address throws(RenderingError) in
+                switch unsafe OpaquePointer(bitPattern: address) {
+                case let raw?:
+                    try unsafe runtime.execute(raw, request: request)
+                    try unsafe runtime.sync(raw)
+                case nil: throw .init(.unavailable(.denoiser))
+                }
             }
         }
     }
 }
 
-@safe private final class DenoiserRuntime: @unchecked Sendable {
+@safe private final class DenoiserRuntime: Sendable {
     private static let cachedDefault = Mutex<DenoiserRuntime?>(nil)
     private static let libraryName = "librasm-denoising.dylib"
 
-    @unsafe private let handle: UnsafeMutableRawPointer
+    private let handleAddress: UInt
     private let digestFn: @convention(c) () -> UInt64
     private let errorMessageFn: @convention(c) (OpaquePointer?) -> UnsafePointer<CChar>
     private let errorDestroyFn: @convention(c) (OpaquePointer?) -> Void
@@ -230,7 +241,7 @@ public struct Denoiser: Sendable {
         executeFn: @escaping @convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus,
         syncFn: @escaping @convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus
     ) {
-        unsafe self.handle = handle
+        self.handleAddress = UInt(bitPattern: handle)
         self.digestFn = digestFn
         unsafe self.errorMessageFn = errorMessageFn
         unsafe self.errorDestroyFn = errorDestroyFn
@@ -240,7 +251,12 @@ public struct Denoiser: Sendable {
         unsafe self.syncFn = syncFn
     }
 
-    deinit { _ = unsafe dlclose(handle) }
+    deinit {
+        switch unsafe UnsafeMutableRawPointer(bitPattern: handleAddress) {
+        case let handle?: _ = unsafe dlclose(handle)
+        case nil: ()
+        }
+    }
 
     static func load(explicitURL: URL?) throws(RenderingError) -> DenoiserRuntime {
         switch explicitURL {

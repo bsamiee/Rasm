@@ -50,7 +50,8 @@ mod error_assertions {
 
     #[test]
     fn observed_error_text() {
-        let error = fmt::Error;
+        type Formatting = fmt::Error; //~ type_alias
+        let error: Formatting = fmt::Error;
         assert!(error.to_string().ends_with("argument"));
         assert!(!error.to_string().is_empty() && format!("{error:?}").starts_with("Error"));
         assert!(matches!(Some(&error), Some(cause) if cause.to_string().contains("formatting")));

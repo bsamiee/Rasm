@@ -3,9 +3,6 @@
     "private": true,
     "description": "Per-rule cost of the oxlint-plugin-taraz JS plugin rules over pinned TypeScript sources",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/testing": "workspace:*",

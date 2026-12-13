@@ -5,6 +5,7 @@ internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Desktop
+internal import Encoding
 public import Foundation
 internal import MacOSSPI
 internal import Processes
@@ -542,7 +543,7 @@ public final class ServerConnection: Sendable {
         let scope = ServerTransaction(synchronous: synchronous)
         var scoped = Self.activeTransactions
         scoped[key] = scope
-        let result = try Self.$activeTransactions.withValue(scoped, operation: body)
+        let result = try WindowServerError.catching { try Self.$activeTransactions.withValue(scoped, operation: body) }
         let staged = scope.snapshot()
         switch (parent, staged.operations.isEmpty) {
         case (let parent?, _): parent.stage(staged.operations, synchronous: staged.synchronous)
@@ -590,7 +591,7 @@ public final class ServerConnection: Sendable {
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
-        return stream.mapError { error in error as? WindowServerError ?? WindowServerError(classifying: error) }
+        return stream.mapError(WindowServerError.init)
     }
 
     private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) {

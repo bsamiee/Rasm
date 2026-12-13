@@ -58,11 +58,11 @@ const runGroup = Effect.fnUntraced(
         const vitest = yield* Effect.tryPromise({
             try: () =>
                 node.createVitest({
-                    allowOnly: false,
-                    update: 'none',
                     configLoader: 'native',
                     ...(maxWorkers !== undefined && { maxWorkers }),
                     ...options,
+                    allowOnly: false,
+                    update: 'none',
                     config: entry,
                     watch: false,
                     ...overrides,

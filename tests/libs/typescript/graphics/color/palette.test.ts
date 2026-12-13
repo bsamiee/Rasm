@@ -12,6 +12,7 @@ import { ViewingConditions } from '@rasm/color/vision/viewing-conditions';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Effect, Formatter, Match, Option, Result, Schema } from 'effect';
 import { type AtRule, type Declaration, type Rule, parse } from 'postcss';
+import { assertSamples } from '#/samples';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -88,9 +89,7 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             const printGroup = yield* Effect.fromOption(Array.get(aseDecoded.groups, 1));
             const aseWarm = expectColor((yield* Effect.fromOption(Array.get(brandGroup.swatches, 1))).value);
             assert.strictEqual(aseWarm.space, spaces.Lab);
-            Array.zip(aseWarm.coords, [62.5, 34.25, -21.5]).forEach(([got, want], channel) => {
-                assert.closeTo(got ?? Number.NaN, want, 1e-4, `ASE Lab[${channel}]`);
-            });
+            assertSamples(aseWarm.coords, [62.5, 34.25, -21.5], { tolerance: 1e-4, label: 'ASE Lab' });
             const aseCmyk = expectCmyk((yield* Effect.fromOption(Array.get(printGroup.swatches, 0))).value);
             assert.closeTo(aseCmyk.c, 0.8, 1e-5);
             assert.closeTo(aseCmyk.k, 0.2, 1e-5);
@@ -107,14 +106,10 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             assert.strictEqual(acoV2.swatches.length, 5);
             const acoLab = expectColor((yield* Effect.fromOption(Array.get(acoV2.swatches, 1))).value);
             assert.strictEqual(acoLab.space, spaces.Lab);
-            Array.zip(acoLab.coords, [62.5, 34.25, -21.5]).forEach(([got, want], channel) => {
-                assert.closeTo(got ?? Number.NaN, want, 0.02, `ACO v2 Lab[${channel}] (negative two's complement b)`);
-            });
+            assertSamples(acoLab.coords, [62.5, 34.25, -21.5], { tolerance: 0.02, label: 'ACO v2 Lab' });
             const acoHsb = expectColor((yield* Effect.fromOption(Array.get(acoV2.swatches, 2))).value);
             assert.strictEqual(acoHsb.space, spaces.HSV);
-            Array.zip(acoHsb.coords, [210, 80, 90]).forEach(([got, want], channel) => {
-                assert.closeTo(got ?? Number.NaN, want, 0.05, `ACO v2 HSB[${channel}]`);
-            });
+            assertSamples(acoHsb.coords, [210, 80, 90], { tolerance: 0.05, label: 'ACO v2 HSB' });
 
             const acoV1 = yield* Effect.fromResult(Palette.fromAco(yield* Effect.fromResult(PALETTE.toAco(1))));
             assert.closeTo(expectGray((yield* Effect.fromOption(Array.get(acoV1.swatches, 4))).value), 0.5, 1e-3);
@@ -171,8 +166,8 @@ describe('@rasm/color palettes, scales, schemes, and terminal quantization', () 
             const palette = Palette.make({ swatches: [Palette.Swatch.make({ name: 'Sample', value: { _tag: 'Color', color: Color.of(spaces.sRGB, rgb) } })] });
             const fromAse = expectColor(Option.getOrThrow(Array.head(Result.getOrThrow(Palette.fromAse(Result.getOrThrow(palette.toAse()))).swatches)).value);
             const fromAco = expectColor(Option.getOrThrow(Array.head(Result.getOrThrow(Palette.fromAco(Result.getOrThrow(palette.toAco(2)))).swatches)).value);
-            Array.zip(fromAse.coords, rgb).forEach(([got, want]) => assert.closeTo(got ?? Number.NaN, want, 1e-5));
-            Array.zip(fromAco.coords, rgb).forEach(([got, want]) => assert.closeTo(got ?? Number.NaN, want, 1e-4));
+            assertSamples(fromAse.coords, rgb, { tolerance: 1e-5 });
+            assertSamples(fromAco.coords, rgb, { tolerance: 1e-4 });
         },
         { arbitrary: { seed: 42 } },
     );

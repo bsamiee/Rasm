@@ -7,7 +7,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Some
 import msgspec
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.blender.data import Descriptor, Key
@@ -68,7 +68,7 @@ _EXPONENT: Final = Socket(key="exponent", kind=StockInput(node=Voronoi.kind, inp
 _CELLS: Final = InterfacePanel.of("cells", Interface(inputs=(_SPACING, _SITE_JITTER, _EXPONENT)), description="Fills each Voronoi cell with image color at its site")
 _SAMPLING: Final = Socket(key="structure", kind=bpy.types.NodeSocketMenu, description="Sampling blocks or cells", default_value=_MOSAIC.title, items=(_MOSAIC.item, _CELLS.item))
 _PITCH: Final = Socket(key="pitch", kind=bpy.types.NodeSocketFloat, description="Screen lattice spacing over greater frame side", min_value=1e-6, default_value=1 / 16)
-_ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Screen turn about frame center", default_value=np.pi / 4)
+_ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Screen turn about frame center", default_value=numpy.pi / 4)
 _DOT_JITTER: Final = Socket(key="jitter", kind=StockInput(node=Voronoi.kind, input="Randomness"), default_value=0.0)
 _DOT_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Dot display color", default_value=(0.0, 0.0, 0.0, 1.0))
 _DOT_PAPER: Final = Socket(key="paper", kind=bpy.types.NodeSocketColor, description="Display color between dots", default_value=(1.0, 1.0, 1.0, 1.0))
@@ -152,7 +152,7 @@ class Pixelation(CompositorRecord, frozen=True, kw_only=True):
             (frame.point - middle) / side + offset,
             socket="Position",
             socket_type=bpy.types.NodeSocketVector,
-            linked=Some({Voronoi.randomness: shell.input(_CELLS, _SITE_JITTER), Voronoi.exponent: shell.input(_CELLS, _EXPONENT)}),
+            linked={Voronoi.randomness: shell.input(_CELLS, _SITE_JITTER), Voronoi.exponent: shell.input(_CELLS, _EXPONENT)}.get,
         )
         cells = uv_mapped(shell.color, frame.sampled(vector("MULTIPLY_ADD", site - offset, side, middle) / frame.extent), extension=("Extend", "Extend"))
         return Ok(shell.menu(_SAMPLING, cases={_MOSAIC.item: block_mean(frame, shell.color, shell.input(_MOSAIC, _BLOCK)), _CELLS.item: cells}))
@@ -292,10 +292,10 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
             streak = Noise(noise_dimensions="1D").node(
                 (0.0, 0.0, 0.0),
                 vector("DOT_PRODUCT", frame.fraction, (1.0, 1.0, 0.0) - axis) + math("MULTIPLY_ADD", _toned(source), 2.0, -1.0) + _drawn(type(self), shell, _PIXEL_SORT, 1)["X"],
-                linked=Some({Noise.roughness: shell.input(_PIXEL_SORT, _CLUMP)}),
+                linked={Noise.roughness: shell.input(_PIXEL_SORT, _CLUMP)}.get,
             )
             position = vector("DOT_PRODUCT", frame.fraction, axis)
-            fade = MapRange(from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position), linked=Some({MapRange.from_min: shell.input(_PIXEL_SORT, _EDGE_FADE)}))
+            fade = MapRange(from_max=0.0, to_min=1.0, to_max=0.0).node(math("MINIMUM", position, 1.0 - position), linked={MapRange.from_min: shell.input(_PIXEL_SORT, _EDGE_FADE)}.get)
             weight = math("MULTIPLY", block_mean(frame, math("MULTIPLY", along(band, _FALLOFF), 1.0 - grain * shell.input(_PIXEL_SORT, _SCATTER)) * streak, shell.input(_PIXEL_SORT, _CHUNK)), fade)
             displaced = Expr(
                 kind=bpy.types.CompositorNodeDisplace,
@@ -356,11 +356,11 @@ def _halftone_screen(
     cosine, sine = math("COSINE", angle), math("SINE", angle)
     x, y = coordinate["X"], coordinate["Y"]
     lattice = vector("DIVIDE", xyz(math("MULTIPLY_ADD", x, cosine, y * sine), math("MULTIPLY_ADD", y, cosine, -(x * sine))), pitch) + offset
-    sites = Voronoi(voronoi_dimensions="2D", scale=1.0).node(lattice, socket="Distance", linked=Some({Voronoi.randomness: jitter}))
-    disc = sites * sites * np.pi
+    sites = Voronoi(voronoi_dimensions="2D", scale=1.0).node(lattice, socket="Distance", linked={Voronoi.randomness: jitter}.get)
+    disc = sites * sites * numpy.pi
     radius = math("MAXIMUM", sites, 0.5)
     segment = math("MULTIPLY_ADD", radius * radius, math("ARCCOSINE", 0.5 / radius), math("SQRT", radius * radius - 0.25) * -0.5)
-    area = where(sites < float(np.sqrt(0.5)), where(math("GREATER_THAN", sites, 0.5), disc - segment * 4.0, disc), 1.0)
+    area = where(sites < float(numpy.sqrt(0.5)), where(math("GREATER_THAN", sites, 0.5), disc - segment * 4.0, disc), 1.0)
     grid = PixelGrid.of(area)
 
     def slope(step: tuple[float, float, float]) -> Expr:

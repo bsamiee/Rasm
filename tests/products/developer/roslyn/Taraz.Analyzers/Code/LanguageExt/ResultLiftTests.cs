@@ -100,14 +100,15 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
     public Task IgnoresFactoryInferringArmLambdaLocalOrBindReturnType() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Runtime.CompilerServices;
         using LanguageExt;
         using LanguageExt.Common;
         using static LanguageExt.Prelude;
 
         internal static class InferredTargets {
-            internal static Fin<int> Unset(int count) => {|CS8603:count switch { > 0 => (Fin<int>)count, _ => default }|};
+            internal static Fin<int> Unset(int count) => count switch { > 0 => (Fin<int>)count, _ => default! };
             internal static Validation<Error, int> Typed(bool held, int value) => (held ? Fin.Succ(value) : Error.New("refused")).ToValidation();
-            internal static Validation<Error, int> Defaulted(int count) => ({|CS8602:count switch { > 0 => default, _ => Fin.Succ(count) }|}).ToValidation();
+            internal static Validation<Error, int> Defaulted(int count) => (count switch { > 0 => default!, _ => Fin.Succ(count) }).ToValidation();
             internal static IO<Unit> Lifted(bool held) => IO.lift(() => held ? Fin.Succ(unit) : Error.New("refused"));
             internal static Func<int, Fin<int>> Wrapped() => fun(static (int held) => Fin.Succ(held));
             internal static Fin<int> Held(int value) {
@@ -115,6 +116,10 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftAnalyzer, 
                 return held;
             }
             internal static Fin<int> Inferred(Fin<int> start) => start.Bind(value => Fin.Succ(value + 1));
+            internal static string Spelling(int value) => Capture(Fin.Succ(value));
+
+            private static string Capture(Fin<int> value, [CallerArgumentExpression(nameof(value))] string expression = "") =>
+                value.IsSucc ? expression : "";
         }
         """);
 

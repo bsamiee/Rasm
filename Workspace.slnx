@@ -17,9 +17,9 @@
     </Folder>
     <Folder Name="/libs/dotnet/rhino/">
         <Project Path="libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <Project Path="libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.csproj" />
-        <Project Path="libs/dotnet/rhino/Rasm.Rhino.Shells/Rasm.Rhino.Shells.csproj" />
-        <Project Path="libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.csproj" />
+        <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
+        <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" />
+        <Project Path="libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/runtime/">
         <Project Path="libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.csproj" />
@@ -68,11 +68,11 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.Benchmarks.csproj">
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Benchmarks.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
-        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Benchmarks.csproj">
+        <Project Path="tests/benchmarks/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Benchmarks.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Headless" />
         </Project>
@@ -104,13 +104,13 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Modeling/Rasm.Rhino.Modeling.Tests.csproj">
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Pure/Rasm.Rhino.Pure.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino.Shells/Rasm.Rhino.Shells.Tests.csproj" />
-        <Project Path="tests/libs/dotnet/rhino/Rasm.Rhino/Rasm.Rhino.Tests.csproj">
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Pure/Rasm.RhinoCommon.Pure.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.Tests.csproj" />
+        <Project Path="tests/libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.Tests.csproj">
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>

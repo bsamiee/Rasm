@@ -7,7 +7,7 @@ use std::{io, thread};
 
 use backon::{BlockingRetryable as _, ConstantBuilder};
 use nonempty_collections::NEVec;
-use rasm_testing::{Scope, scoped as scoped_folder};
+use rasm_testing::Scope;
 use rmcp::model::{CallToolRequestParams, object};
 use rmcp::service::{ClientInitializeError, RunningService, ServiceError};
 use rmcp::transport::TokioChildProcess;
@@ -170,7 +170,7 @@ async fn written(lines: &mut Lines<BufReader<ChildStdout>>) -> Result<String, Te
 
 async fn scoped(language: Language, test: impl AsyncFnOnce(&Path, &Fixture) -> Result<(), TestError>) -> Result<(), Scope> {
     const ENDING: ConstantBuilder = ConstantBuilder::new().with_delay(Duration::from_millis(250)).with_max_times(80);
-    scoped_folder(Path::new(env!("CARGO_TARGET_TMPDIR")), async |held: &Path| -> Result<(), TestError> {
+    rasm_testing::scoped(Path::new(env!("CARGO_TARGET_TMPDIR")), async |held: &Path| -> Result<(), TestError> {
         async fn ran(command: &mut Command) -> Result<String, TestError> {
             let output = command.stdin(Stdio::null()).output().await?;
             assert!(output.status.success(), "{command:?}\n{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));

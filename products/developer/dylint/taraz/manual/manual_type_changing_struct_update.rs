@@ -58,24 +58,9 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let (named, _) = snippet_with_context(cx, path.span(), ctxt, "..", &mut applicability);
             let base = Sugg::hir_with_context(cx, base, ctxt, "..", &mut applicability);
             let written = fields.iter().take(written).map(|field| snippet_with_context(cx, field.span, ctxt, "..", &mut applicability).0).chain([format!("..{base}").into()]).join(", ");
-            emit(
-                cx,
-                MANUAL_TYPE_CHANGING_STRUCT_UPDATE,
-                expr.hir_id,
-                expr.span,
-                format!("`{named}` literal copies each unchanged field of `{base}` to change its type arguments"),
-                |diag| {
-                    suggest(
-                        cx,
-                        expr.hir_id,
-                        diag,
-                        expr.span,
-                        format!("write the changed fields and `..{base}`{}", self.gate),
-                        format!("{named} {{ {written} }}"),
-                        applicability,
-                    );
-                },
-            );
+            emit(cx, MANUAL_TYPE_CHANGING_STRUCT_UPDATE, expr.hir_id, expr.span, format!("`{named}` literal copies each unchanged field of `{base}` to change its type arguments"), |diag| {
+                suggest(cx, expr.hir_id, diag, expr.span, format!("write the changed fields and `..{base}`{}", self.gate), format!("{named} {{ {written} }}"), applicability);
+            });
         }
     }
 }

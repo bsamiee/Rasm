@@ -15,8 +15,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import DisplayView
@@ -226,7 +226,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Preview scene state of one render."""
 
     source: bpy.types.Scene
-    input: tuple[int, int] | npt.NDArray[np.float32]
+    input: tuple[int, int] | NDArray[numpy.float32]
     world: Graph | bpy.types.World
     sun: Mapping[RnaPath, Value] | bpy.types.Light
     stack: PreviewStack = PreviewStack()
@@ -240,21 +240,21 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def size(self) -> tuple[int, int]:
         """Width and height of the actual input plane or rendered surface."""
-        return (np.size(source, axis=1), np.size(source, axis=0)) if isinstance(source := self.input, np.ndarray) else (source[0], source[1])
+        return (numpy.size(source, axis=1), numpy.size(source, axis=0)) if isinstance(source := self.input, numpy.ndarray) else (source[0], source[1])
 
 
 class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Associated compositor output in its colorspace with covered value AOV samples."""
 
-    plane: npt.NDArray[np.float32]
+    plane: NDArray[numpy.float32]
     colorspace: str
-    values: Option[npt.NDArray[np.float32]] = NOTHING
+    values: Option[NDArray[numpy.float32]] = NOTHING
     covered: ClassVar[float] = 0.5
 
     @property
     def uniform(self) -> Option[float]:
         """Mean of the covered value samples within a thousandth of their magnitude, `Nothing` when they vary or none is covered."""
-        return self.values.filter(lambda held: held.size > 0 and float(np.ptp(held)) <= 1e-3 * max(1.0, float(np.abs(held).max()))).map(lambda held: float(held.mean()))
+        return self.values.filter(lambda held: held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max()))).map(lambda held: float(held.mean()))
 
     def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
         """Returns the readback with its plane formed through a view into the view's colorspace."""
@@ -305,7 +305,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
         return paired(captured, previewed).map(lambda values: effective(*values))
 
-    def input_built(self, identity: Identity, pixels: npt.NDArray[np.float32]) -> Outcome[bpy.types.NodeTree]:
+    def input_built(self, identity: Identity, pixels: NDArray[numpy.float32]) -> Outcome[bpy.types.NodeTree]:
         """Returns the group reading pixels through a runtime image."""
         height, width, _ = pixels.shape
         tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
@@ -340,7 +340,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         with bpy.context.temp_override(scene=scene):
             return (
                 option
-                .of_optional(try_downcast(np.ndarray, staging.input))
+                .of_optional(try_downcast(numpy.ndarray, staging.input))
                 .map(lambda pixels: self.input_built(identity, pixels).bind(lambda group: added_entry(release, scene, group)).map(lambda _: None))
                 .default_value(Ok(None))
                 .bind(lambda _: accumulated(added_entry(release, scene, held.group).bind(lambda entry: copied(held.entry, entry)) for held in stack.routed))
@@ -400,7 +400,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     rotation = Vector((-0.55, 0.8, -0.5)).to_track_quat("-Z", "Y").to_euler()
                     with bpy.context.temp_override(scene=scene):
                         return paired(assigned(data, {("type",): "ORTHO"}), assigned(camera, {("rotation_euler",): (rotation.x, rotation.y, rotation.z)})).bind(
-                            lambda _: framed(camera, bound_corners((subject,), graph := bpy.context.evaluated_depsgraph_get()).astype(np.float32), graph)
+                            lambda _: framed(camera, bound_corners((subject,), graph := bpy.context.evaluated_depsgraph_get()).astype(numpy.float32), graph)
                         )
 
         def environment(scene: bpy.types.Scene) -> Outcome[None]:
@@ -500,12 +500,12 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             linear = Colorspace(name=bpy.data.colorspace.working_space)
             return OutputFormat.exr(Output.DATA, layered=False).map(lambda held: msgspec.structs.replace(held, color_mode="RGBA", color_management="OVERRIDE", linear_colorspace_settings=linear))
 
-        def covered(values: npt.NDArray[np.float32], coverage: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        def covered(values: NDArray[numpy.float32], coverage: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             mask = coverage[..., 0] > Readback.covered
             return values[..., 0][mask] / coverage[..., 0][mask]
 
         def readback(paths: Mapping[_Capture, Path]) -> Outcome[Readback]:
-            def read(key: _Capture, channels: tuple[str, ...]) -> Outcome[npt.NDArray[np.float32]]:
+            def read(key: _Capture, channels: tuple[str, ...]) -> Outcome[NDArray[numpy.float32]]:
                 return Multilayer.read(paths[key]).bind(lambda file: file.picked(("",), channels))
 
             sampled = paired(read(_Capture.VALUE, ("R",)), read(_Capture.COVERAGE, ("R",))).map(lambda pair: Some(covered(*pair))) if staging.value else Ok(NOTHING)
@@ -531,7 +531,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         with intermediate(identity, staging.source), ExitStack() as release, self.staged(identity, staging) as staged:
             return staged.bind(captured)
 
-    def sampled(self, identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], pixels: npt.NDArray[np.float32]) -> Outcome[npt.NDArray[np.float32]]:
+    def sampled(self, identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], pixels: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
         """Renders float pixels through entries without adding formation."""
         channels = pixels.shape[2]
         lighting = PreviewLighting()
@@ -543,7 +543,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             .map(lambda readback: readback.plane[..., :channels])
         )
 
-    def sampled_from(self, identity: Identity, source: Handle[bpy.types.Scene], entries: tuple[str, ...], pixels: npt.NDArray[np.float32]) -> Outcome[npt.NDArray[np.float32]]:
+    def sampled_from(self, identity: Identity, source: Handle[bpy.types.Scene], entries: tuple[str, ...], pixels: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
         """Resolves a deferred scene and ordered entry names before sampling, retaining missing-source faults."""
         match source.resolve():
             case Ok(scene):

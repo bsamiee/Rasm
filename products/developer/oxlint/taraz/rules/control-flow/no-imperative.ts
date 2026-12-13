@@ -76,7 +76,7 @@ const noImperative = Rule.make(import.meta.url, {
         loop: 'Name the loop by the member doing it: an `Array` or `Iterator` traversal, `Array.mapAccum`, `Effect.forEach`, or a `Stream`',
         value: 'Choose the value with a ternary, `Match`, or a table read by key, and continue a present or failed value with `Option` or `Result` combinators',
         effect: 'Choose the effect with a ternary between two effects (`test ? run : Effect.void`), `Effect.when` for a condition that is itself an effect, or `Effect.filterOrFail`, and continue a present or failed value with `Option` or `Result` combinators',
-        traversal: 'Select the items with `filter` or `Array.filterMap` before the traversal, so its callback runs on every item it is given',
+        traversal: 'Select independent items with `filter` or `Array.filterMap`. When decisions depend on earlier writes, sequence them in an `Effect.forEach`',
         host: 'A host procedure keeps one `if` with no `else` and no `return`, `throw`, `break`, `continue`, `await`, or `yield` in its body',
     },
     check: {
@@ -89,7 +89,8 @@ const noImperative = Rule.make(import.meta.url, {
                 matches: (held) => (held.type === 'YieldExpression' && held.delegate) || (held.type === 'CallExpression' && Members.carrier(sourceCode, held.callee)?.name.endsWith('Unsafe') === false),
                 enters: isBody,
             });
-            const isTraversal = owner.parent?.type === 'CallExpression' && owner.parent.arguments.some((argument) => argument === owner) && Nodes.key(owner.parent.callee) === 'forEach';
+            const consumer = owner.parent?.type === 'CallExpression' && owner.parent.arguments.some((argument) => argument === owner) ? owner.parent.callee : undefined;
+            const isTraversal = Members.is(sourceCode, consumer, { Array: ['forEach'] }) || (consumer?.type === 'MemberExpression' && Nodes.key(consumer) === 'forEach' && Scopes.array(sourceCode, consumer.object));
             const isProcedure = procedures
                 .getOrInsertComputed(sourceCode.ast, () => new Map())
                 .getOrInsertComputed(
@@ -110,6 +111,10 @@ const noImperative = Rule.make(import.meta.url, {
             const isExempt = isGuard || ((kind === 'host' || Nodes.isMainGuard(node)) && node.alternate === null && !Nodes.has(sourceCode, node.consequent, { matches: isTransfer, enters: isBody }));
             return isChained || isExempt ? [] : [{ node, messageId: kind }];
         },
+        SwitchStatement: (node) =>
+            node.cases.length > 1 && node.cases.some(({ test }) => test === null) && node.cases.every(({ test, consequent }) => (test === null || test.type === 'Literal') && (consequent.length === 0 || (consequent.length === 1 && consequent[0]?.type === 'ReturnStatement' && consequent[0].argument !== null)))
+                ? [{ node, messageId: 'value' }]
+                : [],
         ForStatement: (node, { sourceCode }) => {
             const { init, test, update, body } = node;
             const counter = init?.type === 'VariableDeclaration' && init.kind === 'let' && init.declarations.length === 1 ? init.declarations[0] : undefined;

@@ -47,8 +47,7 @@ package enum FrameMotionPolicy: Hashable, Sendable {
             switch (cadence, Task.isCancelled ? nil : elapsed.withLock { state in state.take() }) {
             case (_, nil): nil
             case (let cadence?, let last?):
-                switch await Result(catching: { () async throws(CancellationError) in try await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil) })
-                {
+                switch await Result(catching: { () async throws(any Error) in try await clock.sleep(until: started.advanced(by: min(last + cadence.step, cadence.duration)), tolerance: nil) }) {
                 case .success:
                     {
                         let reached = min(started.duration(to: clock.now), cadence.duration)

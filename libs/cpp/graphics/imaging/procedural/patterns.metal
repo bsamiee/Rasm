@@ -71,7 +71,7 @@ inline auto gradient_parameter(const Gradient_kind_code kind, const float2 point
         return float2(level, metal::select(1.0F / extent.y, metal::length(scaled / (extent * level)), level > 0.0F));
     }
     case gradient_kind_code_angular:
-        return float2(metal::atan2(point.y, point.x) / (2.0F * M_PI_F) + 0.5F, 1.0F / (2.0F * M_PI_F * metal::length(point)));
+        return float2(metal::atan2(point.y, point.x) / math_tau + 0.5F, 1.0F / (math_tau * metal::length(point)));
     case gradient_kind_code_box: {
         const float2 reach = metal::abs(point / extent);
         return metal::select(float2(reach.y, 1.0F / extent.y), float2(reach.x, 1.0F / extent.x), bool2(reach.x >= reach.y));

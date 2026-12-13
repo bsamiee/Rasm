@@ -5,8 +5,8 @@ from functools import partial
 from pathlib import Path
 
 from expression import Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -30,7 +30,7 @@ _CODECS = (
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _written(config: PyOpenColorIO.Config, plate: npt.NDArray[np.float32], depth: Depth, compression: Compression, path: Path, /) -> Path:
+def _written(config: PyOpenColorIO.Config, plate: NDArray[numpy.float32], depth: Depth, compression: Compression, path: Path, /) -> Path:
     return settled(ImageFile(pixels=plate, colorspace=REC709_SCENE).written(path, Storage(depth=depth, compression=Some(compression)), {"Bench": "exr"}, config))
 
 
@@ -38,15 +38,15 @@ def _read(config: PyOpenColorIO.Config, path: Path, /) -> ImageFile:
     return settled(read_file(path, config, colorspace=Some(REC709_SCENE)))
 
 
-def _checked(read: ImageFile, plate: npt.NDArray[np.float32], depth: Depth, compression: Compression, /) -> str:
-    stored = plate.astype(np.float16).astype(np.float32) if depth is Depth.HALF else plate
+def _checked(read: ImageFile, plate: NDArray[numpy.float32], depth: Depth, compression: Compression, /) -> str:
+    stored = plate.astype(numpy.float16).astype(numpy.float32) if depth is Depth.HALF else plate
     assert read.header.format == OpenImageIO.TypeDesc(depth.basetype)
     assert read.header.get_string_attribute("compression") == str(compression.attributes[0][2]).partition(":")[0]
     match compression.lossy:
         case True:
-            np.testing.assert_allclose(read.pixels, stored, atol=0.03, rtol=0.05)
+            numpy.testing.assert_allclose(read.pixels, stored, atol=0.03, rtol=0.05)
         case False:
-            np.testing.assert_array_equal(read.pixels, stored)
+            numpy.testing.assert_array_equal(read.pixels, stored)
     return digest_array(read.pixels)
 
 
@@ -56,7 +56,7 @@ def _checked(read: ImageFile, plate: npt.NDArray[np.float32], depth: Depth, comp
 
 
 @pytest.mark.parametrize("depth,compression", _CODECS)
-def test_image_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: npt.NDArray[np.float32], tmp_path: Path, depth: Depth, compression: Compression) -> None:
+def test_image_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: NDArray[numpy.float32], tmp_path: Path, depth: Depth, compression: Compression) -> None:
     """Measures one RGBA plate encoded and committed as an EXR file, with the storage bytes the write costs."""
     run: Callable[[], Path] = partial(_written, ocio_config, plate, depth, compression, tmp_path / "plate.exr")
     path = benchmark(run)
@@ -64,7 +64,7 @@ def test_image_written(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.C
 
 
 @pytest.mark.parametrize("depth,compression", _CODECS)
-def test_image_read(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: npt.NDArray[np.float32], tmp_path: Path, depth: Depth, compression: Compression) -> None:
+def test_image_read(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, plate: NDArray[numpy.float32], tmp_path: Path, depth: Depth, compression: Compression) -> None:
     """Measures one EXR file decoded to float32 RGBA with its colorspace."""
     run: Callable[[], ImageFile] = partial(_read, ocio_config, _written(ocio_config, plate, depth, compression, tmp_path / "plate.exr"))
     benchmark.extra_info |= {"digest": _checked(benchmark(run), plate, depth, compression), **counted(run, calls=4)}

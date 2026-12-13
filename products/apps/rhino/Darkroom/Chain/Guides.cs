@@ -1,5 +1,5 @@
 using Rasm.Imaging.Pixels;
-using Rasm.Rhino.Render.Settings;
+using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Render;
 

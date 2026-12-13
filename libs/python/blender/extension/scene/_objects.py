@@ -11,8 +11,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.extra.result import catch
 from mathutils import Matrix
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, typed
 
@@ -111,11 +111,11 @@ def descendants(item: bpy.types.Object, view_layer: bpy.types.ViewLayer) -> tupl
     return tuple(child for child in item.children_recursive if child in held)
 
 
-def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph) -> npt.NDArray[np.float64]:
+def bound_corners(items: Iterable[bpy.types.Object], depsgraph: bpy.types.Depsgraph) -> NDArray[numpy.float64]:
     """Returns native evaluated bounding-box corners in world space, shaped (corners, 3), including zero corners at an object's origin."""
     evaluated = tuple(item.evaluated_get(depsgraph) for item in items)
-    boxes = np.asarray([held.bound_box for held in evaluated], dtype=np.float64).reshape(-1, 8, 3)
-    matrices = np.asarray([held.matrix_world for held in evaluated], dtype=np.float64).reshape(-1, 4, 4)
+    boxes = numpy.asarray([held.bound_box for held in evaluated], dtype=numpy.float64).reshape(-1, 8, 3)
+    matrices = numpy.asarray([held.matrix_world for held in evaluated], dtype=numpy.float64).reshape(-1, 4, 4)
     return (boxes @ matrices[:, :3, :3].transpose(0, 2, 1) + matrices[:, None, :3, 3]).reshape(-1, 3)
 
 
@@ -302,7 +302,9 @@ def _diverged(state: ObjectState, item: bpy.types.Object, layers: tuple[bpy.type
 def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[Applied]]]:
     """Resolves state handles once, returning per-object reconcile writing placement in parent frame."""
     framed = state.placement.map(
-        lambda matrix: Snapshot.of(bpy.types.Object, {("matrix_parent_inverse",): tuple(np.eye(4).ravel().tolist()), ("matrix_basis",): tuple(np.asarray(matrix, np.float64).T.ravel().tolist())})
+        lambda matrix: Snapshot.of(
+            bpy.types.Object, {("matrix_parent_inverse",): tuple(numpy.eye(4).ravel().tolist()), ("matrix_basis",): tuple(numpy.asarray(matrix, numpy.float64).T.ravel().tolist())}
+        )
     )
 
     def live[T: bpy.types.ID](handle: Option[Handle[T]]) -> Outcome[Option[T]]:
@@ -342,7 +344,7 @@ def reconciled(state: ObjectState, item: bpy.types.Object, layers: tuple[bpy.typ
 # --- [GEOMETRY]
 
 
-def shaped(mesh: bpy.types.Mesh, vertices: npt.NDArray[np.float32], faces: npt.NDArray[np.int64]) -> Outcome[None]:
+def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArray[numpy.int64]) -> Outcome[None]:
     """Writes mesh vertices and faces when they differ from live geometry.
 
     Args:
@@ -353,11 +355,15 @@ def shaped(mesh: bpy.types.Mesh, vertices: npt.NDArray[np.float32], faces: npt.N
     Returns:
         `Ok` once geometry matches, or `refused` fault.
     """
-    live, loops, starts = np.empty(len(mesh.vertices) * 3, np.float32), np.empty(len(mesh.loops), np.int32), np.empty(len(mesh.polygons), np.int32)
+    live, loops, starts = numpy.empty(len(mesh.vertices) * 3, numpy.float32), numpy.empty(len(mesh.loops), numpy.int32), numpy.empty(len(mesh.polygons), numpy.int32)
     mesh.vertices.foreach_get("co", live)
     mesh.loops.foreach_get("vertex_index", loops)
     mesh.polygons.foreach_get("loop_start", starts)
-    if np.array_equal(live.view(np.uint32), vertices.ravel().view(np.uint32)) and np.array_equal(loops, faces.ravel()) and np.array_equal(starts, np.arange(0, faces.size, faces.shape[1])):
+    if (
+        numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32))
+        and numpy.array_equal(loops, faces.ravel())
+        and numpy.array_equal(starts, numpy.arange(0, faces.size, faces.shape[1]))
+    ):
         return Ok(None)
 
     @catch(exception=RuntimeError)
@@ -367,8 +373,8 @@ def shaped(mesh: bpy.types.Mesh, vertices: npt.NDArray[np.float32], faces: npt.N
         mesh.loops.add(faces.size)
         mesh.polygons.add(len(faces))
         mesh.vertices.foreach_set("co", vertices.ravel())
-        mesh.polygons.foreach_set("loop_start", np.arange(0, faces.size, faces.shape[1], dtype=np.int32))
-        mesh.polygons.foreach_set("vertices", faces.ravel().astype(np.int32))
+        mesh.polygons.foreach_set("loop_start", numpy.arange(0, faces.size, faces.shape[1], dtype=numpy.int32))
+        mesh.polygons.foreach_set("vertices", faces.ravel().astype(numpy.int32))
         mesh.update(calc_edges=True)
         mesh.shade_flat()
 

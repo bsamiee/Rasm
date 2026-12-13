@@ -12,7 +12,7 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 from mathutils import Color
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import Fault, Outcome, Retention
 from rasm.rendering.lighting.solar import SunPosition
@@ -194,7 +194,7 @@ def _world_graph(environment: Environment) -> Outcome[Graph]:
                 return image(bpy.types.ShaderNodeTexImage, key, backdrop.path, (("Vector", Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Window", socket_type=bpy.types.NodeSocketVector)),), {})
             case None:
                 still, values = not backdrop.use_sun, {prop.identifier: Descriptor(root=Sky, prop=prop).read(backdrop.sky) for prop in _SKY}
-                toward = SunPosition.toward(np.asarray(values["sun_rotation"], dtype=np.float64), np.asarray(values["sun_elevation"], dtype=np.float64))
+                toward = SunPosition.toward(numpy.asarray(values["sun_rotation"], dtype=numpy.float64), numpy.asarray(values["sun_elevation"], dtype=numpy.float64))
                 scattering = dict[str | RnaPath, Value]((name, value) for name, value in values.items() if still or name not in _FOLLOWED)
                 direction: dict[str | RnaPath, Value] = {"sun_direction": tuple(float(value) for value in toward)} if still else dict[str | RnaPath, Value]()
                 members: Members = {"sky_type": backdrop.source, ("texture_mapping", "rotation"): (0.0, 0.0, 0.0), **scattering, "sun_disc": scattering["sun_disc"] and still, **direction}

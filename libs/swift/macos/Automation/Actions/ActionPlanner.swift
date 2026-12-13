@@ -300,7 +300,7 @@ extension ActionStep {
 
         func navigate(to item: String, cancelling menus: [AXUIElement]) throws(AutomationError) -> Planned {
             let owned = try [element].items().filter { entry in entry.label != nil }
-            let selected = try element.elements(.selectedChildren)
+            let selected: [AXUIElement] = try element.elements(.selectedChildren)
             let value: AttributeValue? = try element.value(.value)
             let current = owned.firstIndex(where: { entry in selected.contains(entry.element) }) ?? owned.firstIndex(where: { entry in entry.label == value?.text })
             let targets = owned.indices.filter { index in owned[index].label == item }

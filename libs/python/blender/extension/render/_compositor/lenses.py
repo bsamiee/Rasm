@@ -12,7 +12,7 @@ from rasm.imaging.geometry.lenses import Aperture
 from rasm.imaging.geometry.panoramas import ImagePoint
 
 from ...data._lifecycle.identity import Key
-from ...nodes._graphs import equal, Expr, inverted, math, projected, Scalar, switched, Term, vector, xyz
+from ...nodes._graphs import equal, Expr, inverted, math, Scalar, switched, Term, transformed, vector, xyz
 from ...nodes._interfaces import fielded, Interface, InterfacePanel, Socket, StockInput
 from ...nodes.functions import EXPRESSIONS, grouped
 from .coordinates import FrameSpace
@@ -106,7 +106,7 @@ def seen(local: Expr, lens: Expr, coverage: Scalar = 1.0) -> Expr:
     Returns:
         Frame fractions from the bottom-left corner with front-facing coverage in Z.
     """
-    position = vector("MULTIPLY_ADD", projected(local, lens), (0.5, 0.5, 0.0), (0.5, 0.5, 0.0))
+    position = vector("MULTIPLY_ADD", transformed(local, lens, kind=bpy.types.FunctionNodeProjectPoint), (0.5, 0.5, 0.0), (0.5, 0.5, 0.0))
     return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), (local["Z"] < 0.0) * coverage, position)
 
 
@@ -123,7 +123,7 @@ def tilted(uv: Expr, lens: Expr, heading: Scalar, elevation: Scalar, *, forward:
     Returns:
         Source positions and front-facing geometric coverage in Z.
     """
-    ray = projected(vector("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), inverted(lens))
+    ray = transformed(vector("MULTIPLY_ADD", uv, (2.0, 2.0, 0.0), (-1.0, -1.0, 1.0)), inverted(lens), kind=bpy.types.FunctionNodeProjectPoint)
     turned = (
         rotated(rotated(ray, elevation, axis="X_AXIS"), math("MULTIPLY", heading, -1.0), axis="Y_AXIS")
         if forward
@@ -182,7 +182,7 @@ def chief_ray(image: Annotated[Expr, bpy.types.NodeSocketColor]) -> Mapping[Key,
     """Cosine between the scene camera's axis and the ray through each pixel of an image of its frame, sensor fit and shift included, its fourth power the natural illumination falloff."""
     pixel = FrameSpace.of(image, 1.0).fraction
     inverse = inverted(camera_info("Projection Matrix"))
-    near, middle = (projected(vector("MULTIPLY_ADD", pixel, (2.0, 2.0, 0.0), (-1.0, -1.0, plane)), inverse) for plane in (-1.0, 0.0))
+    near, middle = (transformed(vector("MULTIPLY_ADD", pixel, (2.0, 2.0, 0.0), (-1.0, -1.0, plane)), inverse, kind=bpy.types.FunctionNodeProjectPoint) for plane in (-1.0, 0.0))
     return {"cosine": abs(vector("NORMALIZE", middle - near)["Z"])}
 
 

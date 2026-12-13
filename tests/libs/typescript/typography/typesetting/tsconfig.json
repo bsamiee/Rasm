@@ -19,6 +19,9 @@
         },
         {
             "path": "../../../../../libs/typescript/graphics/color"
+        },
+        {
+            "path": "../../../../support/typescript"
         }
     ]
 }

@@ -4,7 +4,7 @@ import copy
 
 import colour
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import PyOpenColorIO
 import pytest
 
@@ -54,19 +54,19 @@ def test_display_view_exposure_gamma_and_image_tagging(ocio_config: PyOpenColorI
     brighter = DisplayView(display="sRGB - Display", view="Un-tone-mapped", exposure=1.0)
     gammad = DisplayView(display="sRGB - Display", view="Un-tone-mapped", gamma=2.0)
 
-    half = np.full((2, 2, 4), (0.125, 0.25, 0.0625, 0.5), dtype=np.float32)
+    half = numpy.full((2, 2, 4), (0.125, 0.25, 0.0625, 0.5), dtype=numpy.float32)
     doubled = half.copy()
     doubled[..., :3] *= 2.0
-    np.testing.assert_allclose(settled(brighter.form(ocio_config, half)), settled(base.form(ocio_config, doubled)), atol=1e-5)
+    numpy.testing.assert_allclose(settled(brighter.form(ocio_config, half)), settled(base.form(ocio_config, doubled)), atol=1e-5)
 
-    opaque = np.full((2, 2, 3), (0.2, 0.4, 0.6), dtype=np.float32)
+    opaque = numpy.full((2, 2, 3), (0.2, 0.4, 0.6), dtype=numpy.float32)
     formed_base = settled(base.form(ocio_config, opaque))
     formed_gamma = settled(gammad.form(ocio_config, opaque))
-    np.testing.assert_allclose(formed_gamma, np.power(formed_base, 0.5), atol=1e-5)
+    numpy.testing.assert_allclose(formed_gamma, numpy.power(formed_base, 0.5), atol=1e-5)
 
     img = settled(base.image(ocio_config, half))
     assert img.colorspace == "sRGB - Display"
-    np.testing.assert_array_equal(img.pixels[..., 3], half[..., 3])
+    numpy.testing.assert_array_equal(img.pixels[..., 3], half[..., 3])
 
 
 # --- [LIN_TO_LOG]
@@ -76,13 +76,13 @@ def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break() -> N
     """GRADING_LIN log transform maps GRAY to 0 stops, tracks log2 above break, and is C1 across linSideBreak."""
     config = PyOpenColorIO.Config.CreateRaw()
     transform = lin_to_log()
-    probes = np.array([[GRAY, GRAY * 2.0, GRAY * 8.0]], dtype=np.float32)
+    probes = numpy.array([[GRAY, GRAY * 2.0, GRAY * 8.0]], dtype=numpy.float32)
     out = settled(converted(config, transform, probes))
-    np.testing.assert_allclose(out[0], [0.0, 1.0, 3.0], atol=2e-3)
+    numpy.testing.assert_allclose(out[0], [0.0, 1.0, 3.0], atol=2e-3)
 
     br = transform.getLinSideBreakValue()[0]
     h = 1e-5
-    seam = np.array([[br - 2 * h, br - h, br], [br, br + h, br + 2 * h]], dtype=np.float32)
+    seam = numpy.array([[br - 2 * h, br - h, br], [br, br + h, br + 2 * h]], dtype=numpy.float32)
     vals = settled(converted(config, transform, seam))
     assert vals[0, 2] == pytest.approx(vals[1, 0], abs=1e-6)
     left_slope = float((vals[0, 2] - vals[0, 1]) / h)
@@ -96,10 +96,10 @@ def test_lin_to_log_pins_scene_gray_to_zero_and_is_c1_continuous_at_break() -> N
 def test_basis_and_luma_match_bt709_and_reject_nonlinear_offset_and_bad_primaries(ocio_config: PyOpenColorIO.Config) -> None:
     """Linear basis matches BT.709 RGB-to-XYZ while rejecting nonlinear, offset, nonpositive-luma, and singular spaces."""
     m = settled(basis(ocio_config, REC709_SCENE))
-    np.testing.assert_allclose(m, colour.models.RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, atol=2e-4)
+    numpy.testing.assert_allclose(m, colour.models.RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, atol=2e-4)
     scene_basis = settled(basis(ocio_config, PyOpenColorIO.ROLE_SCENE_LINEAR))
-    np.testing.assert_allclose(settled(luma(ocio_config)), scene_basis[1], atol=1e-12)
-    np.testing.assert_allclose(settled(rendering_basis(ocio_config, REC709_SCENE)), m, atol=1e-12)
+    numpy.testing.assert_allclose(settled(luma(ocio_config)), scene_basis[1], atol=1e-12)
+    numpy.testing.assert_allclose(settled(rendering_basis(ocio_config, REC709_SCENE)), m, atol=1e-12)
 
     assert len(refused(basis(ocio_config, "sRGB - Display"), Reason.INVALID)) == 1
 
@@ -119,7 +119,7 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     assert settled(captured_scene_source(ocio_config, "Raw")) is NOTHING
     (captured,) = settled(captured_scene_source(ocio_config, REC709_SCENE)).to_list()
 
-    raw_pixels = np.array([[[0.5, 0.25, 0.125, 1.0]]], dtype=np.float32)
+    raw_pixels = numpy.array([[[0.5, 0.25, 0.125, 1.0]]], dtype=numpy.float32)
     raw_file = ImageFile(pixels=raw_pixels, colorspace="Raw")
     assert settled(converted_image(ocio_config, "ACEScg", raw_file, source=NOTHING)) is raw_file
 
@@ -128,14 +128,14 @@ def test_captured_scene_source_converted_image_bracketed_and_hdr_pq_flags(ocio_c
     assert to_aces.colorspace == "ACEScg"
     expected = raw_pixels[..., :3].copy()
     ocio_config.getProcessor(REC709_SCENE, "ACEScg").getDefaultCPUProcessor().applyRGB(expected)
-    np.testing.assert_allclose(to_aces.pixels[..., :3], expected, atol=1e-5)
+    numpy.testing.assert_allclose(to_aces.pixels[..., :3], expected, atol=1e-5)
 
     to_data = settled(converted_image(ocio_config, "Raw", scene_file, source=Some(captured)))
     assert to_data.colorspace == "Raw"
-    np.testing.assert_array_equal(to_data.pixels, raw_pixels)
+    numpy.testing.assert_array_equal(to_data.pixels, raw_pixels)
 
-    roundtrip = settled(converted(ocio_config, bracketed("ACEScg", processors.matrix(np.eye(3))), raw_pixels[..., :3]))
-    np.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
+    roundtrip = settled(converted(ocio_config, bracketed("ACEScg", processors.matrix(numpy.eye(3))), raw_pixels[..., :3]))
+    numpy.testing.assert_allclose(roundtrip, raw_pixels[..., :3], atol=1e-5)
 
     for name, expected_flag in (("sRGB - Display", False), ("Rec.2100-PQ - Display", True)):
         space = ocio_config.getColorSpace(name)

@@ -3,8 +3,8 @@ internal import CoreGraphics
 internal import CoreImage
 internal import CustomDump
 internal import Foundation
-internal import Rendering
 @unsafe @preconcurrency internal import Metal
+internal import Rendering
 internal import TestSupport
 internal import Testing
 internal import TestingSupport
@@ -113,9 +113,7 @@ internal import UniformTypeIdentifiers
 
         let maxTileBytes = RasterSnapshot.tileDimension * RasterSnapshot.tileDimension * 4
         let oversized = Data(repeating: 1, count: maxTileBytes + 1)
-        #expect(throws: RenderingError(.unmet(.capacity(maxTileBytes + 1, limit: maxTileBytes)))) {
-            _ = try snapshot.applying([originTile: .replace(oversized)])
-        }
+        #expect(throws: RenderingError(.unmet(.capacity(maxTileBytes + 1, limit: maxTileBytes)))) { _ = try snapshot.applying([originTile: .replace(oversized)]) }
     }
 
     @Test(.temporaryDirectory) func decodesThumbnailsAndReadsPropertiesWithoutFullDecode() async throws {
@@ -278,7 +276,7 @@ internal import UniformTypeIdentifiers
         let texture = try #require(device.makeTexture(descriptor: descriptor))
 
         let clock = TestClock()
-        let cache = RasterCache(frameTTL: 3, idleDuration: .seconds(3), maxEntriesPerTier: 2, clock: clock)
+        let cache = RasterCache(configuration: .init(frameTTL: 3, maxEntriesPerTier: 2), clock: clock)
         let pixels = CIImage(color: .clear).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
         let revisionA = try RasterRevision(pixels)
         let revisionD = try RasterRevision(pixels)
@@ -336,7 +334,7 @@ internal import UniformTypeIdentifiers
         expectNoDifference(criticalEvicted, 1)
         expectNoDifference(cache.count, 1)
 
-        let maxTTLCache = RasterCache(frameTTL: .max, idleDuration: .seconds(3), clock: clock)
+        let maxTTLCache = RasterCache(configuration: .init(frameTTL: .max), clock: clock)
         try maxTTLCache.store(texture, for: viewportKey, pinned: false)
         expectNoDifference(maxTTLCache.advanceFrame(), 0)
 

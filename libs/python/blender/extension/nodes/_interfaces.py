@@ -15,7 +15,7 @@ from expression.extra.result import catch
 import msgspec
 import msgspec.inspect
 import msgspec.structs
-import numpy as np
+import numpy
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.records import accumulated, Fault, Outcome, Reason
@@ -50,7 +50,7 @@ _TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = Mapping
     bpy.types.ShaderNode: bpy.types.ShaderNodeTree,
     bpy.types.TextureNode: bpy.types.TextureNodeTree,
 })
-_SINGLE: Final = float(np.finfo(np.float32).max)
+_SINGLE: Final = float(numpy.finfo(numpy.float32).max)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

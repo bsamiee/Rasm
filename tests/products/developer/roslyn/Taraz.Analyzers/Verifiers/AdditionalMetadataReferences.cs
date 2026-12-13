@@ -23,9 +23,14 @@ public static class AdditionalMetadataReferences {
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
 
-    public static ImmutableArray<MetadataReference> Without(params ReadOnlySpan<string> fileNames) {
-        FrozenSet<string> excluded = [with(StringComparer.Ordinal), .. fileNames];
-        return [.. Packages.Where(reference => !Optional(Path.GetFileName(reference.Display)).Exists(excluded.Contains))];
+    public static ImmutableArray<MetadataReference> Without(Assembly assembly)
+        => Packages.Remove(Packages.Single(reference => string.Equals(Path.GetFileName(reference.Display), assembly.ManifestModule.Name, StringComparison.Ordinal)));
+
+    internal static void Configure(AnalyzerTest<DefaultVerifier> test) {
+        test.ReferenceAssemblies = Framework;
+        test.DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
+        test.TestState.DocumentationMode = DocumentationMode.Parse;
+        test.CompilerDiagnostics = CompilerDiagnostics.Warnings;
     }
 
     internal static Solution AddPackages(Solution solution, ImmutableArray<MetadataReference> packages) =>

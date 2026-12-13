@@ -1,14 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/decode';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { Suite } from '@rasm/nx/benchmark/suite';
 import { refused } from '@rasm/testing/nx/refused';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Effect, Formatter, Stream } from 'effect';
-import { Zip } from 'effect/encoding';
+import { Effect, Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -30,13 +29,6 @@ const MANIFEST = (id: string, version: string, extra = '') => `schema_version = 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const packArchive = async (workspace: Workspace, archive: string, manifestText: string) => {
-    const destination = join(workspace.root, archive);
-    mkdirSync(dirname(destination), { recursive: true });
-    const bytes = await Stream.fromIterable([Zip.file('blender_manifest.toml', new TextEncoder().encode(manifestText))]).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array, Effect.runPromise);
-    writeFileSync(destination, bytes);
-};
-
 const setupSuite = async (workspace: Workspace) => {
     workspace.install(PLUGIN_MANIFEST).write({
         '.gitignore': 'node_modules\n.bin\n.artifacts\n',
@@ -51,7 +43,7 @@ const setupSuite = async (workspace: Workspace) => {
         'tests/benchmarks/python/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-bench-darkroom"\nversion = "0.1.0"\ndependencies = ["rasm-blender-host"]\n',
         'tests/benchmarks/python/blender/darkroom/bench_alpha.py': 'def test_bench_alpha(benchmark): pass\n',
     });
-    await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', MANIFEST('darkroom', '1.2.3'));
+    await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.3.zip', { 'blender_manifest.toml': MANIFEST('darkroom', '1.2.3') });
 };
 
 const benchUvScript = (samples: readonly number[], dump?: string, pCoreRatio = BENCH_VERDICT.pcore_ratio, peakBytes = PEAK_BYTES) =>
@@ -137,7 +129,7 @@ describe('@rasm/nx-blender:test-host', () => {
             'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "probe-tests"\nversion = "0.1.0"\n',
             'tests/libs/python/blender/extension/test_basic.py': 'import pytest\n\n@pytest.mark.blender_ui\ndef test_ui(): pass\n',
         });
-        await packArchive(workspace, '.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', MANIFEST('probe_ext', '1.0.0'));
+        await workspace.zip('.artifacts/blender/probe-tests/probe_ext-1.0.0.zip', { 'blender_manifest.toml': MANIFEST('probe_ext', '1.0.0') });
         const graph = await workspace.graph(blender, {
             ...SETTINGS,
             suites: { 'tests/libs/python/blender/extension': { manifest: 'tests/libs/python/blender/extension/blender_manifest.toml', ui: true } },
@@ -162,7 +154,7 @@ describe('@rasm/nx-blender:test-host', () => {
             'tests/products/apps/blender/darkroom/test_alpha.py': 'def test_a(): pass\n',
             '.artifacts/blender/rasm-darkroom/.darkroom-1.2.3.zip': 'unfinished temporary archive',
         });
-        await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.2.zip', MANIFEST('darkroom', '1.2.2'));
+        await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.2.zip', { 'blender_manifest.toml': MANIFEST('darkroom', '1.2.2') });
         const graph = await workspace.graph(blender, SETTINGS);
 
         await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow('rasm-darkroom-tests:test-host: missing (built platform archive)');
@@ -170,7 +162,7 @@ describe('@rasm/nx-blender:test-host', () => {
 
     it('refuses multiple matching archives for the same host platform', async ({ workspace }) => {
         await setupSuite(workspace);
-        await packArchive(workspace, '.artifacts/blender/rasm-darkroom/darkroom-1.2.3-macos_arm64.zip', MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n'));
+        await workspace.zip('.artifacts/blender/rasm-darkroom/darkroom-1.2.3-macos_arm64.zip', { 'blender_manifest.toml': MANIFEST('darkroom', '1.2.3', 'platforms = ["macos-arm64"]\n') });
         const graph = await workspace.graph(blender, SETTINGS);
 
         await expect(workspace.execute(testHost, { graph, project: 'rasm-darkroom-tests', target: 'test-host' })).rejects.toThrow(/^rasm-darkroom-tests:test-host: ambiguous \(.*darkroom-1\.2\.3\.zip/u);

@@ -18,7 +18,7 @@ private enum TagCasing: String {
     }
 }
 
-private enum TaggedConformance: String {
+private enum TaggedConformance: String, CaseIterable {
     case encodable = "Encodable"
     case decodable = "Decodable"
 
@@ -107,50 +107,32 @@ private struct TaggedUnion {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public struct TaggedEncodableMacro: ExtensionMacro, Sendable {
-    public static func expansion(
-        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
-}
-
-public struct TaggedDecodableMacro: ExtensionMacro, Sendable {
-    public static func expansion(
-        of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
-}
-
 public struct TaggedCodableMacro: ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo declaration: some DeclGroupSyntax, providingExtensionsOf type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
         in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] { try taggedExtensions([.encodable, .decodable], for: attribute, on: declaration, of: type, conformingTo: protocols, in: context) }
-}
-
-private func taggedExtensions(
-    _ roles: [TaggedConformance], for attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, of type: some TypeSyntaxProtocol, conformingTo protocols: [TypeSyntax],
-    in context: some MacroExpansionContext
-) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
-    let macro = "@\(attribute.attributeName.trimmedDescription)"
-    let annotated = try requireAnnotatedEnum(macro: macro, declaration: declaration, in: context)
-    let requested = Set(protocols.compactMap(nominalName))
-    let declared = Set(annotated.declaration.inheritanceClause?.inheritedTypes.compactMap { nominalName(of: $0.type) } ?? [])
-    let union = try TaggedUnion(attribute, on: annotated, macro: macro, in: context)
-    let types = guaranteedTypes(in: union.nodes) { $0.types }
-    return roles.compactMap { role in
-        let roleNames = [role.rawValue, "Codable"]
-        let conformances = requested.isDisjoint(with: roleNames) ? [] : [role.protocolType]
-        let overrides = annotated.members.flatMap { $0.projecting { role.hasWitness($0) ? [$0] : [] } }
-        let body =
-            switch role {
-            case .encodable: union.encodeMethod()
-            case .decodable: union.decodeInitializer()
-            }
-        let witness = synthesize(body, unless: overrides)
-        let requirements = declared.isDisjoint(with: roleNames) && witness != nil ? whereClause(for: types, conformingTo: role.protocolType, on: annotated) : nil
-        return conformances.isEmpty && witness == nil
-            ? nil : extensionDeclaration(of: type, conformingTo: conformances, whereClause: requirements) { witness.map { [MemberBlockItemSyntax(decl: $0)] } ?? [] }
+    ) throws(DiagnosticsError) -> [ExtensionDeclSyntax] {
+        let macro = "@\(attribute.attributeName.trimmedDescription)"
+        let annotated = try requireAnnotatedEnum(macro: macro, declaration: declaration, in: context)
+        let requested = Set(protocols.compactMap(nominalName))
+        let declared = Set(annotated.declaration.inheritanceClause?.inheritedTypes.compactMap { nominalName(of: $0.type) } ?? [])
+        let union = try TaggedUnion(attribute, on: annotated, macro: macro, in: context)
+        let types = guaranteedTypes(in: union.nodes) { $0.types }
+        let name = nominalName(of: attribute.attributeName)
+        return TaggedConformance.allCases.filter { name == "TaggedCodable" || name == "Tagged\($0.rawValue)" }.compactMap { role in
+            let roles = [role.rawValue, "Codable"]
+            let conformances = requested.isDisjoint(with: roles) ? [] : [role.protocolType]
+            let overrides = annotated.members.flatMap { $0.projecting { role.hasWitness($0) ? [$0] : [] } }
+            let body =
+                switch role {
+                case .encodable: union.encodeMethod()
+                case .decodable: union.decodeInitializer()
+                }
+            let witness = synthesize(body, unless: overrides)
+            let requirements = declared.isDisjoint(with: roles) && witness != nil ? whereClause(for: types, conformingTo: role.protocolType, on: annotated) : nil
+            return conformances.isEmpty && witness == nil
+                ? nil : extensionDeclaration(of: type, conformingTo: conformances, whereClause: requirements) { witness.map { [MemberBlockItemSyntax(decl: $0)] } ?? [] }
+        }
     }
 }
 

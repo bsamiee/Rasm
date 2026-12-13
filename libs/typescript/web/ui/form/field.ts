@@ -1,7 +1,7 @@
 import { Array, Effect, Formatter, flow, Option, Predicate, Schema, String, Struct } from 'effect';
 import { Command, Component, Renderer, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Input, Field as KitField } from 'effect/ui/kit';
+import { Input, Field } from 'effect/ui/kit';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(Shar
     parts: (p) => {
         const { id, label, description, path, required, disabled, filled, errors = [] } = p.props;
         const encodedPath = path === undefined ? undefined : Formatter.formatJson(path);
-        return p.child(KitField, {
+        return p.child(Field, {
             props: { id, disabled, invalid: Array.isReadonlyArrayNonEmpty(errors) || undefined, described: description !== undefined, filled },
             parts: (field) => {
                 const root = p.part(field.root, (b) => b.attr('data-field', ''));
@@ -70,7 +70,7 @@ const Parts = Html.component({ name: 'FormFieldParts', props: Schema.Struct(Shar
     },
 });
 
-const Field = Object.assign(
+const FormField = Object.assign(
     Html.component({
         name: 'FormField',
         props: FieldProps,
@@ -140,4 +140,4 @@ const Field = Object.assign(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Field };
+export { FormField };

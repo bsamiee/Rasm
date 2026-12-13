@@ -7,8 +7,8 @@ from typing import Literal
 import bmesh
 import bpy
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.blender.data import Snapshot
 from rasm.testing import settled
@@ -189,7 +189,7 @@ def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame
     return pivot
 
 
-def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 42) -> tuple[bpy.types.Image, npt.NDArray[np.float32]]:
+def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 42) -> tuple[bpy.types.Image, NDArray[numpy.float32]]:
     """Creates a `float_buffer=True` Blender `Image` filled via `foreach_set` with a deterministic HDR RGBA32F plate."""
     plane = synthetic_hdr_grid(height, width, channels=4, seed=seed)
     image = bpy.data.images.new(name=name, width=width, height=height, alpha=True, float_buffer=True)
@@ -228,9 +228,9 @@ def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
     """Hashes each mesh's coordinates and polygon topology once, and every object's transform and mesh reference."""
 
     def _mesh_digest(mesh: bpy.types.Mesh, /) -> tuple[str, str, str]:
-        coordinates = np.empty(len(mesh.vertices) * 3, dtype=np.float32)
-        indices = np.empty(len(mesh.loops), dtype=np.int32)
-        loop_totals = np.empty(len(mesh.polygons), dtype=np.int32)
+        coordinates = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
+        indices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
+        loop_totals = numpy.empty(len(mesh.polygons), dtype=numpy.int32)
         mesh.vertices.foreach_get("co", coordinates)
         mesh.loops.foreach_get("vertex_index", indices)
         mesh.polygons.foreach_get("loop_total", loop_totals)

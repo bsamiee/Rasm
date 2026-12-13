@@ -492,13 +492,16 @@ internal static class Typesetting {
         using SKTextBlobBuilder builder = new();
         using SKPathMeasure measure = new(path);
         float baseline = set.At(Baseline.First).IfNone(0f);
+        float length = measure.Length;
         GlyphRuns(set).ForEach(held => {
             (Typeset.Run run, SKPoint origin) = held;
-            float[] widths = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(static point => point.X).Append(run.Origin + run.Width).Window(2, static pair => pair[1] - pair[0])];
-            SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(point => new SKPoint(point.X - run.Origin, point.Y + origin.Y - baseline))];
-            using SKPath along = measure.GetSegment(offset + origin.X + run.Origin, measure.Length, startWithMoveTo: true);
-            using SKFont font = new(run.Typeface, run.FontSize);
-            builder.AddPathPositionedRun(run.Glyphs.Span, font, widths, offsets, along);
+            using SKPath? along = measure.GetSegment(offset + origin.X + run.Origin, length, startWithMoveTo: true);
+            Optional(along).Iter(segment => {
+                float[] widths = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(static point => point.X).Append(run.Origin + run.Width).Window(2, static pair => pair[1] - pair[0])];
+                SKPoint[] offsets = [.. MemoryMarshal.ToEnumerable(run.Positions).Select(point => new SKPoint(point.X - run.Origin, point.Y + origin.Y - baseline))];
+                using SKFont font = new(run.Typeface, run.FontSize);
+                builder.AddPathPositionedRun(run.Glyphs.Span, font, widths, offsets, segment);
+            });
         });
         return Optional(builder.Build());
     }

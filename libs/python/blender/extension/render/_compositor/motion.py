@@ -7,7 +7,7 @@ from typing import Annotated, Final, Self
 import bpy
 from expression import Ok
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.imaging.sampling.tiles import SEED_BOUND
 from rasm.records import accumulated, Count, Fault, NonNegative, Outcome, paired, Reason
@@ -46,7 +46,7 @@ class Clock(msgspec.Struct, frozen=True, kw_only=True):
 
     def held(self, frame: float) -> float:
         """Returns scene `frame` held to the first frame of its hold."""
-        return self.hold * float(np.floor(frame / self.hold))
+        return self.hold * float(numpy.floor(frame / self.hold))
 
     def clock(self, frame: float, rate: float) -> float:
         """Returns clock units at held scene `frame` under `rate` scene frames per second."""

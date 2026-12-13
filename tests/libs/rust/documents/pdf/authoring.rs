@@ -15,7 +15,7 @@ use rasm_drawing::pages::{Destination, Layer, Link};
 use rasm_drawing::{Alignment, Cmyk, Color, Dashes, Element, Glyph, GlyphRun, Linetype, Pen, Placement, Region, Side, Target, Text};
 use rasm_pdf::{Options, PdfError, Raster, Refusal, Standards, Subject, author, render, scan};
 use rstest::rstest;
-use skrifa::instance::{LocationRef, Size as FontSize};
+use skrifa::instance::{self, LocationRef};
 use skrifa::{FontRef, MetadataProvider as _};
 use strict_num::NormalizedF64;
 use tiff::encoder::colortype::{CMYK8, Gray8, RGB8, RGB16};
@@ -48,7 +48,7 @@ fn authored_glyph_clusters_preserve_unicode_text_in_independent_pdf_extraction()
     let (font, info) = typst_kit::fonts::embedded().find(|(_, info)| info.family == "Libertinus Serif").ok_or(Failure::Missing(Missing::LibertinusSerif))?;
     let face = FontRef::from_index(font.data().as_slice(), font.index())?;
     let text = "AéZ";
-    let metrics = face.glyph_metrics(FontSize::new(12.0), LocationRef::default());
+    let metrics = face.glyph_metrics(instance::Size::new(12.0), LocationRef::default());
     let charmap = face.charmap();
     let glyphs = text
         .char_indices()

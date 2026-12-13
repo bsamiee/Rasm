@@ -5,7 +5,7 @@
         "module": "preserve",
         "types": ["node"]
     },
-    "exclude": ["*.workers.test.ts"],
+    "exclude": ["**/*.workers.test.ts"],
     "references": [
         {
             "path": "../../../../support/typescript"

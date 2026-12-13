@@ -5,12 +5,12 @@ import { Accessibility } from '@rasm/testing/web/accessibility';
 import { assertValidHtml } from '@rasm/testing/web/html';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Choice } from '@rasm/web-ui/form/choice';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
 import { Messages } from '@rasm/web-ui/messages';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay } from '@rasm/web-ui/overlay/host';
 import { Chunk, Deferred, Effect, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
@@ -142,14 +142,14 @@ const FormSurface = Html.component({
     }),
     message: FormMessage,
 }).make({
-    init: ($) => $.set({ notes: 'Initial', radioMaterial: LIMESTONE_MATERIAL }).run(Field.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
+    init: ($) => $.set({ notes: 'Initial', radioMaterial: LIMESTONE_MATERIAL }).run(FormField.Focus.make({ ref: FormScopeRef, path: ['notes'] })),
     update: {
         EditedNotes: ($, { value }) => $.evolve({ notes: value }),
         ChangedRadio: ($, { value }) => $.evolve({ radioMaterial: value }),
     },
     view: (h, model) =>
         h.div.ref(FormScopeRef).children(
-            Field(h, {
+            FormField(h, {
                 props: {
                     label: 'Project notes',
                     description: 'Shown on sheet header',
@@ -218,7 +218,7 @@ const OverlaySurface = Html.component({
                 .attrs({ type: 'button' })
                 .on('click', DialogMessage.SetOpen({ open: true }))
                 .children('Open export'),
-            Dialog(h, {
+            OverlayDialog(h, {
                 props: { open: model.open, title: 'Export drawing', description: 'Choose output format' },
                 onEmit: { RequestedClose: () => DialogMessage.SetOpen({ open: false }), Settled: () => undefined },
                 slots: { body: h.p('PDF and SVG packages') },

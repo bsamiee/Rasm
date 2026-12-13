@@ -5,6 +5,7 @@ using BenchmarkDotNet.Attributes;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Benchmarking;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks;
@@ -21,16 +22,22 @@ public enum Resolution {
 internal sealed class FrameRing : IDisposable {
     private readonly PassEncoder _encoder = PassEncoder.For(MetalFixtures.Device).Run();
     private readonly PixelPass _pass;
-    private readonly Func<FrameTextures, ulong> _digest;
-    private readonly Seq<(FrameTextures Frame, bool Segmented, ulong Digest)> _frames;
+    private readonly Func<FrameTextures, Vector4[]> _read;
+    private readonly Seq<(FrameTextures Frame, bool Segmented, ulong Digest, Option<Vector4[]> Reference)> _frames;
     private readonly bool _lookahead;
     private Option<(MPSCommandBuffer Command, int Frame)> _pending;
     private int _next;
     private double _end;
 
-    internal FrameRing(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, ulong> digest) {
-        (_pass, _digest) = (pass, digest);
-        _frames = frames.Map(frame => (Frame: frame, Segmented: Warmed(frame))).Map(warm => (warm.Frame, warm.Segmented, digest(warm.Frame))).Strict();
+    internal FrameRing(PixelPass pass, Seq<FrameTextures> frames, Func<FrameTextures, Vector4[]> read) {
+        (_pass, _read) = (pass, read);
+        // Populate the cache before recording how the same rotation submits steady-state work.
+        _ = frames.Iter(frame => _ = Warmed(frame));
+        _frames = (from frame in frames
+                   let segmented = Warmed(frame)
+                   let pixels = read(frame)
+                   select (frame, segmented, MetalFixtures.Digest(pixels),
+                       pass is PixelPass.Filtered { Filter: ImageFilter.LocalTone } ? Some(pixels) : Option<Vector4[]>.None)).Strict();
         _lookahead = !_frames.Exists(static frame => frame.Segmented);
         DigestValidator.Require("Metal.Frames.Distinct", _frames.Map(static frame => frame.Digest).Distinct().Count == _frames.Count);
     }
@@ -46,7 +53,22 @@ internal sealed class FrameRing : IDisposable {
 
     internal Unit Verify() {
         _ = Retired();
-        return _frames.Iter(frame => DigestValidator.RequireEqual("Metal.Pass.Repeat", frame.Digest, _digest(frame.Frame)));
+        return _frames.Iter(frame => {
+            Vector4[] pixels = _read(frame.Frame);
+            ulong actual = MetalFixtures.Digest(pixels);
+            _ = frame.Reference.Match(
+                Some: reference => RequireTone(reference, pixels),
+                None: () => DigestValidator.RequireEqual("Metal.Pass.Repeat", frame.Digest, actual));
+        });
+    }
+
+    private static void RequireTone(Vector4[] expected, Vector4[] pixels) {
+        // Parallel addition of weighted log luminance can change rounding within each tone cell.
+        float maximum = expected.Zip(pixels, static (before, after) => {
+            Vector3 error = Vector3.Abs(before.AsVector3() - after.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(before.AsVector3()));
+            return before.W == after.W ? float.Max(error.X, float.Max(error.Y, error.Z)) : float.PositiveInfinity;
+        }).Max();
+        DigestValidator.RequireFiniteInRange("Metal.LocalTone.Repeat", maximum, 0d, 1e-5d);
     }
 
     private MPSCommandBuffer Encoded() => _encoder.Encode(_pass, _frames[_next].Frame).Run();
@@ -230,9 +252,9 @@ internal static class MetalFixtures {
         return DigestValidator.HashSpan(pixels);
     }
 
-    internal static Func<FrameTextures, ulong> Oracle(string label, Func<FrameTextures, Vector4[], bool> holds)
+    internal static Func<FrameTextures, Vector4[]> Oracle(string label, Func<FrameTextures, Vector4[], bool> holds)
         => frame => Pixels(frame.Write) switch {
-            var pixels when holds(frame, pixels) => Digest(pixels),
+            var pixels when holds(frame, pixels) => pixels,
             _ => throw new InvalidDataException($"Anti-mirage invariant violated for '{label}'."),
         };
 }

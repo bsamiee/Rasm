@@ -1,6 +1,6 @@
 public import CasePaths
 public import Encoding
-public import Foundation
+internal import Foundation
 public import Host
 public import System
 

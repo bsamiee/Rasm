@@ -4,15 +4,17 @@
 
 ## [01]-[REASON]
 
-Named and wildcard re-export statements make the same declaration reachable through several import paths. Readers import directly from the module that declares it. A host can still consume its default export expression, such as a shared test configuration. Cloudflare loads an Effect cluster through the worker entry point, which exports the four Durable Object classes under their original names alongside the default handler.
+Readers import directly from the module declaring a name. Copying an imported name through a local binding or destructuring a module namespace still adds an import path. A default export expression can supply a host with its one value, such as a shared test configuration. Cloudflare loads the four Effect cluster Durable Object classes under their original names alongside the worker's default handler.
 
 ## [02]-[REFUSED]
 
 ```ts
 import { a } from 'x';
+import * as protocol from 'protocol';
 
 export { a };
 export { b } from 'y';
+export const { read } = protocol;
 ```
 
 ## [03]-[ACCEPTED]

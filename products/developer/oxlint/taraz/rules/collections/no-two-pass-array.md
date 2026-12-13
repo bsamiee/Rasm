@@ -6,7 +6,9 @@
 
 Sorting a copy performs a full sort to select one element. Select the extreme in one pass and retain the existing empty result. Stable sort places the first tied minimum at its head and the last tied maximum at its tail. Effect's `Array.max` keeps the first tied maximum. In-place sorting can also change what other readers see.
 
-`Array.filterMap` maps and keeps in one pass. `Map` and `Set` already accept iterables, so an iterator can map each entry as the constructor consumes it. Keep an explicit snapshot when iteration must finish before mapping starts.
+`Array.filterMap` maps and keeps successful results in one pass. `Map` and `Set` accept mapped iterators for projections that can run during iteration. Keep a snapshot when reading the source must finish before mapping starts.
+
+Spreading a dynamic number of arguments into `Math.min` or `Math.max` can exceed the engine's argument limit. Effect's numeric reducers preserve NaN, signed zero, and the native empty identities for numeric inputs.
 
 ## [02]-[REFUSED]
 
@@ -17,15 +19,17 @@ const rows = [first, last];
 Array.head(Array.sort(rows, order));
 rows.toSorted(order).at(-1);
 pipe(xs, Array.map(read), Array.getSomes);
+Math.max(...numbers);
 new Map([...keys].map((key) => [key, key] as const));
 ```
 
 ## [03]-[ACCEPTED]
 
 ```ts
-import { Array, Option } from 'effect';
+import { Array, Number, Option } from 'effect';
 
 Array.match(rows, { onEmpty: Option.none, onNonEmpty: (held) => Option.some(Array.min(held, order)) });
 Array.filterMap(xs, readResult);
+Number.ReducerMax.combineAll(numbers);
 new Map(Iterator.from(keys).map((key) => [key, key] as const));
 ```

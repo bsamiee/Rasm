@@ -217,7 +217,7 @@ internal static class Fourier {
 
     private static bool IsSmooth(int length) => length switch {
         1 => true,
-        _ when length % 2 is 0 => IsSmooth(length / 2),
+        _ when int.IsEvenInteger(length) => IsSmooth(length / 2),
         _ when length % 3 is 0 => IsSmooth(length / 3),
         _ when length % 5 is 0 => IsSmooth(length / 5),
         _ => false,

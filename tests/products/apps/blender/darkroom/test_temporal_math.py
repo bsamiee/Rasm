@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import bpy
 from colour import HSV_to_RGB
 from hypothesis import given, strategies
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
@@ -28,8 +28,8 @@ def _configure_temporal(
     bound.tolerance = tolerance
 
 
-def _zero_motion(shape: tuple[int, int] = (4, 4)) -> npt.NDArray[np.float32]:
-    return np.zeros((*shape, 4), dtype=np.float32)
+def _zero_motion(shape: tuple[int, int] = (4, 4)) -> NDArray[numpy.float32]:
+    return numpy.zeros((*shape, 4), dtype=numpy.float32)
 
 
 def _finite_float(low: float, high: float) -> strategies.SearchStrategy[float]:
@@ -43,26 +43,26 @@ def test_temporal_denoise_matches_analytic_subpixel_edge_and_disocclusion_refere
     """Asymmetric XYZW motion matches closed-form subpixel bilinear warp, preserves center alpha, rejects out-of-bounds edges, and rejects disoccluded reverse motion."""
     _configure_temporal(darkroom, camera_scene, value=1.0)
 
-    row, column = np.mgrid[:9, :12].astype(np.float32)
-    current_alpha = np.full(row.shape, 0.625, dtype=np.float32)
-    previous_alpha = np.full(row.shape, 0.5, dtype=np.float32)
-    next_alpha = np.full(row.shape, 0.75, dtype=np.float32)
-    current = np.stack((current_alpha * 0.5, current_alpha * 0.5, current_alpha * 0.5, current_alpha), axis=-1)
+    row, column = numpy.mgrid[:9, :12].astype(numpy.float32)
+    current_alpha = numpy.full(row.shape, 0.625, dtype=numpy.float32)
+    previous_alpha = numpy.full(row.shape, 0.5, dtype=numpy.float32)
+    next_alpha = numpy.full(row.shape, 0.75, dtype=numpy.float32)
+    current = numpy.stack((current_alpha * 0.5, current_alpha * 0.5, current_alpha * 0.5, current_alpha), axis=-1)
     previous_value = previous_alpha * (0.16 + 0.02 * column + 0.025 * row)
-    previous = np.stack((previous_value, previous_value, previous_value, previous_alpha), axis=-1)
+    previous = numpy.stack((previous_value, previous_value, previous_value, previous_alpha), axis=-1)
     next_value = next_alpha * (0.35 + 0.03 * column + 0.015 * row)
-    following = np.stack((next_value, next_value, next_value, next_alpha), axis=-1)
+    following = numpy.stack((next_value, next_value, next_value, next_alpha), axis=-1)
 
-    motion = np.broadcast_to(np.array((-1.25, 1.5, -2.25, -0.5), dtype=np.float32), current.shape)
-    reverse_previous = np.broadcast_to(np.array((4.0, -3.0, -1.25, 1.5), dtype=np.float32), current.shape)
-    reverse_following = np.broadcast_to(np.array((-2.25, -0.5, 5.0, 2.0), dtype=np.float32), current.shape)
+    motion = numpy.broadcast_to(numpy.array((-1.25, 1.5, -2.25, -0.5), dtype=numpy.float32), current.shape)
+    reverse_previous = numpy.broadcast_to(numpy.array((4.0, -3.0, -1.25, 1.5), dtype=numpy.float32), current.shape)
+    reverse_following = numpy.broadcast_to(numpy.array((-2.25, -0.5, 5.0, 2.0), dtype=numpy.float32), current.shape)
 
     actual = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (current, motion), (previous, reverse_previous), (following, reverse_following)))
     assert_pixels_close(actual[..., 3], current_alpha, rtol=0.0, atol=0.0, artifacts=blender_artifacts, label="temporal-alpha")
     assert_pixels_close(
-        actual[4, 5], np.array((0.3037666015625, 0.3037666015625, 0.3037666015625, 0.625), dtype=np.float32), rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label="temporal-subpixel"
+        actual[4, 5], numpy.array((0.3037666015625, 0.3037666015625, 0.3037666015625, 0.625), dtype=numpy.float32), rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label="temporal-subpixel"
     )
-    assert_pixels_close(actual[0, 0], np.array((0.3125, 0.3125, 0.3125, 0.625), dtype=np.float32), rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label="temporal-edge")
+    assert_pixels_close(actual[0, 0], numpy.array((0.3125, 0.3125, 0.3125, 0.625), dtype=numpy.float32), rtol=0.0, atol=1e-6, artifacts=blender_artifacts, label="temporal-edge")
 
     opposite = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (current, motion), (previous, reverse_following), None))
     assert_pixels_close(opposite, current, rtol=0.0, atol=0.0, artifacts=blender_artifacts, label="temporal-disocclusion")
@@ -72,16 +72,16 @@ def test_temporal_denoise_wraps_hsv_hue_distance_across_red_seam(darkroom: Simpl
     """Circular hue distance `min(|dh|, 1 - |dh|)` blends `0.98` with `0.02` (distance `0.04 < 0.1`) while rejecting opposite hue `0.50`."""
     _configure_temporal(darkroom, camera_scene, saturation=0.5, value=0.5, tolerance=0.1)
     motion = _zero_motion()
-    center_rgb = tuple(map(float, HSV_to_RGB(np.array((0.98, 0.8, 0.6), dtype=np.float64))))
-    seam_neighbor_rgb = tuple(map(float, HSV_to_RGB(np.array((0.02, 0.8, 0.6), dtype=np.float64))))
-    far_neighbor_rgb = tuple(map(float, HSV_to_RGB(np.array((0.50, 0.8, 0.6), dtype=np.float64))))
+    center_rgb = tuple(map(float, HSV_to_RGB(numpy.array((0.98, 0.8, 0.6), dtype=numpy.float64))))
+    seam_neighbor_rgb = tuple(map(float, HSV_to_RGB(numpy.array((0.02, 0.8, 0.6), dtype=numpy.float64))))
+    far_neighbor_rgb = tuple(map(float, HSV_to_RGB(numpy.array((0.50, 0.8, 0.6), dtype=numpy.float64))))
 
     center = uniform_rgba((center_rgb[0], center_rgb[1], center_rgb[2]))
     seam_neighbor = uniform_rgba((seam_neighbor_rgb[0], seam_neighbor_rgb[1], seam_neighbor_rgb[2]))
     far_neighbor = uniform_rgba((far_neighbor_rgb[0], far_neighbor_rgb[1], far_neighbor_rgb[2]))
 
     blended = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, motion), (seam_neighbor, motion), None))
-    expected_rgb = 0.85 * np.array(center_rgb, dtype=np.float32) + 0.15 * np.array(seam_neighbor_rgb, dtype=np.float32)
+    expected_rgb = 0.85 * numpy.array(center_rgb, dtype=numpy.float32) + 0.15 * numpy.array(seam_neighbor_rgb, dtype=numpy.float32)
     assert_pixels_close(blended[1, 1, :3], expected_rgb, rtol=0.0, atol=1e-4, label="hue-seam-blend")
 
     rejected = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, motion), (far_neighbor, motion), None))
@@ -104,7 +104,7 @@ def test_temporal_denoise_zero_threshold_or_weight_disables_blending(darkroom: S
     center = uniform_rgba((0.4, 0.3, 0.2))
     neighbor = uniform_rgba((0.42, 0.32, 0.22))
     actual = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, motion), (neighbor, motion), (neighbor, motion)))
-    assert np.array_equal(actual, center)
+    assert numpy.array_equal(actual, center)
 
 
 def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_alpha(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
@@ -120,24 +120,24 @@ def test_temporal_denoise_tolerance_zero_boundary_and_nonfinite_motion_and_zero_
     drifted = zero_v.copy()
     drifted[..., 2] = 1e-4
     rejected = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, zero_v), (neighbor, drifted), None))
-    assert np.array_equal(rejected, center)
+    assert numpy.array_equal(rejected, center)
 
     _configure_temporal(darkroom, camera_scene, hue=1.0, saturation=1.0, value=1.0, tolerance=1.0)
-    bad_motion = np.full_like(zero_v, np.nan)
-    bad_motion[0, 0] = np.inf
-    bad_motion[0, 1] = -np.inf
+    bad_motion = numpy.full_like(zero_v, numpy.nan)
+    bad_motion[0, 0] = numpy.inf
+    bad_motion[0, 1] = -numpy.inf
     from_bad_motion = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, bad_motion), (neighbor, zero_v), (neighbor, zero_v)))
-    assert np.isfinite(from_bad_motion).all()
-    assert np.array_equal(from_bad_motion, center)
+    assert numpy.isfinite(from_bad_motion).all()
+    assert numpy.array_equal(from_bad_motion, center)
 
     transparent_center = uniform_rgba((0.5, 0.3, 0.1), alpha=0.0, premultiply=True)
     from_transparent_center = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (transparent_center, zero_v), (neighbor, zero_v), None))
-    assert np.isfinite(from_transparent_center).all()
-    assert np.array_equal(from_transparent_center, transparent_center)
+    assert numpy.isfinite(from_transparent_center).all()
+    assert numpy.array_equal(from_transparent_center, transparent_center)
 
     transparent_neighbor = uniform_rgba((0.9, 0.9, 0.9), alpha=0.0, premultiply=True)
     from_transparent_neighbor = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, zero_v), (transparent_neighbor, zero_v), None))
-    assert np.array_equal(from_transparent_neighbor, center)
+    assert numpy.array_equal(from_transparent_neighbor, center)
 
 
 @given(
@@ -160,15 +160,15 @@ def test_temporal_denoise_convex_combination_and_exact_alpha_invariants(
     motion = _zero_motion(shape=(2, 2))
 
     blended = settled(darkroom.temporal.temporal_denoise.blended_frame(darkroom.identity, camera_scene, (center, motion), (previous, motion), (following, motion)))
-    assert np.isfinite(blended).all()
-    assert np.array_equal(blended[..., 3], center[..., 3])
+    assert numpy.isfinite(blended).all()
+    assert numpy.array_equal(blended[..., 3], center[..., 3])
 
-    straight = blended[0, 0, :3] / np.float32(alpha)
-    c, p, n = (np.asarray(rgb, dtype=np.float64) for rgb in (center_rgb, prev_rgb, next_rgb))
-    lo = np.minimum.reduce((c, p, n))
-    hi = np.maximum.reduce((c, p, n))
-    assert np.all(straight >= lo - 1e-5)
-    assert np.all(straight <= hi + 1e-5)
+    straight = blended[0, 0, :3] / numpy.float32(alpha)
+    c, p, n = (numpy.asarray(rgb, dtype=numpy.float64) for rgb in (center_rgb, prev_rgb, next_rgb))
+    lo = numpy.minimum.reduce((c, p, n))
+    hi = numpy.maximum.reduce((c, p, n))
+    assert numpy.all(straight >= lo - 1e-5)
+    assert numpy.all(straight <= hi + 1e-5)
 
-    max_shift = max_weight * (np.abs(p - c) + np.abs(n - c))
-    assert np.all(np.abs(straight - c) <= max_shift + 1e-4)
+    max_shift = max_weight * (numpy.abs(p - c) + numpy.abs(n - c))
+    assert numpy.all(numpy.abs(straight - c) <= max_shift + 1e-4)

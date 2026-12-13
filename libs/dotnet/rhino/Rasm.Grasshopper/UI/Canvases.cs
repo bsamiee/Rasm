@@ -16,7 +16,6 @@ using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
 
 namespace Rasm.Grasshopper.UI;
 

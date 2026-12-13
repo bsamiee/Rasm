@@ -2,7 +2,7 @@ import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Option, Order, Schema, Struct } from 'effect';
+import { Array, Option, Schema, Struct } from 'effect';
 import { Raster } from '#/content/raster';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -46,22 +46,16 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
     // --- [GRAPHEMES]
 
     static readonly graphemes = (text: string): readonly { readonly text: string; readonly slot: number }[] => {
-        const ranks = Array.sortWith(
+        const graphemes = Span.graphemes(text);
+        const units = graphemes.flatMap((span) => Array.replicate(span, span.length));
+        const visual = new Set(
             BidiInfo.of(text, Option.none())
                 .visual(Span.of(text))
-                .map((unit, rank) => ({ unit, rank })),
-            Struct.get('unit'),
-            Order.Number,
-        ).map(Struct.get('rank'));
-        const clusters = Span.graphemes(text).map((span) => ({
-            text: span.slice(text),
-            rank: Array.min(
-                Array.makeBy(span.length, (unit) => Array.getUnsafe(ranks, span.start + unit)),
-                Order.Number,
-            ),
-        }));
-        const order = Array.sortWith(clusters, Struct.get('rank'), Order.Number);
-        return clusters.map((cluster) => ({ text: cluster.text, slot: order.indexOf(cluster) }));
+                .values()
+                .map((unit) => Array.getUnsafe(units, unit)),
+        );
+        const slots = new Map(visual.values().map((span, slot) => [span, slot] as const));
+        return graphemes.map((span) => ({ text: span.slice(text), slot: slots.get(span) ?? -1 }));
     };
 
     // --- [READING]

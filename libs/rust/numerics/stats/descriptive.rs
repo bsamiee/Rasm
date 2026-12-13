@@ -1,9 +1,10 @@
 use core::iter;
 
 use average::Covariance;
+use itertools::Itertools as _;
 use nalgebra::{DMatrix, DMatrixView};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator as _, ParallelIterator as _};
-use statrs::statistics::{Data, OrderStatistics as _, RankTieBreaker};
+use statrs::statistics::{Data, OrderStatistics as _, RankTieBreaker, Statistics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,7 +22,43 @@ pub enum Dependence {
 
 #[must_use]
 pub fn quantile(frequencies: impl IntoIterator<Item = (f64, usize)>, probability: f64) -> Option<f64> {
-    Some(Data::new(frequencies.into_iter().flat_map(|(value, count)| iter::repeat_n(value, count)).collect::<Vec<_>>()).quantile(probability)).filter(|quantile| !quantile.is_nan())
+    fn observation(rows: &mut [(f64, usize)], rank: u128) -> f64 {
+        let (before, pivot, after) = rows.select_nth_unstable_by(rows.len() / 2, |left, right| left.0.total_cmp(&right.0));
+        let start = before.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
+        let end = start + pivot.1.strict_cast::<u128>();
+        match rank {
+            rank if rank < start => observation(before, rank),
+            rank if rank < end => pivot.0,
+            _ => observation(after, rank - end),
+        }
+    }
+
+    (0.0..=1.0).contains(&probability).then_some(())?;
+    let mut frequencies = frequencies.into_iter().filter(|&(_, count)| count != 0).peekable();
+    let singles = frequencies.peeking_take_while(|&(_, count)| count == 1).map(|(value, _)| value).collect::<Vec<_>>();
+    let estimate = if frequencies.peek().is_none() {
+        Data::new(singles).quantile(probability)
+    } else {
+        let mut rows = iter::chain(singles.into_iter().map(|value| (value, 1)), frequencies).collect::<Vec<_>>();
+        let count = rows.iter().map(|&(_, count)| count.strict_cast::<u128>()).sum::<u128>();
+        let scaled = (count as f64 + 1.0 / 3.0) * probability;
+        let position = scaled + 1.0 / 3.0;
+        let rank = match probability {
+            1.0 => count,
+            _ => position.to_int_saturating::<u128>(),
+        };
+        match rank {
+            0 => Statistics::min(rows.iter().map(|&(value, _)| value)),
+            rank if rank >= count => Statistics::max(rows.iter().map(|&(value, _)| value)),
+            rank => {
+                let lower = if rank == 1 { Statistics::min(rows.iter().map(|&(value, _)| value)) } else { observation(&mut rows, rank - 1) };
+                let upper = observation(&mut rows, rank);
+                let offset = position.fract() * (upper - lower);
+                lower + offset
+            }
+        }
+    };
+    (!estimate.is_nan()).then_some(estimate)
 }
 
 // --- [DEPENDENCE]

@@ -17,10 +17,9 @@ use crate::{Failure, TOLERANCE};
 
 #[test]
 fn region_distinguishes_nonzero_and_evenodd_on_nested_squares() -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
     let concentric = iter::chain(Rect::new(0.0, 0.0, 10.0, 10.0).to_path(1.0e-4).into_elements(), Rect::new(3.0, 3.0, 7.0, 7.0).to_path(1.0e-4).into_elements()).collect::<BezPath>();
-    let nz = Region::new(concentric.clone(), FillRule::NonZero, tolerance)?;
-    let eo = Region::new(concentric, FillRule::EvenOdd, tolerance)?;
+    let nz = Region::new(concentric.clone(), FillRule::NonZero, TOLERANCE)?;
+    let eo = Region::new(concentric, FillRule::EvenOdd, TOLERANCE)?;
     assert_abs_diff_eq!(nz.area().abs(), 100.0, epsilon = 1.0e-3);
     assert_abs_diff_eq!(eo.area().abs(), 84.0, epsilon = 1.0e-3);
     assert_eq!(eo.winding(Point::new(5.0, 5.0)), 0);
@@ -33,38 +32,36 @@ fn region_as_rect_accepts_rectangles_and_refuses_non_rectangles() -> Result<(), 
     let polygon = |points: &[(f64, f64)]| -> BezPath {
         match points {
             [] => BezPath::new(),
-            [first, rest @ ..] =>
-                iter::once(PathEl::MoveTo(Point::from(*first))).chain(rest.iter().copied().map(Point::from).map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect(),
+            [first, rest @ ..] => iter::once(PathEl::MoveTo(Point::from(*first))).chain(rest.iter().copied().map(Point::from).map(PathEl::LineTo)).chain(iter::once(PathEl::ClosePath)).collect(),
         }
     };
-    let tolerance = TOLERANCE;
-    let rect = Region::new(Rect::new(2.0, 3.0, 12.0, 8.0), FillRule::NonZero, tolerance)?;
+    let rect = Region::new(Rect::new(2.0, 3.0, 12.0, 8.0), FillRule::NonZero, TOLERANCE)?;
     assert_eq!(rect.as_rect(), Some(Rect::new(2.0, 3.0, 12.0, 8.0)));
 
-    let split_rect = Region::new(polygon(&[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)]), FillRule::NonZero, tolerance)?;
+    let split_rect = Region::new(polygon(&[(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)]), FillRule::NonZero, TOLERANCE)?;
     assert_eq!(split_rect.as_rect(), Some(Rect::new(0.0, 0.0, 10.0, 6.0)));
 
     assert_eq!(Region::default().as_rect(), None);
 
-    let l_shape = Region::new(polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]), FillRule::NonZero, tolerance)?;
+    let l_shape = Region::new(polygon(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (4.0, 4.0), (4.0, 10.0), (0.0, 10.0)]), FillRule::NonZero, TOLERANCE)?;
     assert_eq!(l_shape.as_rect(), None);
 
     let rotated = rect.transform(Placement::try_new(Affine::rotate(FRAC_PI_4))?)?;
     assert_eq!(rotated.as_rect(), None);
 
-    let circle = Region::new(Circle::new(Point::ORIGIN, 5.0), FillRule::NonZero, tolerance)?;
+    let circle = Region::new(Circle::new(Point::ORIGIN, 5.0), FillRule::NonZero, TOLERANCE)?;
     assert_eq!(circle.as_rect(), None);
 
     let holed = iter::chain(Rect::new(0.0, 0.0, 10.0, 10.0).to_path(1.0e-4).into_elements(), Rect::new(3.0, 3.0, 7.0, 7.0).to_path(1.0e-4).into_elements()).collect::<BezPath>();
-    let donut = Region::new(holed, FillRule::EvenOdd, tolerance)?;
+    let donut = Region::new(holed, FillRule::EvenOdd, TOLERANCE)?;
     assert_eq!(donut.as_rect(), None);
 
     let two = iter::chain(Rect::new(0.0, 0.0, 2.0, 2.0).to_path(1.0e-4).into_elements(), Rect::new(5.0, 0.0, 7.0, 2.0).to_path(1.0e-4).into_elements()).collect::<BezPath>();
-    let disjoint = Region::new(two, FillRule::NonZero, tolerance)?;
+    let disjoint = Region::new(two, FillRule::NonZero, TOLERANCE)?;
     assert_eq!(disjoint.as_rect(), None);
 
     let squash = Placement::try_new(Affine::new([1.0, 0.0, 0.0, 1.0e-200, 0.0, 0.0]))?;
-    let collapsed = Region::new(Rect::new(0.0, 0.0, 10.0, 1.0), FillRule::NonZero, tolerance)?.transform(squash)?.transform(squash)?;
+    let collapsed = Region::new(Rect::new(0.0, 0.0, 10.0, 1.0), FillRule::NonZero, TOLERANCE)?.transform(squash)?.transform(squash)?;
     assert_eq!(collapsed.as_rect(), None, "zero-area collapsed contour must not report as_rect");
     Ok(())
 }
@@ -94,9 +91,8 @@ fn region_offset_matches_analytical_square_areas(#[case] side: Side, #[case] joi
 
 #[test]
 fn region_auto_closes_unclosed_subpaths() -> Result<(), Failure> {
-    let tolerance = TOLERANCE;
     let open_tri = BezPath::from_vec(vec![PathEl::MoveTo(Point::new(0.0, 0.0)), PathEl::LineTo(Point::new(6.0, 0.0)), PathEl::LineTo(Point::new(0.0, 4.0))]);
-    let region = Region::new(open_tri, FillRule::NonZero, tolerance)?;
+    let region = Region::new(open_tri, FillRule::NonZero, TOLERANCE)?;
     assert_abs_diff_eq!(region.area().abs(), 12.0, epsilon = 1.0e-3);
     Ok(())
 }
@@ -110,8 +106,7 @@ fn region_transform_scales_area_by_abs_determinant_and_preserves_winding_sign(
     #[strategy = 0.25_f64..4.0] sy: f64,
     #[strategy = prop_oneof![Just(Affine::IDENTITY), Just(Affine::FLIP_X)]] flip: Affine,
 ) {
-    let tolerance = TOLERANCE;
-    let base = Region::new(Rect::new(0.0, 0.0, 5.0, 3.0), FillRule::NonZero, tolerance)?;
+    let base = Region::new(Rect::new(0.0, 0.0, 5.0, 3.0), FillRule::NonZero, TOLERANCE)?;
     let matrix = Affine::translate((tx, ty)) * Affine::rotate(angle) * Affine::scale_non_uniform(sx, sy) * flip;
     let placement = Placement::try_new(matrix)?;
     let moved = base.transform(placement)?;
@@ -134,15 +129,14 @@ fn region_booleans_obey_inclusion_exclusion_and_commutativity(
 ) {
     let rect_a = Rect::from_origin_size((ax, ay), (aw, ah));
     let rect_b = Rect::from_origin_size((bx, by), (bw, bh));
-    let tolerance = TOLERANCE;
-    let first = Region::new(rect_a, FillRule::NonZero, tolerance)?;
-    let second = Region::new(rect_b, FillRule::NonZero, tolerance)?;
-    let union_ab = regions::boolean(&first, [&second], BinaryOp::Union, tolerance)?;
-    let union_ba = regions::boolean(&second, [&first], BinaryOp::Union, tolerance)?;
-    let inter_ab = regions::boolean(&first, [&second], BinaryOp::Intersection, tolerance)?;
-    let inter_ba = regions::boolean(&second, [&first], BinaryOp::Intersection, tolerance)?;
-    let diff_ab = regions::boolean(&first, [&second], BinaryOp::Difference, tolerance)?;
-    let diff_self = regions::boolean(&first, [&first], BinaryOp::Difference, tolerance)?;
+    let first = Region::new(rect_a, FillRule::NonZero, TOLERANCE)?;
+    let second = Region::new(rect_b, FillRule::NonZero, TOLERANCE)?;
+    let union_ab = regions::boolean(&first, [&second], BinaryOp::Union, TOLERANCE)?;
+    let union_ba = regions::boolean(&second, [&first], BinaryOp::Union, TOLERANCE)?;
+    let inter_ab = regions::boolean(&first, [&second], BinaryOp::Intersection, TOLERANCE)?;
+    let inter_ba = regions::boolean(&second, [&first], BinaryOp::Intersection, TOLERANCE)?;
+    let diff_ab = regions::boolean(&first, [&second], BinaryOp::Difference, TOLERANCE)?;
+    let diff_self = regions::boolean(&first, [&first], BinaryOp::Difference, TOLERANCE)?;
     let overlap = rect_a.intersect(rect_b).area();
     let total = rect_a.area() + rect_b.area() - overlap;
     assert_abs_diff_eq!([union_ab, union_ba].map(|union| union.area().abs()), [total; 2], epsilon = 1.0e-2);

@@ -22,6 +22,43 @@ const layered = reported(ruleModule, LAYERS);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('boundaries', () => {
+    it('attributes a tag violation to the importing source when the layer allows app imports', async () => {
+        await expect(
+            reported(ruleModule, {
+                layers: { tests: { dependsOn: ['products'], allowApps: true } },
+                depConstraints: [{ sourceTag: 'isolated', notDependOnProjectsWithTags: ['private'] }],
+            })({
+                projects: {
+                    app: { root: 'products/client', type: 'app', tags: ['private'] },
+                    suite: { root: 'tests/client', tags: ['isolated'], projectFiles: ['suite.test.ts', 'package.json'], depsItCreates: ['app'] },
+                },
+            }),
+        ).resolves.toStrictEqual([{ sourceProject: 'suite', file: 'tests/client/suite.test.ts', message: 'A project tagged with "isolated" cannot depend on any projects with tags: "private" (found "app")' }]);
+    });
+
+    it('includes the layer-root project in the same scope as its descendants', async () => {
+        await expect(
+            reported(ruleModule, { layers: { products: { dependsOn: [], scoped: true } } })({
+                projects: {
+                    outer: { root: 'products', projectFiles: ['entry.ts'], depsItCreates: ['child'] },
+                    child: { root: 'products/child', projectFiles: ['entry.ts'] },
+                },
+            }),
+        ).resolves.toStrictEqual([]);
+    });
+
+    it('does not apply a real layer’s constraints to unclassified projects', async () => {
+        const violations = await reported(ruleModule, { layers: { __unconstrained: { dependsOn: [] }, libs: { dependsOn: ['libs'] } } })({
+            projects: {
+                library: { root: 'libs/library' },
+                unrelated: { root: 'docs/example', projectFiles: ['reader.ts'], depsItCreates: ['library'] },
+                isolated: { root: '__unconstrained/plugin', projectFiles: ['plugin.ts'], depsItCreates: ['library'] },
+            },
+        });
+
+        expect(violations).toStrictEqual([{ sourceProject: 'isolated', file: '__unconstrained/plugin/plugin.ts', message: 'A project tagged with "layer:__unconstrained" cannot depend on any projects with tags (found "library")' }]);
+    });
+
     it('holds each dependency across all languages to the layers its deepest named folder lists using ephemeral in-memory tags', async () => {
         const expected = [
             { sourceProject: 'core', file: 'libs/typescript/core/index.ts', message: 'A project tagged with "layer:libs" can only depend on projects with tags: "layer:libs" (found "app")' },

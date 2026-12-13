@@ -15,7 +15,7 @@
 
 ## [02]-[REFUSES]
 
-Overrides of RhinoCommon and Grasshopper 2 members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`, outside comparisons and functions that run later.
+Overrides of RhinoCommon and Grasshopper 2 members with a `RhinoDoc` parameter read it in place of `RhinoDoc.ActiveDoc`. Checks for the presence of an active document and comparisons with the supplied document or its runtime serial number are allowed. Functions that run later may read the active document when they execute.
 
 ## [03]-[MESSAGE]
 

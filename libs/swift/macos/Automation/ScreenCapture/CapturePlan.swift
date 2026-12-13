@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Applications
+internal import CasePathsCore
 internal import CoreGraphics
 @unsafe @preconcurrency internal import CoreImage
 internal import Desktop

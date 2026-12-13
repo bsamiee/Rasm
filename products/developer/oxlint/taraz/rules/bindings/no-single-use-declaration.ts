@@ -12,6 +12,8 @@ const TABLE_RUNNERS = new Set(['each', 'for']);
 const isLoop = Nodes.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'WhileStatement');
 const isQuery = Nodes.is('TSTypeQuery');
 const isThis = Nodes.is('TSThisType');
+const isConditionalType = Nodes.is('TSConditionalType');
+const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,11 +21,17 @@ const single = (sourceCode: SourceCode, node: ESTree.Node, kind: 'expression' | 
     const [variable] = sourceCode.getDeclaredVariables(node);
     const [read, ...rest] = Scopes.reads(variable);
     const isEligible = variable?.defs.length === 1 && read !== undefined && rest.length === 0 && !Nodes.contains(node, read) && !Exports.has(sourceCode, node) && !Exports.memberValues(sourceCode).has(read);
-    const isTable = isEligible && Nodes.closest(read, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && TABLE_RUNNERS.has(Nodes.key(ancestor.callee) ?? '') && ancestor.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined;
-    const isQueried = isEligible && Nodes.closest(read, isQuery) !== undefined;
+    const isType =
+        kind !== 'type' ||
+        (isEligible &&
+            read.parent?.type === 'TSTypeReference' &&
+            read.parent.typeName === read &&
+            Scopes.references(sourceCode, node).every(({ resolved, identifier }) => (resolved === null ? !Scopes.binds(sourceCode.getScope(read), identifier.name) : resolved.identifiers.some((declared) => Nodes.contains(node, declared)) || Scopes.lookup(sourceCode.getScope(read), identifier.name) === resolved)));
+    const isTable = kind === 'value' && isEligible && Nodes.closest(read, (ancestor): ancestor is ESTree.CallExpression => ancestor.type === 'CallExpression' && TABLE_RUNNERS.has(Nodes.key(ancestor.callee) ?? '') && ancestor.arguments.some((argument) => Nodes.contains(argument, read))) !== undefined;
+    const isQueried = kind === 'value' && isEligible && Nodes.closest(read, isQuery) !== undefined;
     const isHotPath = isEligible && isHot && (isQueried || Nodes.closest(read, Nodes.isCallable) !== undefined || Nodes.closest(read, isLoop) !== undefined);
     const literal = node.type === 'VariableDeclarator' && (node.id.typeAnnotation ?? null) === null && (node.init?.type === 'Literal' || (node.init?.type === 'TemplateLiteral' && node.init.expressions.length === 0)) ? node : undefined;
-    return isEligible && !isTable && !isHotPath
+    return isEligible && isType && !isTable && !isHotPath
         ? [
               {
                   node: variable.identifiers[0] ?? node,
@@ -58,8 +66,14 @@ const noSingleUseDeclaration = Rule.make(import.meta.url, {
                 (value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && Scopes.isGlobal(sourceCode, value.callee, 'Set')) || (value?.type === 'CallExpression' && Members.is(sourceCode, value.callee, SIMPLE_SCHEMAS)));
             return [...callable(sourceCode, node, node.init), ...(node.parent.parent?.type === 'Program' && (isPlain || isConfig) ? single(sourceCode, node, 'value', !isPlain) : [])];
         },
-        'Program > TSTypeAliasDeclaration': (node: ESTree.TSTypeAliasDeclaration, { sourceCode }) => single(sourceCode, node, 'type'),
-        'Program > TSInterfaceDeclaration': (node: ESTree.TSInterfaceDeclaration, { sourceCode }) => ((node.typeParameters ?? null) === null && !Nodes.has(sourceCode, node.body, { matches: isThis }) ? single(sourceCode, node, 'type') : []),
+        TSTypeAliasDeclaration: (node, { sourceCode }) => {
+            const type = node.typeAnnotation;
+            const argumentsUsed = type.type === 'TSTypeReference' && type.typeArguments !== null && node.typeParameters === null;
+            const projected = type.type === 'TSIndexedAccessType' && (type.indexType.type !== 'TSLiteralType' || !Nodes.isLiteral(type.indexType.literal, 'Type'));
+            const keys = type.type === 'TSTypeOperator' && type.operator === 'keyof';
+            return !node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && (isShape(type) || argumentsUsed || projected || keys) && (node.typeParameters === null || !Nodes.has(sourceCode, type, { matches: isConditionalType })) ? single(sourceCode, node, 'type') : [];
+        },
+        TSInterfaceDeclaration: (node, { sourceCode }) => (!node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && node.extends.length === 0 && !Nodes.has(sourceCode, node.body, { matches: isThis }) ? single(sourceCode, node, 'type') : []),
     },
 });
 

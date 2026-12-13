@@ -10,7 +10,7 @@ from bl_ui.properties_render import RENDER_PT_color_management
 import bpy
 from expression import NOTHING, Nothing, Ok, Option, option, Some
 import msgspec
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.blender import render
@@ -93,7 +93,7 @@ class Metering(bpy.types.PropertyGroup):
     @property
     def meter(self) -> Meter:
         """Meter of the trims, center weight, and region, the whole frame while the region is off."""
-        return Meter(low=self.low, high=self.high, center_weight=self.center, region=Region.bounding(np.asarray(self.region, dtype=np.float64).reshape(2, 2)) if self.use_region else Region())
+        return Meter(low=self.low, high=self.high, center_weight=self.center, region=Region.bounding(numpy.asarray(self.region, dtype=numpy.float64).reshape(2, 2)) if self.use_region else Region())
 
 
 class _Following(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -298,7 +298,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
                 rect = camera_frame(scene, region, view, canvas.extent) if view.view_perspective == "CAMERA" else Some(canvas.extent)
                 reading = (
                     state.inverse
-                    .bind(lambda held: rect.bind(reports.reported(captured)).map(lambda plane: applied(held[0], plane) * np.array((held[1], held[1], held[1], 1.0), np.float32)))
+                    .bind(lambda held: rect.bind(reports.reported(captured)).map(lambda plane: applied(held[0], plane) * numpy.array((held[1], held[1], held[1], 1.0), numpy.float32)))
                     .bind(reports.reported(partial(state.meter.stops, state.config)))
                     .bind(lambda value: value)
                     .map(lambda value: value + state.bias)
@@ -386,8 +386,8 @@ def meter_exposure(call: Call[Empty]) -> Outcome[Answer]:
         rooted(bpy.types.Scene, call.context)
         .bind(
             lambda scene: (
-                exposure
-                .earliest(call.identity, scene)
+                option
+                .of_optional(next(exposure.entries(call.identity, scene), None))
                 .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=exposure.kind))
                 .bind(lambda held: READ.entering(call.identity, scene, held, AutoExposure.consumed))
             )

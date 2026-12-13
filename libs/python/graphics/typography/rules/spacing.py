@@ -10,7 +10,7 @@ import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
-lazy import numpy as np
+lazy import numpy
 lazy from scipy.ndimage import maximum_filter1d
 
 lazy from rasm.records import Outcome
@@ -88,7 +88,7 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                 frame = reduce(paths.Box.__or__, tuple(box for pair in outlines for outline in pair if (box := paths.bounds(outline))) or (stem,))
                 strips = frame.strips(self.rows, axis=1)
                 starts, ends = (
-                    np
+                    numpy
                     .array(
                         [
                             (box.xmin, box.xmax - glyph.advance) if (box := paths.bounds(paths.strip(outline, strip.ymin, strip.ymax, axis=1))) else (math.inf, -math.inf)
@@ -96,21 +96,24 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                             for outline in pair
                             for strip in strips
                         ],
-                        dtype=np.float64,
+                        dtype=numpy.float64,
                     )
                     .reshape(-1, 2, self.rows, 2)
                     .transpose(3, 1, 0, 2)
                 )
-                left, right, standing = np.array([(glyph.name.form.left, glyph.name.form.right, glyph.name.codes[0] in script.standing) for glyph in letters], dtype=np.bool).reshape(-1, 3).T
+                left, right, standing = numpy.array([(glyph.name.form.left, glyph.name.form.right, glyph.name.codes[0] in script.standing) for glyph in letters], dtype=numpy.bool).reshape(-1, 3).T
                 floor, above = self.floor * source.upm, sum(strip.ymin < 0 for strip in strips)
                 reach = maximum_filter1d(ends, 2 * math.ceil(floor / (frame.height / self.rows or math.inf)) + 1, mode="constant", cval=-math.inf)
                 clear, carried = ((floor - starts[index, ~left][:, None] + reach[index, ~right]).max(axis=2) for index in (0, 1))
-                following = (floor - starts[0, ~left] + reach[0, right].max(axis=0, initial=-math.inf)).max(axis=1)[:, None] - np.where(left, [glyph.advance for glyph in letters], math.inf)[~right]
+                following = (floor - starts[0, ~left] + reach[0, right].max(axis=0, initial=-math.inf)).max(axis=1)[:, None] - numpy.where(left, [glyph.advance for glyph in letters], math.inf)[~right]
                 gaps = (starts[0, ~left][:, None, above:] - ends[0, ~right][:, above:]).min(axis=2, initial=math.inf)
-                facing = np.isfinite(gaps)
+                facing = numpy.isfinite(gaps)
                 short = measures.middle(tuple(gaps[facing & standing[~left, None]].tolist())) - gaps
-                eased = np.where(np.abs(short) > self.tolerance * source.upm, np.maximum(short, np.minimum(carried, 0.0)), 0.0)
-                kerns = np.column_stack((np.where(facing, np.ceil(np.maximum(eased, np.maximum(clear, following))), 0.0), *[np.ceil(clear.max(axis=1, initial=width) - width)] * len(blanks)))
+                eased = numpy.where(numpy.abs(short) > self.tolerance * source.upm, numpy.maximum(short, numpy.minimum(carried, 0.0)), 0.0)
+                kerns = numpy.column_stack((
+                    numpy.where(facing, numpy.ceil(numpy.maximum(eased, numpy.maximum(clear, following))), 0.0),
+                    *[numpy.ceil(clear.max(axis=1, initial=width) - width)] * len(blanks),
+                ))
                 tails = tuple(glyph.name.text for glyph in letters if not glyph.name.form.left)
                 followers = (*(glyph.name.text for glyph in letters if not glyph.name.form.right), *blanks)
                 kern = frozendict(kern=frozendict[tuple[str, str], bool]())
@@ -130,7 +133,7 @@ class Spacing(measures.Rule, frozen=True, kw_only=True):
                                 Pairs(features=kern, flags=LOOKUP_FLAG_IGNORE_MARKS, values=values)
                                 for values in (
                                     frozendict({
-                                        (tails[row], followers[column]): Adjustment(dx=value, advance=value) for row, column in np.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)
+                                        (tails[row], followers[column]): Adjustment(dx=value, advance=value) for row, column in numpy.argwhere(kerns).tolist() for value in (int(kerns[row, column]),)
                                     }),
                                 )
                                 if values

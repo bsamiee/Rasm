@@ -10,8 +10,8 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Error, Ok, option, Some, try_downcast
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Operator, Save, Unchanged
@@ -159,8 +159,8 @@ class Aberration(CompositorRecord, frozen=True, kw_only=True):
     @property
     def spectrum(self) -> tuple[tuple[float, tuple[float, ...]], ...]:
         """Distortion coefficient per unit dispersion and channel-normalized midpoint wavelength weights of each sample."""
-        across = 2.0 * (np.arange(self.samples, dtype=np.float64) + 0.5) / self.samples - 1.0
-        weights = np.stack((np.maximum(-across, 0.0), 1.0 - np.abs(across), np.maximum(across, 0.0)), axis=-1)
+        across = 2.0 * (numpy.arange(self.samples, dtype=numpy.float64) + 0.5) / self.samples - 1.0
+        weights = numpy.stack((numpy.maximum(-across, 0.0), 1.0 - numpy.abs(across), numpy.maximum(across, 0.0)), axis=-1)
         return tuple((float(coefficient), tuple(map(float, channels))) for coefficient, channels in zip(-0.25 * across, weights / weights.sum(axis=0)))
 
     @override
@@ -236,12 +236,12 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
         bounds, size = camera.bounds, (camera.shape[1], camera.shape[0])
         aspect = (bounds.right - bounds.left) / (bounds.top - bounds.bottom)
         smaller = min(aspect, 1.0) / max(aspect, 1.0)
-        held = np.asarray(coefficient)
-        lens = Radial.fitted(held, float(fit), smaller, np, aspect=aspect)
+        held = numpy.asarray(coefficient)
+        lens = Radial.fitted(held, float(fit), smaller, numpy, aspect=aspect)
         forward = lens.to_rectilinear if direction is _Direction.DISTORT else lens.to_lens
 
-        def mapping(points: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-            return np.stack(forward((points[..., 0], points[..., 1], points[..., 2]), np), axis=-1)
+        def mapping(points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+            return numpy.stack(forward((points[..., 0], points[..., 1], points[..., 2]), numpy), axis=-1)
 
         plane = StMap.bake(*size, mapping, (border.wrap, border.wrap), source_size=size).plane
         return ImageFile(pixels=plane, colorspace=PyOpenColorIO.ROLE_DATA).written(call.paths[0], Storage(), {}, PyOpenColorIO.GetCurrentConfig()).map(lambda path: Done.wrote((path,)))

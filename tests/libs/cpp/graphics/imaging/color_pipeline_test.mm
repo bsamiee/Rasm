@@ -28,6 +28,7 @@
 
 extern "C" {
 #include "graphics/imaging/color/composite.h"
+#include "graphics/imaging/optics/flares.h"
 }
 
 using Catch::Matchers::WithinAbs;
@@ -91,9 +92,8 @@ constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
         REQUIRE(origin.y == 0U);
         const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
         const MTLSize extent = MTLSizeMake(source.size(), 1, 1);
-        constexpr auto format = MTLPixelFormatRGBA32Float;
         const auto texture = [&](std::span<const std::array<float, 4>> pixels, MTLTextureUsage usage) {
-            return checked(harness.texture(extent, format, usage, std::as_bytes(pixels), pixels.size_bytes()));
+            return checked(harness.texture(extent, MTLPixelFormatRGBA32Float, usage, std::as_bytes(pixels), pixels.size_bytes()));
         };
         const std::vector initialized(source.size(), sentinel);
         const auto output = texture(initialized, MTLTextureUsageShaderWrite);
@@ -107,7 +107,7 @@ constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
             Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{origin})},
         };
         checked(harness.dispatch("composited", MTLSizeMake(source.size() - origin.x, 1, 1), bindings, {}, textures));
-        return checked(harness.read_texture<std::array<float, 4>>(output, format));
+        return checked(harness.read_texture<std::array<float, 4>>(output));
     }
 };
 
@@ -457,4 +457,43 @@ TEST_CASE("Association and unassociation preserve straight color across partial 
     const auto associated_pixels = compute("associate_probe", std::views::single(straight));
     CHECK_THAT(associated_pixels.front(), approx_vec(premultiplied, fp32_tolerance, fp32_tolerance));
     CHECK_THAT(compute("unassociate_probe", std::views::single(premultiplied)).front(), approx_vec(straight, fp32_tolerance, fp32_tolerance));
+}
+
+TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu][color]") {
+    @autoreleasepool {
+        const auto [offset, green, blue] = GENERATE(table<float, float, float>({{0.0F, 0.75F, 0.25F}, {0.5F, 1.0F, 0.0F}}));
+        constexpr std::array red{1.0F, 0.0F, 0.0F, 1.0F};
+        constexpr std::array table{red, red, red, red, std::array{0.0F, 1.0F, 0.0F, 1.0F}, std::array{0.0F, 0.0F, 1.0F, 1.0F}, red, red};
+        const auto harness = checked(Compute_harness::open(RASM_TEST_METALLIB));
+        const auto point = MTLSizeMake(1, 1, 1);
+        const auto spectrum = checked(harness.texture(MTLSizeMake(table.size(), 1, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{table})));
+        constexpr std::array unmasked{0.0F, 0.0F, 0.0F, 0.0F};
+        const auto visibility = checked(harness.texture(point, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{unmasked})));
+        const auto output = checked(harness.texture(point, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
+        Flare_layer settings{};
+        settings.anchor.position = {0.5F, 0.75F};
+        settings.frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}};
+        settings.spectra = {.hotspot = {.first = 0U, .count = 3U, .offset = 0.0F},
+            .starburst = {.first = 3U, .count = 1U, .offset = 0.0F},
+            .bar = {.first = 4U, .count = 2U, .offset = offset},
+            .ring = {.first = 6U, .count = 1U, .offset = 0.0F},
+            .ghosts = {.first = 0U, .count = 1U, .offset = 0.0F}};
+        settings.hotspot_size = 1.0F;
+        settings.hotspot_band = 1.0F;
+        settings.starburst_length = 1.0F;
+        settings.bar_gain = 1.0F;
+        settings.bar_length = 1.0F;
+        settings.bar_thickness = 2.0F;
+        settings.bar_turn = {1.0F, 0.0F};
+        settings.ring_width = 1.0F;
+        settings.ring_band = 1.0F;
+        const std::array bindings{
+            Buffer_binding{.index = 0, .buffer = upload_buffer(harness, std::views::single(settings))},
+            Buffer_binding{.index = 1, .buffer = upload_buffer(harness, std::array{rasm_metal_grid_origin{}})},
+        };
+        const std::array textures{Texture_binding{.index = 0, .texture = output}, Texture_binding{.index = 1, .texture = spectrum}, Texture_binding{.index = 2, .texture = visibility}};
+        checked(harness.dispatch("flare_layer", point, bindings, std::nullopt, textures));
+        constexpr float gain = 0.75F * 0.75F;
+        rasm::test::metal::assert_pixels(checked(harness.read_texture<std::array<float, 4>>(output)), std::views::single(std::array{0.0F, gain * green, gain * blue, 1.0F}), fp32_tolerance);
+    }
 }

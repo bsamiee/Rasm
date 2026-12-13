@@ -32,7 +32,6 @@ data-encoding-macro  = { workspace = true }
 nutype               = { workspace = true }
 jiff                 = { workspace = true, public = true }
 newtype-uuid         = { workspace = true, public = true }
-newtype-uuid-macros  = { workspace = true }
 uuid                 = { workspace = true, public = true }
 url                  = { workspace = true, public = true }
 xot                  = { workspace = true, public = true }

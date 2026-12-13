@@ -109,7 +109,7 @@ Public surface is the SDK an outside project reads:
 
 Analyzers, suppressors, code fixes, and source generators load into the compiler and editor, and take their structure from those hosts:
 - Stand-alone Roslyn components are products under `products/developer/roslyn/`, one package carrying every assembly under `analyzers/dotnet/cs/`
-- Generators reading properties a library's build files set pack inside that library under `analyzers/dotnet/cs/` (`Rasm.Rhino.Shells`)
+- Generators reading properties a library's build files set pack inside that library under `analyzers/dotnet/cs/` (`Rasm.RhinoCommon.Shells`)
 - Analyzers, suppressors, and generators form one assembly free of Workspaces references, as every compilation loads it
 - Libraries a component reads pack beside it under `analyzers/dotnet/cs/`, as hosts resolve no package dependencies
 - Code fixes form a sibling `<Assembly>.CodeFixes` project, as fixes need Workspaces assemblies the editor alone loads
@@ -154,7 +154,7 @@ Names take these forms, with identifier casing and test project suffixes from `d
 |  [04]   | `CA1034`           | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
 |  [05]   | `MA0053`           | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
 |  [06]   | `TRZ3001`          | Private and ungranted internal members with one reader    | `products/developer/roslyn/`                          |
-|  [07]   | `TRZ3014`          | Using aliases renaming a type or namespace                | `products/developer/roslyn/`                          |
+|  [07]   | `TRZ3014`          | Using and extern alias declarations                       | `products/developer/roslyn/`                          |
 |  [08]   | `RS1022`, `RS1038` | Workspaces types or references in analyzer assemblies     | `Microsoft.CodeAnalysis.Analyzers`                    |
 |  [09]   | `RS1041`           | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
 |  [10]   | `RS1043`           | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |

@@ -32,7 +32,7 @@
                 "outputPath": ".artifacts/swift/{projectName}",
                 "metalConfig": ".config/metal.cfg",
                 "metalIncludes": ["libs/cpp"],
-                "metalHeaders": ["libs/cpp/graphics/{imaging,shading,vector}/**/*", "tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
+                "metalHeaders": ["libs/cpp/graphics/{effects,imaging,shading,vector}/**/*", "tests/{libs/cpp/graphics,support/cpp/metal}/**/*.{h,hh,hpp,hxx,inc,inl,ipp,tpp}"],
                 "metalChecks": ["**/*.metal"]
             }
         },
@@ -118,6 +118,9 @@
         "platform": [{ "runtime": "node -p process.platform+process.arch" }]
     },
     "targetDefaults": {
+        "@rasm/nx-typescript:pack": {
+            "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }, "{projectRoot}/**/*.md"]
+        },
         "@nx/js:release-publish": {
             "executor": "@rasm/nx:release-publish",
             "dependsOn": ["..."]
@@ -147,8 +150,8 @@
     },
     "release": {
         "groups": {
-            "rhino": { "projects": ["Rasm.Rhino", "Rasm.Rhino.Rui"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{projectName}@{version}" } },
-            "packages": { "projects": ["tag:release", "!Rasm.Rhino", "!Rasm.Rhino.Rui"] }
+            "rhino": { "projects": ["Rasm.RhinoCommon", "Rasm.Rhino.Rui"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{projectName}@{version}" } },
+            "packages": { "projects": ["tag:release", "!Rasm.RhinoCommon", "!Rasm.Rhino.Rui"] }
         },
         "projectsRelationship": "independent",
         "releaseTag": { "strictPreid": false },

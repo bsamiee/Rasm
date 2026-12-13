@@ -5,7 +5,8 @@
 ## [01]-[REPORTS]
 
 Custom property declarations outside the token layers (and their sub-layers, `tokens.color`) report each literal of a guarded type:
-- Color functions (`oklch()`, `rgb()`) -> reported, hex and named colors left to `color-no-hex` and `color-named` by default
+- Color functions (`oklch()`, `rgb()`) -> reported
+- Hex and named colors -> reported unless their native Stylelint rule handles them or an option exempts them
 - Relative colors (`oklch(from var(--accent) l c h)`) -> accepted while `allowRelativeColors` holds
 - System colors and color keywords, `color-mix()` and `light-dark()` over tokens -> accepted, their literal arguments checked
 - Values of other guarded types (`easing-function` by default) -> reported
@@ -21,7 +22,7 @@ Guarded types come from the primary option of core rule `value-type-custom-prope
 |  [01]   | `tokenLayers`         | Layer names     | `['tokens']`                   |
 |  [02]   | `types`               | CSS value types | `['color', 'easing-function']` |
 |  [03]   | `allowRelativeColors` | Boolean         | `true`                         |
-|  [04]   | `ignoreColorSyntaxes` | `hex`, `named`  | `['hex', 'named']`             |
+|  [04]   | `ignoreColorSyntaxes` | `hex`, `named`  | Active native color rules      |
 
 ## [03]-[EXAMPLES]
 

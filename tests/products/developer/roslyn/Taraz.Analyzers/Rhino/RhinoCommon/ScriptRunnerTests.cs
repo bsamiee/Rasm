@@ -43,6 +43,12 @@ public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnaly
             }
         }
 
+        internal sealed class PropertyCommand : Command {
+            public override string EnglishName => "Property";
+            private static bool Started => {|#5:RhinoApp.RunScript("_Line", true)|};
+            protected override Result RunCommand(RhinoDoc doc, RunMode mode) => Started ? Result.Success : Result.Failure;
+        }
+
         [CommandStyle(Style.ScriptRunner)]
         internal abstract class ScriptedImplementation : Command {
             protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) => {|#4:RhinoApp.RunScript("_Line", true)|} ? Result.Success : Result.Failure;
@@ -57,7 +63,8 @@ public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnaly
         Diagnostic("TRZ2005").WithLocation(1).WithArguments("HiddenOnlyCommand"),
         Diagnostic("TRZ2005").WithLocation(2).WithArguments("StrippedBaseCommand"),
         Diagnostic("TRZ2005").WithLocation(3).WithArguments("UnsubscribedDelegateCommand"),
-        Diagnostic("TRZ2005").WithLocation(4).WithArguments("HiddenDerivedCommand"));
+        Diagnostic("TRZ2005").WithLocation(4).WithArguments("HiddenDerivedCommand"),
+        Diagnostic("TRZ2005").WithLocation(5).WithArguments("PropertyCommand"));
 
     [Fact]
     public Task IgnoresScriptRunnerStyleDirectBitwiseOrInheritedDeferredEventHandlersAndNonCommands() => VerifyAnalyzerAsync(
@@ -123,9 +130,9 @@ public sealed class ScriptRunnerTests : CSharpAnalyzerVerifier<ScriptRunnerAnaly
                     using Rhino.DocObjects;
 
                     internal static partial class Automation {
-                        private static void Deleted(object? sender, RhinoObjectEventArgs deleted) => Execute();
+                        private static void Deleted(object? sender, RhinoObjectEventArgs deleted) => _ = Executed;
 
-                        private static void Execute() => {|#1:RhinoApp.RunScript("_Circle", "Circle", false)|};
+                        private static bool Executed => {|#1:RhinoApp.RunScript("_Circle", "Circle", false)|};
                     }
                     """),
                 },

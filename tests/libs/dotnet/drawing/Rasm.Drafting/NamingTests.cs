@@ -53,6 +53,22 @@ public sealed class NamingTests {
             (NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A")),
             static row => Expect.FailedReason(StandardName.From(row.Standard, row.Text), DraftingReason.NameBroken));
 
+    [Fact]
+    public void PositionalNamesPreserveLaterFieldsAcrossPaddedOmissions() {
+        NameField family = new("family", FieldRole.Code, 1, Some(3), Required: true, "ABC");
+        NameField variant = new("variant", FieldRole.Code, 1, Some(3), Required: false, "ABC");
+        NameField segment = new("segment", FieldRole.Code, 1, Some(2), Required: true, "ABC");
+        NameField number = new("number", FieldRole.Sequence, 1, None, Required: true, "0123456789");
+        NamingStandard standard = NamingStandard.Validated("Segments", new NameLayout.Positional('_'), [family, variant, segment, number]).ThrowIfFail();
+
+        const string text = "A_____BC01234";
+        StandardName name = StandardName.From(standard, text).ThrowIfFail();
+        Assert.Equal(text, name.Text);
+        Assert.Equal(Some("BC"), name.Fields.Find(segment));
+        Assert.True(name.Fields.Find(variant).IsNone);
+        Expect.FailedReason(StandardName.From(standard, "A_____B"), DraftingReason.NameBroken);
+    }
+
     // --- [PATH_RENUMBER_AND_POSITIONS]
 
     [Fact]

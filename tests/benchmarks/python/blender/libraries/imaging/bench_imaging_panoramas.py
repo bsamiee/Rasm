@@ -4,11 +4,11 @@ from collections.abc import Callable
 from functools import partial
 import math
 
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
-from rasm.imaging.geometry.panoramas import Equirectangular, FisheyeEquisolid, Panini, PanoramaView, Panoramas, Rectilinear
+from rasm.imaging.geometry.panoramas import Equirectangular, FisheyeEquisolid, Panini, Panoramas, PanoramaView, Rectilinear
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 
@@ -26,11 +26,11 @@ _SOURCES = (
 
 
 @pytest.mark.parametrize("source", _SOURCES)
-def test_panorama_view_to_panorama(benchmark: BenchmarkFixture, positions: npt.NDArray[np.float64], source: Panoramas) -> None:
+def test_panorama_view_to_panorama(benchmark: BenchmarkFixture, positions: NDArray[numpy.float64], source: Panoramas) -> None:
     """Measures every pixel center of a turned 90 degree view mapped to its source position, mapped back through the view's inverse."""
     view = PanoramaView(source=source, view=Rectilinear(aspect=positions.shape[1] / positions.shape[0], field_of_view=math.radians(90.0)), heading=0.3, elevation=0.15, roll=0.05)
-    run: Callable[[], npt.NDArray[np.float64]] = partial(view.to_panorama, positions)
+    run: Callable[[], NDArray[numpy.float64]] = partial(view.to_panorama, positions)
     mapped = benchmark(run)
     assert mapped.shape == positions.shape
-    np.testing.assert_allclose(view.to_view(mapped[::13, ::13]), positions[::13, ::13], atol=1e-9)
+    numpy.testing.assert_allclose(view.to_view(mapped[::13, ::13]), positions[::13, ::13], atol=1e-9)
     benchmark.extra_info |= {"digest": digest_array(mapped), **counted(run, calls=4)}

@@ -28,8 +28,8 @@ public sealed class SingleReaderCodeFix() : RuleCodeFix(new Fix(Descriptors.s_si
             static move => move.Declaration,
             move => move.Declaration is MethodDeclarationSyntax && model.GetOperation(move.Site, cancellation) is IInvocationOperation call
                 && model.GetOperation(move.Declaration, cancellation)!.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
-                    .ToLookup<IParameterReferenceOperation, IParameterSymbol, SyntaxNode>(static reference => reference.Parameter, static reference => reference.Syntax, SymbolEqualityComparer.Default) is var uses
-                ? (from argument in call.Arguments from use in uses[argument.Parameter!] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax)).ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value)
+                    .ToLookup<IParameterReferenceOperation, ISymbol, SyntaxNode>(static reference => reference.Parameter.OriginalDefinition, static reference => reference.Syntax, SymbolEqualityComparer.Default) is var uses
+                ? (from argument in call.Arguments from use in uses[argument.Parameter!.OriginalDefinition] select (Use: use, Value: (ExpressionSyntax)argument.Value.Syntax)).ToImmutableDictionary(static binding => binding.Use, static binding => binding.Value)
                 : []);
         SyntaxGenerator generator = SyntaxGenerator.GetGenerator(document);
         ImmutableDictionary<SyntaxNode, ImmutableDictionary<SyntaxNode, TypeSyntax>> typings = moves.ToImmutableDictionary(

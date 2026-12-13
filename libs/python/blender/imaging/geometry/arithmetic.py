@@ -3,7 +3,7 @@
 import math
 from typing import Literal, Protocol
 
-import numpy as np
+import numpy
 from optype import CanAddSame, CanModSame, CanMulSame, CanRAddSelf, CanRMulSelf, CanRSubSelf, CanRTruedivSelf, CanSubSame, CanTruedivSame
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -108,7 +108,7 @@ def gaussian[V: Elementwise, B](radius: V, angle: V, ns: Namespace[V, B]) -> tup
     Returns:
         Normals over one radius and phase.
     """
-    epsilon = float(np.finfo(np.float32).eps)
+    epsilon = float(numpy.finfo(numpy.float32).eps)
     spread = ns.sqrt(ns.log((radius + epsilon) / (1.0 + 2.0 * epsilon)) * -2.0)
     phase = angle * math.tau
     return spread * ns.cos(phase), spread * ns.sin(phase)

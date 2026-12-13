@@ -110,7 +110,7 @@ const gridMinmax = LintRule.make(import.meta.url, {
                 ),
                 Match.orElse(() => []),
             );
-            return inspected.length === 0 || Option.exists(Sheet.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.canonical(rule)))
+            return inspected.length === 0 || Option.exists(Sheet.owner(decl), (rule) => options.ignoreSelectors(rule.selector) || options.ignoreSelectors(Selector.of(rule).canonical))
                 ? []
                 : inspected.map(({ message, track, floor }) => {
                       const value = Value.parsed(decl);

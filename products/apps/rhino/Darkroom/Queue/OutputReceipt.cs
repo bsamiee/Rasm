@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using Mono.Unix;
 using Mono.Unix.Native;
-using Rasm.Rhino;
-using Rasm.Rhino.Document.Files;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Document.Files;
 
 namespace Darkroom.Queue;
 
@@ -33,7 +33,7 @@ internal sealed record OutputReceipt(string Destination, FileIdentity File, stri
     }
 }
 
-internal sealed record RenderedOutputs(Guid Session, Duration Elapsed, Seq<OutputReceipt> Receipts);
+internal sealed record RenderedOutputs(Guid Session, NodaTime.Duration Elapsed, Seq<OutputReceipt> Receipts);
 
 internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<string> Destinations) {
     public Option<RenderedOutputs> Rendered { get; init; }
@@ -43,12 +43,12 @@ internal sealed record FramePublication(SequenceNumber Frame, Guid Stage, Seq<st
     public IO<Unit> Open()
         => IO.lift(Paths).Bind(paths => paths.Map(Folder).Distinct().TraverseM(static folder => IO.lift(() => Directory.CreateDirectory(folder))).As().Map(unit));
 
-    public IO<FramePublication> Encoded(Guid session, Duration duration)
+    public IO<FramePublication> Encoded(Guid session, NodaTime.Duration duration)
         => from paths in IO.lift(Paths)
            from found in IO.lift(paths.Traverse(path => OutputReceipt.Of(path, Staged(path))).As())
            select this with { Rendered = Some(new RenderedOutputs(session, duration, found)) };
 
-    public IO<Duration> Published(bool overwrite)
+    public IO<NodaTime.Duration> Published(bool overwrite)
         => (from rendered in IO.lift(Rendered.ToFin(Fault.Of(DarkroomReason.Unsaved, Frame)))
             from paths in IO.lift(Paths)
             from matched in IO.lift(Fault.Unless(rendered.Receipts.Map(static receipt => receipt.Destination) == Destinations, DarkroomReason.Unsaved, Frame))

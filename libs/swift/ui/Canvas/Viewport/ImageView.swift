@@ -223,7 +223,7 @@ public struct ZoomableImage: View {
     }
 
     public init?(
-        _ raster: RasterRevision, scale: Binding<CGFloat>, maximumPreviewPixelDimension: Int = RasterCache.maxEditBakeDimension,
+        _ raster: RasterRevision, scale: Binding<CGFloat>, maximumPreviewPixelDimension: Int = RasterCache.Configuration.standard.maxEditBakeDimension,
         scaleRange: ClosedRange<CGFloat> = CanvasStyle.Image.standard.scaleRange, nearestSamplingMinimumZoom: CGFloat = CanvasViewport.defaultNearestSamplingMinimumZoom,
         pixelGridMinimumZoom: CGFloat = CanvasViewport.defaultPixelGridMinimumZoom, stepFactor: CGFloat? = nil, doubleClickScale: CGFloat? = nil, showsPixelGrid: Bool = true,
         pixelGrid: CanvasGridPolicy? = nil, shortcuts: CanvasZoomShortcuts = .init()

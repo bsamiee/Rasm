@@ -3,13 +3,15 @@
     "compilerOptions": {
         "outDir": "${configDir}/.types",
         "noEmit": true,
-        "lib": ["esnext"],
         "module": "preserve",
         "customConditions": ["workerd"],
         "types": ["@cloudflare/workers-types", "vite/client"]
     },
-    "include": ["server", "hosting.config.ts", ".cloudflare/types"],
+    "include": ["server", ".cloudflare/types"],
     "references": [
+        {
+            "path": "./tsconfig.node.json"
+        },
         {
             "path": "../../../libs/typescript/messaging/webhooks"
         },

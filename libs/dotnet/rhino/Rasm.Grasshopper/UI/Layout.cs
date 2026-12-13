@@ -13,7 +13,6 @@ using Nanoray.Kiwi;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
 using SuperLinq;
 
 namespace Rasm.Grasshopper.UI;

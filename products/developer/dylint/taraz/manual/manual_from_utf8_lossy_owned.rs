@@ -5,6 +5,7 @@ use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::source::snippet;
 use clippy_utils::usage::local_used_after_expr;
 use clippy_utils::{fn_def_id, sym};
+use rustc_attr_ir::RustcVersion;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashMap;
 use rustc_errors::Applicability;
@@ -16,7 +17,7 @@ use rustc_middle::mir::FakeReadCause;
 use rustc_middle::ty::{self, TyCtxt};
 
 use super::uses_global_allocator;
-use crate::{associated_trait, emit, expanded_externally, path, suggest};
+use crate::{Gate, associated_trait, emit, expanded_externally, path, suggest};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -43,14 +44,20 @@ impl<'tcx> Delegate<'tcx> for Borrows {
 pub(crate) struct Pass {
     lossy: Option<DefId>,
     owned: Option<DefId>,
+    direct: Gate,
     borrows: FxHashMap<LocalDefId, Borrows>,
 }
 
 lint!(Pass; MANUAL_FROM_UTF8_LOSSY_OWNED: "`String::from_utf8_lossy(&bytes)` converted to an owned `String` when nothing reads the buffer afterwards");
 
 impl Pass {
-    pub(crate) fn new(tcx: TyCtxt<'_>) -> Self {
-        Self { lossy: path(tcx, PathNS::Value, "alloc::string::String::from_utf8_lossy"), owned: path(tcx, PathNS::Value, "alloc::borrow::Cow::into_owned"), borrows: FxHashMap::default() }
+    pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
+        Self {
+            lossy: path(tcx, PathNS::Value, "alloc::string::String::from_utf8_lossy"),
+            owned: path(tcx, PathNS::Value, "alloc::borrow::Cow::into_owned"),
+            direct: Gate::item(tcx, msrv, path(tcx, PathNS::Value, "alloc::string::String::from_utf8_lossy_owned")),
+            borrows: FxHashMap::default(),
+        }
     }
 }
 
@@ -58,7 +65,8 @@ impl Pass {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if let ExprKind::MethodCall(_, lossy, [], _) | ExprKind::Call(_, [lossy]) = expr.kind
+        if self.direct.open()
+            && let ExprKind::MethodCall(_, lossy, [], _) | ExprKind::Call(_, [lossy]) = expr.kind
             && let Some(method) = fn_def_id(cx, expr)
             && (Some(method) == self.owned || matches!(associated_trait(cx.tcx, method).opt_diag_name(cx), Some(sym::ToString | sym::ToOwned | sym::Into)))
             && let typeck = cx.typeck_results()

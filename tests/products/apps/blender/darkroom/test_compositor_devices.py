@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import bpy
 import gpu
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
@@ -42,5 +42,5 @@ def test_gpu_compositor_matches_cpu_compositor(
     sampler.device("GPU")
     hardware = sampler(entries, plate)
     assert sampler.runtime.render.compositor_device == "GPU"
-    assert not np.allclose(reference[..., :3], plate[..., :3], atol=1e-3)
+    assert not numpy.allclose(reference[..., :3], plate[..., :3], atol=1e-3)
     assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, label="gpu-against-cpu")

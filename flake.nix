@@ -236,9 +236,13 @@
                 # Installed Rhino brings the rhinocode CLI
                 path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
                 variables.NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                # Pin the macOS manifest independently of the preview SDK's built-in workload manifests.
+                # The preview SDK ships the .NET 11 Mono build targets through wasm-tools-net11.
                 setup = lib.optionalAttrs isDarwin {
-                  workloads = "dotnet workload install macos --from-rollback-file .config/dotnet/workloads.json --source https://api.nuget.org/v3/index.json";
+                  workloads = ''
+                    dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
+                      --source https://api.nuget.org/v3/index.json \
+                      --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
+                  '';
                 };
               };
               swift = {

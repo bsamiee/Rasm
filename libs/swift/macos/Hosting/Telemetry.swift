@@ -95,7 +95,14 @@ enum Telemetry {
         let throttle = ThrottledLogHandler.Configuration(capacity: configuration.diagnosticThrottleCapacity)
         let diagnostics = Logging.Logger(label: String(reflecting: OTel.self)) { label in ThrottledLogHandler(records(label, nil, provider), configuration: throttle) }
         otelConfiguration.diagnosticLogger = .custom(diagnostics)
-        otelConfiguration.diagnosticLogLevel = configuration.diagnosticLogLevel
+        otelConfiguration.diagnosticLogLevel =
+            switch configuration.diagnosticLogLevel {
+            case .trace: .trace
+            case .debug: .debug
+            case .info: .info
+            case .notice, .warning: .warning
+            case .error, .critical: .error
+            }
         let (logs, metrics, traces, failures) = makeOTelBackends(configuration: otelConfiguration, stated: stated, diagnostics: diagnostics)
         LoggingSystem.bootstrap({ [export = logs?.factory] label, metadata in records(label, export?(label), metadata) }, metadataProvider: provider)
         let installMetrics: (() -> Void)? = metrics.map { backend in { MetricsSystem.bootstrap(backend.factory) } }
@@ -122,7 +129,7 @@ enum Telemetry {
         let retention: Duration = positive("log.age").map { seconds in .seconds(seconds) } ?? logRetention
         let backups: UInt = positive("log.backups").map(UInt.init) ?? configuration.defaultLogBackups
         let target = identity.settings.string(forKey: identity.unrecognized.key("log.target", accepting: LogTarget.allCases.map(\.rawValue)), as: LogTarget.self, default: .file)
-        return target == .file ? RotatingFile(identity.logs.appending(path: "\(processName).log", directoryHint: .notDirectory), size: size, age: retention, backups: backups) : nil
+        return target == .file ? RotatingFile(identity.logs.appending(path: "\(processName).log", directoryHint: .notDirectory), policy: .init(size: size, age: retention, backups: backups)) : nil
     }
 
     private static func makeRecordFactory(
@@ -221,10 +228,13 @@ enum Telemetry {
         let names = levels.map(\.rawValue)
         let accepted = names + levels.map { level in level.severity.text.lowercased() }.filter { !names.contains($0) }
         func level(_ text: String, in entry: String, of key: ConfigKey) -> Logging.Logger.Level? {
-            let parsed = Logging.Logger.Level.allCases.first { level in level.rawValue == text || level.severity.text.lowercased() == text }
-            let report: (() -> Void)? = parsed == nil ? { reportUnrecognized(key.description, entry, accepted) } : nil
-            report?()
-            return parsed
+            let parsed = levels.first { level in level.rawValue == text || level.severity.text.lowercased() == text }
+            switch parsed {
+            case .some: return parsed
+            case nil:
+                reportUnrecognized(key.description, entry, accepted)
+                return nil
+            }
         }
         let scopes = settings.stringArray(forKey: filterKey, default: []).compactMap { entry -> (String, Logging.Logger.Level)? in
             let parts = entry.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { part in part.trimmingCharacters(in: .whitespaces) }

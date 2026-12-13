@@ -21,6 +21,11 @@
         <PackageReference Include="xunit.v3.mtp-v2" Condition="'$(EnableMSTestRunner)' != 'true'" />
     </ItemGroup>
 
+    <ItemGroup Label="Metal Hosts" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64' and ('$(TestHost)' == 'metal' or '$(BenchHost)' == 'metal')">
+        <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="11.0.1" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
+        <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
+    </ItemGroup>
+
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and '$(MetalValidation)' == 'true'">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>

@@ -11,7 +11,7 @@ from bpy_extras.object_utils import world_to_camera_view
 from expression import Error, NOTHING, Ok, Option, option, Some
 from mathutils import Vector
 import msgspec
-import numpy as np
+import numpy
 import OpenImageIO
 
 from rasm.imaging.geometry.frames import Raster, Region
@@ -110,9 +110,9 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
             case Whole():
                 return (width + 2 * pad_x, height + 2 * pad_y), OpenImageIO.ROI(pad_x, pad_x + width, pad_y, pad_y + height)
             case RenderRegion(region=region):
-                across, up = np.float32(width), np.float32(height)
-                low, high = int(np.float32(region.bottom) * up), int(np.float32(region.top) * up)
-                return (width, height), OpenImageIO.ROI(int(np.float32(region.left) * across), int(np.float32(region.right) * across), height - high, height - low)
+                across, up = numpy.float32(width), numpy.float32(height)
+                low, high = int(numpy.float32(region.bottom) * up), int(numpy.float32(region.top) * up)
+                return (width, height), OpenImageIO.ROI(int(numpy.float32(region.left) * across), int(numpy.float32(region.right) * across), height - high, height - low)
 
     def pixels(self) -> tuple[int, int]:
         """Returns the pixels a render covers, the canvas of a whole frame and the window of a border."""
@@ -280,7 +280,7 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
                 for point in (world_to_camera_view(scene, camera, item.matrix_world @ Vector(corner)),)
                 if point.z > 0
             )
-            return Some(Region.bounding(np.clip(np.asarray(points), 0.0, 1.0))) if points else NOTHING
+            return Some(Region.bounding(numpy.clip(numpy.asarray(points), 0.0, 1.0))) if points else NOTHING
 
         return rooted(bpy.types.Scene, call.context).bind(
             lambda scene: (

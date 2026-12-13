@@ -1,9 +1,9 @@
 using System.Globalization;
 using Grasshopper2.Framework;
-using Rasm.Rhino.PlugIns;
+using Rasm.RhinoCommon.PlugIns;
 using Rhino.PlugIns;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

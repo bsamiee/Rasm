@@ -13,7 +13,7 @@ import bpy
 from expression import Error, NOTHING, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 import PyOpenColorIO
 
 from rasm.imaging.color.luts import Lattice, LATTICE_SIZES, LutFormat, LutOutput, Spacing
@@ -127,7 +127,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
 
         def tabled(config: PyOpenColorIO.Config, look: ImageFile) -> Outcome[PyOpenColorIO.GroupTransform]:
-            return converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), np.ascontiguousarray(look.pixels[..., :3])).map(lattice.transform)
+            return converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), numpy.ascontiguousarray(look.pixels[..., :3])).map(lattice.transform)
 
         config = PyOpenColorIO.GetCurrentConfig()
         with self.staged(call.identity) as made, TemporaryDirectory(dir=bpy.app.tempdir) as folder:

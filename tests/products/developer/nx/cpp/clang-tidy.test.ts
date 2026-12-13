@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
-import { Predicate } from 'effect';
+import { Predicate, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/fixtures';
 
@@ -24,6 +24,33 @@ const tree = {
 describe('custom Clang-tidy diagnostics', () => {
     it.for(
         [
+            {
+                rule: 'value-alias',
+                unit: 'alias.cpp',
+                source: `enum class Mode { leading, trailing };
+constexpr Mode selected = Mode::leading; // diagnostic
+constexpr Mode same = selected; // diagnostic
+constexpr auto ordinal = static_cast<int>(same);
+constexpr long widened = ordinal;
+constexpr int stored = ordinal;
+const int* address() { return &stored; }
+inline constexpr auto exported = selected;
+
+struct Record { int value; };
+constexpr Record seed{3};
+constexpr auto copied = seed;
+constexpr auto value = seed.value;
+int f(int& raw, const int& immutable, Record& record) {
+    auto& forwarded = raw; // diagnostic
+    const auto& same_view = immutable; // diagnostic
+    const auto& readonly_view = raw;
+    auto snapshot = raw;
+    auto& projection = record.value;
+    auto& [projected] = record;
+    return forwarded + same_view + readonly_view + snapshot + projection + projected;
+}
+`,
+            },
             {
                 rule: 'objc-error-order',
                 unit: 'out-error.mm',
@@ -47,6 +74,35 @@ void read(NSURL* url, NSError* other, Inspector* inspector) {
     use(Outcome([NSData dataWithContentsOfURL:url options:0 error:replacement(&error)], error));
     const auto data = [NSData dataWithContentsOfURL:url options:0 error:&error];
     use(Outcome(data, error));
+}
+`,
+            },
+            {
+                rule: 'sdk-enum-cast',
+                unit: 'thermal-state.mm',
+                source: `#import <Foundation/NSProcessInfo.h>
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <utility>
+enum class Pressure : NSInteger { normal, active, constrained, critical };
+enum class Internal : std::uint8_t { quiet, loud };
+auto direct(NSProcessInfoThermalState state) { return static_cast<Pressure>(state); } // diagnostic
+auto functional(NSProcessInfoThermalState state) { return Pressure(state); } // diagnostic
+auto untyped(NSProcessInfoThermalState state) { return static_cast<Pressure>(static_cast<NSInteger>(state)); } // diagnostic
+auto clamped(NSProcessInfo* process) {
+    return static_cast<Pressure>(std::clamp<NSInteger>(process.thermalState, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical)); // diagnostic
+}
+auto converted(NSProcessInfoThermalState state) { return static_cast<Pressure>(std::to_underlying(state)); } // diagnostic
+auto copied(NSProcessInfoThermalState state) { return std::bit_cast<Pressure>(state); } // diagnostic
+auto decode(NSInteger value) { return static_cast<Pressure>(value); }
+auto wire(NSInteger value) { return std::bit_cast<Pressure>(value); }
+auto clamp_wire(NSInteger value) { return static_cast<Pressure>(std::clamp<NSInteger>(value, NSProcessInfoThermalStateNominal, NSProcessInfoThermalStateCritical)); }
+auto bridge_bits(Internal value) { return static_cast<Pressure>(value); }
+auto switch_state(NSProcessInfoThermalState state) { return static_cast<Pressure>(static_cast<bool>(state)); }
+auto keep(NSProcessInfoThermalState value) { return static_cast<NSProcessInfoThermalState>(value); }
+auto honest(NSProcessInfoThermalState state) {
+    return state == NSProcessInfoThermalStateFair ? Pressure::active : Pressure::normal;
 }
 `,
             },
@@ -76,6 +132,65 @@ auto projecting_value() { return std::views::iota(0, 4) | std::views::transform(
         const diagnostics = [...result.stdout.matchAll(/^.+?:(?<line>\d+):\d+: error: .+ \[(?<check>[^\]]+)\]$/gmu)].map(({ groups }) => [groups?.['line'], groups?.['check']]);
 
         expect([result.status, diagnostics]).toStrictEqual([1, expected.map((line) => [line, `custom-${rule},-warnings-as-errors`])]);
+    });
+});
+
+describe('authored native aliases', () => {
+    it.for([
+        {
+            unit: 'calls.cpp',
+            source: `namespace sdk { struct Size {}; }
+namespace short_name = sdk; // no-type-alias-cpp
+template<class T> using Forwarded = T; // no-type-alias-cpp
+struct Unused { using value_type = int; }; // no-type-alias-cpp
+struct Cursor {
+    using value_type = int;
+    int& operator*();
+    Cursor& operator++();
+};
+using sdk::Size;
+typedef sdk::Size Extent; // no-redundant-native-typedef
+typedef struct { int payload; } Created;
+typedef struct Opaque Opaque;
+#define RELAY sdk::Size // no-type-alias-cpp
+#define DEFINE_ALIAS(Name) using Name = sdk::Size // no-type-alias-cpp
+#define FEATURE_GROUP (1 << 2)
+`,
+        },
+        {
+            unit: 'classes.m',
+            source: `#import <Foundation/NSObject.h>
+@compatibility_alias NewName NSObject; // no-type-alias-cpp
+typedef NSObject* Reference; // no-redundant-native-typedef
+`,
+        },
+        {
+            unit: 'lookup.metal',
+            source: `#include <metal_stdlib>
+using Pixel = metal::float4; // no-type-alias-cpp
+typedef metal::float4 Texel; // no-redundant-native-typedef
+`,
+        },
+        {
+            unit: 'wire.h',
+            source: `#include <stdint.h>
+typedef uint32_t NativeOrdinal;
+typedef struct SignedRecord { NativeOrdinal ordinal; } SignedRecord;
+typedef void (*Received)(const SignedRecord*);
+`,
+        },
+    ])('distinguishes redundant names from their contracts in $unit', ({ unit, source }, { workspace }) => {
+        const config = fileURLToPath(new URL('../../../../../sgconfig.yml', import.meta.url));
+        const rule = fileURLToPath(new URL('../../../../../tools/ast-grep/rules/cpp/syntax/no-type-alias-cpp.yml', import.meta.url));
+        const read = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.Struct({ ruleId: Schema.String, range: Schema.Struct({ start: Schema.Struct({ line: Schema.Int }) }) }))));
+        const result = spawnSync(...workspace.write({ [unit]: source }).spawned('ast-grep', ['scan', '--config', config, '--rule', rule, '--json=compact', unit], { encoding: 'utf-8' }));
+        const expected = source.split('\n').flatMap((line, index) => {
+            const ruleId = /\/\/ (?<ruleId>no-[\w-]+)$/u.exec(line)?.groups?.['ruleId'];
+            return ruleId === undefined ? [] : [`${index}:${ruleId}`];
+        });
+        const findings = read(result.stdout).map(({ range, ruleId }) => `${range.start.line}:${ruleId}`);
+
+        expect([result.status, findings.toSorted()]).toStrictEqual([expected.length === 0 ? 0 : 1, expected.toSorted()]);
     });
 });
 

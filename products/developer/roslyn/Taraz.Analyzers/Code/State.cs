@@ -99,9 +99,10 @@ public sealed class CapturedWriteAnalyzer() : RuleAnalyzer(Descriptors.s_capture
                         where bound.Calls.Length < write.Calls.Length && bound.Calls.SequenceEqual(write.Calls.Take(bound.Calls.Length)) && flow.Precedes(bound.Value, write.Calls[bound.Calls.Length], bound.Within, token)
                             && (write.Symbol is null ? Origins(bound.Origin, bound.Calls).Overlaps(Origins(write.Value, write.Calls)) : Same(write.Symbol, named.Key))
                         select write).ToImmutableArray()
-                    where !captured.IsEmpty && (captured.Any(static write => write.Symbol is not null) || uses.Any(read =>
-                        read.Source == read.Value && captured.All(write => write.Value != read.Value) && Origins(bound.Origin, bound.Calls).Overlaps(Origins(read.Value, read.Calls))
-                        && captured.Any(write => flow.Precedes(write.Calls[bound.Calls.Length], read.Calls.ElementAtOrDefault(bound.Calls.Length) ?? read.Value, bound.Within, token))))
+                    where !captured.IsEmpty && uses.Any(read => read.Source == read.Value
+                        && captured.Any(write => write.Value != read.Value
+                            && (write.Symbol is { } written ? Same(written, read.Symbol) : Origins(bound.Origin, bound.Calls).Overlaps(Origins(read.Value, read.Calls)))
+                            && flow.Precedes(write.Calls[bound.Calls.Length], read.Calls.ElementAtOrDefault(bound.Calls.Length) ?? read.Value, bound.Within, token)))
                     select bound).Any()
                 select named.Key).OfType<ISymbol>().Select(static symbol => Diagnostic.Create(Descriptors.s_capturedWrite, symbol.Locations[0], symbol.Name));
         }

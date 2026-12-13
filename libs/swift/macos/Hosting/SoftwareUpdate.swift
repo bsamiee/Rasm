@@ -74,39 +74,36 @@ public struct SoftwareUpdate: Service {
         func standardUserDriverWillHandleShowingUpdate(_ driverWillShow: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
             let application = NSApplication.shared
             let candidate: NSApplication.ActivationPolicy? = configuration.promotesAccessoryPolicyForUpdates && driverWillShow ? application.activationPolicy() : nil
-            let promote: (@MainActor () -> Void)? =
-                switch candidate {
-                case .accessory:
-                    { [self] in
-                        do throws(HostingError) {
-                            try activate(.regular)
-                            restore = .accessory
-                            let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
-                            let applyBadge: (@MainActor () -> Void)? = label.map { label in { [self] in (badge, application.dockTile.badgeLabel) = ((update, label), label) } }
-                            applyBadge?()
-                        } catch { logger.warning("Could not promote the application activation policy for a software update", error: error) }
+            switch candidate {
+            case .accessory:
+                do throws(HostingError) {
+                    try activate(.regular)
+                    restore = .accessory
+                    let label: String? = state.userInitiated || badge != nil || application.dockTile.badgeLabel != nil ? nil : 1.formatted()
+                    switch label {
+                    case let label?: (badge, application.dockTile.badgeLabel) = ((update, label), label)
+                    case nil: break
                     }
-                case .regular, .prohibited, nil: nil
-                @unknown default: nil
-                }
-            promote?()
+                } catch { logger.warning("Could not promote the application activation policy for a software update", error: error) }
+            case .regular, .prohibited, nil: break
+            @unknown default: break
+            }
         }
 
         func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
-            let dismiss: (@MainActor () -> Void)? = badge.flatMap { current in current.update === update ? { [self] in dismissBadge() } : nil }
-            dismiss?()
+            switch badge {
+            case let current? where current.update === update: dismissBadge()
+            default: break
+            }
         }
 
         func standardUserDriverWillFinishUpdateSession() {
             dismissBadge()
-            let pending = exchange(&restore, with: nil).flatMap { policy in NSApplication.shared.activationPolicy() == .regular ? policy : nil }
-            let outcome = Result { () throws(HostingError) in try pending.map { policy in { () throws(HostingError) in try activate(policy) } }?() }
-            let report: (@MainActor () -> Void)? =
-                switch outcome {
-                case .success: nil
-                case .failure(let error): { [logger] in logger.warning("Could not restore the application activation policy after showing a software update", error: error) }
-                }
-            report?()
+            switch exchange(&restore, with: nil) {
+            case let policy? where NSApplication.shared.activationPolicy() == .regular:
+                do throws(HostingError) { try activate(policy) } catch { logger.warning("Could not restore the application activation policy after showing a software update", error: error) }
+            default: break
+            }
         }
 
         private func dismissBadge() {

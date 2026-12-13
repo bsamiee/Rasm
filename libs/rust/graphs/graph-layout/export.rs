@@ -32,7 +32,13 @@ pub enum Format {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-pub fn write<N, E, Ty, W>(format: Format, node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>, mut writer: W) -> Result<(), LayoutError>
+pub fn write<N, E, Ty, W>(
+    format: Format,
+    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    drawing: &Drawing<N, E, Ty>,
+    mut writer: W,
+) -> Result<(), LayoutError>
 where
     Ty: EdgeType,
     W: io::Write,
@@ -44,7 +50,12 @@ where
     .map_err(|source| LayoutError::Export { format, source })
 }
 
-fn graphml<N, E, Ty, W>(node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>, writer: W) -> io::Result<()>
+fn graphml<N, E, Ty, W>(
+    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    drawing: &Drawing<N, E, Ty>,
+    writer: W,
+) -> io::Result<()>
 where
     Ty: EdgeType,
     W: io::Write,
@@ -106,12 +117,20 @@ where
 }
 
 fn merged<'value>(geometry: impl IntoIterator<Item = (&'static str, String)>, attributes: Vec<(Cow<'static, str>, Cow<'value, str>)>) -> Vec<(Cow<'static, str>, Cow<'value, str>)> {
-    let kept = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect::<Vec<_>>();
-    iter::chain(kept, attributes).collect()
+    let mut kept: Vec<_> = geometry.into_iter().filter(|&(key, _)| attributes.iter().all(|(name, _)| *name != key)).map(|(key, value)| (Cow::Borrowed(key), Cow::Owned(value))).collect();
+    kept.extend(attributes);
+    kept
 }
 
-fn dot<N, E, Ty>(unit: Length, node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>, drawing: &Drawing<N, E, Ty>) -> Result<impl fmt::Display, LayoutError>
-where Ty: EdgeType {
+fn dot<N, E, Ty>(
+    unit: Length,
+    node: impl Fn(&N) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    edge: impl Fn(&E) -> Vec<(Cow<'static, str>, Cow<'_, str>)>,
+    drawing: &Drawing<N, E, Ty>,
+) -> Result<impl fmt::Display, LayoutError>
+where
+    Ty: EdgeType,
+{
     const ARROW_GAP: (&str, f64) = ("none", 0.5);
     const ARROW_LENGTH: f64 = 10.0;
     const ARROW_MODIFIERS: [&str; 5] = ["o", "l", "r", "e", "half"];
@@ -153,7 +172,9 @@ where Ty: EdgeType {
             )
         })
     }
-    fn listed(attributes: &[(Cow<'static, str>, Cow<'_, str>)]) -> impl fmt::Display { attributes.iter().format_with(", ", |(key, value), sink| sink(&format_args!("{}={}", quoted(key), quoted(value)))) }
+    fn listed(attributes: &[(Cow<'static, str>, Cow<'_, str>)]) -> impl fmt::Display {
+        attributes.iter().format_with(", ", |(key, value), sink| sink(&format_args!("{}={}", quoted(key), quoted(value))))
+    }
     let directed = drawing.graph.is_directed();
     let (points, inches) = (unit.get::<point_computer>(), unit.get::<inch>());
     let arrow_unit = ARROW_LENGTH / points;
@@ -175,22 +196,23 @@ where Ty: EdgeType {
         let clips = [(tail, "arrowtail"), (head, "arrowhead")].map(|(drawn, key)| {
             drawn
                 .then(|| {
-                    length * iter::successors(Some((value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0), ("", 0.0))), |&(rest, _)| {
-                        let unmodified = iter::successors(Some(rest), |rest| ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier))).last()?;
-                        ARROW_SHAPES
-                            .into_iter()
-                            .find_map(|(shape, factor)| Some((unmodified.strip_prefix(shape)?, (shape, factor))))
-                            .or_else(|| (unmodified.len() < rest.len()).then_some((unmodified, ARROW_NORMAL)))
-                    })
-                    .skip(1)
-                    .take(4)
-                    .with_position()
-                    .enumerate()
-                    .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
-                        (true, 3, _) | (true, 0, true) => 0.0,
-                        _ => factor,
-                    })
-                    .sum::<f64>()
+                    length
+                        * iter::successors(Some((value(key).filter(|name| !name.is_empty()).unwrap_or(ARROW_NORMAL.0), ("", 0.0))), |&(rest, _)| {
+                            let unmodified = iter::successors(Some(rest), |rest| ARROW_MODIFIERS.into_iter().find_map(|modifier| rest.strip_prefix(modifier))).last()?;
+                            ARROW_SHAPES
+                                .into_iter()
+                                .find_map(|(shape, factor)| Some((unmodified.strip_prefix(shape)?, (shape, factor))))
+                                .or_else(|| (unmodified.len() < rest.len()).then_some((unmodified, ARROW_NORMAL)))
+                        })
+                        .skip(1)
+                        .take(4)
+                        .with_position()
+                        .enumerate()
+                        .map(|(position, (Position { is_last, .. }, (_, (shape, factor))))| match (shape == ARROW_GAP.0, position, is_last) {
+                            (true, 3, _) | (true, 0, true) => 0.0,
+                            _ => factor,
+                        })
+                        .sum::<f64>()
                 })
                 .filter(|&clip| clip > 0.0)
         });
@@ -251,9 +273,7 @@ where Ty: EdgeType {
             );
             writeln!(formatter, "    {} [{}]", index.index(), listed(&attributes))
         })?;
-        edges.iter().try_for_each(|(reference, attributes)| {
-            writeln!(formatter, "    {} {connector} {} [{}]", reference.source().index(), reference.target().index(), listed(attributes))
-        })?;
+        edges.iter().try_for_each(|(reference, attributes)| writeln!(formatter, "    {} {connector} {} [{}]", reference.source().index(), reference.target().index(), listed(attributes)))?;
         formatter.write_str("}\n")
     }))
 }

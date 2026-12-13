@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of macOS interface map observation and pairing, and of the node:ffi crossings into libSystem and the Swift DarwinExports",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@rasm/darwin": "workspace:*",
         "@rasm/macos-automation": "workspace:*",

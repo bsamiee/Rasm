@@ -20,7 +20,6 @@ namespace {
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Step;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -55,16 +54,14 @@ auto radii_of(const Compute_harness& harness, Extent extent, float radius) -> st
             .transform([&](const auto& held) {
                 const auto& [settings, origin, radii, minimum, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> source) {
-                    return std::vector<Step>{
-                        Dispatch{
-                            .entry = "bokeh_gather",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = radii}, {.index = 3, .texture = minimum}},
-                        },
+                    return Dispatch{
+                        .entry = "bokeh_gather",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
+                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = radii}, {.index = 3, .texture = minimum}},
                     };
                 };
-                return Workload{.frames = {frame(first), frame(second)}, .output = output, .bytes = extent.pixels() * (texel_bytes * 2U + sizeof(float)), .complexity = extent.pixels()};
+                return Workload{.frames = {{frame(first)}, {frame(second)}}, .output = output, .bytes = extent.pixels() * (texel_bytes * 2U + sizeof(float)), .complexity = extent.pixels()};
             });
     });
 }

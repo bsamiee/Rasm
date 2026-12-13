@@ -6,7 +6,7 @@ import { Face } from '#/font/face';
 import { ShapedText } from '#/shaping/shaped-text';
 import { ParagraphStyle } from '#/style/paragraph';
 import { BidiInfo } from '#/text/bidi';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -18,7 +18,7 @@ const Run = Schema.Union([
 ]).pipe(Schema.toTaggedUnion('_tag'));
 class Line extends Schema.Class<Line, { readonly brand: unique symbol }>('Line')({
     runs: Schema.NonEmptyArray(Run),
-    direction: Direction,
+    direction: TextDirection,
     ...Struct.Record(['offset', 'slack', 'ascent', 'descent', 'overflow'], Schema.Finite),
     ratio: Schema.OptionFromOptionalKey(Schema.Finite),
     ...Struct.Record(['hyphenated', 'overfull'], Schema.Boolean),

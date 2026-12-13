@@ -5,7 +5,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

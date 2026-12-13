@@ -6,7 +6,7 @@ from functools import partial
 from itertools import groupby
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, snd, Some
 from expression.extra.result import catch
 import msgspec
 
@@ -15,7 +15,7 @@ from rasm.records import accumulated, Fault, Outcome, Owner, paired, Reason, rev
 from .._lifecycle.reports import Refusal
 from .descriptors import converted_value, Descriptor, sequenced, Value, written
 from .paths import Native, NativeOwner, rna, RnaPath, Struct, struct_at
-from .snapshots import Applied, applied_tree, Capture, referenced
+from .snapshots import Applied, applied_tree, Capture, is_compound, referenced
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -74,7 +74,7 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
                 ),
             )
             writes = tuple(
-                (struct, (applied_tree(struct, value, lambda _, row: row[1]) if isinstance(value, Tree) else Applied.reported((*key, *name), written(struct, name, value))).outcome)
+                (struct, (applied_tree(struct, value, snd) if is_compound(value) else Applied.reported((*key, *name), written(struct, name, value))).outcome)
                 for key, struct, _, (name, value) in sequenced(
                     (edit.key, struct, descriptor, (name, value))
                     for edit in revert(current, transfer(before, after))
@@ -110,7 +110,7 @@ def native(owner: Native, selection: Option[tuple[Descriptor, ...]] = NOTHING, p
     )
 
 
-def _native_read(owner: Native, descriptor: Descriptor, struct: Native, _enclosing: frozenset[tuple[int, str]], compound: Option[NativeTree]) -> Option[NativeValue]:
+def _native_read(owner: Native, descriptor: Descriptor, struct: Native, compound: Option[NativeTree]) -> Option[NativeValue]:
     """Reads one member for restoration under owner: compounds walked whole, pointers held, values as read, an enum matching no item left out."""
     match descriptor.prop, compound.default_with(lambda: descriptor.live(struct)):
         case bpy.types.EnumProperty(is_enum_flag=False), "":
@@ -128,8 +128,8 @@ def persisted(tree: NativeTree) -> Outcome[_StoredTree]:
     def member(row: NativeValue) -> Outcome[tuple[tuple[object, RnaPath], object]]:
         target, value = row
         match target[0], value:
-            case bpy.types.ID(), Tree() as compound:
-                return persisted(compound).map(lambda held: (target, held))
+            case bpy.types.ID(), _ if is_compound(value):
+                return persisted(value).map(lambda held: (target, held))
             case bpy.types.ID(), bpy.types.bpy_struct() as struct if not isinstance(struct, bpy.types.ID):
                 return Error(Fault.of(Reason.OUTSIDE, target, type(struct).__name__, member=bpy.types.ID))
             case bpy.types.ID(), _:

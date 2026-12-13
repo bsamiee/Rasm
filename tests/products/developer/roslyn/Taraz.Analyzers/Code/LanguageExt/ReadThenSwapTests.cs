@@ -18,6 +18,16 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnaly
             internal readonly Atom<int> State = Atom(0);
         }
 
+        internal class Cells {
+            internal virtual Atom<int> Active { get; } = Atom(0);
+        }
+
+        internal sealed class RotatingCells(Atom<int> current, Atom<int> next) : Cells {
+            private int reads;
+
+            internal override Atom<int> Active => ++reads == 1 ? current : next;
+        }
+
         internal static class Counters {
             internal static void Increment(Cell cell) {
                 int observed = cell.State.Value;
@@ -39,6 +49,11 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnaly
                 target.State.Swap(_ => observed);
             }
 
+            internal static void Transfer(Cells cells) {
+                int observed = cells.Active.Value;
+                cells.Active.Swap(_ => observed);
+            }
+
             internal static void Replaced(Cell cell, Cell replacement) {
                 int observed = cell.State.Value;
                 cell = replacement;
@@ -55,9 +70,18 @@ public sealed class ReadThenSwapTests : CSharpAnalyzerVerifier<ReadThenSwapAnaly
                 int observed = state.Value;
                 return state.Swap(_ => observed + 1);
             });
+
+            internal static int ExternalToTransaction(Atom<int> state) => atomic(() => {
+                int observed = state.Value;
+                return {|#3:state.Swap(_ => observed + 1)|};
+            });
+
+            internal static int Converted(Atom<int> state) => {|#4:state.Swap(_ => (int)state + 1)|};
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("cell.State", "cell.State.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
         Diagnostic().WithLocation(1).WithArguments("state", "state.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
-        Diagnostic().WithLocation(2).WithArguments("cell.State", "alias.State.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations));
+        Diagnostic().WithLocation(2).WithArguments("cell.State", "alias.State.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
+        Diagnostic().WithLocation(3).WithArguments("state", "state.Value", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations),
+        Diagnostic().WithLocation(4).WithArguments("state", "(int)state", "Swap").WithOptions(DiagnosticOptions.IgnoreAdditionalLocations));
 }

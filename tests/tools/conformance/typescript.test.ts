@@ -17,6 +17,31 @@ const checked = reported(loaded.data.ruleModule, OPTIONS);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('typescript', () => {
+    it('retains a runtime include that happens to match every file on disk', async () => {
+        await expect(
+            checked({
+                projects: { app: { projectFiles: [] } },
+                files: {
+                    'libs/app/tsconfig.browser.json': { include: ['**/*.browser.ts'] },
+                    'libs/app/main.browser.ts': 'export const platform = "browser";',
+                },
+            }),
+        ).resolves.toStrictEqual([]);
+    });
+
+    it('requires source exports to resolve to files even when a same-named directory exists', async () => {
+        await expect(
+            checked({
+                projects: { app: { projectFiles: [] } },
+                files: {
+                    'libs/app/package.json': { name: '@test/app', description: 'Client package', type: 'module', exports: { './client': './client.ts', './entry': './entry.ts', './package.json': './package.json' } },
+                    'libs/app/client.ts/marker': '',
+                    'libs/app/entry.ts': '',
+                },
+            }),
+        ).resolves.toStrictEqual([{ sourceProject: 'app', file: 'libs/app/package.json', message: 'exports names missing file libs/app/client.ts' }]);
+    });
+
     it('reports unparseable configs and manifests, exclude defects, outDir package.json except when outDir equals root, and missing export files scoped to owning outputs', async () => {
         const expected = [
             { sourceProject: 'bad', file: 'libs/bad/tsconfig.json', message: matching(/^does not parse as a tsconfig/u) },

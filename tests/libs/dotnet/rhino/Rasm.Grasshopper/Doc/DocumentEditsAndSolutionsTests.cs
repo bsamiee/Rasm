@@ -5,7 +5,7 @@ using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
 using Rasm.Grasshopper.Tests.Components;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Doc;
@@ -39,11 +39,11 @@ public sealed class DocumentEditsAndSolutionsTests {
             from b in DocumentEdits.Add(document, new Relay { UserName = "target" })
             from wire in DocumentEdits.Connect(a, b, ActionList.Empty)
             let before = document.Undo.CentralUndoSequence.Count()
-            from failure in IO.liftVAsync(() => DocumentEdits.Commit(document, new VerbNoun("Rename", "Chain"),
+            from failure in IO.liftAsync(() => Session.RunSafeAsync(DocumentEdits.Commit(document, new VerbNoun("Rename", "Chain"),
                 actions => DocumentEdits.Rename(a, Side.Output, "edited", actions)
-                    >> IO.liftAsync(() => source.CancelAsync().ToUnit())).RunSafeAsync(source.Token))
+                    >> IO.liftAsync(() => source.CancelAsync().ToUnit())), source.Token))
             from restored in IO.lift(() => {
-                Assert.True(failure.RequireFailure().Single<Error>().IsCancellation);
+                Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
                 Assert.Equal(("source", "target", before), (a.UserName, b.UserName, document.Undo.CentralUndoSequence.Count()));
             })
             select unit).Bracket());

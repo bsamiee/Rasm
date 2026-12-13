@@ -4,7 +4,6 @@
         "noEmit": true,
         "types": ["node"]
     },
-    "include": ["**/*.ts", "package.json"],
     "references": [
         {
             "path": "../../../support/typescript"

@@ -24,7 +24,6 @@
 
     <ItemGroup Label="Rule Pages">
         <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
-        <Using Include="Taraz.Analyzers.RulePages" Static="true" />
         <AssemblyMetadata Include="Help" Value="$(RulePages)" />
     </ItemGroup>
 

@@ -5,7 +5,6 @@ from contextlib import redirect_stdout
 from io import StringIO
 from textwrap import dedent
 
-import pytest
 from refurb_taraz.defaults import ErrorRestatedDefault
 lazy from refurb.error import Error
 
@@ -140,6 +139,9 @@ CASES = frozendict(
             return local(width=80)
 
         reassigned()
+
+        def forwarded(options: dict[str, int]) -> int:
+            return plain(width=80, **options)
     """),
 )
 
@@ -153,7 +155,6 @@ def _ran(call: str, namespace: dict[str, object], /) -> tuple[object, str]:
     return value, printed.getvalue()
 
 
-@pytest.mark.parametrize("case", ["declared", "resolved", "wrapped"])
 def test_a_keyword_restating_the_literal_default_its_call_resolves_to_reports(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A function keyword and a struct field equal to their literal default report, through every declaration a call resolves to.
 
@@ -163,7 +164,6 @@ def test_a_keyword_restating_the_literal_default_its_call_resolves_to_reports(un
     assert unmatched[case] == ((), ())
 
 
-@pytest.mark.parametrize("case", ["declared", "resolved", "wrapped"])
 def test_omitting_a_reported_keyword_leaves_the_call_result_and_output_unchanged(findings: frozendict[str, tuple[Error, ...]], case: str) -> None:
     """Running the case, each reported call returns an equal value and prints the same text with its reported keyword omitted, so a callee, wrapper, or metaclass that observes the keyword shows the difference."""
     namespace: dict[str, object] = {}

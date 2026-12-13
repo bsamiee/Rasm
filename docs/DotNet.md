@@ -30,11 +30,11 @@ Files of the .NET workspace and the change each owns:
 |  [20]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}`     | Rhino host harness                                                    |
 |  [21]   | Hosted suite or benchmark folder `Directory.Build.props`       | Parent import, then harness import                                    |
 |  [22]   | Debugger fixture folder `Directory.Build.props`                | `Debug` configuration of debugger fixtures                            |
-|  [23]   | `libs/dotnet/rhino/Rasm.Rhino/buildTransitive/`                | Plug-in layout, icons, Yak manifest, `Rasm.Rhino.globalconfig`        |
+|  [23]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`          | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`  |
 |  [24]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`          | Grasshopper shell of plug-ins referencing it                          |
 |  [25]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`             | Metal library compile, embed, and `AnalyzeMetal`                      |
 |  [26]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/`        | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics     |
-|  [27]   | `libs/dotnet/rhino/Rasm.Rhino.Shells/`                         | Plug-in shell generator `Rasm.Rhino` packs under `analyzers/`         |
+|  [27]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`                   | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`   |
 |  [28]   | `products/developer/roslyn/Taraz.Analyzers/AnalyzerReleases.*` | Released and unreleased analyzer rules                                |
 |  [29]   | `<project>/<Name>.csproj`                                      | `Version`, `Description`, references, settings of one project         |
 |  [30]   | `<project>/packages.lock.json`                                 | Resolved package graph, written by restore alone                      |
@@ -45,7 +45,7 @@ Placement rules:
 - Folder settings go in that folder's `Directory.Build.props` or `.targets`, which imports its parent through `GetPathOfFileAbove` first
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
-- Root targets import `Rasm.Rhino` files for `RhinoHost`, `Rasm.Metal` targets for `EmbedMetalLibrary`, and `ClangSharp.targets` always
+- Root targets import `Rasm.RhinoCommon` files for `RhinoHost`, `Rasm.Metal` targets for `EmbedMetalLibrary`, and `ClangSharp.targets` always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
 - `NuGet.config` restores packages into `.cache/nuget/packages`, and `FetchedResource` downloads land in `.cache/dotnet/fetched/<sha256>`
@@ -78,6 +78,7 @@ Nix and NuGet ownership:
 - `RepoTargetFramework` code runs on its own release runtime, the major Rhino loads, in place of roll-forward to a major no Rhino user runs
 - Tools on `BundledNETCoreAppTargetFramework` (`MsbuildAnalyzer`, its suite, debugger fixtures) run on the newest SDK's runtime
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
+- The .NET 12 preview SDK imports `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` for macOS. Its `wasm-tools-net11` workload supplies the shared build targets from Microsoft's daily feed. Both Metal apps run on CoreCLR.
 - `flake.lock` is an input of the ClangSharp toolchain probe, and a Forge update regenerates bindings
 
 ## [03]-[MANIFESTS]
@@ -127,7 +128,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 
 | [INDEX] | [ITEM_OR_PROPERTY]                                    | [EFFECT]                                                                 |
 | :-----: | :---------------------------------------------------- | :----------------------------------------------------------------------- |
-|  [01]   | `RhinoHost`                                           | Imports `Rasm.Rhino` props and targets, Rhino SDK assets as compile-only |
+|  [01]   | `RhinoHost`                                           | Imports `Rasm.RhinoCommon` build files and compile-only Rhino SDK assets |
 |  [02]   | `PlugInId`                                            | Rhino plug-in GUID of a `.rhp` project                                   |
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`              |
 |  [04]   | `NeedsMacOSDeploymentTarget`                          | `SupportedOSPlatform` from xcconfig deployment target                    |
@@ -198,7 +199,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [25]   | `-check` and `-mt` on batched builds                             | Build executor  | BuildCheck rules, multithreaded MSBuild      |
 
 Facts the files cannot show:
-- `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.Rhino.globalconfig`)
+- `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
 
@@ -264,7 +265,7 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 
 Rhino host harness:
 - Harness kinds: in-process suite, in-process benchmark, and installed-app driver (`tests/e2e/rhino/`, `RhinoInProcess` false)
-- In-process projects get `RhinoCommon`, Rhino.Inside, `Rasm.Rhino`, and for suites `Rasm.Testing` from the harness
+- In-process projects get `RhinoCommon`, Rhino.Inside, `Rasm.RhinoCommon`, and for suites `Rasm.Testing` from the harness
 - Rhino.Inside boots the target framework form matching this OS, and on macOS in-process projects run on Rhino's bundled `dotnet`
 - In-process runs refuse output holding a copy of a Rhino assembly
 - Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc` on macOS, and `xcode-asan` from root targets
@@ -288,7 +289,7 @@ Other hosts and benchmarks:
 ## [07]-[PUBLISHING]
 
 Release projects state `Version` in their project file and are packable or publishable:
-- `libs/dotnet/` makes every library packable, `Taraz.Analyzers` packs itself and its code fixes, `Rasm.Rhino` packs `Rasm.Rhino.Shells`, and `products/apps/rhino/` makes plug-ins publishable
+- `libs/dotnet/` makes every library packable, `Taraz.Analyzers` packs itself and its code fixes, `Rasm.RhinoCommon` packs `Rasm.RhinoCommon.Shells`, and `products/apps/rhino/` makes plug-ins publishable
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
@@ -296,9 +297,9 @@ Release projects state `Version` in their project file and are packable or publi
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
-- Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.Rhino.targets` lists
+- Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
-- Plug-ins publish into a clean folder, `Rasm.Rhino.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
+- Plug-ins publish into a clean folder, `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
 
 Taraz.Analyzers:

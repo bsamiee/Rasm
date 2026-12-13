@@ -2,18 +2,8 @@ import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
 import { ColorError } from '@rasm/color/errors';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, ErrorReporter, Option, Result, Schema } from 'effect';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const numericCoords = (color: Color): readonly number[] => color.coords.map((value) => value ?? Number.NaN);
-
-const assertCoords = (actual: readonly (number | null)[], expected: readonly number[], { tolerance, label }: { readonly tolerance: number; readonly label: string }) => {
-    assert.strictEqual(actual.length, expected.length, label);
-    Array.zip(actual, expected).forEach(([got, want], channel) => {
-        assert.closeTo(got ?? Number.NaN, want, tolerance, `${label}[${channel}]`);
-    });
-};
+import { Effect, ErrorReporter, Option, Result, Schema } from 'effect';
+import { assertSamples } from '#/samples';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -24,10 +14,10 @@ describe('@rasm/color colorimetry', () => {
             const missingHue = yield* Effect.fromResult(Color.parse('oklch(65% 0.15 none)'));
             assert.strictEqual(missingHue.space, spaces.OKLCH);
             assert.isNull(missingHue.coords[2]);
-            assertCoords([missingHue.coords[0], missingHue.coords[1]], [0.65, 0.15], { tolerance: 1e-6, label: 'oklch' });
+            assertSamples([missingHue.coords[0], missingHue.coords[1]], [0.65, 0.15], { tolerance: 1e-6, label: 'oklch' });
 
             const carried = missingHue.mix(Color.of(spaces.OKLCH, [0.5, 0.1, 120]), { ratio: 0.5, space: spaces.OKLCH });
-            assertCoords([carried.coords[2]], [120], { tolerance: 1e-6, label: 'none hue carries forward partner hue' });
+            assertSamples([carried.coords[2]], [120], { tolerance: 1e-6, label: 'none hue carries forward partner hue' });
         }),
     );
 
@@ -45,13 +35,13 @@ describe('@rasm/color colorimetry', () => {
         const s = Color.of(spaces.sRGB, [0.75, 0.8, 0.6]);
 
         const hardLight = Color.blend([b, s], 'hard-light');
-        assertCoords(hardLight.coords, [0.875, 0.72, 0.36], { tolerance: 1e-6, label: 'W3C hard-light' });
+        assertSamples(hardLight.coords, [0.875, 0.72, 0.36], { tolerance: 1e-6, label: 'W3C hard-light' });
 
         const overlay = Color.blend([b, s], 'overlay');
-        assertCoords(overlay.coords, [0.875, 0.48, 0.24], { tolerance: 1e-6, label: 'W3C overlay' });
+        assertSamples(overlay.coords, [0.875, 0.48, 0.24], { tolerance: 1e-6, label: 'W3C overlay' });
 
         const swapped = Color.blend([s, b], 'hard-light');
-        assertCoords(overlay.coords, numericCoords(swapped), { tolerance: 1e-6, label: 'overlay(b,s) == hard-light(s,b)' });
+        assertSamples(overlay.coords, swapped.coords, { tolerance: 1e-6, label: 'overlay(b,s) == hard-light(s,b)' });
         assert.strictEqual(overlay.space, spaces.sRGB);
     });
 
@@ -74,14 +64,14 @@ describe('@rasm/color colorimetry', () => {
         assert.closeTo(d50White.chromaticity().xy[0], 0.3457, 1e-3);
         assert.closeTo(d65White.chromaticity().xy[0], 0.3127, 1e-3);
         const adapted = d50White.adapt(d50White, d65White);
-        assertCoords(adapted.to(spaces.XYZ_D65).coords, numericCoords(d65White.to(spaces.XYZ_D65)), { tolerance: 1e-4, label: 'Bradford D50->D65 white' });
+        assertSamples(adapted.to(spaces.XYZ_D65).coords, d65White.to(spaces.XYZ_D65).coords, { tolerance: 1e-4, label: 'Bradford D50->D65 white' });
     });
 
     it('uses D65 chromaticity for black rather than dividing by zero', () => {
         const blackChrom = Color.of(spaces.sRGB, [0, 0, 0]).chromaticity();
         assert.closeTo(blackChrom.xy[0], 0.3127, 1e-3, 'black chromaticity falls back to D65 x');
         assert.closeTo(blackChrom.xy[1], 0.329, 1e-3, 'black chromaticity falls back to D65 y');
-        assertCoords(blackChrom.uv, [0.1978, 0.4683], { tolerance: 1e-3, label: 'D65 uv' });
+        assertSamples(blackChrom.uv, [0.1978, 0.4683], { tolerance: 1e-3, label: 'D65 uv' });
     });
 
     it('composites translucent black over white before evaluating WCAG grades', () => {
@@ -91,7 +81,7 @@ describe('@rasm/color colorimetry', () => {
 
         const composited = semiBlack.compositeOver(white);
         assert.strictEqual(composited.alpha, 1);
-        assertCoords(composited.coords, [0.5, 0.5, 0.5], { tolerance: 1e-6, label: 'compositeOver sRGB' });
+        assertSamples(composited.coords, [0.5, 0.5, 0.5], { tolerance: 1e-6, label: 'compositeOver sRGB' });
 
         assert.closeTo(semiBlack.contrast(white, 'WCAG21'), 3.97665, 1e-4, 'WCAG analytical 0.5 gray over white');
         assert.closeTo(black.contrast(white, 'WCAG21'), 21, 1e-4, 'WCAG black on white');

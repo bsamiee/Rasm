@@ -1,3 +1,5 @@
+using System.Xml;
+using System.Xml.Linq;
 using BenchmarkDotNet.Attributes;
 using Microsoft.IO;
 using Rasm.Benchmarking;
@@ -56,6 +58,21 @@ public class CaptureBenchmarks {
         Pdf();
         ulong pdf = _stream.Digest(nameof(Pdf));
         Svg();
-        return (raster, pdf, _stream.Digest(nameof(Svg)));
+        return (raster, pdf, SvgDigest(_stream));
+    }
+
+    private static ulong SvgDigest(Stream stream) {
+        stream.Position = 0;
+        XElement svg = XElement.Load(stream);
+        DigestValidator.Require(nameof(Svg), svg.Name.LocalName is "svg" && svg.HasElements);
+        XAttribute[] definitions = [.. svg.Descendants(svg.Name.Namespace + "clipPath").Attributes("id")];
+        FrozenDictionary<string, (string Id, string Reference)> clips = definitions.Select(static clip => clip.Value).Distinct(StringComparer.Ordinal).Index()
+            .ToFrozenDictionary(static clip => $"url(#{clip.Item})", static clip => {
+                string id = "cl_" + XmlConvert.ToString(clip.Index);
+                return (id, $"url(#{id})");
+            }, StringComparer.Ordinal);
+        toSeq(definitions).Iter(clip => clip.Value = clips[$"url(#{clip.Value})"].Id);
+        toSeq(svg.DescendantsAndSelf().Attributes("clip-path")).Iter(clip => clip.Value = clips[clip.Value].Reference);
+        return DigestValidator.RequireNonZeroDigest(nameof(Svg), DigestValidator.HashSpan<char>(svg.ToString(SaveOptions.DisableFormatting)));
     }
 }

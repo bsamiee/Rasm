@@ -19,13 +19,13 @@ public sealed class NativeMemoryDiagnoser() : CaseDiagnoser(nameof(NativeMemoryD
 
     public static NativeMemoryDiagnoser Default { get; } = new();
 
-    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) =>
-        OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
+    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
+        => OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()
             ? new(typeof(NativeMemoryHandler), benchmarkCase.Descriptor.HasCategory(StableFootprint) ? StableFootprint : null)
             : default;
 
-    private protected override IEnumerable<Metric> Metrics(CaseReading reading) =>
-        reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
+    private protected override IEnumerable<Metric> Metrics(CaseReading reading)
+        => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
 
     private sealed record BytesDescriptor(string Id) : IMetricDescriptor {
         public string DisplayName => Id;
@@ -93,20 +93,26 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static long CommittedHeap() => GC.GetGCMemoryInfo(GCKind.FullBlocking).TotalCommittedBytes;
 
-    private static Fin<Unit> Reset() =>
-        OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
+    private static Fin<Unit> Reset()
+        => OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
         : Try.lift(fun(static () => File.WriteAllText(ClearRefs, ResetPeak))).Run();
 
-    private static Fin<Footprint> Sample() =>
-        OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
-        : Try.lift(static () => File.ReadLines(Status).Aggregate(new Footprint(0L, 0L), static (held, line) => line.Split(':', 2) switch {
-            ["VmRSS", var value] => held with { CurrentBytes = Kibibytes(value) },
-            ["VmHWM", var value] => held with { IntervalPeakBytes = Kibibytes(value) },
-            _ => held,
-        })).Run();
+    private static Fin<Footprint> Sample()
+        => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
+        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.AsSpan().IndexOf(':') switch {
+            < 0 => held,
+            var separator => line.AsSpan(0, separator) switch {
+                "VmRSS" => (Kibibytes(line.AsSpan(separator + 1)), held.Peak),
+                "VmHWM" => (held.Current, Kibibytes(line.AsSpan(separator + 1))),
+                _ => held,
+            },
+        }) switch {
+            (long current, long peak) => new Footprint(current, peak),
+            _ => throw new InvalidDataException($"Missing VmRSS or VmHWM in {Status}."),
+        }).Run();
 
-    private static long Kibibytes(string field) =>
-        field.AsSpan().Trim() is var quantity && quantity.EndsWith("kB", StringComparison.Ordinal)
+    private static long Kibibytes(ReadOnlySpan<char> field)
+        => field.Trim() is var quantity && quantity.EndsWith("kB", StringComparison.Ordinal)
             && long.TryParse(quantity[..^"kB".Length].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out long count)
             ? checked(count * Kibibyte)
             : throw new InvalidDataException($"Invalid process memory reading '{field}' in {Status}.");

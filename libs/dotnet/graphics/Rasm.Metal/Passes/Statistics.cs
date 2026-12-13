@@ -116,15 +116,17 @@ internal static class Statistics {
 
     // --- [REDUCTIONS]
 
-    private static IO<MPSTemporaryImage> Totaled(CommandScope scope, MPSImage values, Rectangle region)
-        => from rows in IO.lift(Fault.Unless(!region.IsEmpty, ImagingReason.NoSamples, region).Bind(_ => PixelExtent.Validated(Bounds.Width, region.Height)))
-           from column in scope.Scratch(rows)
-           from total in scope.Scratch(Bounds)
-           from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
-           from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
-           from across in scope.Encode(rowSum, values, column)
-           from down in scope.Encode(columnSum, column, total)
-           select total;
+    private static IO<MPSImage> Totaled(CommandScope scope, MPSImage values, Rectangle region)
+        => region is { Width: > 0, Height: > 0 }
+            ? from rows in IO.lift(PixelExtent.Validated(Bounds.Width, region.Height))
+              from column in scope.Scratch(rows)
+              from total in scope.Scratch(Bounds)
+              from rowSum in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { ClipRectSource = Clipped(region) })
+              from columnSum in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) { ClipRectSource = Clipped(new Rectangle(0, 0, 1, region.Height)) })
+              from across in scope.Encode(rowSum, values, column)
+              from down in scope.Encode(columnSum, column, total)
+              select (MPSImage)total
+            : IO.lift(PixelTable.Row(new Vector4[Bounds.Width])).Bind(scope.Table);
 
     private static IO<Unit> Tabled(CommandScope scope, Seq<(MPSImage Values, Rectangle Region)> parts, MPSImage destination)
         => parts.Map(static (part, index) => (part.Values, part.Region, Index: index))
@@ -166,21 +168,22 @@ internal static class Statistics {
             from ranked in Sorting.Ranked(target.Scope, ranks, target.Extent, levels, target.Destination)
             select ranked).Bracket();
 
-    private static IO<Unit> Meter(Target target, Metering meter, Gamut working) {
-        Rectangle window = meter.Window(target.Extent);
-        return (
-            from levels in target.Scratch
-            from bounds in target.Scope.Scratch(Bounds)
-            from weighted in target.Scratch
-            from sampled in target.Scope.Dispatch(Luminance(Region(window), working), levels, [target.Source])
-            from ranked in Sorting.Ranked(target.Scope, [meter.Low, meter.High], target.Extent, levels, bounds)
-            from metered in target.Scope.Dispatch(
-                new Metering_samples { center = Region(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), border = 1f - meter.Center, floor = FrameStatistic.Floor },
-                weighted, [levels, bounds])
-            from total in Totaled(target.Scope, weighted, window)
-            from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
-            select written).Bracket();
-    }
+    private static IO<Unit> Meter(Target target, Metering meter, Gamut working)
+        => meter.Window(target.Extent) switch {
+            { Width: > 0, Height: > 0 } window => (
+                from levels in target.Scratch
+                from bounds in target.Scope.Scratch(Bounds)
+                from weighted in target.Scratch
+                from sampled in target.Scope.Dispatch(Luminance(Region(window), working), levels, [target.Source])
+                from ranked in Sorting.Ranked(target.Scope, [meter.Low, meter.High], target.Extent, levels, bounds)
+                from metered in target.Scope.Dispatch(
+                    new Metering_samples { center = Region(Rectangle.Inflate(window, -window.Width / 4, -window.Height / 4)), border = 1f - meter.Center, floor = FrameStatistic.Floor },
+                    weighted, [levels, bounds])
+                from total in Totaled(target.Scope, weighted, window)
+                from written in target.Scope.Dispatch(new Statistic_texel { reduced = Reduction.mean }, target.Destination, [total])
+                select written).Bracket(),
+            var empty => IO.fail<Unit>(Fault.Of(ImagingReason.NoSamples, empty)),
+        };
 
     private static IO<Unit> Clip(Target target, Measurement.Clipping clipping)
         => (from below in target.Scratch

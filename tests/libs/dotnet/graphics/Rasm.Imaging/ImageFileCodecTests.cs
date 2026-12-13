@@ -53,6 +53,29 @@ public sealed class ImageFileCodecTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal(alpha ? 0.5f : 1f, readBack.View.Span[0, 1].W, tol);
     }
 
+    [Theory]
+    [InlineData(false, 0.5080784f, 0.7518271f, 1f)]
+    [InlineData(true, 0.75f, 1f, 1.3624619f)]
+    public async Task PngDecodesCicpReferenceWhiteAndPreservesHighlightsAndAlpha(bool hlg, float white, float peak, float expectedWhite) {
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelFrame frame = new(Point.Empty, extent, extent, block => {
+            Span<Vector4> pixels = MemoryMarshal.Cast<float, Vector4>(block);
+            pixels[0] = new(white, white, white, 0.375f);
+            pixels[1] = new(peak, peak, peak, 1f);
+        });
+        Transfer transfer = hlg ? Transfer.Hlg.High : Transfer.Pq.High;
+        string path = Path.Combine(_folder.FullName, hlg ? "hlg.png" : "pq.png");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Raster(frame, Some(new ColorEncoding(Gamut.Rec2020, transfer)), Alpha: true, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
+
+        PixelFrame decoded = await ImageFile.Read(path).RunAsync(cancellation);
+        Assert.Equal(extent, decoded.Extent);
+        Assert.InRange(Vector4.Distance(new(expectedWhite, expectedWhite, expectedWhite, 0.375f), decoded.View.Span[0, 0]), 0f, 2e-4f);
+        Assert.Equal(2.698716f, decoded.View.Span[0, 1].X, 2e-4f);
+    }
+
     // --- [JPEG]
 
     [Theory]

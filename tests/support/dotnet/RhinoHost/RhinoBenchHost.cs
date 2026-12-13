@@ -2,12 +2,12 @@ using System.Runtime.InteropServices;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
 using Rasm.Benchmarking;
-using Rasm.Rhino.Document.Files;
+using Rasm.RhinoCommon.Document.Files;
 using Rhino;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

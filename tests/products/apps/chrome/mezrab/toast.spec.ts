@@ -121,7 +121,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
         return ['--color-toast-background-prominent', '--color-toast-foreground'].map((token) => [...sheet.cssRules].flatMap((rule) => (rule instanceof CSSStyleRule ? [rule.style.getPropertyValue(token)] : [])).find((tone) => tone !== ''));
     });
     await theme.close();
-    await open('/themed', '<p>Themed</p>');
+    await open('/themed', '<p>Themed</p>', REFUSED);
 
     await extension.act(page);
 

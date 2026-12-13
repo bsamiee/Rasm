@@ -1,11 +1,13 @@
 import { Members } from '#/ast/members';
 import { Nodes } from '#/ast/nodes';
 import { Pipes } from '#/ast/pipes';
+import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const TRACERS = { NodeSdk: /^layer/u, OtelTracer: /^layer/u, Otlp: /^layer/u, OtlpTracer: /^layer/u, WebSdk: /^layer/u };
+const TRACERS = { OtelTracer: ['layer', 'layerGlobal', 'layerWithoutOtelTracer'], OtlpTracer: ['layer'] };
+const CONSOLE = { Logger: ['defaultLogger', 'consoleJson', 'consoleLogFmt', 'consolePretty', 'consolePrettyBrowser', 'consolePrettyTty', 'consoleStructured'] };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -13,14 +15,20 @@ const noDroppedTracerLogger = Rule.make(import.meta.url, {
     type: 'problem',
     description: 'Report a logger list that replaces the tracer logger of a traced program',
     messages: {
-        dropped: 'The list replaces every default logger, so spans lose their log events, add `Logger.tracerLogger` or pass `{ mergeWithExisting: true }`',
+        dropped: 'The composed layer replaces the tracer logger. Include `Logger.tracerLogger` or set `mergeWithExisting: true` to retain span log events',
     },
     check: {
         Program: (_, { sourceCode }) =>
-            Members.uses(sourceCode, { Logger: Members.uses(sourceCode, TRACERS).length > 0 ? ['layer'] : [] }).flatMap((member) => {
-                const step = Pipes.applied(sourceCode, member);
-                const subject = step?.subject;
-                return subject?.type === 'ArrayExpression' && !Nodes.isLiteral(Nodes.property(step?.rest[0], 'mergeWithExisting'), true) && !subject.elements.some((element) => Members.is(sourceCode, element, { Logger: ['tracerLogger'] })) ? [{ node: subject, messageId: 'dropped' }] : [];
+            Members.uses(sourceCode, { Layer: ['merge', 'mergeAll', 'provideMerge'] }).flatMap((member) => {
+                const pair = Pipes.applied(sourceCode, member);
+                const layers = pair === undefined ? [] : (Members.is(sourceCode, member, { Layer: ['provideMerge'] }) ? [...pair.rest, pair.subject] : [pair.subject, ...pair.rest]).map((layer) => Scopes.origin(sourceCode, layer));
+                const tracer = (layer: (typeof layers)[number]) => Members.is(sourceCode, Nodes.head(layer), TRACERS);
+                const provider = layers.findLast((layer) => !tracer(layer) && !Members.is(sourceCode, layer, { Layer: ['empty'] }));
+                const [list, options] = provider?.type === 'CallExpression' && Members.is(sourceCode, provider.callee, { Logger: ['layer'] }) ? provider.arguments : [];
+                const loggers = Scopes.origin(sourceCode, list, 'unescaped');
+                const merge = Scopes.property(sourceCode, options, 'mergeWithExisting');
+                const replaces = options === undefined || merge === null || Nodes.isLiteral(merge, false) || Scopes.isGlobal(sourceCode, options, 'undefined');
+                return list !== undefined && replaces && loggers?.type === 'ArrayExpression' && loggers.elements.every((entry) => Members.is(sourceCode, Nodes.head(Scopes.origin(sourceCode, entry)), CONSOLE)) && layers.some(tracer) ? [{ node: list, messageId: 'dropped' }] : [];
             }),
     },
 });

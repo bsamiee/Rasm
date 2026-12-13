@@ -9,7 +9,7 @@ from typing import Annotated, Final, get_args, override
 
 import bpy
 from expression import Ok, Some
-import numpy as np
+import numpy
 import OpenImageIO
 import PyOpenColorIO
 
@@ -151,7 +151,7 @@ def _copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcom
         def displayed(source: ImageFile) -> Outcome[None]:
             plane = file.display.map(lambda window: source.pixels[window.ybegin : window.yend, window.xbegin : window.xend]).default_value(source.pixels)
             return (
-                displayed_frame(identity, scene, np.repeat(plane, 3, axis=-1) if plane.shape[-1] == 1 else plane, source.colorspace, config)
+                displayed_frame(identity, scene, numpy.repeat(plane, 3, axis=-1) if plane.shape[-1] == 1 else plane, source.colorspace, config)
                 .bind(lambda shown: ImageFile(pixels=shown.pixels, colorspace=shown.colorspace, header=source.header).written(target, storage, identity.manifest.stamp, config))
                 .map(lambda _: None)
             )

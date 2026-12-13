@@ -194,9 +194,10 @@ template <typename Depth>
 
 // --- [DEPTH_RELIGHT]
 
-[[kernel]] void finishing_depth_relight(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+template <typename Depth>
+[[kernel]] void relight_depth(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    texture2d<float, access::sample> depth [[texture(2)]],
+    Depth depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> normal [[texture(3)]],
     metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
     const constant float4* const words [[buffer(0)]],
@@ -204,31 +205,19 @@ template <typename Depth>
     output.write(relit(source, depth, normal, albedo, words, id), id);
 }
 
-[[kernel]] void finishing_depth_relight_native(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    depth2d<float, access::sample> depth [[texture(2)]],
-    metal::texture2d<float, metal::access::read> normal [[texture(3)]],
-    metal::texture2d<float, metal::access::read> albedo [[texture(4)]],
-    const constant float4* const words [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    output.write(relit(source, depth, normal, albedo, words, id), id);
-}
+template [[host_name("finishing_depth_relight")]] [[kernel]] decltype(relight_depth<texture2d<float, access::sample>>) relight_depth<texture2d<float, access::sample>>;
+template [[host_name("finishing_depth_relight_native")]] [[kernel]] decltype(relight_depth<depth2d<float, access::sample>>) relight_depth<depth2d<float, access::sample>>;
 
 // --- [CAMERA_MOTION_BLUR]
 
-[[kernel]] void finishing_camera_velocity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    texture2d<float, access::sample> depth [[texture(1)]],
-    const constant float4* const words [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
+template <typename Depth>
+[[kernel]] void view_velocity(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], Depth depth [[texture(1)]], const constant float4* const words [[buffer(0)]], const uint2 id [[thread_position_in_grid]]) {
     output.write(camera_velocity(depth, words, id), id);
 }
 
-[[kernel]] void finishing_camera_velocity_native(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    depth2d<float, access::sample> depth [[texture(1)]],
-    const constant float4* const words [[buffer(0)]],
-    const uint2 id [[thread_position_in_grid]]) {
-    output.write(camera_velocity(depth, words, id), id);
-}
+template [[host_name("finishing_camera_velocity")]] [[kernel]] decltype(view_velocity<texture2d<float, access::sample>>) view_velocity<texture2d<float, access::sample>>;
+template [[host_name("finishing_camera_velocity_native")]] [[kernel]] decltype(view_velocity<depth2d<float, access::sample>>) view_velocity<depth2d<float, access::sample>>;
 
 [[kernel]] void finishing_camera_motion_max(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> motion [[texture(1)]], const uint2 id [[thread_position_in_grid]]) {

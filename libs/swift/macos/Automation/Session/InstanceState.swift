@@ -87,6 +87,15 @@ public struct SpaceSnapshot: Encodable, Hashable, Sendable {
         let report: Result<CrashReport, HostingError>?
 
         public var reportPending: Bool { report == nil && exit.producesReport != false }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs.exit == rhs.exit, lhs.report, rhs.report) {
+            case (true, .success(let first)?, .success(let second)?): first == second
+            case (true, .failure(let first)?, .failure(let second)?): first.reason.wireCase == second.reason.wireCase
+            case (true, nil, nil): true
+            default: false
+            }
+        }
     }
 
     // --- [CASES]

@@ -15,7 +15,9 @@ Catch-all arm or conditional dispatch over a smart enum or union, call generated
 
 ## [02]-[REFUSES]
 
-A switch that names a case of a Thinktecture smart enum or union uses its generated `Switch` in place of a catch-all arm. A chain of `is` or `as` tests dispatching different cases of the same bound value also uses `Switch`. A single case predicate or payload projection can use a pattern directly.
+Use generated `Switch` when a switch names a smart enum or union case and includes a catch-all arm. Use it for `is` or `as` chains that select different cases of the same value. Patterns still work for a single predicate or projection.
+
+Taraz recognizes renamed ad hoc union members and generic cases. Repeated reads of a generated member count as one value only when they refer to the same receiver.
 
 ## [03]-[MESSAGE]
 

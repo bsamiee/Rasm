@@ -56,6 +56,18 @@ public sealed class ClfTests {
         });
     }
 
+    [Theory]
+    [InlineData("14i", "32f")]
+    [InlineData("32f", "32F")]
+    public void ClfRejectsUnsupportedAndMiscasedBitDepths(string input, string output)
+        => Expect.FailedReason(LutFormat.Clf.Decode(System.Text.Encoding.UTF8.GetBytes($"""
+            <ProcessList id="bit-depth" compCLFversion="3">
+                <Matrix inBitDepth="{input}" outBitDepth="{output}">
+                    <Array dim="3 3">1 0 0 0 1 0 0 0 1</Array>
+                </Matrix>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
+
     // --- [WRITING]
 
     [Fact]

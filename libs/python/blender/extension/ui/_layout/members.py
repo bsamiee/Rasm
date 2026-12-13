@@ -146,16 +146,17 @@ def marked(setting: Descriptor, owners: tuple[Struct, ...], /) -> Outcome[Option
 def resolved_at(member: Member[type[Struct]] | ResolvedMember, holder: Struct, context: bpy.types.Context, /) -> Outcome[Option[tuple[Descriptor, At]]]:
     """Returns metadata and owner from one reach, nothing for an absent root or owner, or faults from resolving metadata."""
     match member:
-        case Member(reach=Some(reach)):
+        case ResolvedMember():
+            return Ok(member.at(holder, context).map(lambda at: (member.descriptor, at)))
+        case _ if isinstance(member.reach, Some):
             return (
-                reach(context)
+                member.reach
+                .value(context)
                 .map(lambda root: member.resolved(root=Some(root)).map(lambda found: found.descriptor.owner_of(root).map(lambda owner: (found.descriptor, (owner, found.descriptor.prop.identifier)))))
                 .default_value(Ok(NOTHING))
             )
-        case Member():
+        case _:
             return member.resolved().bind(lambda found: resolved_at(found, holder, context))
-        case ResolvedMember():
-            return Ok(member.at(holder, context).map(lambda at: (member.descriptor, at)))
 
 
 def bound(

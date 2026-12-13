@@ -4,7 +4,7 @@ import { Command, type Component, UiAtom, UiSchema, Validation, type View } from
 import { BrowserHost, Html } from 'effect/ui/html';
 import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, ToasterRelay } from 'effect/ui/kit';
 import { BoundedCache } from '#/cache';
-import { Field } from '#/form/field';
+import { FormField } from '#/form/field';
 import { Messages } from '#/messages';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ class Prompt extends Command.Service<Prompt>()('@rasm/web-ui/overlay/host/Prompt
                 onEmit: { Submitted: () => Prompt.#Message.Submitted() },
                 view: (form) =>
                     form.root(h.form).children(
-                        Field.Parts(h, {
+                        FormField.Parts(h, {
                             key: 'value',
                             props: { label, filled: fieldValidationProps(field).filled, errors: Predicate.isTagged(field, 'Invalid') ? field.errors : [] },
                             view: (p) =>
@@ -264,24 +264,23 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
 
 const compilePattern = BoundedCache.make(REGEX_CACHE_LIMIT, (flags: string) => BoundedCache.make(REGEX_CACHE_LIMIT, (source: string) => Result.getSuccess(Result.try(() => new RegExp(source, flags)))));
 
-const promptValidator = Function.memoize(({ required, minLength, maxLength, pattern }: (typeof PromptProps)['Type']) => {
-    const r = Validation.Rule;
-    return Validation.make({
+const promptValidator = Function.memoize(({ required, minLength, maxLength, pattern }: (typeof PromptProps)['Type']) =>
+    Validation.make({
         value: {
             required,
             rules: [
-                ...Array.fromNullishOr(minLength).map((m) => r.minLength(m.length, m.message)),
-                ...Array.fromNullishOr(maxLength).map((m) => r.maxLength(m.length, m.message)),
+                ...Array.fromNullishOr(minLength).map(({ length, message }) => Validation.Rule.minLength(length, message)),
+                ...Array.fromNullishOr(maxLength).map(({ length, message }) => Validation.Rule.maxLength(length, message)),
                 ...Array.fromNullishOr(pattern).flatMap((p) =>
                     compilePattern(p.flags ?? 'u')(p.source).pipe(
-                        Option.map((compiled) => r.pattern(compiled, p.message)),
+                        Option.map((compiled) => Validation.Rule.pattern(compiled, p.message)),
                         Option.toArray,
                     ),
                 ),
             ],
         },
-    });
-});
+    }),
+);
 
 const actionsRow = <M>(h: Html.H<M>, o: { readonly reject: string; readonly onReject: M; readonly accept: string; readonly onAccept?: M | undefined; readonly destructive?: boolean | undefined }) =>
     h.div

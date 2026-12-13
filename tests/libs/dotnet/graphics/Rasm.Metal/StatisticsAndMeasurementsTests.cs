@@ -62,7 +62,44 @@ public sealed class StatisticsAndMeasurementsTests {
         MetalTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
+    [TestMethod]
+    [DataRow(0.51f, 1f)]
+    [DataRow(1f, 0.51f)]
+    public void MeteringRejectsAWindowThatRoundsToNoTexels(float right, float bottom) {
+        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+        PixelPass data = MetalTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
+        Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
+
+        MetalTests.AssertFailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+    }
+
+    [TestMethod]
+    public void MeteringReadsOneTexelAtAnOffset() {
+        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+        PixelPass data = MetalTests.Data([.. Enumerable.Range(0, 64).Select(static index => index is 36 ? new Vector4(0.36f, 0.36f, 0.36f, 1f) : Vector4.One)], extent).Opaque;
+        Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(0.625f)).ThrowIfFail();
+
+        MeasuredValue.Stops measured = Assert.IsInstanceOfType<MeasuredValue.Stops>(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).Run());
+        Assert.AreEqual(-1f, measured.Value, 1e-4f);
+    }
+
     // --- [SCOPES_PALETTE_LIGHTING_PATCHES]
+
+    [TestMethod]
+    [DataRow(1, 1)]
+    [DataRow(1, 4)]
+    [DataRow(4, 1)]
+    public void LightingHandlesEmptyDirectionalPartitions(int width, int height) {
+        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
+        Vector4 gray = new(0.36f, 0.36f, 0.36f, 1f);
+        PixelPass data = MetalTests.Data([.. Enumerable.Repeat(gray, width * height)], extent).Opaque;
+
+        MeasuredValue.Lighting lighting = Assert.IsInstanceOfType<MeasuredValue.Lighting>(PassEncoder.Measure(data, new Measurement.Lighting(Gamut.StandardRgb, extent, 1)).Run());
+        Assert.AreEqual(gray.X, lighting.MeanLuminance, 1e-4f);
+        Assert.AreEqual(0f, lighting.Direction.Length(), 1e-4f);
+        Assert.AreEqual(-1f, lighting.MeteredExposure, 1e-4f);
+        Assert.IsFalse(lighting.Backlit);
+    }
 
     [TestMethod]
     public void ScopesPaletteLightingAndChartPatchesMatchGroundTruth() {

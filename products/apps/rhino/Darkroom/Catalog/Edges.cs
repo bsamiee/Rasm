@@ -84,7 +84,7 @@ internal sealed record EdgeDetect(
 internal sealed record ContourStroke(ShortSideLength Width, Unicolour Color) {
     public static ContourStroke Default { get; } = new(ShortSideLength.Create(3f / ReferenceFrame.Height), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d));
 
-    public Option<Length> World { get; init; }
+    public Option<UnitsNet.Length> World { get; init; }
 }
 
 internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStroke Outer, float Alignment, ContourStroke Inner, Seq<RampStop> TaperRamp, BlendingMode Mode)
@@ -101,7 +101,7 @@ internal sealed record GeometryOutline(float Step, Angle CreaseAngle, ContourStr
     public Option<LineClass> Crease { get; init; }
     public Option<LineClass> Object { get; init; }
     public Option<LineClass> Material { get; init; }
-    public Option<Length> TaperNear { get; init; }
+    public Option<UnitsNet.Length> TaperNear { get; init; }
 
     public Option<Unicolour> Paper { get; init; }
 

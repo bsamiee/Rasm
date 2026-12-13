@@ -18,6 +18,43 @@ const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.ma
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace', () => {
+    it('reports schema errors in release configuration alongside other findings', async () => {
+        await expect(
+            checked({
+                files: { 'nx.json': { release: null } },
+                projects: { lib: { tags: ['unregistered'] } },
+            }),
+        ).resolves.toStrictEqual([
+            { file: 'nx.json', message: matching(/^nx\.json\/release /u) },
+            { sourceProject: 'lib', message: 'carries unapproved tag unregistered, use an allowed tag or project metadata instead' },
+        ]);
+    });
+
+    it('reports an invalid collection entry and a directory in place of an executor schema', async () => {
+        const file = 'libs/plugin/executors.json';
+        const violations = await checked({
+            projects: { plugin: { tags: ['release'] } },
+            files: {
+                'nx.json': { release: { projects: ['tag:release'] } },
+                'libs/plugin/package.json': { executors: './executors.json' },
+                [file]: {
+                    executors: {
+                        invalid: { implementation: './run' },
+                        directory: { implementation: './run', schema: './directory.json' },
+                        valid: { implementation: './run', schema: './schema.json' },
+                    },
+                },
+                'libs/plugin/directory.json/marker': '',
+                'libs/plugin/schema.json': {},
+            },
+        });
+
+        expect(violations).toStrictEqual([
+            { sourceProject: 'plugin', file, message: matching(/^entry "invalid" has invalid options/u) },
+            { sourceProject: 'plugin', file, message: 'entry "directory" names missing schema libs/plugin/directory.json' },
+        ]);
+    });
+
     it('accepts valid settings, aligned nx migration group, allowlisted tags, valid metadata, existing plugin collections, and selected release projects', async () => {
         await expect(
             checked({

@@ -1,6 +1,6 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Choice } from '@rasm/web-ui/form/choice';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import { Array, Match, Option, Record, Schema, String, Struct } from 'effect';
 import type { View } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -145,7 +145,7 @@ const PlacementFields = <Msg, R = never>(
         .attr('data-stack', 'xs')
         .children(
             h.span.class('caption').children(value.asset.name),
-            Field(h, {
+            FormField(h, {
                 key: `${prefix}-caption`,
                 props: { label: 'Caption', value: value.caption ?? '' },
                 onEmit: {
@@ -157,7 +157,7 @@ const PlacementFields = <Msg, R = never>(
                 },
             }),
             specific,
-            Field(h, {
+            FormField(h, {
                 key: `${prefix}-alt`,
                 props: { label: 'Accessible description', placeholder: 'What image or sheet conveys', value: value.alt ?? '' },
                 onEmit: {
@@ -168,7 +168,7 @@ const PlacementFields = <Msg, R = never>(
                     Left: () => undefined,
                 },
             }),
-            Field(h, {
+            FormField(h, {
                 key: `${prefix}-description`,
                 props: { label: Labels.descriptionLabel(value), type: 'textarea', value: value.description ?? '' },
                 onEmit: {

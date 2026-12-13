@@ -6,7 +6,7 @@ Reports functions and methods that repeat the body and signature of another func
 
 Repeated bodies drift apart once one copy changes, and each copy adds code to read and test.
 
-Equal source spellings can refer to different declarations. The comparison resolves each name and keeps arithmetic with order-sensitive operands apart.
+Resolved declarations keep different qualifications and renamed bindings comparable. Evaluation order stays part of the comparison.
 
 ## [02]-[REWRITE]
 

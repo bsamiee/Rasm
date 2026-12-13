@@ -15,7 +15,6 @@
         "stylelint-plugin"
     ],
     "homepage": "https://github.com/bsamiee/Rasm/tree/main/products/developer/stylelint/taraz",
-    "license": "MIT",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/bsamiee/Rasm.git",
@@ -36,18 +35,6 @@
         ".": "./plugin.ts",
         "./theme-loader": "./theme-loader.ts",
         "./package.json": "./package.json"
-    },
-    "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js",
-            "#/*.json": "./*.json"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./theme-loader": "./dist/theme-loader.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public"
     },
     "dependencies": {
         "@csstools/cascade-layer-name-parser": "catalog:",
@@ -71,8 +58,5 @@
     "peerDependencies": {
         "postcss": "catalog:peers",
         "stylelint": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     }
 }

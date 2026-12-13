@@ -9,12 +9,12 @@ import { noGrowingArrayInReduce } from '#/rules/collections/no-growing-array-in-
 import { noJoinedKey } from '#/rules/collections/no-joined-key';
 import { noRangeByLastIndex } from '#/rules/collections/no-range-by-last-index';
 import { noTwoPassArray } from '#/rules/collections/no-two-pass-array';
+import { noDiscardedBranch } from '#/rules/control-flow/no-discarded-branch';
 import { noGuardedUnwrap } from '#/rules/control-flow/no-guarded-unwrap';
 import { noImmediatelyInvokedFunction } from '#/rules/control-flow/no-immediately-invoked-function';
 import { noImperative } from '#/rules/control-flow/no-imperative';
 import { noLiftedCondition } from '#/rules/control-flow/no-lifted-condition';
 import { noLocalArrayMutation } from '#/rules/control-flow/no-local-array-mutation';
-import { preferIfStatement } from '#/rules/control-flow/prefer-if-statement';
 import { preferUndefinedOr } from '#/rules/control-flow/prefer-undefined-or';
 import { noDroppedTracerLogger } from '#/rules/effects/no-dropped-tracer-logger';
 import { noEagerAcquire } from '#/rules/effects/no-eager-acquire';
@@ -30,6 +30,7 @@ import { noProjectionGenerator } from '#/rules/effects/no-projection-generator';
 import { noPromiseInCallback } from '#/rules/effects/no-promise-in-callback';
 import { noRunOutsideProgram } from '#/rules/effects/no-run-outside-program';
 import { noSingleReadCache } from '#/rules/effects/no-single-read-cache';
+import { noTaggedEnumCopy } from '#/rules/effects/no-tagged-enum-copy';
 import { noUntracedTrailingStep } from '#/rules/effects/no-untraced-trailing-step';
 import { requireAbortSignal } from '#/rules/effects/require-abort-signal';
 import { noForwardedMember } from '#/rules/modules/no-forwarded-member';
@@ -38,6 +39,7 @@ import { singleExport } from '#/rules/modules/single-export';
 import { errorClassName } from '#/rules/schemas/error-class-name';
 import { noCatchAllBeforeUnionMember } from '#/rules/schemas/no-catch-all-before-union-member';
 import { noRedundantSchemaType } from '#/rules/schemas/no-redundant-schema-type';
+import { preferSchemaTag } from '#/rules/schemas/prefer-schema-tag';
 import { noAssertedRowType } from '#/rules/types/no-asserted-row-type';
 import { noReadonlyWrapper } from '#/rules/types/no-readonly-wrapper';
 import { noUncheckedTypePredicate } from '#/rules/types/no-unchecked-type-predicate';
@@ -60,12 +62,12 @@ const plugin = {
         noJoinedKey,
         noRangeByLastIndex,
         noTwoPassArray,
+        noDiscardedBranch,
         noGuardedUnwrap,
         noImmediatelyInvokedFunction,
         noImperative,
         noLiftedCondition,
         noLocalArrayMutation,
-        preferIfStatement,
         preferUndefinedOr,
         noDroppedTracerLogger,
         noEagerAcquire,
@@ -81,6 +83,7 @@ const plugin = {
         noProjectionGenerator,
         noRunOutsideProgram,
         noSingleReadCache,
+        noTaggedEnumCopy,
         noUntracedTrailingStep,
         requireAbortSignal,
         noForwardedMember,
@@ -89,6 +92,7 @@ const plugin = {
         errorClassName,
         noCatchAllBeforeUnionMember,
         noRedundantSchemaType,
+        preferSchemaTag,
         noAssertedRowType,
         noReadonlyWrapper,
         noUncheckedTypePredicate,

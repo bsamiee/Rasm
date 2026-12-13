@@ -9,6 +9,7 @@
 #include <format>
 #include <memory>
 #include <utility>
+#include <variant>
 
 #include "bench/oracle.hpp"
 
@@ -16,7 +17,6 @@ namespace rasm::bench {
 
 namespace {
 
-using test::metal::Command;
 using test::metal::Compute_harness;
 using test::metal::Copy;
 using test::metal::Gpu_interval;
@@ -42,16 +42,15 @@ static_assert([] {
     return original != prefix && original != digest_bytes(bytes);
 }());
 
-auto digest_of(const Compute_harness& harness, const Gpu_case::Output& output) -> std::expected<std::uint64_t, std::string> {
+auto digest_of(const Compute_harness& harness, const std::variant<id<MTLBuffer>, id<MTLTexture>>& output) -> std::expected<std::uint64_t, std::string> {
     const test::metal::Overloaded digest{
         [&harness](id<MTLBuffer> buffer) -> std::expected<std::uint64_t, std::string> {
             return buffer != nil && buffer.device == harness.device() && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0
                        ? std::expected<std::uint64_t, std::string>{digest_bytes(test::metal::buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)))}
                        : std::expected<std::uint64_t, std::string>{std::unexpect, "Expected a shared GPU output buffer on the dispatch device"};
         },
-        [&harness](id<MTLTexture> texture) {
-            return harness.read_texture<std::byte>(texture, texture.pixelFormat).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest_bytes(bytes); });
-        },
+        [&harness](
+            id<MTLTexture> texture) { return harness.read_texture<std::byte>(texture).transform_error(described).transform([](const std::vector<std::byte>& bytes) { return digest_bytes(bytes); }); },
     };
     return output.visit(digest);
 }
@@ -67,36 +66,36 @@ auto registry_number(io_registry_entry_t entry, CFStringRef key) -> std::optiona
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-auto Gpu_case::open(const Compute_harness& harness, std::span<const std::vector<test::metal::Step>> frames, Output output) -> std::expected<Gpu_case, std::string> {
-    return test::metal::collected(frames | std::views::transform([&harness](const std::vector<test::metal::Step>& frame) { return harness.compile(frame); }))
-        .transform_error(described)
-        .and_then([&](std::vector<std::vector<Command>> compiled) {
-            const test::metal::Overloaded copied_source{
-                [](const Copy& copy, id<MTLBuffer> buffer) { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : static_cast<id<MTLBuffer>>(nil); },
-                [](const auto&, id<MTLBuffer>) { return static_cast<id<MTLBuffer>>(nil); },
-                [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); },
-            };
-            return test::metal::collected(compiled | std::views::transform([&](const std::vector<Command>& frame) {
-                const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
-                return source != nil ? digest_of(harness, Output{source})
-                                     : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
-                                           return digest_of(harness, output);
-                                       });
-            })).and_then([&](std::vector<std::uint64_t> expected) -> std::expected<Gpu_case, std::string> {
-                auto ordered = expected;
-                std::ranges::sort(ordered);
-                return expected.size() >= 2U && std::ranges::adjacent_find(ordered) == ordered.end()
-                           ? std::expected<Gpu_case, std::string>{Gpu_case{harness, std::move(compiled), std::move(output), std::move(expected)}}
-                           : std::unexpected{std::string{"Alternating frames produced equal output digests, so a skipped dispatch would pass the oracle"}};
-            });
+auto Gpu_case::open(
+    const Compute_harness& harness, std::span<const std::vector<std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy>>> frames, std::variant<id<MTLBuffer>, id<MTLTexture>> output)
+    -> std::expected<Gpu_case, std::string> {
+    return test::metal::collected(frames | std::views::transform([&harness](const auto& frame) { return harness.compile(frame); })).transform_error(described).and_then([&](auto compiled) {
+        const test::metal::Overloaded copied_source{
+            [](const Copy& copy, id<MTLBuffer> buffer) { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : static_cast<id<MTLBuffer>>(nil); },
+            [](const auto&, id<MTLBuffer>) { return static_cast<id<MTLBuffer>>(nil); },
+            [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); },
+        };
+        return test::metal::collected(compiled | std::views::transform([&](const auto& frame) {
+            const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
+            return source != nil ? digest_of(harness, source)
+                                 : harness.commit(frame).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); }).transform_error(described).and_then([&](Gpu_interval) {
+                                       return digest_of(harness, output);
+                                   });
+        })).and_then([&](std::vector<std::uint64_t> expected) -> std::expected<Gpu_case, std::string> {
+            auto ordered = expected;
+            std::ranges::sort(ordered);
+            return expected.size() >= 2U && std::ranges::adjacent_find(ordered) == ordered.end()
+                       ? std::expected<Gpu_case, std::string>{Gpu_case{harness, std::move(compiled), std::move(output), std::move(expected)}}
+                       : std::unexpected{std::string{"Alternating frames produced equal output digests, so a skipped dispatch would pass the oracle"}};
         });
+    });
 }
 
 auto Gpu_case::schedule(std::size_t repeats) -> void {
     repeats_ = repeats;
     batches_ = std::views::indices(frames_.size()) | std::views::transform([this](std::size_t start) {
         return std::views::iota(start, start + repeats_)
-               | std::views::transform([this](std::size_t at) -> const std::vector<Command>& { return frames_[at % frames_.size()]; })
+               | std::views::transform([this](std::size_t at) -> const auto& { return frames_[at % frames_.size()]; })
                | std::views::join
                | std::ranges::to<std::vector>();
     }) | std::ranges::to<std::vector>();

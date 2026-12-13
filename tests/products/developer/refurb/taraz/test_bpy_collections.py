@@ -24,7 +24,7 @@ CASES = frozendict(
             return (
                 isinstance(item, bpy.types.ObjectModifiers),  # expect: TRZ105 `bpy.types.ObjectModifiers`
                 issubclass(type(item), bpy.types.ObjectModifiers),  # expect: TRZ105 `bpy.types.ObjectModifiers`
-                isinstance(item, (bpy.types.Object, (bpy.types.ObjectModifiers, bpy.types.bpy_prop_collection | bpy.types.ObjectModifiers))),  # expect: TRZ105 `bpy.types.ObjectModifiers`; TRZ105 `bpy.types.ObjectModifiers`
+                isinstance(item, (bpy.types.Object, (bpy.types.ObjectModifiers, bpy.types.bpy_prop_collection | bpy.types.ObjectModifiers))),  # expect: TRZ105 @46 `bpy.types.ObjectModifiers`; TRZ105 @105 `bpy.types.ObjectModifiers`
                 isinstance(item, Stack),  # expect: TRZ105 `bpy.types.ObjectModifiers`
                 isinstance(item, Kinds),  # expect: TRZ105 `bpy.types.ObjectModifiers`
             )
@@ -42,9 +42,9 @@ CASES = frozendict(
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")
-def test_a_type_test_naming_a_collection_struct_reports_where_its_owner_or_the_collection_base_passes(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]]) -> None:
+def test_a_type_test_naming_a_collection_struct_reports_where_its_owner_or_the_collection_base_passes(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """`isinstance`, `issubclass`, and a class pattern naming the collection struct report once per reference, inside nested tuples and `|` unions and through a class alias and a union alias, and the owning `Object` or the `bpy_prop_collection` base every collection value matches passes."""
-    assert unmatched["tested"] == ((), ())
+    assert unmatched[case] == ((), ())
 
 
 @pytest.mark.parametrize(

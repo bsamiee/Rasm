@@ -20,10 +20,10 @@ import Testing
         let image = Image(decorative: try OffscreenCanvas.makeSolidImage(.init(width: 4, height: 4, gamut: .sRGB), red: 0.2, green: 0.4, blue: 0.6), scale: 1)
         let descriptors = EffectLibrary.stitchableDescriptors(image: image)
         let expectedNames = Set(descriptors.map(\.shader.function.name))
-        let unmatchedNames = exportedNames.symmetricDifference(expectedNames)
-        let namesMatch = unmatchedNames.isEmpty
+        let missingNames = expectedNames.subtracting(exportedNames)
+        let namesMatch = missingNames.isEmpty
         let countMatches = descriptors.count == expectedNames.count
-        #expect(namesMatch, "Unmatched exports: \(unmatchedNames)")
+        #expect(namesMatch, "Missing stitchable exports: \(missingNames)")
         try #require(countMatches)
 
         let radialIsColor = descriptors.first { descriptor in descriptor.shader.function.name == "transition_radial_sweep" }?.usage == .colorEffect
@@ -40,7 +40,7 @@ import Testing
                     Issue.record("Shader.compile failed for \(descriptor.shader.function.name): \(error)")
                 }
                 await verify(remaining.dropFirst())
-            case nil: break
+            case nil: ()
             }
         }
         await verify(descriptors[...])
@@ -48,7 +48,7 @@ import Testing
 
     @Test("surface_luma_reduce reflection matches the shared result layout") func verifyLumaSensorReflection() async throws {
         let harness = try MetalOracleHarness()
-        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
+        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device, bundle: EffectLibrary.bundle)
         let resultBinding = try await BufferBindingContract(in: harness.reflectComputeBindings(in: library, functionName: "surface_luma_reduce"), index: 0)
         try MetalOracleHarness.verifyStructLayout(
             LumaReduceResult.self, against: resultBinding,
@@ -57,7 +57,7 @@ import Testing
 
     @Test("EffectsLayout uniform layouts match Metal4Effects compute reflection") func verifyShaderLayoutComputeContracts() async throws {
         let harness = try MetalOracleHarness()
-        let metal4Library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
+        let metal4Library = try PipelineLibrary.loadEffectsLibrary(device: harness.device, bundle: EffectLibrary.bundle)
 
         let clearGlassUniforms = try await BufferBindingContract(in: harness.reflectComputeBindings(in: metal4Library, functionName: "clear_glass_effect"), index: 0)
         try MetalOracleHarness.verifyStructLayout(

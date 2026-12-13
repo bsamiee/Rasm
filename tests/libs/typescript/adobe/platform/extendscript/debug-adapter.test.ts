@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
-import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { assert, layer } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
 import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
@@ -228,8 +228,8 @@ const makeSession = Effect.fnUntraced(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)), { excludeTestServices: true })('ExtendScriptDebugSession', (it) => {
-    it.effect(
+it.layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(layer)), { excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
+    suite.effect(
         'attaches to the selected engine, negotiates lines, sends conditional breakpoints, relays stops and inspects live frames',
         Effect.fnUntraced(function* () {
             const { control, request, event, open, calls, send, fs, path, folder } = yield* makeSession();
@@ -380,7 +380,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect.each([
+    suite.effect.each([
         { extension: 'jsx', source: 'var a = 1; var b = 2;\nthrow new Error("marked");', linesStartAt1: true, breakpoint: 2, hostLine: 2, expectedLine: 2, stopOnEntry: true, expectedPrefix: 'var a = 1; var b = 2;\nthrow new Error("marked");' },
         { extension: 'ts', source: 'const a: number = 1; const b = 2;\nthrow new Error("marked");', linesStartAt1: false, breakpoint: 1, hostLine: 3, expectedLine: 1, stopOnEntry: false, expectedPrefix: 'var a = 1;\nvar b = 2;' },
     ])(
@@ -429,7 +429,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect(
+    suite.effect(
         'returns an empty stack page when the requested start equals the total frame count',
         Effect.fnUntraced(function* () {
             const { control, request, event, open, calls } = yield* makeSession();
@@ -451,7 +451,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect.each([
+    suite.effect.each([
         { command: 'continue', hostCommand: 'continue', stop: 'breakpoint' },
         { command: 'next', hostCommand: 'stepover', stop: 'step' },
         { command: 'pause', hostCommand: 'break', stop: 'pause' },
@@ -480,7 +480,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect(
+    suite.effect(
         'relays a successful program completion on stdout before its zero exit and termination',
         Effect.fnUntraced(function* () {
             const { control, fs, path, folder, request, event, open, started } = yield* makeSession();
@@ -496,7 +496,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect(
+    suite.effect(
         'terminates an attached session if the engine disappears',
         Effect.fnUntraced(function* () {
             const { control, request, send, event, open } = yield* makeSession();
@@ -510,7 +510,7 @@ layer(Layer.effect(DebugHost, DebugHost.make).pipe(Layer.provide(nodeServices)),
         }),
     );
 
-    it.effect(
+    suite.effect(
         'halts a connected engine on terminateDebuggee instead of clearing breakpoints or continuing',
         Effect.fnUntraced(function* () {
             const { request, open, calls } = yield* makeSession();

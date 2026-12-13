@@ -102,7 +102,7 @@ public enum ImageThumbnail: Equatable, Sendable {
             default: ()
             }
             let options = [kCGImageDestinationPreserveGainMap: true] as CFDictionary
-            for index in indices {
+            try traverse(indices[...]) { index throws(RenderingError) in
                 try RenderingError.checkCancellation()
                 CGImageDestinationAddImageFromSource(destination, source, index, options)
             }

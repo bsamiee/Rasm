@@ -6,13 +6,11 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use itertools::Itertools as _;
 use nonempty_collections::NEVec;
-use petgraph::graphmap::DiGraphMap;
-use petgraph::visit::{Dfs, Visitable as _, Walker as _};
 use serde_json::value::Serializer;
 use validated::Validated;
 
 use crate::composition::{self, Subject};
-use crate::{Composed, DataType, Header, IfcError, Import, Layer, Model, Name, Node, Path, Schema, Value, ValueDescription, descend, schemas};
+use crate::{Composed, DataType, Header, IfcError, Import, Layer, Model, Name, Node, Path, Schema, Value, descend, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -118,7 +116,8 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
             let kept = iter::zip(held.into_iter().flatten(), listed.into_iter().flatten()).take_while(|((left, _), (right, _))| left == right).count();
             let moved = listed.into_iter().flatten().skip(kept).map(|(name, target)| (name.clone(), target.clone())).collect::<IndexMap<_, _>>();
             let cleared = moved.keys().filter(|name| held.is_some_and(|names| names.contains_key(*name))).map(|name| (name.clone(), None)).collect::<IndexMap<_, _>>();
-            let inherits = changed(held, listed).into_iter().filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept)).chain(moved).collect::<IndexMap<_, _>>();
+            let inherits =
+                changed(held, listed).into_iter().filter(|(name, _)| listed.and_then(|names| names.get_index_of(name)).is_none_or(|index| index < kept)).chain(moved).collect::<IndexMap<_, _>>();
             [Node { inherits: cleared, ..Node::new(path.clone()) }, Node { children, inherits, attributes, ..Node::new(path.clone()) }]
         })
         .filter(|node| !(node.children.is_empty() && node.inherits.is_empty() && node.attributes.is_empty()))
@@ -139,37 +138,36 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
     let shared = |model: &Model, child: &Arc<Composed>| descend(&model.heads, &child.path).is_some_and(|definition| Arc::ptr_eq(definition, child));
     let none = (IndexMap::<Box<str>, Arc<Value>>::new(), IndexMap::<Name, Arc<Composed>>::new());
     let none = &none;
-    gen move {
-        let mut pending = before
-            .heads
+    let mut pending = before
+        .heads
+        .keys()
+        .chain(after.heads.keys())
+        .unique()
+        .map(|head| (Path(NEVec::new(head.clone())), [before, after].map(|model| model.heads.get(head).map_or((&none.0, &none.1), |node| (&node.attributes, &node.children)))))
+        .collect::<Vec<_>>();
+    iter::from_fn(move || {
+        let (path, [(attributes, children), (revised, listed)]) = pending.pop()?;
+        let changed = attributes
             .keys()
-            .chain(after.heads.keys())
+            .chain(revised.keys())
             .unique()
-            .map(|head| (Path(NEVec::new(head.clone())), [before, after].map(|model| model.heads.get(head).map_or((&none.0, &none.1), |node| (&node.attributes, &node.children)))))
-            .collect::<Vec<_>>();
-        while let Some((path, [(attributes, children), (revised, listed)])) = pending.pop() {
-            let changed = attributes
-                .keys()
-                .chain(revised.keys())
-                .unique()
-                .filter(|id| attributes.get(*id) != revised.get(*id))
-                .map(|id| (id.clone(), revised.get(id).map(|value| Value::clone(value))))
-                .collect::<IndexMap<_, _>>();
-            let names = children.keys().chain(listed.keys()).unique().collect::<Vec<_>>();
-            let targets = names
-                .iter()
-                .filter_map(|&name| match (children.get(name), listed.get(name)) {
-                    (Some(left), Some(right)) if left.path == right.path => None,
-                    (_, right) => Some((name.clone(), right.map(|child| child.path.clone()))),
-                })
-                .collect::<IndexMap<_, _>>();
-            pending.extend(names.into_iter().filter_map(|name| {
-                let (left, right) = (children.get(name)?, listed.get(name)?);
-                (!(shared(before, left) && shared(after, right))).then(|| (path.child(name.clone()), [(&left.attributes, &left.children), (&right.attributes, &right.children)]))
-            }));
-            yield Node { children: targets, attributes: changed, ..Node::new(path) };
-        }
-    }
+            .filter(|id| attributes.get(*id) != revised.get(*id))
+            .map(|id| (id.clone(), revised.get(id).map(|value| Value::clone(value))))
+            .collect::<IndexMap<_, _>>();
+        let names = children.keys().chain(listed.keys()).unique().collect::<Vec<_>>();
+        let targets = names
+            .iter()
+            .filter_map(|&name| match (children.get(name), listed.get(name)) {
+                (Some(left), Some(right)) if left.path == right.path => None,
+                (_, right) => Some((name.clone(), right.map(|child| child.path.clone()))),
+            })
+            .collect::<IndexMap<_, _>>();
+        pending.extend(names.into_iter().filter_map(|name| {
+            let (left, right) = (children.get(name)?, listed.get(name)?);
+            (!(shared(before, left) && shared(after, right))).then(|| (path.child(name.clone()), [(&left.attributes, &left.children), (&right.attributes, &right.children)]))
+        }));
+        Some(Node { children: targets, attributes: changed, ..Node::new(path) })
+    })
     .filter(|node| !(node.children.is_empty() && node.attributes.is_empty()))
     .collect()
 }
@@ -190,21 +188,22 @@ fn owned(Node { path, children, inherits, attributes }: Node<&serde_json::Value>
 }
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
-    gen fn referenced(root: &ValueDescription) -> &str {
-        let mut pending = vec![root];
-        while let Some(description) = pending.pop() {
-            match &description.data_type {
-                DataType::Array { restrictions } => pending.push(&restrictions.value),
-                DataType::Object { restrictions } => pending.extend(restrictions.iter().flat_map(|restrictions| restrictions.values.values())),
-                DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => (),
-            }
-            for id in &description.inherits {
-                yield &**id;
-            }
-        }
-    }
-    let references = schemas.iter().flat_map(|(&id, schema)| referenced(&schema.value).map(move |named| (id, named))).collect::<DiGraphMap<&str, ()>>();
     let written = data.iter().flat_map(|node| node.attributes.iter().filter_map(|(id, value)| value.is_some().then_some(&**id)));
-    let reached = Dfs::from_parts(written.chain(restated).collect(), references.visit_map()).iter(&references).collect::<HashSet<_>>();
+    let reached = crate::reached(written.chain(restated), core::convert::identity, |id| {
+        schemas.get(id).into_iter().flat_map(|schema| {
+            let mut pending = vec![&schema.value];
+            iter::from_fn(move || {
+                let description = pending.pop()?;
+                match &description.data_type {
+                    DataType::Array { restrictions } => pending.push(&restrictions.value),
+                    DataType::Object { restrictions } => pending.extend(restrictions.iter().flat_map(|restrictions| restrictions.values.values())),
+                    DataType::Real { .. } | DataType::Boolean | DataType::Integer | DataType::String | DataType::DateTime | DataType::Enum { .. } | DataType::Reference | DataType::Blob => (),
+                }
+                Some(description.inherits.iter().map(Box::as_ref))
+            })
+            .flatten()
+        })
+    })
+    .collect::<HashSet<_>>();
     schemas.iter().filter(|&(id, _)| reached.contains(*id)).map(|(&id, &schema)| (Box::from(id), schema.clone())).collect()
 }

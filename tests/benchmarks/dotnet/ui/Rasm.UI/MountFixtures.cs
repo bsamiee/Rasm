@@ -1,5 +1,4 @@
 using System.Globalization;
-using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.UI.Controls.Primitives;
 using Rasm.UI.Hosting;
@@ -68,17 +67,4 @@ internal static class MountFixtures {
         => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan([.. mount.Scene.Order.Map(static layout => layout.Frame), .. mount.Output.Damage]));
 
     internal static ulong Digest(string label, SKPixmap pixels) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(pixels.GetPixelSpan()));
-
-    // --- [STREAMS]
-
-    extension(RecyclableMemoryStream stream) {
-        internal long Rewritten(Func<Stream, IO<Unit>> write) {
-            stream.Position = 0L;
-            stream.SetLength(0L);
-            write(stream).Run();
-            return stream.Length;
-        }
-
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
-    }
 }

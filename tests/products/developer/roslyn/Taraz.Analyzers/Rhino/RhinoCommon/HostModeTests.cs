@@ -40,6 +40,11 @@ public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeAnalyzer> {
                     Application.Instance.Invoke(action);
             }
 
+            internal static void UsesTheActualThreadButWrongDispatcher(Action action) {
+                if (!RhinoApp.IsOnMainThread)
+                    {|#2:RhinoApp.InvokeOnUiThread(action)|};
+            }
+
             internal static Action GatedCreation(Action work)
                 => RhinoApp.InvokeRequired ? () => Application.Instance.Invoke(work) : work;
 
@@ -47,7 +52,8 @@ public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeAnalyzer> {
         }
         """,
         Diagnostic("TRZ2024").WithLocation(0).WithArguments("Application.Invoke"),
-        Diagnostic("TRZ2024").WithLocation(1).WithArguments("RhinoApp.InvokeOnUiThread"));
+        Diagnostic("TRZ2024").WithLocation(1).WithArguments("RhinoApp.InvokeOnUiThread"),
+        Diagnostic("TRZ2024").WithLocation(2).WithArguments("RhinoApp.InvokeOnUiThread"));
 
     [Fact]
     public Task DistinguishesACompleteUnattendedGuardFromEitherModeAlone()
@@ -74,6 +80,16 @@ public sealed class HostModeTests : CSharpAnalyzerVerifier<HostModeAnalyzer> {
 
             internal static void Unattended(Dialog notice) {
                 if (RhinoApp.IsRunningHeadless || RhinoApp.IsRunningUnattended) return;
+                notice.ShowModal();
+            }
+
+            internal static void Combined(Dialog notice, bool useUnifiedGuard) {
+                if (RhinoApp.IsRunningHeadless) return;
+                if (useUnifiedGuard) {
+                    if (RhinoApp.IsRunningUnattended) return;
+                } else if (RhinoApp.IsRunningBatchMode) {
+                    return;
+                }
                 notice.ShowModal();
             }
 

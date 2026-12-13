@@ -1,12 +1,12 @@
 use core::cell::OnceCell;
 use core::range::Range;
-use core::{convert, iter};
+use core::{convert, iter, mem};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 
 use grib::codetables::grib2::Table4_4;
 use grib::def::grib2::table::{ScanningMode, StatisticalProcessType};
-use grib::def::grib2::template::param_set::{DateTime, EarthShape, EnsembleForecast, Grid as GeographicGrid, Rotation, Statistical, StatisticalProcess, TimeRange};
+use grib::def::grib2::template::param_set::{DateTime, EarthShape, EnsembleForecast, Grid, Rotation, Statistical, StatisticalProcess, TimeRange};
 use grib::def::grib2::template::{Template3_0, Template3_1, Template3_10, Template3_20, Template3_30, Template3_40, Template3_41, Template4_0, Template4_1, Template4_8, Template4_11};
 use grib::def::grib2::{GridDefinitionTemplate, ProductDefinitionTemplate};
 use grib::projection::{self, Lcc, LccParams, Merc, MercParams, Project, Stere, StereParams};
@@ -88,7 +88,7 @@ struct Cell {
     rotation: Option<Rotation2<f64>>,
 }
 
-struct Grid {
+struct SamplingGrid {
     sites: Vec<Option<Cell>>,
     indices: Vec<(usize, (usize, usize))>,
 }
@@ -110,7 +110,7 @@ where
     R: io::Read + io::Seek,
     I: IntoIterator<Item = R>,
 {
-    fn sampled<R>(cache: &OnceCell<Grid>, locations: &[(f64, f64)], message: SubMessage<'_, R>) -> Result<Vec<Reading>, Malformed>
+    fn sampled<R>(cache: &OnceCell<SamplingGrid>, locations: &[(f64, f64)], message: SubMessage<'_, R>) -> Result<Vec<Reading>, Malformed>
     where R: Grib2Read {
         let product = || -> Result<Option<Product>, Malformed> {
             const METEOROLOGY: u8 = 0;
@@ -198,7 +198,8 @@ where
                         let valid = span(&forecast_time.time).and_then(|offset| stamped(&message.section1()?.payload.ref_time, offset))?;
                         let statistic = statistical
                             .map(|Statistical { end_of_overall_time_interval, time_ranges, .. }| {
-                                stamped(&end_of_overall_time_interval, Span::new()).map(|end| (end, <[StatisticalProcess; 1]>::try_from(time_ranges).ok().map(|[process]| process.statistical_process_type)))
+                                stamped(&end_of_overall_time_interval, Span::new())
+                                    .map(|end| (end, <[StatisticalProcess; 1]>::try_from(time_ranges).ok().map(|[process]| process.statistical_process_type)))
                             })
                             .transpose()?;
                         Ok(match statistic {
@@ -221,7 +222,7 @@ where
             |product| {
                 let grid = cache.get_or_try_init(|| -> Result<_, Malformed> {
                     const GRID_RELATIVE: u8 = 0b0000_1000;
-                    let rotated = |grid: &GeographicGrid, rotation: &Rotation| -> Result<(Rotation3<f64>, bool), Malformed> {
+                    let rotated = |grid: &Grid, rotation: &Rotation| -> Result<(Rotation3<f64>, bool), Malformed> {
                         let unit = match (grid.initial_production_domain_basic_angle, grid.basic_angle_subdivisions) {
                             (0, _) => Some(RESOLUTION),
                             (_, 0 | u32::MAX) => None,
@@ -250,7 +251,8 @@ where
                                 (ni >= 2 && nj >= 2).ok_or(Malformed::Grid)?;
                                 let ellipsoid = |shape: &EarthShape| shape.radii().map(|(major, minor)| projection::Ellipsoid::from_a_and_b(major, minor)).ok_or(Malformed::Grid);
                                 let spacing = |scanning: &ScanningMode, dx: u32, dy: u32| {
-                                    [(dx, scanning.scans_positively_for_i()), (dy, scanning.scans_positively_for_j())].map(|(step, positive)| f64::from(step) * SPACING * if positive { 1.0 } else { -1.0 })
+                                    [(dx, scanning.scans_positively_for_i()), (dy, scanning.scans_positively_for_j())]
+                                        .map(|(step, positive)| f64::from(step) * SPACING * if positive { 1.0 } else { -1.0 })
                                 };
                                 let radians = |longitude: f64, latitude: f64| (longitude.to_radians(), latitude.to_radians());
                                 let chosen: Option<(Box<dyn Project>, (f64, f64), [f64; 2])> = match &section.payload.template {
@@ -268,21 +270,33 @@ where
                                         radians(f64::from(*first_point_lon) * ANGLE, f64::from(*first_point_lat) * ANGLE),
                                         spacing(scanning_mode, *dx, *dy),
                                     )),
-                                    GridDefinitionTemplate::_3_20(Template3_20 { earth_shape, first_point_lat, first_point_lon, lad, lov, dx, dy, projection_centre, scanning_mode, .. }) if !projection_centre.is_bipolar() => Some((
-                                        Box::new(
-                                            Stere::new(&StereParams {
-                                                ellipsoid: ellipsoid(earth_shape)?,
-                                                lat_ts: f64::from(*lad) * ANGLE,
-                                                lat_0: if projection_centre.contains_north_pole_on_projection_plane() { 90.0 } else { -90.0 },
-                                                lon_0: f64::from(*lov) * ANGLE,
-                                                k_0: 1.0,
-                                            })
-                                            .map_err(Malformed::Projection)?,
-                                        ),
-                                        radians(f64::from(*first_point_lon) * ANGLE, f64::from(*first_point_lat) * ANGLE),
-                                        spacing(scanning_mode, *dx, *dy),
-                                    )),
-                                    GridDefinitionTemplate::_3_10(Template3_10 { earth_shape, first_point_lat, first_point_lon, lad, last_point_lat, last_point_lon, scanning_mode, orientation: 0, .. }) => {
+                                    GridDefinitionTemplate::_3_20(Template3_20 { earth_shape, first_point_lat, first_point_lon, lad, lov, dx, dy, projection_centre, scanning_mode, .. })
+                                        if !projection_centre.is_bipolar() =>
+                                        Some((
+                                            Box::new(
+                                                Stere::new(&StereParams {
+                                                    ellipsoid: ellipsoid(earth_shape)?,
+                                                    lat_ts: f64::from(*lad) * ANGLE,
+                                                    lat_0: if projection_centre.contains_north_pole_on_projection_plane() { 90.0 } else { -90.0 },
+                                                    lon_0: f64::from(*lov) * ANGLE,
+                                                    k_0: 1.0,
+                                                })
+                                                .map_err(Malformed::Projection)?,
+                                            ),
+                                            radians(f64::from(*first_point_lon) * ANGLE, f64::from(*first_point_lat) * ANGLE),
+                                            spacing(scanning_mode, *dx, *dy),
+                                        )),
+                                    GridDefinitionTemplate::_3_10(Template3_10 {
+                                        earth_shape,
+                                        first_point_lat,
+                                        first_point_lon,
+                                        lad,
+                                        last_point_lat,
+                                        last_point_lon,
+                                        scanning_mode,
+                                        orientation: 0,
+                                        ..
+                                    }) => {
                                         let full = Angle::FULL_TURN.get::<degree>();
                                         let [west, east] = [first_point_lon, last_point_lon].map(|longitude| f64::from(*longitude) * ANGLE);
                                         let (west, east) = match (scanning_mode.scans_positively_for_i(), east - west) {
@@ -290,7 +304,8 @@ where
                                             (false, gap) if gap > 0.0 => (west + full, east),
                                             (true | false, _) => (west, east),
                                         };
-                                        let projection = Merc::new(&MercParams { ellipsoid: ellipsoid(earth_shape)?, lat_ts: f64::from(*lad) * ANGLE, lon_0: west.midpoint(east) }).map_err(Malformed::Projection)?;
+                                        let projection = Merc::new(&MercParams { ellipsoid: ellipsoid(earth_shape)?, lat_ts: f64::from(*lad) * ANGLE, lon_0: west.midpoint(east) })
+                                            .map_err(Malformed::Projection)?;
                                         let [start, end] = [(west, *first_point_lat), (east, *last_point_lat)]
                                             .try_map(|(longitude, latitude)| projection.project(&radians(longitude, f64::from(latitude) * ANGLE), false).map_err(Malformed::Projection))?;
                                         let increments = [(end.0 - start.0, ni), (end.1 - start.1, nj)].map(|(span, count)| span / (count - 1) as f64);
@@ -329,7 +344,7 @@ where
                     }?;
                     let wanted = sites.iter().flatten().flat_map(|cell| cell.corners).collect::<HashSet<_>>();
                     let indices = message.ij()?.enumerate().filter_map(|(index, (column, row))| wanted.contains(&(row, column)).then_some((index, (row, column)))).collect_vec();
-                    Ok(Grid { sites, indices })
+                    Ok(SamplingGrid { sites, indices })
                 })?;
                 let values = {
                     let decoder = Grib2SubmessageDecoder::from(message)?;
@@ -438,16 +453,14 @@ where
 
     let locations = &places.iter().map(|place| (place.position.latitude().get::<degree>(), place.position.longitude().get::<degree>())).collect_vec();
     let parsed = files.into_iter().map(grib::from_reader).collect::<Result<Vec<_>, _>>()?;
-    let messages = parsed
+    let readings = parsed
         .iter()
         .enumerate()
         .flat_map(|(file, grib)| grib.submessages().enumerate().map(move |(message, (_, submessage))| (Record::Message { file, message }, submessage)))
-        .chunk_by(|(_, message)| message.3.body.body.as_ref());
-    let readings = messages
-        .into_iter()
-        .flat_map(|(_, grid)| {
-            let cache = OnceCell::new();
-            grid.map(move |(record, message)| sampled(&cache, locations, message).map_err(|malformed| (record, malformed)))
+        .scan((None, OnceCell::new()), |(previous, cache), (record, message)| {
+            let section = message.3.body.body.as_ref();
+            drop((mem::replace(previous, section) != section).then(|| cache.take()));
+            Some(sampled(cache, locations, message).map_err(|malformed| (record, malformed)))
         })
         .collect::<Validated<Vec<_>, _>>()
         .ok()?
@@ -472,7 +485,10 @@ where
         .into_group_map_by(|step| (step.site, step.member, step.field))
         .into_iter()
         .map(|((site, member, field), run)| {
-            ((site, member), Either::Right((field, run.into_iter().sorted_by_key(|step| (step.interval.start, step.interval.end)).dedup_by(|kept, next| next.interval.start < kept.interval.end).collect_vec())))
+            (
+                (site, member),
+                Either::Right((field, run.into_iter().sorted_by_key(|step| (step.interval.start, step.interval.end)).dedup_by(|kept, next| next.interval.start < kept.interval.end).collect_vec())),
+            )
         });
     let members = instants
         .into_iter()

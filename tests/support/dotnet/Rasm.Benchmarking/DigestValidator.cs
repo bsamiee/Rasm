@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
+using Microsoft.IO;
 
 namespace Rasm.Benchmarking;
 
@@ -12,6 +14,21 @@ public static class DigestValidator {
 
     public static ulong HashSpan<T>(ReadOnlySpan<T> values) where T : unmanaged =>
         XxHash64.HashToUInt64(MemoryMarshal.AsBytes(values));
+
+    extension(RecyclableMemoryStream stream) {
+        public ulong Digest(string label) {
+            ReadOnlySequence<byte> bytes = stream.GetReadOnlySequence();
+            return RequireNonZeroDigest(label, bytes.IsSingleSegment
+                ? XxHash64.HashToUInt64(bytes.FirstSpan)
+                : Segmented(bytes));
+        }
+    }
+
+    private static ulong Segmented(ReadOnlySequence<byte> bytes) {
+        XxHash64 digest = new();
+        foreach (ReadOnlyMemory<byte> segment in bytes) digest.Append(segment.Span);
+        return digest.GetCurrentHashAsUInt64();
+    }
 
     // --- [ASSERTIONS]
 

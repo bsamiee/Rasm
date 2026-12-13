@@ -8,7 +8,7 @@ use nlopt::Algorithm;
 use nonempty_collections::NEBTreeMap;
 use rasm_form_finding::relaxation::{Member, Response};
 use rasm_form_finding::{FormError, Goal, Input, Measure, Network, Node, densities, optima, relaxation};
-use rasm_optimization::{Input as OptimizeInput, OptimizeError, Optimizer, Settings};
+use rasm_optimization::{OptimizeError, Optimizer, Settings};
 use rasm_stats::Bounds;
 use rstest::rstest;
 use typed_floats::as_const;
@@ -273,7 +273,7 @@ fn optima_reports_invalid_start_in_its_column_without_discarding_other_columns()
     let settings = Settings { optimizer: Optimizer { algorithm: Algorithm::Lbfgs, maxeval: BoundedU32::const_new::<100>(), .. }, seed: 0, .. };
     let [bad, good]: [_; 2] = optima(&network, &goals, &space, &["group"; 2], starts.as_view(), &settings)?.try_into().map_err(|_| Failure::Missing(Missing::StartOutcomes))?;
     let bad = bad.err().map(|list| list.into_iter().collect::<Vec<_>>());
-    assert_matches!(&bad, Some([FormError::Optimize(OptimizeError::Entry { input: OptimizeInput::Start, index: 0 })]));
+    assert_matches!(&bad, Some([FormError::Optimize(OptimizeError::Entry { input: rasm_optimization::Input::Start, index: 0 })]));
     approx::assert_abs_diff_eq!(good?.solution.point[0], 2.0, epsilon = 1.0e-6);
     Ok(())
 }

@@ -7,7 +7,7 @@ project(rasm-imaging-color-tests LANGUAGES CXX OBJCXX)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 get_property(kernels TARGET rasm-imaging-shaders PROPERTY SOURCE_SET_kernels)
-list(FILTER kernels INCLUDE REGEX "/(color/composite|analysis/(sorting|statistics))\\.metal$")
+list(FILTER kernels INCLUDE REGEX "/(color/composite|analysis/(sorting|statistics)|optics/flares)\\.metal$")
 set(probe_library "${CMAKE_CURRENT_BINARY_DIR}/color_pipeline.metallib")
 rasm_test_metallib(rasm-imaging-color-metallib "${probe_library}" SOURCES color_pipeline_probes.metal ${kernels} INCLUDE_TARGETS rasm-imaging-shaders)
 add_executable(rasm-imaging-color-tests color_pipeline_test.mm analysis_test.mm)

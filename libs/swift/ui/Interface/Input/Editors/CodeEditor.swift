@@ -164,7 +164,7 @@ struct EditorParkingState: Equatable, Sendable {
                     }
                 case nil: break
                 }
-            case nil: break
+            case (nil, _, _), (_, nil, _), (_, _, nil): break
             }
         case nil: break
         }

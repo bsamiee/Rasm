@@ -2,7 +2,6 @@
 
 from textwrap import dedent
 
-import pytest
 from refurb_taraz.faults import ErrorMisusedExpression
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -56,7 +55,7 @@ CASES = frozendict(
             return Error(Exception(text))
     """),
     iterated=dedent("""\
-        from collections.abc import Callable, Iterable
+        from collections.abc import Callable, Iterable, Iterator
         from expression import Option, Result, Some
 
         def traced[**P, R](function: Callable[P, R]) -> Callable[P, R]:
@@ -79,13 +78,18 @@ CASES = frozendict(
             match found:
                 case Some() as held:
                     print(*held, *found.to_list())
+
+        def delegated(found: Option[int]) -> Iterator[int]:
+            yield from found  # expect: TRZ101 `found` `Nothing`
+
+        def consumed(found: Option[int]) -> Iterator[int]:
+            yield from found.to_list()
     """),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["error_types", "iterated"])
 def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """Text and exception errors report where declared, and an `Option` or `Result` reports where iterated.
 

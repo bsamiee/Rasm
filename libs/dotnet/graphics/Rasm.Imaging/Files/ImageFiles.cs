@@ -17,13 +17,15 @@ using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
 using SixLabors.ImageSharp.Formats.Tiff.Constants;
-using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using static Wacton.Unicolour.RgbModels;
 
 namespace Rasm.Imaging.Files;
+
+using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -151,9 +153,7 @@ public abstract partial record ImageFile {
                     frame.ExifProfile is { } exif && exif.TryGetValue(ExifTag.SampleFormat, out IExifValue<ushort[]>? format) && format.Value is [(ushort)SampleFormat.IEEEFP, ..]),
                 Tagged(stream, path),
                 use(IO.liftAsync(environment => SixLabors.ImageSharp.Image.LoadAsync<RgbaVector>(Decoding, stream, environment.Token)))).As()
-            from source in IO.lift(Source(image.Metadata, path))
-            from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
-            from converted in IO.lift(() => source.Iter(profile => Converted(image, new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target }))))
+            from converted in Converted(image, path)
             from oriented in IO.lift(() => image.Mutate(static context => context.AutoOrient()))
             from size in IO.lift(PixelExtent.Validated(image.Width, image.Height))
             select new PixelFrame(Point.Empty, size, size, block => image.CopyPixelDataTo(MemoryMarshal.Cast<float, RgbaVector>(block))))
@@ -219,20 +219,43 @@ public abstract partial record ImageFile {
 
     private static DecoderOptions Decoding { get; } = new() { MaxFrames = 1, SegmentIntegrityHandling = SegmentIntegrityHandling.Strict, ColorProfileHandling = ColorProfileHandling.Preserve };
 
-    private static Fin<Option<IccProfile>> Source(ImageMetadata metadata, string path)
-        => Optional(metadata.CicpProfile)
-            .Traverse(cicp => ColorEncoding.Of(cicp).Bind(encoding => encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, (path, encoding.Transfer)))))
-            .As()
-            .Map(found => found | Optional(metadata.IccProfile));
+    private static IO<Unit> Converted(SixLabors.ImageSharp.Image<RgbaVector> image, string path)
+        => Optional(image.Metadata.CicpProfile).Match(
+            Some: cicp => IO.lift(ColorEncoding.Of(cicp)).Bind(encoding => encoding.Transfer is Transfer.Pq or Transfer.Hlg
+                ? IO.lift(() => Converted(image, encoding))
+                : IO.lift(encoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, (path, encoding.Transfer)))).Bind(profile => Converted(image, profile))),
+            None: () => image.Metadata.IccProfile is { } profile ? Converted(image, profile) : IO.pure(unit));
 
-    private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorProfileConverter converter)
-        => Range(0, image.Height).Iter(y => {
-            Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span);
-            using SpanOwner<Rgb> colors = SpanOwner<Rgb>.Allocate(row.Length);
-            Rgb.FromScaledVector4(row, colors.Span);
-            converter.Convert(colors.Span, colors.Span);
-            MemoryMarshal.Cast<Rgb, float>(colors.Span).AsSpan2D(row.Length, 3).CopyTo(MemoryMarshal.Cast<Vector4, float>(row).AsSpan2D(row.Length, 4)[.., ..3]);
+    private static IO<Unit> Converted(SixLabors.ImageSharp.Image<RgbaVector> image, IccProfile profile)
+        => (from target in IO.lift(ReadEncoding.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ReadEncoding.Transfer)))
+            let converter = new ColorProfileConverter(new ColorConversionOptions { SourceIccProfile = profile, TargetIccProfile = target })
+            from colors in use(() => MemoryOwner<Rgb>.Allocate(image.Width))
+            from converted in IO.lift(() => Range(0, image.Height).Iter(y => {
+                Span<Vector4> row = MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span);
+                Rgb.FromScaledVector4(row, colors.Span);
+                converter.Convert(colors.Span, colors.Span);
+                MemoryMarshal.Cast<Rgb, float>(colors.Span).AsSpan2D(row.Length, 3).CopyTo(MemoryMarshal.Cast<Vector4, float>(row).AsSpan2D(row.Length, 4)[.., ..3]);
+            }))
+            select converted).Bracket();
+
+    private static void Converted(SixLabors.ImageSharp.Image<RgbaVector> image, ColorEncoding encoding) {
+        Wacton.Unicolour.DynamicRange range = encoding.Transfer.Range;
+        bool hlg = encoding.Transfer is Transfer.Hlg;
+        double sceneScale = hlg ? 1d / Rec2100Hlg.ToLinear(1d, range) : 1d;
+        Func<float, float> linear = hlg
+            ? code => (float)(Rec2100Hlg.ToLinear(code, range) * sceneScale)
+            : code => (float)Rec2100Pq.ToLinear(code, range);
+        float gamma = 1.2f + (0.42f * float.Log10((float)(range.MaxLuminance / Wacton.Unicolour.DynamicRange.High.MaxLuminance)));
+        float scale = (float)((hlg ? range.MaxLuminance : range.WhiteLuminance) / ReadEncoding.Transfer.Range.WhiteLuminance);
+        Matrix4x4 gamut = encoding.Gamut.MatrixTo(ReadEncoding.Gamut) * Matrix4x4.CreateScale(scale);
+        Range(0, image.Height).Iter(y => {
+            foreach (ref Vector4 pixel in MemoryMarshal.Cast<RgbaVector, Vector4>(image.DangerousGetPixelRowMemory(y).Span)) {
+                Vector3 scene = new(linear(pixel.X), linear(pixel.Y), linear(pixel.Z));
+                Vector3 rgb = Vector3.Transform(hlg ? scene * float.Pow(Vector3.Dot(scene, encoding.Gamut.Luminance), gamma - 1f) : scene, gamut);
+                pixel = new((float)StandardRgb.FromLinear(rgb.X), (float)StandardRgb.FromLinear(rgb.Y), (float)StandardRgb.FromLinear(rgb.Z), pixel.W);
+            }
         });
+    }
 
     // --- [WRITING]
 

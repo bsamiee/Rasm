@@ -10,7 +10,7 @@ import { Profile } from '#/kerning/profile';
 import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
 import type { BidiInfo } from '#/text/bidi';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { Words } from '#/text/words';
@@ -30,7 +30,7 @@ type Rule = {
     readonly calibrate: (context: Subject & { readonly settings: OpticalKerning }) => Effect.Effect<Calibrated, TypographyError>;
 };
 type Chosen = { readonly rule: Rule; readonly unit: Placed; readonly script: ScriptRun };
-type Facing = { readonly preceding: Placed; readonly following: Placed; readonly point: Span; readonly direction: Direction; readonly chosen: Chosen };
+type Facing = { readonly preceding: Placed; readonly following: Placed; readonly point: Span; readonly direction: TextDirection; readonly chosen: Chosen };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -150,10 +150,10 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
     facing(point: Span): Option.Option<Facing> {
         const direction = this.bidi.directionAt(point.start - 1);
         return Array.get(this.#position, point.start - 1).pipe(
-            Option.map((at) => ({ left: at - 1, right: at })[Direction.toPhysical(direction, 'end')]),
+            Option.map((at) => ({ left: at - 1, right: at })[TextDirection.toPhysical(direction, 'end')]),
             Option.flatMap((gap) => Option.all([Array.findLast(this.#extents, ({ low }) => low <= gap), Array.findFirst(this.#extents, ({ high }) => high > gap)])),
             Option.flatMap(([left, right]) => {
-                const [preceding, following] = Direction.toVisual(direction, left.unit, right.unit);
+                const [preceding, following] = TextDirection.toVisual(direction, left.unit, right.unit);
                 return (
                     preceding.span.start < point.start && following.span.start >= point.start
                         ? choose(
@@ -201,11 +201,11 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
             const bandsPerEm = Math.max(preceding.face.unitsPerEm, following.face.unitsPerEm);
             const scale = Array.getUnsafe(this.runs, preceding.run).style.size / Array.getUnsafe(this.runs, following.run).style.size;
             const profiles = { preceding: this.profile(preceding, bandsPerEm, scale), following: this.profile(following, bandsPerEm, 1) };
-            const [left, right] = Direction.toVisual(direction, profiles.preceding, profiles.following);
+            const [left, right] = TextDirection.toVisual(direction, profiles.preceding, profiles.following);
             const adjacent = preceding.level === following.level && this.bidi.levels.slice(preceding.span.end, following.span.start).every((level) => level === following.level);
             const stated = adjacent && preceding.face === following.face && scale === 1 ? this.readStated(preceding, following) : 0;
             const applied = preceding.item === following.item ? stated : 0;
-            const fitted = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: Direction.toPhysical(direction, 'end'), stated, scale }).pipe(
+            const fitted = calibrated.kern({ text: this.bidi.text, preceding, following, left, right, side: TextDirection.toPhysical(direction, 'end'), stated, scale }).pipe(
                 Option.orElseSome(() => ({ kerning: stated, rise: 0 })),
                 Option.map(({ kerning, rise }) => ({ kerning: Math.max(kerning, -profiles.preceding.advance), rise })),
                 Option.filter(({ kerning, rise }) => Math.abs(kerning - applied) >= 1 / following.face.unitsPerEm || rise !== 0),
@@ -230,7 +230,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
                         ShapedText.Run.make({
                             text: this.bidi.text,
                             item: Option.some(Span.make({ start: preceding.item.span.start, end: following.item.span.end })),
-                            direction: Option.some(Direction.ofLevel(following.level)),
+                            direction: Option.some(TextDirection.ofLevel(following.level)),
                             features: this.runs.slice(preceding.run, following.run + 1).flatMap(({ span, style }) => Record.collect(style.resolveFeatures(false), (tag, value) => new Feature(tag, value, span.start, span.end))),
                         }),
                         set,
@@ -246,7 +246,7 @@ class Session extends Data.Class<{ readonly bidi: BidiInfo; readonly runs: Array
             .getOrInsertComputed(scale, () => Profile.of(this.shape(unit, em), font, { bandsPerEm, scale }));
     }
     shape({ run, span, item, level }: Pick<Placed, 'run' | 'span' | 'item' | 'level'>, style: CharacterStyle) {
-        return ShapedText.of(Array.getUnsafe(this.#shaping, run).font, ShapedText.Run.make({ text: this.bidi.text, item: Option.some(span), script: Option.some(item.code), direction: Option.some(Direction.ofLevel(level)) }), style);
+        return ShapedText.of(Array.getUnsafe(this.#shaping, run).font, ShapedText.Run.make({ text: this.bidi.text, item: Option.some(span), script: Option.some(item.code), direction: Option.some(TextDirection.ofLevel(level)) }), style);
     }
 }
 

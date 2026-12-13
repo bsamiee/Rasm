@@ -1,6 +1,6 @@
 import { Array, Result, Schema, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
-import { AvatarProps, Avatar as KitAvatar } from 'effect/ui/kit';
+import { AvatarProps, Avatar } from 'effect/ui/kit';
 import { BoundedCache } from '#/cache';
 import { Messages } from '#/messages';
 
@@ -17,7 +17,7 @@ const segmentersFor = BoundedCache.make(SEGMENTER_CACHE_LIMIT, (tag: string) => 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Avatar = Html.component({
+const DisplayAvatar = Html.component({
     name: 'DisplayAvatar',
     props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }),
     model: Schema.Null,
@@ -34,7 +34,7 @@ const Avatar = Html.component({
             const first = isWordLike === true ? grapheme.segment(segment).containing(0)?.segment : undefined;
             return first === undefined ? Result.failVoid : Result.succeed(first);
         });
-        return KitAvatar(h, {
+        return Avatar(h, {
             props: Struct.pick(h.props, Struct.keys(AvatarProps.fields)),
             view: (avatar) =>
                 avatar
@@ -49,4 +49,4 @@ const Avatar = Html.component({
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Avatar };
+export { DisplayAvatar };

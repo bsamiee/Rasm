@@ -10,7 +10,7 @@ import TestingSupport
 @Suite(.temporaryDirectory) struct RotatingFileTests {
     @Test func boundsEachFileBySizeAndDropsTheOldestBackup() throws {
         let folder = try #require(TemporaryDirectory.current)
-        let file = RotatingFile(folder.appending(components: "nested", "records.log"), size: 8, backups: 2)
+        let file = RotatingFile(folder.appending(components: "nested", "records.log"), policy: .init(size: 8, backups: 2))
         try ["1111\n", "2222\n", "3333\n", "4444\n"].forEach { line in try file.append(Data(line.utf8), at: .testEpoch) }
         expectNoDifference(try file.urls.map { url in try String(contentsOf: url, encoding: .utf8) }, ["2222\n", "3333\n", "4444\n"])
     }
@@ -26,7 +26,7 @@ import TestingSupport
 
     @Test func removesBackupsLastWrittenBeforeTheAge() throws {
         let folder = try #require(TemporaryDirectory.current)
-        let file = RotatingFile(folder.appending(component: "records.log"), age: .seconds(60))
+        let file = RotatingFile(folder.appending(component: "records.log"), policy: .init(age: .seconds(60)))
         try file.append(Data("stale\n".utf8), at: .testEpoch)
         let attributes: [FileAttributeKey: Any] = [.creationDate: Date.testEpoch, .modificationDate: Date.testEpoch]
         try FileManager.default.setAttributes(attributes, ofItemAtPath: file.url.path(percentEncoded: false))

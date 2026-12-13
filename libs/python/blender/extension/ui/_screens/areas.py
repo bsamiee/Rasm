@@ -8,7 +8,7 @@ from typing import Literal, Self, TYPE_CHECKING
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason
 
@@ -301,7 +301,7 @@ def to_view(located: Located, x: float, y: float) -> Option[tuple[float, float]]
     """Returns editor coordinates of located region pixels, Nothing without a region."""
 
     def viewed(region: bpy.types.Region) -> tuple[float, float]:
-        view_x, view_y = map(float, np.asarray(region.view2d.region_to_view(x, y)))
+        view_x, view_y = map(float, numpy.asarray(region.view2d.region_to_view(x, y)))
         scale = view_scale(located.area)
         return view_x / scale, view_y / scale
 

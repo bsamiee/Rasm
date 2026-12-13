@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
 import { Oracle } from '@rasm/testing/bench/oracle';
 import { Line } from '@rasm/typography/composition/line';
@@ -237,7 +238,14 @@ describe('@rasm/typography', () => {
                     }),
                     BenchmarkCase.sync(bench, `subset.file pinned woff2 ${count} faces`, {
                         work: () => runSync(Effect.forEach(held, ({ face, plan }) => Subset.file(face, plan))),
-                        validate: (encoded) => assert.isTrue(encoded.every((bytes) => new TextDecoder().decode(bytes.subarray(0, 4)) === 'wOF2')),
+                        validate: (encoded) => {
+                            const decoder = new TextDecoder();
+                            assert.deepStrictEqual(
+                                encoded.map((bytes) => decoder.decode(bytes.subarray(0, 4))),
+                                held.map(() => 'wOF2'),
+                            );
+                        },
+                        fingerprint: (encoded) => encoded.map((bytes) => hash('sha256', bytes)),
                     }),
                 ];
             });

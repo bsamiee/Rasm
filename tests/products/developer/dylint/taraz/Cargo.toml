@@ -10,7 +10,10 @@ publish           = false
 # --- [NX]
 
 [package.metadata.nx]
-implicitDependencies = ["taraz"]
+implicitDependencies = ["taraz", "taraz_tests_stable"]
+
+[package.metadata.nx.targets.test]
+inputs = ["...", { env = "DYLINT_RUSTFLAGS" }, { runtime = "cargo dylint --version" }]
 
 # --- [CARGO_SHEAR]
 
@@ -83,6 +86,8 @@ path = "ui/main.rs"
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
+cavalier_contours                  = { workspace = true }
+arc-swap                           = { workspace = true }
 strum                              = { workspace = true }
 itertools                          = { workspace = true }
 cargo_metadata                     = { workspace = true }

@@ -5,8 +5,8 @@ import math
 import colour
 from expression import NOTHING
 from hypothesis import given, strategies
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
@@ -35,8 +35,8 @@ def test_white_point_roundtrips_robertson_xyz_and_is_scale_invariant(temperature
     assert recovered.duv == pytest.approx(duv, abs=1e-4)
 
 
-@pytest.mark.parametrize("tristimulus", [np.array([0.0, 0.0, 0.0]), np.array([-1.0, -1.0, -1.0]), np.array([0.0, 0.0, 1.0]), WhitePoint(temperature=WhitePoint.hottest).xyz])
-def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(tristimulus: npt.NDArray[np.float64]) -> None:
+@pytest.mark.parametrize("tristimulus", [numpy.array([0.0, 0.0, 0.0]), numpy.array([-1.0, -1.0, -1.0]), numpy.array([0.0, 0.0, 1.0]), WhitePoint(temperature=WhitePoint.hottest).xyz])
+def test_white_point_returns_nothing_at_hottest_isotherm_or_degenerate_xyz(tristimulus: NDArray[numpy.float64]) -> None:
     """Zero, negative-UCS, out-of-Duv, and hottest-isotherm inputs return NOTHING."""
     assert WhitePoint.of(tristimulus) is NOTHING
 
@@ -49,37 +49,37 @@ def test_observer_spectral_samples_and_diagram_extent_satisfy_cie_bounds() -> No
     rows = colorimetry.observer()
     assert not rows.flags.writeable
     assert rows.shape == (471, 4)
-    np.testing.assert_array_equal(rows[:, 0], np.arange(360, 831))
+    numpy.testing.assert_array_equal(rows[:, 0], numpy.arange(360, 831))
     assert rows[555 - 360, 2] == pytest.approx(1.0, abs=1e-6)
 
     samples = colorimetry.spectral_samples(10)
     assert samples.shape == (10, 4)
-    assert np.all(np.diff(samples[:, 0]) < 0.0)
+    assert numpy.all(numpy.diff(samples[:, 0]) < 0.0)
 
     locus = colorimetry.spectral_locus()
     extent = colorimetry.diagram_extent()
     assert not extent.flags.writeable
-    assert np.all(locus <= extent)
-    np.testing.assert_allclose(extent, [0.8, 0.9], atol=1e-12)
+    assert numpy.all(locus <= extent)
+    numpy.testing.assert_allclose(extent, [0.8, 0.9], atol=1e-12)
 
 
 def test_blackbody_is_y_normalized_and_shifts_blueward_with_temperature() -> None:
     """Blackbody emission normalizes Y=1 and decreases x chromaticity as temperature rises."""
-    temps = np.array([2500.0, 6504.0, 15000.0], dtype=np.float64)
+    temps = numpy.array([2500.0, 6504.0, 15000.0], dtype=numpy.float64)
     xyz = colorimetry.blackbody(temps)
     assert xyz.shape == (3, 3)
-    np.testing.assert_allclose(xyz[:, 1], 1.0, atol=1e-12)
+    numpy.testing.assert_allclose(xyz[:, 1], 1.0, atol=1e-12)
     xy = colorimetry.coordinates(xyz)
     assert xy[0, 0] > xy[1, 0] > xy[2, 0]
-    np.testing.assert_allclose(xy[1], [0.3135, 0.3237], atol=3e-3)
+    numpy.testing.assert_allclose(xy[1], [0.3135, 0.3237], atol=3e-3)
 
 
 def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
     """Chromaticity coordinates divide by X+Y+Z when positive and emit NaN when X+Y+Z <= 0."""
-    xyz = np.array([[1.0, 2.0, 5.0], [0.0, 0.0, 0.0], [-1.0, 0.5, 0.5], [-2.0, -1.0, -1.0]], dtype=np.float64)
+    xyz = numpy.array([[1.0, 2.0, 5.0], [0.0, 0.0, 0.0], [-1.0, 0.5, 0.5], [-2.0, -1.0, -1.0]], dtype=numpy.float64)
     xy = colorimetry.coordinates(xyz)
-    np.testing.assert_allclose(xy[0], [0.125, 0.25], atol=1e-12)
-    assert np.all(np.isnan(xy[1:]))
+    numpy.testing.assert_allclose(xy[0], [0.125, 0.25], atol=1e-12)
+    assert numpy.all(numpy.isnan(xy[1:]))
 
 
 # --- [CHROMATICITIES_MATCHING_AND_ADAPTATION]
@@ -91,20 +91,20 @@ def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
 def test_chromaticities_match_published_cie_primaries_and_d65_white(ocio_config: PyOpenColorIO.Config, space: str, expected_xy: list[list[float]]) -> None:
     """Measured primaries and white of standard display spaces agree with published CIE xy coordinates."""
     xy = settled(colorimetry.chromaticities(ocio_config, space))
-    np.testing.assert_allclose(xy, expected_xy, atol=2e-4)
+    numpy.testing.assert_allclose(xy, expected_xy, atol=2e-4)
 
 
 def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio_config: PyOpenColorIO.Config) -> None:
     """Spectral matching columns integrate to one; singular bases fail and zero spectra refuse INVALID."""
     obs = colorimetry.observer()[:, 1:]
     weights = settled(colorimetry.matching(ocio_config, "lin_rec709_scene", obs))
-    np.testing.assert_allclose(weights.sum(axis=0), [1.0, 1.0, 1.0], atol=1e-12)
+    numpy.testing.assert_allclose(weights.sum(axis=0), [1.0, 1.0, 1.0], atol=1e-12)
 
-    d65 = np.asarray(colour.xy_to_XYZ([0.3127, 0.3290]), dtype=np.float64)[None, :]
+    d65 = numpy.asarray(colour.xy_to_XYZ([0.3127, 0.3290]), dtype=numpy.float64)[None, :]
     neutral = settled(colorimetry.rgb(ocio_config, "lin_rec709_scene", d65))
-    np.testing.assert_allclose(neutral[0], [1.0, 1.0, 1.0], atol=5e-4)
+    numpy.testing.assert_allclose(neutral[0], [1.0, 1.0, 1.0], atol=5e-4)
 
-    assert len(refused(colorimetry.matching(ocio_config, "lin_rec709_scene", np.zeros((5, 3), dtype=np.float64)), Reason.INVALID)) == 1
+    assert len(refused(colorimetry.matching(ocio_config, "lin_rec709_scene", numpy.zeros((5, 3), dtype=numpy.float64)), Reason.INVALID)) == 1
 
     singular_config = PyOpenColorIO.Config()
     singular_config.setVersion(2, 0)
@@ -118,12 +118,12 @@ def test_rgb_and_matching_preserve_unit_integrals_and_refuse_singular_basis(ocio
 
 def test_bradford_adaptation_satisfies_identity_white_mapping_inverse_and_scale_invariance() -> None:
     """Bradford adaptation maps source white to target white, is scale-invariant, and inverts exactly."""
-    d50 = np.asarray(colour.xy_to_XYZ([0.34567, 0.35850]), dtype=np.float64)
-    d65 = np.asarray(colour.xy_to_XYZ([0.31270, 0.32900]), dtype=np.float64)
-    np.testing.assert_allclose(colorimetry.adaptation(d65, d65), np.eye(3), atol=1e-12)
+    d50 = numpy.asarray(colour.xy_to_XYZ([0.34567, 0.35850]), dtype=numpy.float64)
+    d65 = numpy.asarray(colour.xy_to_XYZ([0.31270, 0.32900]), dtype=numpy.float64)
+    numpy.testing.assert_allclose(colorimetry.adaptation(d65, d65), numpy.eye(3), atol=1e-12)
     forward = colorimetry.adaptation(d50, d65)
     backward = colorimetry.adaptation(d65, d50)
-    np.testing.assert_allclose(forward @ d50, d65, atol=1e-12)
-    np.testing.assert_allclose(backward @ forward, np.eye(3), atol=1e-12)
-    np.testing.assert_allclose(colorimetry.adaptation(d50 * 4.2, d65 * 0.3), forward, atol=1e-12)
-    assert math.isfinite(float(np.linalg.det(forward)))
+    numpy.testing.assert_allclose(forward @ d50, d65, atol=1e-12)
+    numpy.testing.assert_allclose(backward @ forward, numpy.eye(3), atol=1e-12)
+    numpy.testing.assert_allclose(colorimetry.adaptation(d50 * 4.2, d65 * 0.3), forward, atol=1e-12)
+    assert math.isfinite(float(numpy.linalg.det(forward)))

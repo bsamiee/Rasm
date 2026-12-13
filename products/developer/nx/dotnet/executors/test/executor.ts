@@ -29,7 +29,7 @@ const rows = (parent: Xml.Element, dataDriven: boolean): readonly (Xml.Element &
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const test = executor(
+const runTests = executor(
     Schema.Struct({
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
@@ -192,4 +192,4 @@ const test = executor(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { test };
+export { runTests };

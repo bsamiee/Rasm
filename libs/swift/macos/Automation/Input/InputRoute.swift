@@ -270,7 +270,7 @@ extension InputRoute {
         }
         let delivery = await timeline.indexed().async.reduce(DeliveryState(start: clock.now)) { state, entry in
             switch state.stopped {
-            case .some: state
+            case .some: return state
             case nil:
                 let (index, sample) = entry
                 let step = await Result { () async throws(AutomationError) in

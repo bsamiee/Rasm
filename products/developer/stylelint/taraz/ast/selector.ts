@@ -33,20 +33,12 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
               });
     }
 
-    static parse(rule: Rule): Option.Option<selectorParser.Root> {
-        return Selector.of(rule).ast;
-    }
-
-    static resolve(rule: Rule): Option.Option<selectorParser.Root> {
-        return Selector.of(rule).resolved;
-    }
-
     static #parent(node: Node): Option.Option<Rule> {
         return Option.flatMap(Option.fromNullishOr(node.parent), (parent) => (parent instanceof Rule ? Option.some(parent) : Selector.#parent(parent)));
     }
 
     get resolved(): Option.Option<selectorParser.Root> {
-        const parent = Option.map(Selector.#parent(this.rule), Selector.resolve).pipe(Option.getOrUndefined);
+        const parent = Option.map(Selector.#parent(this.rule), (ancestor) => Selector.of(ancestor).resolved).pipe(Option.getOrUndefined);
         const held = this.#resolution;
         return held !== undefined && held.parent === parent
             ? held.ast
@@ -81,10 +73,6 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
         return Option.toArray(this.ast).flatMap((ast) => Selector.nodes(ast).filter(selectorParser.isPseudo));
     }
 
-    static pseudos(rule: Rule): readonly selectorParser.Pseudo[] {
-        return Selector.of(rule).pseudos;
-    }
-
     static #flatten(items: readonly selectorParser.Node[]): readonly selectorParser.Node[] {
         return items.flatMap((item) => (selectorParser.isContainer(item) ? [item, ...Selector.#flatten(item.nodes)] : [item]));
     }
@@ -112,12 +100,8 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
         return Selector.#normalize(Option.match(this.resolved, { onNone: () => this.rule.selector, onSome: (ast) => ast.toString() }));
     }
 
-    static canonical(rule: Rule): string {
-        return Selector.of(rule).canonical;
-    }
-
     static descendsFrom(rule: Rule, ancestor: Rule): boolean {
-        return Option.exists(Option.all([Selector.resolve(rule), Selector.resolve(ancestor)]), ([inner, outer]) => {
+        return Option.exists(Option.all([Selector.of(rule).resolved, Selector.of(ancestor).resolved]), ([inner, outer]) => {
             const enclosing = [...outer.nodes.map((selector) => ({ text: Selector.#normalize(selector.toString()), size: selector.nodes.length })), ...(outer.nodes.length > 1 ? [{ text: Selector.#normalize(`:is(${outer.nodes.map((selector) => selector.toString().trim()).join(',')})`), size: 1 }] : [])];
             return inner.nodes.every((selector) =>
                 selector.nodes.some(
@@ -139,7 +123,7 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
     }
 
     static families<V extends string | number>(rule: Rule, pick: (node: selectorParser.Node) => Option.Option<{ readonly wildcard: string; readonly variant: V }>) {
-        return Option.toArray(Selector.resolve(rule)).flatMap((ast) =>
+        return Option.toArray(Selector.of(rule).resolved).flatMap((ast) =>
             ast.nodes.length === 1
                 ? Selector.nodes(ast).flatMap((node) =>
                       pick(node).pipe(
@@ -164,10 +148,6 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
         return Option.exists(this.ast, (ast) => ast.nodes.every((selector) => selector.nodes.some(selectorParser.isNesting) && !selector.nodes.some((node) => selectorParser.isCombinator(node) || selectorParser.isPseudoElement(node))));
     }
 
-    static refines(rule: Rule): boolean {
-        return Selector.of(rule).refines;
-    }
-
     get direction() {
         return this.resolved.pipe(
             Option.flatMap(({ nodes }) =>
@@ -181,12 +161,8 @@ class Selector extends Data.Class<{ readonly rule: Rule; readonly source: string
         );
     }
 
-    static direction(rule: Rule) {
-        return Selector.of(rule).direction;
-    }
-
     static isShadow(rule: Rule): boolean {
-        return SHADOW_HINT.test(rule.selector) && Selector.pseudos(rule).some((pseudo) => SHADOW_PSEUDOS.has(Selector.pseudoName(pseudo)));
+        return SHADOW_HINT.test(rule.selector) && Selector.of(rule).pseudos.some((pseudo) => SHADOW_PSEUDOS.has(Selector.pseudoName(pseudo)));
     }
 }
 

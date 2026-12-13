@@ -4,8 +4,8 @@ use std::io::Cursor;
 
 use indexmap::IndexSet;
 use itertools::{Either, EitherOrBoth};
-use newtype_uuid::GenericUuid as _;
-use rasm_bcf::{CommentUuid, Extension, IfcGuid, Uuid, ViewSetupHint, presentation, read};
+use newtype_uuid::{GenericUuid as _, TypedUuid};
+use rasm_bcf::{Comment, Extension, IfcGuid, Uuid, ViewSetupHint, presentation, read};
 use rstest::rstest;
 
 use crate::{Failure, Missing, PNG_1X1, text, topic_uuid, viewpoint_uuid, zip_bytes};
@@ -120,7 +120,7 @@ fn bcf21_archive_upgrades_project_documents_comments_viewpoints_and_missing_aspe
     );
     assert_eq!(topic.labels, IndexSet::from([text("Arch")?]));
     assert_eq!(topic.reference_links, vec![text("https://example.com/issue/1")?]);
-    assert_eq!(topic.comments[&CommentUuid::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));
+    assert_eq!(topic.comments[&TypedUuid::<Comment>::from_untyped_uuid(cid)].remark, EitherOrBoth::Both(text("Check clearance")?, vid));
     assert_eq!(topic.document_references.len(), 2);
     assert!(topic.document_references.values().any(|r| matches!(&r.target, Either::Right(url) if url.as_str() == "https://example.com/ext.pdf")));
     assert!(topic.document_references.values().any(|r| matches!(r.target, Either::Left(id) if docs.contains_key(&id))));

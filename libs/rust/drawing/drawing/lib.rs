@@ -396,8 +396,6 @@ pub enum LineworkError {
 
 impl LineworkError {
     fn element(index: usize) -> impl FnOnce(NEVec<Self>) -> Self { move |errors| Self::Element { index, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() } }
-
-    fn layer(name: Arc<str>) -> impl FnOnce(NEVec<Self>) -> Self { move |errors| Self::Layer { name, errors: errors.into_nonempty_iter().map(StackSafe::new).collect() } }
 }
 
 impl From<LineworkError> for NEVec<LineworkError> {

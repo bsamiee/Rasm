@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`push`, `pop`, `shift`, `unshift`, `splice`, `sort`, `reverse`, `fill`, and `copyWithin` change an array after it is bound, so each read depends on the statements before it. A local array comes whole from `Array` transforms, `toSorted`, `toReversed`, `toSpliced`, or a fold. The rule follows the array's origin, including copies from arrays with explicit type annotations and Effect's `Array` operations.
+Mutator calls, index assignments, and writes to `length` make a local array depend on earlier statements. Build its contents with a traversal, collection builder, or copying array operation. The rule also follows a literal array seed through a reduction that returns its accumulator. Effect’s `Array.fromIterable` can return the supplied array by reference, so its output is local only if the input is local or the conversion creates a fresh array.
 
 ## [02]-[REFUSED]
 

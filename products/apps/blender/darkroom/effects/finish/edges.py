@@ -8,7 +8,7 @@ from typing import Annotated, Final, override
 import bpy
 from expression import Ok, Option, Some
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.blender.data import Descriptor
 from rasm.blender.nodes import cell, Component, Expr, Interface, InterfacePanel, math, MenuItem, Ramp, Scalar, Socket, StockInput, switched, vector, xyz
@@ -64,7 +64,7 @@ _PLACEMENT: Final = Socket(
 )
 _GAP: Final = Socket(key="value", name="Depth Gap", kind=bpy.types.NodeSocketFloatFactor, default_value=0.05)
 _DEPTH_GAP: Final = InterfacePanel.of("depth_gap", Interface(inputs=(_GAP,)), description="Least relative gap (1 - near/far) at occluding surface", toggle=Some(True))
-_ANGLE: Final = Socket(key="value", name="Crease Angle", kind=bpy.types.NodeSocketFloatAngle, min_value=0.0, max_value=np.pi, default_value=float(np.pi - np.radians(134.4)))
+_ANGLE: Final = Socket(key="value", name="Crease Angle", kind=bpy.types.NodeSocketFloatAngle, min_value=0.0, max_value=numpy.pi, default_value=float(numpy.pi - numpy.radians(134.4)))
 _CREASE_ANGLE: Final = InterfacePanel.of("crease_angle", Interface(inputs=(_ANGLE,)), description="Least neighboring normal angle drawing a line", toggle=Some(True))
 _CHANGE: Final = Socket(key="value", name="Contrast", kind=bpy.types.NodeSocketFloatFactor, default_value=0.1)
 _CONTRAST: Final = InterfacePanel.of("contrast", Interface(inputs=(_CHANGE,)), description="Least luminance-weighted display change, 1 from black to white", toggle=Some(False))
@@ -126,7 +126,7 @@ class Edges(CompositorRecord, frozen=True, kw_only=True):
         painted = switched(shell.input(_PAINT), source, kuwahara)
         orthographic, inverse, depth_gap = camera_info("Is Orthographic"), math("DIVIDE", 1.0, depth), shell.input(_OUTER, _DEPTH_GAP, _GAP)
         coordinate = switched(orthographic, inverse, depth)
-        occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(np.sqrt(2.0)))) > depth_gap
+        occluding = math("MULTIPLY", math("DIVIDE", filtered(coordinate, "Laplace"), coordinate), 8.0 / (3.0 * float(numpy.sqrt(2.0)))) > depth_gap
         turning = (math("GREATER_THAN", dilated(vector("LENGTH", normals), -1), 0.0)) * (
             vector("LENGTH", filtered(normals, "Sobel")) > math("SINE", shell.input(_INNER, _CREASE_ANGLE, _ANGLE) * 0.5) * 8.0
         )

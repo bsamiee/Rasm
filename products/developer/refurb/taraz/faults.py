@@ -27,6 +27,7 @@ from mypy.nodes import (
     TupleExpr,
     TypeAlias,
     TypeInfo,
+    YieldFromExpr,
 )
 from mypy.subtypes import is_subtype
 from mypy.typeops import type_object_type
@@ -139,7 +140,7 @@ def _unpacked(target: Expression, source: Expression | Type, /) -> tuple[tuple[E
 def _operands(node: Node, /) -> tuple[tuple[Expression, Type], ...]:
     """Operands one construct iterates, each with its type, a call's being each argument its matched signature takes as an iterable, a class's constructor or the function, overload set, or decorated function the callee resolves to."""
     match node:
-        case StarExpr(expr=sequence):
+        case StarExpr(expr=sequence) | YieldFromExpr(expr=sequence):
             return ((sequence, _typed(sequence)),)
         case ForStmt(index=target, expr=sequence, is_async=False):
             return ((sequence, found := _typed(sequence)), *_unpacked(target, _element(found)))
@@ -203,7 +204,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
 
     A coroutine declares the result its awaitable returns, a type alias the type it names.
     """
-    operands = dict(chain.from_iterable(map(_operands, Collected(node, (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr)).nodes)))
+    operands = dict(chain.from_iterable(map(_operands, Collected(node, (ForStmt, GeneratorExpr, DictionaryComprehension, StarExpr, AssignmentStmt, ComparisonExpr, CallExpr, YieldFromExpr)).nodes)))
     errors.extend((
         *(
             ErrorMisusedExpression.from_node(declaration, f"`{declaration.name}` declares `{untyped.name}` as `Result` error type, declare the package fault type")

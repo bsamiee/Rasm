@@ -71,62 +71,38 @@ describe('inferred Playwright targets across graph passes', () => {
         expect({ reused, listed, imported: loads() }).toStrictEqual({ reused: { loads: 1, rewritten: false }, listed: 2, imported: 3 });
     });
 
-    it('re-evaluates clean cache ownership when a lexicographically earlier config is added', async ({ workspace }) => {
+    it.for([
+        {
+            joins: 'a new package and config',
+            before: {},
+            after: { 'apps/alpha/package.json': '{"name":"alpha"}', 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
+        },
+        {
+            joins: 'a project.json for a config already on disk',
+            before: { 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
+            after: { 'apps/alpha/project.json': '{"name":"alpha"}' },
+        },
+        {
+            joins: 'a workspace glob covering a package and config already on disk',
+            before: { 'package.json': '{"name":"repo","workspaces":["apps/zeta"]}', 'apps/alpha/package.json': '{"name":"alpha"}', 'apps/alpha/playwright.config.js': 'module.exports = {};\n' },
+            after: { 'package.json': '{"name":"repo","workspaces":["apps/*"]}' },
+        },
+    ])('transfers clean cache ownership to the earlier config after $joins', async ({ before, after }, { workspace }) => {
         const first = await workspace
             .write({
                 'apps/zeta/package.json': '{"name":"zeta"}',
                 'apps/zeta/playwright.config.js': 'module.exports = {};\n',
+                ...before,
             })
             .graph(plugin);
-        const second = await workspace
-            .write({
-                'apps/alpha/package.json': '{"name":"alpha"}',
-                'apps/alpha/playwright.config.js': 'module.exports = {};\n',
-            })
-            .graph(plugin);
-
-        expect({
-            firstZetaCache: first.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondAlphaCache: second.nodes['alpha']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondZetaCache: second.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-        }).toStrictEqual({ firstZetaCache: true, secondAlphaCache: true, secondZetaCache: false });
-    });
-
-    it('transfers clean cache ownership when an earlier unlisted config gains a project.json', async ({ workspace }) => {
-        const first = await workspace
-            .write({
-                'apps/alpha/playwright.config.js': 'module.exports = {};\n',
-                'apps/zeta/package.json': '{"name":"zeta"}',
-                'apps/zeta/playwright.config.js': 'module.exports = {};\n',
-            })
-            .graph(plugin);
-        const second = await workspace.write({ 'apps/alpha/project.json': '{"name":"alpha"}' }).graph(plugin);
-
-        expect({
-            firstAlpha: 'alpha' in first.nodes,
-            firstZetaCache: first.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondAlphaCache: second.nodes['alpha']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondZetaCache: second.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-        }).toStrictEqual({ firstAlpha: false, firstZetaCache: true, secondAlphaCache: true, secondZetaCache: false });
-    });
-
-    it('transfers clean cache ownership when an earlier config with an existing package.json joins workspaces', async ({ workspace }) => {
-        const first = await workspace
-            .write({
-                'package.json': '{"name":"repo","workspaces":["apps/zeta"]}',
-                'apps/alpha/package.json': '{"name":"alpha"}',
-                'apps/alpha/playwright.config.js': 'module.exports = {};\n',
-                'apps/zeta/package.json': '{"name":"zeta"}',
-                'apps/zeta/playwright.config.js': 'module.exports = {};\n',
-            })
-            .graph(plugin);
-        const second = await workspace.write({ 'package.json': '{"name":"repo","workspaces":["apps/*"]}' }).graph(plugin);
-
-        expect({
-            firstAlpha: 'alpha' in first.nodes,
-            firstZetaCache: first.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondAlphaCache: second.nodes['alpha']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-            secondZetaCache: second.nodes['zeta']?.data.targets?.['clean']?.configurations?.['cache'] !== undefined,
-        }).toStrictEqual({ firstAlpha: false, firstZetaCache: true, secondAlphaCache: true, secondZetaCache: false });
+        const second = await workspace.write(after).graph(plugin);
+        expect(first.nodes['alpha']).toBeUndefined();
+        expect(
+            [first, second].map(({ nodes }) =>
+                Object.values(nodes)
+                    .filter(({ data }) => data.targets?.['clean']?.configurations?.['cache'] !== undefined)
+                    .map(({ name }) => name),
+            ),
+        ).toStrictEqual([['zeta'], ['alpha']]);
     });
 });

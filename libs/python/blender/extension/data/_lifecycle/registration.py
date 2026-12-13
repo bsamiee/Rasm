@@ -12,7 +12,7 @@ from itertools import chain
 import sys
 from threading import Event
 from types import MappingProxyType
-from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable
+from typing import ClassVar, Final, NoReturn, Protocol, runtime_checkable, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -376,8 +376,8 @@ class Registration:
 
             def declared(declaration: Declaration | Gathering, answer: _Answer) -> Outcome[Acquisitions]:
                 declarations.append(declaration)
-                held = stack.enter_context(answer) if isinstance(answer, AbstractContextManager) else answer
-                return held if isinstance(held, Ok | Error) else Ok(held)
+                held = stack.enter_context(answer) if _scoped_answer(answer) else answer
+                return Ok(held) if isinstance(held, tuple) else held
 
             def built(row: Declaration | Gathering | type | tuple[Tier, _Acquisition]) -> Outcome[None]:
                 answer: Callable[[], _Answer]
@@ -458,6 +458,11 @@ def acquired_rows(rows: Iterable[object]) -> tuple[Declaration, ...]:
 def _prerequisites(row: object, /) -> tuple[Declaration, ...]:
     """Declarations a dependent row reads, none for any other row."""
     return row.prerequisites if isinstance(row, _Dependent) else ()
+
+
+def _scoped_answer(answer: _Answer, /) -> TypeIs[AbstractContextManager[Acquisitions | Outcome[Acquisitions]]]:
+    """Whether obtaining the acquisitions first enters a scope that stays open through registration."""
+    return isinstance(answer, AbstractContextManager)
 
 
 # --- [CLASSES]

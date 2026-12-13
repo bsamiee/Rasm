@@ -31,7 +31,7 @@ internal sealed record StageFiles {
 
 internal sealed record PassContext(
     PixelExtent Extent, Gamut Working, DisplayDevice Display, Option<OutputDepth> Depth, Transfer Signal, double Exposure,
-    Option<Camera> Camera, HashMap<GuideRole, PixelPass> Planes, Option<Duration> Time, Option<SceneLights> Lights, GaussLegendreRule Integration) {
+    Option<Camera> Camera, HashMap<GuideRole, PixelPass> Planes, Option<NodaTime.Duration> Time, Option<SceneLights> Lights, GaussLegendreRule Integration) {
     public bool Rendering { get; init; }
     public HashMap<string, PixelFrame> Images { get; init; }
     public HashMap<string, ColorTransform> Luts { get; init; }

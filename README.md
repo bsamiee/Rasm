@@ -129,7 +129,7 @@ Ecosystem details where a host or tool decides:
 - `XCODE_XCCONFIG_FILE` lays `.config/xcode/xcode.xcconfig` over every Xcode target for caching, architecture, deployment target, and Metal math
 - App projects take `.config/xcode/app.xcconfig` as their configuration file
 - C++ packages use preset families `llvm`, `xcode`, and `unreal` via `.config/cmake/toolchains/`; `xcode` detects `RHINO_SDK_CPP_ROOT`
-- `Rasm.Rhino` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
+- `Rasm.RhinoCommon` and `Rasm.Metal` bind C headers via `.config/dotnet/ClangSharp.targets`, and `.config/cmake/ports/oidn` patches OIDN Metal code
 - Forge's ClangSharp, whose patches the Windows SDK action also applies, binds `flag_enum` as `[Flags]` and escapes keyword enum members
 - Unreal plug-ins sit beside their host `.uproject` and list C++ packages built with the engine compiler in `.uplugin` `nx.packages`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
@@ -212,7 +212,7 @@ The `taraz` checkers release as independent projects tagged `<project>@<version>
 - `stylelint-taraz` -> `catalog` row `stylelint-taraz: <version>`, and root `package.json` `"stylelint-taraz": "catalog:"` in place of `workspace:*`
 - `Taraz.Analyzers` -> `Directory.Packages.props` `Analyzers` row `<GlobalPackageReference Include="Taraz.Analyzers" Version="<version>" Condition="'$(IsRoslynComponent)' != 'true'" />`, deleting the `Workspace Analyzers` items and `Taraz.Analyzers.targets` import of root `Directory.Build.targets`
 - `taraz` -> `Cargo.toml` `[workspace.metadata.dylint]` row `libraries = [{ git = "https://github.com/bsamiee/Rasm", tag = "taraz@<version>", pattern = "products/developer/dylint/taraz" }]`
-- `refurb-taraz` -> both uv roots pin the published version in the `dev` group and drop its workspace source. The suite keeps a member-local workspace source to exercise the checkout
+- `refurb-taraz` -> resolve the source build and test suite in a separate uv workspace before the consuming roots pin the PyPI release in their `dev` groups
 
 ## [08]-[MACHINES]
 

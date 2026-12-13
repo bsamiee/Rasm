@@ -108,9 +108,21 @@ class Extension {
                         { wanted: filter, waiterId: id },
                     ),
                 ).pipe(
+                    Effect.onInterrupt(() =>
+                        Effect.ignoreCause(
+                            Effect.promise(() =>
+                                live.evaluate((waiterId) => {
+                                    const tap: unknown = Reflect.get(globalThis, Symbol.for('@rasm/testing/messages'));
+                                    const cancel: unknown = typeof tap === 'object' && tap !== null ? Reflect.get(tap, 'cancel') : undefined;
+                                    const result: unknown = typeof cancel === 'function' ? Reflect.apply(cancel, tap, [waiterId]) : undefined;
+                                    return result;
+                                }, id),
+                            ),
+                        ),
+                    ),
                     Effect.timeoutOrElse({
                         duration: limit,
-                        orElse: () => Effect.ignoreCause(Effect.promise(() => live.evaluate(`globalThis[Symbol.for('@rasm/testing/messages')]?.cancel(${id})`))).pipe(Effect.andThen(Effect.fail(new Cause.TimeoutError(`No matching extension message arrived within ${Duration.format(limit)}`)))),
+                        orElse: () => Effect.fail(new Cause.TimeoutError(`No matching extension message arrived within ${Duration.format(limit)}`)),
                     }),
                 );
                 return yield* decodeMessageItem(raw);
@@ -302,7 +314,7 @@ class Extension {
                 if (!(key in globalThis)) {
                     const events = new Map<number, { readonly kind: string; readonly channel: string; readonly payload: unknown }>();
                     const consumed = new Set<number>();
-                    const waiters = new Map<number, { readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void }>();
+                    const waiters = new Map<number, { readonly matches: (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) => boolean; readonly resolve: (entry: unknown) => void; readonly reject: (reason: DOMException) => void }>();
                     const summarize = (value: unknown): unknown => {
                         const pick = [
                             value instanceof Blob ? () => ({ _blob: true, type: value.type, size: value.size }) : undefined,
@@ -319,6 +331,7 @@ class Extension {
                         waiters
                             .entries()
                             .filter(([, waiter]) => waiter.matches(entry))
+                            .take(1)
                             .forEach(([id, waiter]) => {
                                 consumed.add(index);
                                 waiters.delete(id);
@@ -362,12 +375,16 @@ class Extension {
                             events.clear();
                             consumed.clear();
                         },
-                        cancel: (id: number) => waiters.delete(id),
+                        cancel: (id: number) => {
+                            const waiter = waiters.get(id);
+                            waiters.delete(id);
+                            waiter?.reject(new DOMException('Message wait cancelled', 'AbortError'));
+                        },
                         wait: (wanted: { readonly kind?: string; readonly channel?: string; readonly tag?: string }, id: number) => {
                             const matches = (entry: { readonly kind: string; readonly channel: string; readonly payload: unknown }) =>
                                 (wanted.kind === undefined || entry.kind === wanted.kind) && (wanted.channel === undefined || entry.channel === wanted.channel) && (wanted.tag === undefined || (typeof entry.payload === 'object' && entry.payload !== null && '_tag' in entry.payload && entry.payload._tag === wanted.tag));
-                            const { promise, resolve } = Promise.withResolvers<unknown>();
-                            waiters.set(id, { matches, resolve });
+                            const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+                            waiters.set(id, { matches, resolve, reject });
                             events
                                 .entries()
                                 .filter(([index, entry]) => !consumed.has(index) && matches(entry))

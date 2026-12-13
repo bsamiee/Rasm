@@ -52,9 +52,21 @@ def called(callee: Expression) -> str:
             return ""
 
 
-def spelled(file: MypyFile, node: Context) -> str:
-    """Returns the source text a node spans in its file, through the end of its first line where it spans several, its columns counting UTF-8 bytes as mypy's do."""
-    return linecache.getline(file.path, node.line).encode()[node.column : node.end_column if node.end_line == node.line else None].decode().rstrip()
+def spelled(file: MypyFile, node: Context, *, multiline: bool = False) -> str:
+    """Returns the source text a node spans in its file, using mypy's UTF-8 byte columns."""
+    first = linecache.getline(file.path, node.line).encode()
+    match node.end_line:
+        case end if end == node.line:
+            source = first[node.column : node.end_column]
+        case int() as end if multiline:
+            source = b"".join((
+                first[node.column :],
+                *(linecache.getline(file.path, line).encode() for line in range(node.line + 1, end)),
+                linecache.getline(file.path, end).encode()[: node.end_column],
+            ))
+        case _:
+            source = first[node.column :]
+    return source.decode().rstrip()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import itertools
 import math
 
 from hypothesis import given, strategies
-import numpy as np
+import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -26,41 +26,41 @@ from rasm.testing import refused, settled
 def test_half_steps_round_to_the_even_code(depth: Depth, levels_int: int, coding: Coding, data: strategies.DataObject) -> None:
     """Every float32 midpoint code across the full integer range rounds to its even neighbor."""
     lower = data.draw(strategies.integers(min_value=0, max_value=levels_int - 1))
-    levels = np.float32(levels_int)
-    halfway = np.float32(lower + 0.5) / levels
+    levels = numpy.float32(levels_int)
+    halfway = numpy.float32(lower + 0.5) / levels
     assert float(halfway * levels) == lower + 0.5
     expected = lower + (lower & 1)
-    pixel = np.full((1, 1, 4), halfway, dtype=np.float32)
-    np.testing.assert_array_equal(settled(depth.coded(pixel, coding)), [[[expected] * 4]])
+    pixel = numpy.full((1, 1, 4), halfway, dtype=numpy.float32)
+    numpy.testing.assert_array_equal(settled(depth.coded(pixel, coding)), [[[expected] * 4]])
 
 
 def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() -> None:
     """A top-center quarter-code residual crosses rows in Floyd-Steinberg proportions."""
-    units = np.repeat(np.array([[16.0, 16.25, 16.40], [16.46, 16.78, 16.84]], dtype=np.float32)[..., None], 4, axis=-1)
-    coded = settled(Depth.UINT8.coded(np.divide(units, 255, dtype=np.float32), Coding.DIFFUSED))
-    np.testing.assert_array_equal(coded, [[[16, 16, 16, 16], [16, 16, 16, 16], [17, 17, 17, 16]], [[17, 17, 17, 16], [17, 17, 17, 17], [17, 17, 17, 17]]])
+    units = numpy.repeat(numpy.array([[16.0, 16.25, 16.40], [16.46, 16.78, 16.84]], dtype=numpy.float32)[..., None], 4, axis=-1)
+    coded = settled(Depth.UINT8.coded(numpy.divide(units, 255, dtype=numpy.float32), Coding.DIFFUSED))
+    numpy.testing.assert_array_equal(coded, [[[16, 16, 16, 16], [16, 16, 16, 16], [17, 17, 17, 16]], [[17, 17, 17, 16], [17, 17, 17, 17], [17, 17, 17, 17]]])
 
 
 @pytest.mark.parametrize("shape", [(1, 1, 4), (1, 7, 3), (7, 1, 4), (5, 7, 4), (6, 9, 1)])
 @pytest.mark.parametrize("depth", [Depth.UINT8, Depth.UINT16])
 def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int, int, int], depth: Depth) -> None:
     """Anti-diagonal wavefront diffusion agrees bit-for-bit with sequential raster Floyd-Steinberg."""
-    rng = np.random.default_rng(1000 + shape[0] * 31 + shape[1] * 7 + depth.bits)
-    plane = rng.uniform(-0.1, 1.1, size=shape).astype(np.float32)
+    rng = numpy.random.default_rng(1000 + shape[0] * 31 + shape[1] * 7 + depth.bits)
+    plane = rng.uniform(-0.1, 1.1, size=shape).astype(numpy.float32)
     levels = float(2**depth.bits - 1)
-    integer = np.uint8 if levels == 255.0 else np.uint16
-    values = np.copy(plane, order="C")
-    values[np.isnan(values)] = 0.0
+    integer = numpy.uint8 if levels == 255.0 else numpy.uint16
+    values = numpy.copy(plane, order="C")
+    values[numpy.isnan(values)] = 0.0
     height, width, channels = values.shape
-    expected = np.zeros_like(values, dtype=integer)
+    expected = numpy.zeros_like(values, dtype=integer)
     if channels > 3:
-        expected[..., 3:] = np.rint(np.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
+        expected[..., 3:] = numpy.rint(numpy.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
     color_channels = min(3, channels)
     headroom = 0.5 / levels
-    work = np.pad(np.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
+    work = numpy.pad(numpy.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
     for row, col in itertools.product(range(height), range(width)):
-        clamped = np.clip(work[row, col + 1], 0.0, levels)
-        quantized = np.rint(clamped)
+        clamped = numpy.clip(work[row, col + 1], 0.0, levels)
+        quantized = numpy.rint(clamped)
         expected[row, col, :color_channels] = quantized.astype(integer)
         err = clamped - quantized
         work[row, col + 2] += err * (7.0 / 16.0)
@@ -68,60 +68,60 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 1] += err * (5.0 / 16.0)
         work[row + 1, col + 2] += err * (1.0 / 16.0)
     actual = settled(depth.coded(plane, Coding.DIFFUSED))
-    np.testing.assert_array_equal(actual, expected)
+    numpy.testing.assert_array_equal(actual, expected)
 
 
 @pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 4), (5, 0, 4)])
 @pytest.mark.parametrize("coding", list(Coding))
 def test_empty_planes_code_to_matching_empty_integer_arrays(shape: tuple[int, int, int], coding: Coding) -> None:
     """Zero-height and zero-width planes code cleanly with preserved shape and dtype."""
-    empty = np.empty(shape, dtype=np.float32)
+    empty = numpy.empty(shape, dtype=numpy.float32)
     coded = settled(Depth.UINT8.coded(empty, coding))
     assert coded.shape == shape
-    assert coded.dtype == np.uint8
+    assert coded.dtype == numpy.uint8
 
 
 @pytest.mark.parametrize("coding", list(Coding))
 def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) -> None:
     """Strided views code identically to contiguous copies without mutating the source."""
-    rng = np.random.default_rng(77)
-    backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(np.float32)
+    rng = numpy.random.default_rng(77)
+    backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(numpy.float32)
     strided = backing[::2, ::3, :]
     snapshot = strided.copy()
     assert not strided.flags.c_contiguous
     actual = settled(Depth.UINT8.coded(strided, coding))
-    np.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
+    numpy.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
     assert actual.flags.c_contiguous
-    np.testing.assert_array_equal(strided, snapshot)
+    numpy.testing.assert_array_equal(strided, snapshot)
 
 
 def test_diffusion_clamps_after_adding_incoming_error() -> None:
     """A sample that stays saturated absorbs the incoming error."""
     before = [16.75 / 255, 10.49 / 255, 16.75 / 255]
-    outside = [2.0, -0.01, np.finfo(np.float32).max]
+    outside = [2.0, -0.01, numpy.finfo(numpy.float32).max]
     after = [16.53 / 255, 10.45 / 255, 16.53 / 255]
-    plane = np.array([[before, outside, after]], dtype=np.float32)
-    with np.errstate(over="raise"):
+    plane = numpy.array([[before, outside, after]], dtype=numpy.float32)
+    with numpy.errstate(over="raise"):
         coded = settled(Depth.UINT8.coded(plane, Coding.DIFFUSED))
-    np.testing.assert_array_equal(coded, [[[17, 10, 17], [255, 0, 255], [17, 10, 17]]])
+    numpy.testing.assert_array_equal(coded, [[[17, 10, 17], [255, 0, 255], [17, 10, 17]]])
 
 
 @pytest.mark.parametrize("coding", list(Coding))
 def test_signaling_nan_and_infinities_code_without_fp_exceptions(coding: Coding) -> None:
     """Signaling NaN codes to zero while ±Inf clamp to code endpoints."""
-    snan = np.array([[[0x7F800001, 0xFF800001, 0x7F800001, 0xFF800001]]], dtype=np.uint32).view(np.float32)
-    infs = np.array([[[math.inf, -math.inf, math.nan, math.inf]]], dtype=np.float32)
-    plane = np.concatenate((snan, infs), axis=1)
-    with np.errstate(invalid="raise", over="raise"):
+    snan = numpy.array([[[0x7F800001, 0xFF800001, 0x7F800001, 0xFF800001]]], dtype=numpy.uint32).view(numpy.float32)
+    infs = numpy.array([[[math.inf, -math.inf, math.nan, math.inf]]], dtype=numpy.float32)
+    plane = numpy.concatenate((snan, infs), axis=1)
+    with numpy.errstate(invalid="raise", over="raise"):
         coded = settled(Depth.UINT8.coded(plane, coding))
-    np.testing.assert_array_equal(coded, [[[0, 0, 0, 0], [255, 0, 0, 255]]])
+    numpy.testing.assert_array_equal(coded, [[[0, 0, 0, 0], [255, 0, 0, 255]]])
 
 
 @pytest.mark.parametrize("depth", [Depth.HALF, Depth.FLOAT])
 def test_floating_depths_pass_hdr_and_negative_values_through(depth: Depth) -> None:
     """Integer coding and diffusion are bypassed for floating-point storage."""
-    plane = np.array([[[-0.25, 0.5, 12.5, 1.0]]], dtype=np.float32)
-    np.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), plane)
+    plane = numpy.array([[[-0.25, 0.5, 12.5, 1.0]]], dtype=numpy.float32)
+    numpy.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), plane)
 
 
 # --- [ALPHA_AND_CHANNELS]
@@ -129,38 +129,38 @@ def test_floating_depths_pass_hdr_and_negative_values_through(depth: Depth) -> N
 
 def test_association_preserves_hidden_color_but_premultiplication_zeros_it() -> None:
     """Straight RGB survives association at zero alpha and round-trips for representable coverage."""
-    tiny = np.finfo(np.float32).smallest_subnormal
-    straight = np.array([[[0.8, 0.4, 0.2, alpha] for alpha in (0.0, tiny, 0.25, 1.0)]], dtype=np.float32)
+    tiny = numpy.finfo(numpy.float32).smallest_subnormal
+    straight = numpy.array([[[0.8, 0.4, 0.2, alpha] for alpha in (0.0, tiny, 0.25, 1.0)]], dtype=numpy.float32)
     premult = premultiplied(straight)
     expected = straight.copy()
     expected[..., :3] *= expected[..., 3:]
-    np.testing.assert_array_equal(premult, expected)
+    numpy.testing.assert_array_equal(premult, expected)
     expected[0, 0] = straight[0, 0]
     reassoc = buffers.associated(straight)
-    np.testing.assert_array_equal(reassoc, expected)
-    np.testing.assert_allclose(unassociated(reassoc)[:, [0, 2, 3]], straight[:, [0, 2, 3]], atol=1e-6)
+    numpy.testing.assert_array_equal(reassoc, expected)
+    numpy.testing.assert_allclose(unassociated(reassoc)[:, [0, 2, 3]], straight[:, [0, 2, 3]], atol=1e-6)
 
 
 def test_rgba_pads_gray_and_rgb_and_leaves_rgba_unchanged() -> None:
     """Single-channel and RGB planes expand to opaque RGBA; RGBA passes through."""
-    gray = np.full((2, 3, 1), 0.3, dtype=np.float32)
-    rgb = np.array([[[0.1, 0.2, 0.3]]], dtype=np.float32)
-    existing = np.array([[[0.1, 0.2, 0.3, 0.4]]], dtype=np.float32)
-    np.testing.assert_array_equal(rgba(gray), np.full((2, 3, 4), (0.3, 0.3, 0.3, 1.0), dtype=np.float32))
-    np.testing.assert_array_equal(rgba(rgb), np.array([[[0.1, 0.2, 0.3, 1.0]]], dtype=np.float32))
+    gray = numpy.full((2, 3, 1), 0.3, dtype=numpy.float32)
+    rgb = numpy.array([[[0.1, 0.2, 0.3]]], dtype=numpy.float32)
+    existing = numpy.array([[[0.1, 0.2, 0.3, 0.4]]], dtype=numpy.float32)
+    numpy.testing.assert_array_equal(rgba(gray), numpy.full((2, 3, 4), (0.3, 0.3, 0.3, 1.0), dtype=numpy.float32))
+    numpy.testing.assert_array_equal(rgba(rgb), numpy.array([[[0.1, 0.2, 0.3, 1.0]]], dtype=numpy.float32))
     assert rgba(existing) is existing
 
 
 def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     """OCIO CPUProcessor and callable transforms act on straight RGB with bit-exact alpha."""
-    associated = np.array([[[0.2, 0.1, 0.05, 0.5], [0.3, 0.2, 0.1, 0.0]]], dtype=np.float32)
+    associated = numpy.array([[[0.2, 0.1, 0.05, 0.5], [0.3, 0.2, 0.1, 0.0]]], dtype=numpy.float32)
     scaled_fn = applied(lambda rgb: rgb * 2.0, associated)
-    np.testing.assert_allclose(scaled_fn, [[[0.4, 0.2, 0.1, 0.5], [0.6, 0.4, 0.2, 0.0]]], rtol=1e-6)
+    numpy.testing.assert_allclose(scaled_fn, [[[0.4, 0.2, 0.1, 0.5], [0.6, 0.4, 0.2, 0.0]]], rtol=1e-6)
 
     config = PyOpenColorIO.Config.CreateRaw()
     cpu = config.getProcessor(PyOpenColorIO.MatrixTransform.Scale([2.0, 2.0, 2.0, 1.0])).getDefaultCPUProcessor()
     scaled_cpu = applied(cpu, associated)
-    np.testing.assert_allclose(scaled_cpu, scaled_fn, rtol=1e-6)
+    numpy.testing.assert_allclose(scaled_cpu, scaled_fn, rtol=1e-6)
 
 
 # --- [BUFFERS_AND_WINDOWS]
@@ -192,13 +192,13 @@ def test_rescaled_grows_data_window_outward_by_exact_fraction(full_w: int, full_
 
 def test_fitted_resized_located_and_checked_contracts() -> None:
     """Fitted respects bounds and exact letterboxing; resized and located preserve windows and metadata."""
-    small = np.full((4, 6, 3), 0.4, dtype=np.float32)
+    small = numpy.full((4, 6, 3), 0.4, dtype=numpy.float32)
     assert settled(fitted(small, (8, 8))) is small
     letterboxed = settled(fitted(small, (8, 8), exact=True))
     assert letterboxed.shape == (8, 8, 3)
-    shrunk = settled(fitted(np.full((12, 24, 3), 0.7, dtype=np.float32), (8, 8)))
+    shrunk = settled(fitted(numpy.full((12, 24, 3), 0.7, dtype=numpy.float32), (8, 8)))
     assert shrunk.shape == (4, 8, 3)
-    np.testing.assert_allclose(shrunk, 0.7, atol=1e-5)
+    numpy.testing.assert_allclose(shrunk, 0.7, atol=1e-5)
 
     src_spec = OpenImageIO.ImageSpec(8, 6, 3, OpenImageIO.FLOAT)
     src_spec.x, src_spec.y = -2, 1
@@ -206,7 +206,7 @@ def test_fitted_resized_located_and_checked_contracts() -> None:
     src_spec.attribute("custom:tag", "hello")
     src_buf = OpenImageIO.ImageBuf(src_spec)
     OpenImageIO.ImageBufAlgo.fill(src_buf, (0.25, 0.5, 0.75))
-    relocated = settled(located(np.full((6, 8, 3), 0.5, dtype=np.float32), src_buf))
+    relocated = settled(located(numpy.full((6, 8, 3), 0.5, dtype=numpy.float32), src_buf))
     assert (relocated.xbegin, relocated.ybegin) == (-2, 1)
     assert relocated.roi_full == src_buf.roi_full
     assert relocated.spec().get_string_attribute("custom:tag") == "hello"

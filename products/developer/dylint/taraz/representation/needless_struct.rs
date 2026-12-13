@@ -52,12 +52,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        let held = match expr.kind {
-            ExprKind::Field(base, _) | ExprKind::MethodCall(_, base, ..) => cx.typeck_results().expr_ty_adjusted(base),
-            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => cx.typeck_results().expr_ty(expr),
+        let (receiver, arguments) = match expr.kind {
+            ExprKind::MethodCall(_, receiver, arguments, _) => (Some(receiver), arguments),
+            ExprKind::Call(_, arguments) => (None, arguments),
+            ExprKind::Field(receiver, _) => (Some(receiver), &[][..]),
+            ExprKind::Struct(_, _, StructTailExpr::Base(_) | StructTailExpr::DefaultFields(_) | StructTailExpr::NoneWithError(_)) => (Some(expr), &[][..]),
             _ => return,
         };
-        self.disqualify(held, || generated(cx, expr.hir_id));
+        let typeck = cx.typeck_results();
+        receiver.into_iter().chain(arguments).for_each(|used| {
+            self.disqualify(typeck.expr_ty(used), || generated(cx, expr.hir_id));
+            self.disqualify(typeck.expr_ty_adjusted(used), || generated(cx, expr.hir_id));
+        });
     }
 
     fn check_ty(&mut self, cx: &LateContext<'tcx>, declared: &'tcx rustc_hir::Ty<'tcx, AmbigArg>) {

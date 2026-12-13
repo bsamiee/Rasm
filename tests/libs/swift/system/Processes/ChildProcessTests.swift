@@ -2,6 +2,7 @@ internal import CasePathsCore
 internal import Clocks
 internal import CustomDump
 internal import Darwin
+internal import Encoding
 internal import Subprocess
 internal import TestSupport
 internal import Testing

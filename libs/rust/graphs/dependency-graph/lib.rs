@@ -1,4 +1,4 @@
-#![feature(deref_patterns, gen_blocks, mut_restriction)]
+#![feature(deref_patterns, mut_restriction)]
 
 use core::{fmt, iter};
 use std::collections::BTreeSet;

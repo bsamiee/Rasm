@@ -8,8 +8,8 @@ from expression import NOTHING, Option
 import gpu
 from gpu_extras.batch import batch_for_shader
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.analysis.metering import Bands, Chromaticity, Histogram
@@ -45,14 +45,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(
-        cls,
-        primitive: _Mark,
-        positions: npt.NDArray[np.float32],
-        color: Color | npt.NDArray[np.float32],
-        *,
-        indices: Option[npt.NDArray[np.uint32]] = NOTHING,
-        blend: Blend = "ALPHA",
-        width: float = 1.0,
+        cls, primitive: _Mark, positions: NDArray[numpy.float32], color: Color | NDArray[numpy.float32], *, indices: Option[NDArray[numpy.uint32]] = NOTHING, blend: Blend = "ALPHA", width: float = 1.0
     ) -> Self:
         """Batches `(N, 2)` plot-fraction positions in one color or per-vertex `(N, 4)` colors, `indices` naming each mark's vertices."""
         match primitive:
@@ -62,7 +55,7 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 shader, bind = "FLAT_COLOR", partial(Canvas.shader, name="FLAT_COLOR")
             case _:
                 shader, bind = "POLYLINE_FLAT_COLOR", partial(Canvas.lines, width=width, shader="POLYLINE_FLAT_COLOR")
-        points, colors = np.ascontiguousarray(positions, np.float32), np.ascontiguousarray(np.broadcast_to(np.asarray(color, np.float32), (len(positions), 4)))
+        points, colors = numpy.ascontiguousarray(positions, numpy.float32), numpy.ascontiguousarray(numpy.broadcast_to(numpy.asarray(color, numpy.float32), (len(positions), 4)))
         batch = batch_for_shader(
             gpu.shader.from_builtin(shader),
             primitive,
@@ -123,7 +116,7 @@ class Chart(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [PLOTS]
 
 
-def histogram(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDArray[np.float32], view: DisplayView, stops: tuple[float, float]) -> Outcome[Chart]:
+def histogram(metrics: Metrics, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], view: DisplayView, stops: tuple[float, float]) -> Outcome[Chart]:
     """Charts a frame's scene-linear luminance counts, linear to one then four log stops, with the view's exposure bands across `stops` ticked along the floor.
 
     Args:
@@ -141,15 +134,21 @@ def histogram(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDArray
     def plotted(histogram: Histogram, bands: Option[Bands]) -> Chart:
         counts = histogram.counts
         bins, peak = counts.size, counts.max()
-        bounds = np.arange(1, Histogram.headroom + 1) * Histogram.resolution / bins
+        bounds = numpy.arange(1, Histogram.headroom + 1) * Histogram.resolution / bins
         return Chart(
             width=width,
             height=width * 0.5,
             layers=(
                 Layer.of("LINES", ruled(bounds[1:], (0.25, 0.5, 0.75)), (1.0, 1.0, 1.0, 0.08)),
                 Layer.of("LINES", ruled((bounds[0], 1.0), (1.0,)), _MAJOR),
-                *(Layer.of("LINES", ruled(np.searchsorted(Histogram.edges(), held.edges, side="right") / bins, reach=0.5 * metrics.unit / width), _MAJOR) for held in bands.to_list()),
-                Layer.of("LINE_STRIP", np.column_stack((np.arange(bins) / bins, np.divide(counts, peak, out=np.zeros(bins), where=peak > 0))).astype(np.float32), TRACE, blend="ADDITIVE", width=1.5),
+                *(Layer.of("LINES", ruled(numpy.searchsorted(Histogram.edges(), held.edges, side="right") / bins, reach=0.5 * metrics.unit / width), _MAJOR) for held in bands.to_list()),
+                Layer.of(
+                    "LINE_STRIP",
+                    numpy.column_stack((numpy.arange(bins) / bins, numpy.divide(counts, peak, out=numpy.zeros(bins), where=peak > 0))).astype(numpy.float32),
+                    TRACE,
+                    blend="ADDITIVE",
+                    width=1.5,
+                ),
             ),
             labels=(*(Label(text=f"{2**stop:g}", x=float(x), y=0.0) for stop, x in enumerate(bounds)), Label(text=f"{2**Histogram.headroom:g}", x=1.0, y=0.0, align=Align.END)),
             caption=(config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName(),),
@@ -158,7 +157,7 @@ def histogram(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDArray
     return paired(Histogram.of(config, plane), Bands.of(config, view, stops)).map(lambda found: plotted(*found))
 
 
-def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDArray[np.float32], view: DisplayView, *, extent: Option[npt.NDArray[np.float64]] = NOTHING) -> Outcome[Chart]:
+def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], view: DisplayView, *, extent: Option[NDArray[numpy.float64]] = NOTHING) -> Outcome[Chart]:
     """Charts a frame's scene-linear xy density inside the spectral locus, ticked every ten nanometres, with the working and display gamuts and their white points boxed.
 
     Args:
@@ -172,30 +171,30 @@ def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDAr
         Chart captioned with each gamut's primaries and white, or each color fault of the read.
     """
     framed = extent.default_with(colorimetry.diagram_extent)
-    tenths = np.rint(framed * 10.0).astype(np.intp)
+    tenths = numpy.rint(framed * 10.0).astype(numpy.intp)
     width, locus = float(metrics.unit * _UNITS), colorimetry.spectral_locus()
     height = width * float(framed[1] / framed[0])
-    outward = np.gradient(locus, axis=0)[:, ::-1] * (-1.0, 1.0)
-    normal = np.divide(outward, length := np.linalg.norm(outward, axis=1, keepdims=True), out=np.zeros_like(outward), where=length > 0.0)
-    tenth = np.flatnonzero(colorimetry.observer()[:, 0] % 10 == 0)
-    square = np.array(((-1, -1), (1, -1), (1, -1), (1, 1), (1, 1), (-1, 1), (-1, 1), (-1, -1)), np.float64) * float(metrics.scaled(2.0)) / (width, height)
+    outward = numpy.gradient(locus, axis=0)[:, ::-1] * (-1.0, 1.0)
+    normal = numpy.divide(outward, length := numpy.linalg.norm(outward, axis=1, keepdims=True), out=numpy.zeros_like(outward), where=length > 0.0)
+    tenth = numpy.flatnonzero(colorimetry.observer()[:, 0] % 10 == 0)
+    square = numpy.array(((-1, -1), (1, -1), (1, -1), (1, 1), (1, 1), (-1, 1), (-1, 1), (-1, -1)), numpy.float64) * float(metrics.scaled(2.0)) / (width, height)
 
-    def gamut(rows: npt.NDArray[np.float64], color: Color, blend: Blend, stroke: float) -> Layer:
-        return Layer.of("LINES", np.vstack((rows[[0, 1, 1, 2, 2, 0]] / framed, rows[3] / framed + square)).astype(np.float32), color, blend=blend, width=stroke)
+    def gamut(rows: NDArray[numpy.float64], color: Color, blend: Blend, stroke: float) -> Layer:
+        return Layer.of("LINES", numpy.vstack((rows[[0, 1, 1, 2, 2, 0]] / framed, rows[3] / framed + square)).astype(numpy.float32), color, blend=blend, width=stroke)
 
-    def block(name: str, rows: npt.NDArray[np.float64]) -> tuple[str, ...]:
+    def block(name: str, rows: NDArray[numpy.float64]) -> tuple[str, ...]:
         return (name, *(f"{letter} {x:.4f} {y:.4f}" for letter, (x, y) in zip("RGBW", rows.tolist())))
 
     def plotted(reading: Chromaticity) -> Chart:
-        counts, found = reading.trace, np.argwhere(reading.trace > 0)
+        counts, found = reading.trace, numpy.argwhere(reading.trace > 0)
         display = reading.display.map2(lambda rows, space: (space.getName(), rows), view.colorspace(config))
-        weights = np.log1p(counts[tuple(found.T)]) / np.log1p(counts.max())
+        weights = numpy.log1p(counts[tuple(found.T)]) / numpy.log1p(counts.max())
         density = (
             (
                 Layer.of(
                     "POINTS",
-                    ((found + 0.5) / counts.shape).astype(np.float32),
-                    np.column_stack((np.broadcast_to(TRACE[:3], (len(weights), 3)), TRACE[3] * weights)).astype(np.float32),
+                    ((found + 0.5) / counts.shape).astype(numpy.float32),
+                    numpy.column_stack((numpy.broadcast_to(TRACE[:3], (len(weights), 3)), TRACE[3] * weights)).astype(numpy.float32),
                     blend="ADDITIVE",
                 ),
             )
@@ -206,9 +205,9 @@ def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDAr
             width=width,
             height=height,
             layers=(
-                Layer.of("LINES", ruled(np.linspace(0.0, 1.0, tenths[0] + 1), np.linspace(0.0, 1.0, tenths[1] + 1)), GRID),
-                Layer.of("LINE_STRIP", (np.vstack((locus, locus[:1])) / framed).astype(np.float32), _MAJOR),
-                Layer.of("LINES", (np.stack((locus[tenth], locus[tenth] + 0.01 * normal[tenth]), axis=1).reshape(-1, 2) / framed).astype(np.float32), _MAJOR),
+                Layer.of("LINES", ruled(numpy.linspace(0.0, 1.0, tenths[0] + 1), numpy.linspace(0.0, 1.0, tenths[1] + 1)), GRID),
+                Layer.of("LINE_STRIP", (numpy.vstack((locus, locus[:1])) / framed).astype(numpy.float32), _MAJOR),
+                Layer.of("LINES", (numpy.stack((locus[tenth], locus[tenth] + 0.01 * normal[tenth]), axis=1).reshape(-1, 2) / framed).astype(numpy.float32), _MAJOR),
                 *(gamut(rows, _MAJOR, "ALPHA", 1.0) for _, rows in display.to_list()),
                 gamut(reading.working, TRACE, "ADDITIVE", 1.5),
                 *density,
@@ -223,9 +222,9 @@ def chromaticity(metrics: Metrics, config: PyOpenColorIO.Config, plane: npt.NDAr
 # --- [MARKS]
 
 
-def ruled(verticals: Iterable[float], horizontals: Iterable[float] = (), reach: float = 1.0) -> npt.NDArray[np.float32]:
+def ruled(verticals: Iterable[float], horizontals: Iterable[float] = (), reach: float = 1.0) -> NDArray[numpy.float32]:
     """Returns plot-fraction `LINES` segments rising from the floor to `reach` at each vertical and spanning the plot at each horizontal."""
-    return np.array([*((x, 0.0, x, reach) for x in verticals), *((0.0, y, 1.0, y) for y in horizontals)], np.float32).reshape(-1, 2)
+    return numpy.array([*((x, 0.0, x, reach) for x in verticals), *((0.0, y, 1.0, y) for y in horizontals)], numpy.float32).reshape(-1, 2)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

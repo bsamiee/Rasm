@@ -83,9 +83,9 @@ public enum GlassEffect: InlineSurfaceEffect, ComputeEffect {
 
     public func encode(source: any MTLTexture, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try destination.validateField(inputs: [source], device: graph.commandQueue.device)
-        switch [source, destination].first(where: { $0.storageMode == .memoryless }) {
-        case let memoryless?: throw .init(.unmet(.storageMode(memoryless.storageMode)))
-        case nil: ()
+        switch (source.storageMode, destination.storageMode) {
+        case (.memoryless, _), (_, .memoryless): throw .init(.unmet(.storageMode(.memoryless)))
+        default: ()
         }
         try RenderingError.require(!source.isFramebufferOnly && !destination.isFramebufferOnly, .framebufferAccess)
         let size = CGSize(width: destination.width, height: destination.height)

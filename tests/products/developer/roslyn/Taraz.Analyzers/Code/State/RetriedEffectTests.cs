@@ -8,6 +8,31 @@ namespace Taraz.Analyzers.Tests.Code.State;
 
 public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectAnalyzer> {
     [Fact]
+    public Task ReportsTheResourceAllocatedThroughTwoFactoriesAcrossFiles() => VerifyAsync(new() {
+        TestState = { Sources = {
+            ("/Cache.cs", """
+            using System.Collections.Concurrent;
+            internal static class Cache {
+                internal static int Read(ConcurrentDictionary<string, int> entries, string key)
+                    => entries.GetOrAdd(key, {|TRZ3123:static _ => Factories.Open()|});
+            }
+            """),
+            ("/Factories.cs", """
+            using System.IO;
+
+            internal static class Factories {
+                internal static int Open() => Build();
+
+                private static int Build() {
+                    using MemoryStream stream = new();
+                    return (int)stream.Length;
+                }
+            }
+            """),
+        }, },
+    });
+
+    [Fact]
     public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory() => VerifyAnalyzerAsync(
         """
         using System.Collections.Concurrent;

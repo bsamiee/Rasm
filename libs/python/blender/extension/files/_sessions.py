@@ -16,7 +16,7 @@ from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunn
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Fault, Faults, folder_made, Outcome, Reason
 
@@ -43,7 +43,7 @@ class BlendFile(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def read(cls) -> Self:
         """Returns current file state."""
-        major, minor, patch = np.asarray(bpy.data.version).tolist()
+        major, minor, patch = numpy.asarray(bpy.data.version).tolist()
         return cls(
             path=option.of_optional(bpy.data.filepath or None).map(Path),
             dirty=bpy.data.is_dirty,

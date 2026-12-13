@@ -2,13 +2,13 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Equal, Function, Number, Option, Record, Schema, SchemaGetter, SchemaIssue, Struct, Tuple } from 'effect';
-import { Buffer, BufferFlag, ClusterLevel, Direction as HarfBuzzDirection, Feature, type Font, GlyphClass, GlyphFlag, shape } from 'harfbuzzjs';
+import { Buffer, BufferFlag, ClusterLevel, Direction, Feature, type Font, GlyphClass, GlyphFlag, shape } from 'harfbuzzjs';
 import { CodePointSetData, GeneralCategory } from 'icu';
 import type { Face } from '#/font/face';
 import { CharacterStyle } from '#/style/character';
 import { initial } from '#/style/initial';
 import { BidiInfo } from '#/text/bidi';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
 import { TextTransform } from '#/text/transform';
@@ -65,7 +65,7 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
     text: Schema.String,
     span: Span,
     size: CharacterStyle.fields.size,
-    direction: Schema.Literals(Struct.keys(Struct.omit(HarfBuzzDirection, ['INVALID', 'BTT']))),
+    direction: Schema.Literals(Struct.keys(Struct.omit(Direction, ['INVALID', 'BTT']))),
     glyphs: Schema.Array(
         Schema.Struct({
             ...Struct.Record(['glyph', 'cluster'], Schema.Int),
@@ -188,11 +188,11 @@ class ShapedText extends Schema.Class<ShapedText, { readonly brand: unique symbo
 const spaced = ({ glyphs, span, direction }: Pick<ShapedText, 'glyphs' | 'span' | 'direction'>, rows: Iterable<readonly [offset: number, amount: number]>) => {
     const { order, advance } = FLOW[direction];
     const indexed = glyphs.map(({ cluster }, at) => ({ cluster, at }));
-    const trailing = new Map(Array.window([...Array.sortWith(Direction.reorder(order, indexed), Struct.get('cluster'), Number.Order), { cluster: span.end, at: -1 }], 2).flatMap(([own, next]) => (next.cluster > own.cluster ? [[next.cluster, own.at] as const] : [])));
+    const trailing = new Map(Array.window([...Array.sortWith(TextDirection.reorder(order, indexed), Struct.get('cluster'), Number.Order), { cluster: span.end, at: -1 }], 2).flatMap(([own, next]) => (next.cluster > own.cluster ? [[next.cluster, own.at] as const] : [])));
     const added = Map.groupBy(rows, ([offset]) => trailing.get(offset));
     return glyphs.map((glyph, at) => {
         const { x, y } = Point.scale(advance, Math.sumPrecise((added.get(at) ?? []).map(Tuple.get(1))));
-        return { ...glyph, xAdvance: glyph.xAdvance + x, yAdvance: glyph.yAdvance + y, xOffset: glyph.xOffset + Direction.toVisual(order, 0, x)[0] };
+        return { ...glyph, xAdvance: glyph.xAdvance + x, yAdvance: glyph.yAdvance + y, xOffset: glyph.xOffset + TextDirection.toVisual(order, 0, x)[0] };
     });
 };
 const positionShift = (glyphs: ReturnType<typeof position>['glyphs'], from: number, to: number) => Number.sumAll(glyphs.slice(from, to).map(({ placed }) => placed.xAdvance)) + Array.getUnsafe(glyphs, to).placed.xOffset - Array.getUnsafe(glyphs, from).placed.xOffset;
@@ -271,7 +271,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
             BUFFER.setFlags(Number.sumAll(flags.map((flag) => BufferFlag[flag])));
             BUFFER.setLanguage(Option.getOrElse(style.language, () => ''));
             BUFFER.setScript(Option.getOrElse(segment.script, () => ''));
-            BUFFER.setDirection(HarfBuzzDirection[Option.getOrElse(directed, () => 'INVALID' as const)]);
+            BUFFER.setDirection(Direction[Option.getOrElse(directed, () => 'INVALID' as const)]);
             BUFFER.guessSegmentProperties();
             const characters = BUFFER.getGlyphInfos();
             precise.font.setPtem(style.size * scale.y);
@@ -292,7 +292,7 @@ const position = ({ font, layout, metrics }: Pick<Face, 'font' | 'layout' | 'met
                 })),
             };
         });
-        return { characters: parts.flatMap(Struct.get('characters')), glyphs: Option.match(directed, { onNone: () => parts, onSome: (own) => Direction.reorder(FLOW[own].order, parts) }).flatMap(Struct.get('glyphs')) };
+        return { characters: parts.flatMap(Struct.get('characters')), glyphs: Option.match(directed, { onNone: () => parts, onSome: (own) => TextDirection.reorder(FLOW[own].order, parts) }).flatMap(Struct.get('glyphs')) };
     };
     const featured = laid(style, { size: Point.of(1, 1), offset: Point.zero });
     const shaped =

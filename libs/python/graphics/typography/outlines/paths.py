@@ -12,7 +12,7 @@ lazy from fontTools.misc.transform import Offset, Transform
 lazy from fontTools.pens.basePen import AbstractPen, decomposeQuadraticSegment
 lazy from fontTools.pens.boundsPen import BoundsPen
 lazy from fontTools.pens.pointPen import PointToSegmentPen
-lazy import numpy as np
+lazy import numpy
 lazy import pathops
 
 lazy from ..faces.glyphs import draw_points, Point, traced
@@ -213,7 +213,7 @@ def transformed(outline: tuple[tuple[Point, ...], ...], matrix: tuple[float, flo
 
 def offset(outline: tuple[tuple[Point, ...], ...], distance: float, /) -> tuple[tuple[Point, ...], ...]:
     """Grows the outline's filled area by `distance` units, or shrinks it for a negative distance, at mitered corners with miter limit 4, body and rim on the trace grid, so edges meeting at a half stem coincide exactly and near-coincident ones never reach the native boolean."""
-    if abs(distance) < float(np.finfo(np.float32).smallest_normal):
+    if abs(distance) < float(numpy.finfo(numpy.float32).smallest_normal):
         return union(outline)
     body = pathops.Path()
     draw(body.getPen(), outline)

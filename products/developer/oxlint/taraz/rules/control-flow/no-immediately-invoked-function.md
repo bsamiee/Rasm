@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-An immediately invoked function wraps steps in a scope only to run them once, which hides their order from the enclosing body. Its steps bind in the enclosing body. Async and generator functions establish a distinct execution boundary. A function may also own resource disposal, its receiver, or its arguments.
+Inline an immediately invoked function whose body returns one expression and needs no arguments or parameters. Bind its steps in the enclosing body when the call occupies an entire statement, return value, or single initializer. Branches or arguments may need to keep their evaluation order and scope. Async execution, generators, resource disposal, early returns, and reads of a function’s receiver or arguments can also require the boundary.
 
 ## [02]-[REFUSED]
 

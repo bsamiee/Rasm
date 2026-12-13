@@ -9,8 +9,6 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
-using Rasm.Rhino;
-using Rasm.Rhino.Persistence;
 using Rhino;
 
 namespace Rasm.Grasshopper;

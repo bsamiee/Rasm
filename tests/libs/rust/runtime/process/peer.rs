@@ -119,9 +119,8 @@ async fn detach_tty() -> io::Result<ExitCode> {
 fn detach_inherited() -> io::Result<ExitCode> {
     use nix::errno::Errno;
     use nix::fcntl::{self, OFlag};
-    use nix::sys::stat::Mode as FileMode;
 
-    let tty = || fcntl::open("/dev/tty", OFlag::O_RDWR | OFlag::O_NOCTTY, FileMode::empty());
+    let tty = || fcntl::open("/dev/tty", OFlag::O_RDWR | OFlag::O_NOCTTY, nix::sys::stat::Mode::empty());
     drop(tty()?);
     let _hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
     rasm_process::detach()?;

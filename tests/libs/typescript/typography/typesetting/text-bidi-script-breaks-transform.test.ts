@@ -7,7 +7,7 @@ import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import { BidiInfo } from '@rasm/typography/text/bidi';
 import { Breaks } from '@rasm/typography/text/breaks';
-import { Direction } from '@rasm/typography/text/direction';
+import { TextDirection } from '@rasm/typography/text/direction';
 import { ScriptRun } from '@rasm/typography/text/script';
 import { Span } from '@rasm/typography/text/span';
 import { Words } from '@rasm/typography/text/words';
@@ -51,8 +51,8 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
         assert.strictEqual(multiParagraph.paragraphs.length, 2);
         const [firstParagraph, secondParagraph] = multiParagraph.paragraphs;
         assert.isDefined(secondParagraph);
-        assert.strictEqual(Direction.ofLevel(firstParagraph.level), 'LTR');
-        assert.strictEqual(Direction.ofLevel(secondParagraph.level), 'RTL');
+        assert.strictEqual(TextDirection.ofLevel(firstParagraph.level), 'LTR');
+        assert.strictEqual(TextDirection.ofLevel(secondParagraph.level), 'RTL');
     });
 
     it.prop(

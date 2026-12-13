@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Description>Benchmarks of Rasm.RhinoCommon inside Rhino, covering widget hosts, depth rendering and capture, archive graphs, dictionary codecs, cage controls, and crossings of the native interface</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino SDK">
+        <PackageReference Include="Grasshopper2" /> <!-- Grasshopper2BenchPlugIn binds the native session that every rasm_rhino crossing calls through -->
+    </ItemGroup>
+</Project>

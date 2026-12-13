@@ -5,8 +5,8 @@ from itertools import product, starmap
 
 import bpy
 from expression import Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from ...nodes._content import Generated
 from ...nodes._graphs import Component, Expr, math, rgba, Scalar, switched, Term, vector, where, xyz
@@ -93,7 +93,7 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
 # --- [SAMPLING]
 
 
-def tiled(tile: Expr, position: Expr, density: Scalar, correlation: npt.NDArray[np.float64]) -> Expr:
+def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[numpy.float64]) -> Expr:
     """Samples a wrapped tile of standard normal scores, each channel divided by the deviation bilinear interpolation leaves at its sub-texel phase.
 
     Args:
@@ -123,7 +123,7 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: npt.NDArray[
         )
         return sample[channel] / math("SQRT", variance)
 
-    red, green, blue, alpha = map(restored, ("Red", "Green", "Blue", "Alpha"), *map(tuple, np.asarray(correlation, dtype=np.float64).tolist()))
+    red, green, blue, alpha = map(restored, ("Red", "Green", "Blue", "Alpha"), *map(tuple, numpy.asarray(correlation, dtype=numpy.float64).tolist()))
     return rgba(red, green, blue, alpha)
 
 

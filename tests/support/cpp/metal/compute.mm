@@ -8,6 +8,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <variant>
 
 #include "graphics/imaging/pixel_format.h"
 
@@ -288,7 +289,7 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
     }
 }
 
-auto Compute_harness::compile(std::span<const Step> steps) const -> std::expected<std::vector<Command>, Compute_error> {
+auto Compute_harness::compile(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<std::vector<std::variant<Kernel, Fill, Copy>>, Compute_error> {
     @autoreleasepool {
         State& held = *state_;
         const auto pipeline = [&held](std::string_view entry) -> std::expected<id<MTLComputePipelineState>, Compute_error> {
@@ -315,20 +316,19 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                                                         });
         };
         const Overloaded resolve{
-            [&](const Dispatch& dispatch) -> std::expected<Command, Compute_error> {
+            [&](const Dispatch& dispatch) -> std::expected<std::variant<Kernel, Fill, Copy>, Compute_error> {
                 return require(nonempty(dispatch.grid), Compute_failure::grid, "Dispatch grid must be nonempty")
                     .and_then([&] { return require(valid_bindings(held.device, dispatch), Compute_failure::binding, "Expected valid buffers and textures in unique slots on the dispatch device"); })
                     .and_then([&] { return pipeline(dispatch.entry); })
                     .and_then([&](id<MTLComputePipelineState> _Nonnull made) {
                         return required_bindings(made, dispatch).and_then([&] { return resolve_group(dispatch.grid, held.device, made, dispatch.threadgroup); }).transform([&](MTLSize group) {
-                            return Command{Kernel{.pipeline = made, .grid = dispatch.grid, .group = group, .buffers = dispatch.buffers, .textures = dispatch.textures}};
+                            return Kernel{.pipeline = made, .grid = dispatch.grid, .group = group, .buffers = dispatch.buffers, .textures = dispatch.textures};
                         });
                     });
             },
-            [](const Fill& fill) -> std::expected<Command, Compute_error> { return Command{fill}; },
-            [](const Copy& copy) -> std::expected<Command, Compute_error> { return Command{copy}; },
+            [](const auto& transfer) -> std::expected<std::variant<Kernel, Fill, Copy>, Compute_error> { return transfer; },
         };
-        return collected(steps | std::views::transform([&resolve](const Step& step) { return step.visit(resolve); })).transform([&](std::vector<Command> commands) {
+        return collected(steps | std::views::transform([&resolve](const auto& step) { return step.visit(resolve); })).transform([&](auto commands) {
             const auto add = [&held](id<MTLAllocation> allocation) { [held.residency containsAllocation:allocation] ? void() : [held.residency addAllocation:allocation]; };
             const Overloaded allocations{
                 [&](const Kernel& kernel) {
@@ -342,7 +342,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                 },
             };
             const auto before = held.residency.allocationCount;
-            std::ranges::for_each(commands, [&allocations](const Command& command) { command.visit(allocations); });
+            std::ranges::for_each(commands, [&allocations](const auto& command) { command.visit(allocations); });
             if (held.residency.allocationCount != before) {
                 [held.residency commit];
                 [held.residency requestResidency];
@@ -352,7 +352,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
     }
 }
 
-auto Compute_harness::commit(std::span<const Command> commands) const -> std::expected<Gpu_commit, Compute_error> {
+auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy>> commands) const -> std::expected<Gpu_commit, Compute_error> {
     @autoreleasepool {
         State& held = *state_;
         const std::size_t slot = held.submitted % ring_depth;
@@ -382,8 +382,8 @@ auto Compute_harness::commit(std::span<const Command> commands) const -> std::ex
                         };
                         [pass barrierAfterQueueStages:ordered_stages beforeStages:ordered_stages visibilityOptions:MTL4VisibilityOptionDevice];
                         [pass setArgumentTable:held.table];
-                        std::ranges::for_each(commands | std::views::take(1), [&encode](const Command& command) { command.visit(encode); });
-                        std::ranges::for_each(commands | std::views::drop(1), [&](const Command& command) {
+                        std::ranges::for_each(commands | std::views::take(1), [&encode](const auto& command) { command.visit(encode); });
+                        std::ranges::for_each(commands | std::views::drop(1), [&](const auto& command) {
                             [pass barrierAfterEncoderStages:ordered_stages beforeEncoderStages:ordered_stages visibilityOptions:MTL4VisibilityOptionDevice];
                             command.visit(encode);
                         });
@@ -417,20 +417,20 @@ auto Compute_harness::commit(std::span<const Command> commands) const -> std::ex
     }
 }
 
-auto Compute_harness::run(std::span<const Step> steps) const -> std::expected<Gpu_interval, Compute_error> {
-    return compile(steps).and_then([this](const std::vector<Command>& commands) { return commit(commands); }).and_then([](const Gpu_commit& made) { return made.wait(); });
+auto Compute_harness::run(std::span<const std::variant<Dispatch, Fill, Copy>> steps) const -> std::expected<Gpu_interval, Compute_error> {
+    return compile(steps).and_then([this](const auto& commands) { return commit(commands); }).and_then([](const Gpu_commit& made) { return made.wait(); });
 }
 
 auto Compute_harness::dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup, std::span<const Texture_binding> textures) const
     -> std::expected<void, Compute_error> {
-    const std::array steps{
-        Step{Dispatch{
+    const std::array<std::variant<Dispatch, Fill, Copy>, 1> steps{
+        Dispatch{
             .entry = std::string{entry},
             .grid = grid,
             .buffers = bindings | std::ranges::to<std::vector>(),
             .textures = textures | std::ranges::to<std::vector>(),
             .threadgroup = threadgroup,
-        }},
+        },
     };
     return run(steps).transform([](Gpu_interval) {});
 }

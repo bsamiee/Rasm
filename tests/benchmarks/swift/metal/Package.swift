@@ -1,4 +1,5 @@
 // swift-tools-version: 6.4
+import Foundation
 import PackageDescription
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -10,21 +11,23 @@ let swiftSettings: [SwiftSetting] = [
     .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error), .treatWarning("StrictLanguageFeatures", as: .error),
     .treatWarning("UntypedThrows", as: .error)
 ]
+let workspace = URL(filePath: "../../../..", directoryHint: .isDirectory, relativeTo: URL(filePath: Context.packageDirectory, directoryHint: .isDirectory)).standardizedFileURL
+let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPathExtension() : workspace).lastPathComponent
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 let package = Package(
     name: "swift-metal-benchmarks", platforms: [.macOS(.v27)], traits: [.trait(name: "AllocationCounting")],
     dependencies: [
-        .package(name: "Rasm", path: "../../../.."), .package(path: "../../../support/swift/BenchmarkSupport"),
+        .package(path: workspace.path(percentEncoded: false)), .package(path: "../../../support/swift/BenchmarkSupport"),
         .package(url: "https://github.com/ordo-one/benchmark", from: "1.43.4", traits: [.trait(name: "MallocInterposer", condition: .when(traits: ["AllocationCounting"]))])
     ],
     targets: [
         .executableTarget(
             name: "MetalBenchmarks",
             dependencies: [
-                .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Effects", package: "Rasm"),
-                .product(name: "Rendering", package: "Rasm")
+                .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Effects", package: workspaceIdentity),
+                .product(name: "Rendering", package: workspaceIdentity)
             ], path: "Benchmarks/MetalBenchmarks", swiftSettings: swiftSettings, linkerSettings: [.linkedFramework("Metal"), .unsafeFlags(["-Xlinker", "-fatal_warnings"])],
             plugins: [.plugin(name: "BenchmarkPlugin", package: "benchmark")])
     ])

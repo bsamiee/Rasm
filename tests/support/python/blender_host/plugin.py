@@ -17,8 +17,8 @@ from typing import Literal, Protocol
 import bpy
 from expression import Option
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import psutil
 import pytest
 
@@ -130,7 +130,7 @@ class PreviewSampler:
 
     # --- [SAMPLE]
 
-    def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: npt.NDArray[np.float32], viewpoint: object | None, /) -> npt.NDArray[np.float32]:
+    def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: object | None, /) -> NDArray[numpy.float32]:
         if viewpoint is None:
             return settled(self.preview.sampled(self.identity, self.scene, entries, plane))
         render = self.render_module
@@ -140,9 +140,9 @@ class PreviewSampler:
         staging = render.Staging(source=self.scene, input=plane, world=prepared[0], sun=lighting.sun, stack=stack, viewpoint=viewpoint)
         return settled(self.preview.rendered(self.identity, staging)).plane[..., : plane.shape[2]]
 
-    def __call__(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: npt.NDArray[np.float32], /, *, alpha: bool = False, viewpoint: object | None = None) -> npt.NDArray[np.float32]:
+    def __call__(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: object | None = None) -> NDArray[numpy.float32]:
         """Samples production compositor entries with optional viewpoint and true alpha readback."""
-        contiguous = np.ascontiguousarray(plane, dtype=np.float32)
+        contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
         result = self._render_stack(entries, contiguous, viewpoint)
         if not alpha or contiguous.shape[2] < 4:
             return result
@@ -497,17 +497,17 @@ def call_op() -> CallOp:
 
 
 @pytest.fixture
-def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> Callable[[CompositorRecord, npt.NDArray[np.float32], Mix], npt.NDArray[np.float32]]:
+def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
     """Evaluates a single compositor effect through its scoped registration and preview service."""
     preview = PreviewScene()
 
-    def run(record: CompositorRecord, pixels: npt.NDArray[np.float32], mix: Mix = Mix.REPLACE) -> npt.NDArray[np.float32]:
+    def run(record: CompositorRecord, pixels: NDArray[numpy.float32], mix: Mix = Mix.REPLACE) -> NDArray[numpy.float32]:
         effect = CompositorEffect(record=type(record), mix=mix)
         with Registration(addon.__name__, (preview, effect)).opened() as entered:
             active = settled(entered)
             try:
                 entry = settled(effect.appended(active, scene, Entry(record=record)))
-                return settled(preview.sampled(active, scene, (entry,), np.ascontiguousarray(pixels, dtype=np.float32)))
+                return settled(preview.sampled(active, scene, (entry,), numpy.ascontiguousarray(pixels, dtype=numpy.float32)))
             finally:
                 held = tuple(block for block, _ in preview.scene.held(active))
                 if held:

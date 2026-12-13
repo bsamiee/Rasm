@@ -83,7 +83,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Processes and Platform">
-        <PackageVersion Include="CliWrap"                                                 Version="3.10.5" />                              <!-- Child process launch with piped streams, exit validation, and cancellation -->
+        <PackageVersion Include="CliWrap"                                                 Version="3.12.0" />                              <!-- Child process launch with piped streams, exit validation, and cancellation -->
         <PackageVersion Include="Mono.Unix"                                               Version="7.1.0-final.1.21458.1" />               <!-- Unix filesystem operations and typed native errors -->
     </ItemGroup>
 
@@ -482,6 +482,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Runtime Compatibility">
+        <PackageVersion Include="System.Formats.Nrbf"                                     Version="11.0.1" />                              <!-- Binary record reader referenced by System.Private.Windows.Core -->
         <PackageVersion Include="System.Security.Permissions"                             Version="11.0.1" />                              <!-- Code access permission types forwarded by mscorlib -->
     </ItemGroup>
 

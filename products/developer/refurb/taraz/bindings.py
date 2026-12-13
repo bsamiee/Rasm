@@ -1,7 +1,7 @@
 """Bindings holding state a scope or type should own: module cells of mutable collections, sentinels marking absence by identity, and `functools.partial` values bound as class attributes."""
 
 import collections
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import chain, starmap
 import weakref
@@ -19,6 +19,7 @@ from mypy.nodes import (
     ExpressionStmt,
     FUNC_NO_INFO,
     FuncDef,
+    GDEF,
     ListExpr,
     MemberExpr,
     MypyFile,
@@ -28,6 +29,7 @@ from mypy.nodes import (
     OverloadedFuncDef,
     PassStmt,
     RefExpr,
+    StarExpr,
     StrExpr,
     TupleExpr,
     TypeInfo,
@@ -195,12 +197,14 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case _:
                 return ()
 
-    def bindings(statement: Node) -> tuple[Expression, ...]:
-        """Partial values an assignment binds to each target, unpacked into the items of a display a target pattern unpacks."""
-        match statement:
-            case AssignmentStmt(lvalues=targets, rvalue=TupleExpr(items=items) | ListExpr(items=items)) if any(isinstance(target, TupleExpr | ListExpr) for target in targets):
-                return tuple(filter(partial_value, _bound(items)))
-            case AssignmentStmt(rvalue=value):
+    def bindings(target: Expression, value: Expression, selected: Callable[[Expression], bool]) -> tuple[Expression, ...]:
+        """Partial values bound to selected leaves of an assignment."""
+        match target, value:
+            case ((TupleExpr(items=targets) | ListExpr(items=targets)), (TupleExpr(items=items) | ListExpr(items=items))) if len(targets) == len(items) and not any(
+                isinstance(part, StarExpr) for part in targets
+            ):
+                return tuple(chain.from_iterable(bindings(part, item, selected) for part, item in zip(targets, items)))
+            case _, _ if selected(target):
                 return tuple(filter(partial_value, _bound((value,))))
             case _:
                 return ()
@@ -215,8 +219,8 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                     isinstance(target, NameExpr) and isinstance(target.node, Var) and target.node.is_classvar for target in statement.lvalues
                 ):
                     return ()
-                case AssignmentStmt(lvalues=targets) if all(isinstance(target, NameExpr | TupleExpr | ListExpr) for target in targets):
-                    return bindings(statement)
+                case AssignmentStmt(lvalues=targets, rvalue=value):
+                    return tuple(chain.from_iterable(bindings(target, value, lambda part: isinstance(part, NameExpr)) for target in targets))
                 case Decorator(original_decorators=[RefExpr(node=TypeInfo() as info) as head, *_]) if info.has_base(_PARTIAL):
                     return (head,)
                 case _:
@@ -227,10 +231,8 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     def outside(found: Node) -> tuple[Expression, ...]:
         """Partial values bound onto a class outside its body: an attribute assignment, `setattr`, or the namespace of a `type` call."""
         match found:
-            case AssignmentStmt(lvalues=targets) if any(
-                isinstance(target, MemberExpr) and owner(target.expr) for unpacked in targets for target in (unpacked.items if isinstance(unpacked, TupleExpr | ListExpr) else (unpacked,))
-            ):
-                return bindings(found)
+            case AssignmentStmt(lvalues=targets, rvalue=value):
+                return tuple(chain.from_iterable(bindings(target, value, lambda part: isinstance(part, MemberExpr) and owner(part.expr)) for target in targets))
             case CallExpr(callee=RefExpr(fullname="builtins.setattr"), args=[target, _, value]) if owner(target):
                 return tuple(filter(partial_value, _bound((value,))))
             case CallExpr(callee=RefExpr(fullname="builtins.type"), args=[_, _, DictExpr(items=items)]):
@@ -241,7 +243,12 @@ def check(node: MypyFile, errors: list[Error]) -> None:
                 return ()
 
     errors.extend((
-        *starmap(ErrorStateBinding.from_node, chain.from_iterable(map(cells, node.defs))),
+        *starmap(
+            ErrorStateBinding.from_node,
+            chain.from_iterable(
+                cells(found) for found in nodes if isinstance(found, AssignmentStmt) and found not in local and all(isinstance(target, NameExpr) and target.kind == GDEF for target in found.lvalues)
+            ),
+        ),
         *(
             ErrorStateBinding.from_node(
                 found, f"`{spelled(node, target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes"

@@ -2,7 +2,7 @@
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.data import written
@@ -85,12 +85,12 @@ def test_cameras_widened_framed_and_subdivision_levels(registered: Registered, c
     assert camera_type("ORTHO").holds(bpy.context) is False
 
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    pts = np.array([[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [0.0, 2.0, 0.0]], dtype=np.float32)
+    pts = numpy.array([[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [0.0, 2.0, 0.0]], dtype=numpy.float32)
     settled(framed(cam_obj, pts, depsgraph))
     assert persp.clip_start > 0.0
     assert persp.clip_end > persp.clip_start
-    refused(framed(cam_obj, np.array([[0.0, 0.0, 0.0]], dtype=np.float32), depsgraph), Reason.OUTSIDE)
-    refused(framed(cam_obj, np.array([[np.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=np.float32), depsgraph), Reason.OUTSIDE)
+    refused(framed(cam_obj, numpy.array([[0.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
+    refused(framed(cam_obj, numpy.array([[numpy.nan, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype=numpy.float32), depsgraph), Reason.OUTSIDE)
 
     active = registered((rasm.blender.scene.subdivision_levels,))
     mesh = bpy.data.meshes.new("SubMesh")

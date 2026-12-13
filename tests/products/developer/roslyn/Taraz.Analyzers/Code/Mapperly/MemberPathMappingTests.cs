@@ -33,5 +33,42 @@ public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMa
                 internal static string Read(Entry source) => source.Label.Value;
             }
             """,
-    }, [Diagnostic().WithLocation(0).WithArguments("label.Value")]);
+    }, [Diagnostic().WithLocation(0).WithArguments("Label.Value")]);
+
+    [Fact]
+    public Task KeepsDifferentNullAndConversionPolicies() => VerifyAsync(new() {
+        Generators = [typeof(MapperGenerator)],
+        TestCode =
+            """
+            using Riok.Mapperly.Abstractions;
+
+            internal sealed record OptionalName(string Value);
+            internal sealed record Entry(OptionalName? Optional, OptionalName Required);
+            internal sealed record Row(string Text);
+
+            [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+            internal static partial class Listing {
+                [MapPropertyFromSource(nameof(Row.Text), Use = nameof(AssumePresent))]
+                internal static partial Row FromOptional(Entry source);
+
+                [MapProperty(nameof(Entry.Required), nameof(Row.Text), Use = nameof(ToText))]
+                internal static partial Row FromRequired(Entry source);
+
+                private static string AssumePresent(Entry source) => source.Optional!.Value;
+
+                private static string ToText(OptionalName name) => name.Value;
+            }
+
+            [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
+            internal static partial class LiteralText {
+                [MapPropertyFromSource(nameof(Row.Text), Use = nameof(PreserveText))]
+                internal static partial Row Map(Entry source);
+
+                private static string PreserveText(Entry source) => source.Required.Value;
+
+                [UserMapping(Default = true)]
+                private static string Normalize(string text) => text.ToUpperInvariant();
+            }
+            """,
+    });
 }

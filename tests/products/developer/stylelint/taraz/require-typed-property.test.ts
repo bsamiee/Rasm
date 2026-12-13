@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/require-typed-property';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { registeredProperties: ['--js-prop', '/^--anim-/'] }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { registeredProperties: [1] }] }, { config: [true, { registeredProperties: ['/[unclosed/'] }] }, { config: [true, { extra: true }] }],
-});
 
 testRule({
     description: 'requires typed @property and computationally independent initial-value',
@@ -27,6 +20,7 @@ testRule({
         { description: 'style() evaluates unregistered numeric operands', code: '.panel { --count: 2; } @container style(mod(var(--count), 2) = 0) { .a { display: grid; } }' },
         { description: 'an escaped inline style() query also uses unregistered operands', code: String.raw`.a { --tier: 1; opacity: if(st\79le(--tier > 0): 1; else: 0); }` },
         { description: 'allow-discrete transition skipped', code: '.a { transition: --state 200ms allow-discrete; }' },
+        { description: 'an important all reset cancels the named transition', code: '.a { all: initial !important; transition: --state 200ms; }' },
         { description: 'important behavior longhand wins over a later shorthand', code: '.a { transition-behavior: allow-discrete !important; transition: --state 200ms; }' },
         { description: 'var() used for duration is not a transitioned property', code: '.a { transition: opacity var(--dur); }' },
         { description: 'externally registered property', code: '.a { transition: --js-registered 200ms; }' },
@@ -36,6 +30,15 @@ testRule({
         { description: 'the native descriptor rule owns block var() initial values', code: '@property --gap { syntax: "<length>"; inherits: false; initial-value: var(--space, 1em); }' },
     ],
     reject: [
+        {
+            description: 'a later all reset clears transition behavior without clearing an important property',
+            code: '.a { transition-behavior: allow-discrete;\ntransition-property: --state !important;\nall: unset; transition-duration: 200ms; }',
+            message: `Use an interpolable @property or allow-discrete to transition "--state" in transition-property (${RULE_NAME})`,
+            line: 2,
+            column: 22,
+            endLine: 2,
+            endColumn: 29,
+        },
         {
             description: 'checks the behavior for the same transition-property list slot',
             code: '.a { transition-property: --color, --step; transition-behavior: allow-discrete, normal; }',

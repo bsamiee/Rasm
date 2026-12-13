@@ -25,12 +25,12 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
 
     public static IEnumerable<StatisticsCase> Cases() => [
         new("white", new Measurement.Luminance(FrameStatistic.White, Gamut.Acescg), static (_, white) => white is [{ X: > 0f and < float.PositiveInfinity }]),
-        new("comparison", new Measurement.Comparison(new PixelPass.Point(new PixelPass.Frame(), new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)))), Compared),
+        new("comparison", new Measurement.Comparison(new PixelPass.Point(new PixelPass.Frame().Opaque, new ColorTransform.Affine(Matrix4x4.CreateTranslation(0.1f, 0.1f, 0.1f)))), Compared),
     ];
 
     [GlobalSetup]
     public void Prepare()
-        => Start(new PixelPass.Measured(new PixelPass.Frame(), Case.Measurement), MetalFixtures.Plates(Size.Extent, [211u, 212u], Statistics.Extent(Case.Measurement, Size.Extent)), Case.Holds, Case.Name);
+        => Start(new PixelPass.Measured(new PixelPass.Frame().Opaque, Case.Measurement), MetalFixtures.Plates(Size.Extent, [211u, 212u], Statistics.Extent(Case.Measurement, Size.Extent)), Case.Holds, Case.Name);
 
     private static bool Compared(FrameTextures frame, Vector4[] strip)
         => (strip[(int)(frame.Read.Width * frame.Read.Height)], 3d * frame.Read.Width * frame.Read.Height) switch {

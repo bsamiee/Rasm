@@ -5,6 +5,7 @@
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@nx/js": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",

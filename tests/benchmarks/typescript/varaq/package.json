@@ -3,9 +3,6 @@
     "private": true,
     "description": "Tab ranking benchmarks of the Varaq extension",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@rasm/testing": "workspace:*",
         "@rasm/varaq": "workspace:*",

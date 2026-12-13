@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of interface locators and in-memory MCP tool calls",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/automation-tools": "workspace:*",

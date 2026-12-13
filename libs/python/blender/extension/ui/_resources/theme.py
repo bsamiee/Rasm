@@ -8,7 +8,7 @@ from typing import Final, Self, TYPE_CHECKING
 import bpy
 import mathutils
 import msgspec
-import numpy as np
+import numpy
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -68,9 +68,9 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [SIZES]
 
-    def scaled(self, value: float) -> np.float32:
+    def scaled(self, value: float) -> numpy.float32:
         """Multiplies by interface scale in float32."""
-        return np.float32(self.scale) * np.float32(value)
+        return numpy.float32(self.scale) * numpy.float32(value)
 
     def spaced(self, spacing: Spacing) -> int:
         """Returns a style spacing in device pixels."""
@@ -103,7 +103,7 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     def line(self, width: float) -> float:
         """Returns device-pixel line width."""
-        return max(1.0, float(np.float32(width) * self.pixel_size))
+        return max(1.0, float(numpy.float32(width) * self.pixel_size))
 
     # --- [STYLES]
 
@@ -208,7 +208,7 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
 
 def display_color(values: Shade) -> Color:
     """Returns RGB or RGBA as display RGBA, alpha 1 when absent."""
-    red, green, blue, *alpha = map(float, np.asarray(values))
+    red, green, blue, *alpha = map(float, numpy.asarray(values))
     return (red, green, blue, alpha[0] if alpha else 1.0)
 
 

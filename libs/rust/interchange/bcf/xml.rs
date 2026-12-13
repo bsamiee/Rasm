@@ -20,7 +20,7 @@ use xot::{Node, Xot};
 use zip::CompressionMethod;
 use zip::result::ZipError;
 
-use crate::{ASPECT_RATIO, BcfError, Constraint, Document, DocumentUuid, FILE, GUID, Guid, IS_EXTERNAL, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, PROJECT_INFO, Placement, TOPIC, Text};
+use crate::{ASPECT_RATIO, BcfError, Constraint, Document, FILE, GUID, Guid, IS_EXTERNAL, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, PROJECT_INFO, Placement, TOPIC, Text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -187,9 +187,7 @@ macro_rules! codec {
     (@write $writer:ident $node:ident inline $field:ident) => { Codec::write($field, $writer, $node)? };
     (@write $writer:ident $node:ident $method:ident $field:ident ($($argument:expr),+)) => { $writer.$method($node, $($argument,)+ $field)? };
     (@write $writer:ident $node:ident $method:ident $field:ident ($($argument:expr),+) = default) => {
-        if <_ as PartialEq>::ne($field, &Default::default()) {
-            $writer.$method($node, $($argument,)+ $field)?
-        }
+        <_ as PartialEq>::ne($field, &Default::default()).then(|| $writer.$method($node, $($argument,)+ $field)).transpose()?
     };
     (@join $value:expr) => { $value };
     (@join $value:expr, $($rest:expr),+) => { $value.map2(codec!(@join $($rest),+), |head, tail| (head, tail)) };
@@ -217,7 +215,7 @@ pub(super) struct Reader<'xml> {
     pub(super) xot: &'xml Xot,
     pub(super) entry: &'xml str,
     pub(super) open: &'xml (dyn Fn(&str) -> Result<Box<[u8]>, ZipError> + 'xml),
-    pub(super) upgrade: Option<&'xml RefCell<IndexMap<DocumentUuid, Document>>>,
+    pub(super) upgrade: Option<&'xml RefCell<IndexMap<TypedUuid<Document>, Document>>>,
 }
 
 impl Reader<'_> {
@@ -383,7 +381,7 @@ pub(super) fn sides<L, R>(reader: &Reader<'_>, left_found: Validated<Option<L>, 
 
 pub(super) fn document<T>(
     open: &(dyn Fn(&str) -> Result<Box<[u8]>, ZipError> + '_),
-    upgrade: Option<&RefCell<IndexMap<DocumentUuid, Document>>>,
+    upgrade: Option<&RefCell<IndexMap<TypedUuid<Document>, Document>>>,
     (entry, root): (&str, &'static str),
     read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>,
 ) -> Validated<Option<T>, BcfError> {
@@ -399,7 +397,7 @@ pub(super) fn document<T>(
         let digest = parts.iter().fold(Sha256::new(), Sha256::chain_update).finalize();
         Builder::from_custom_bytes(digest.split::<U16>().0.into()).into_uuid()
     };
-    let documents = |xot: &mut Xot, document_element: Node, held: &RefCell<IndexMap<DocumentUuid, Document>>| -> Result<(), BcfError> {
+    let documents = |xot: &mut Xot, document_element: Node, held: &RefCell<IndexMap<TypedUuid<Document>, Document>>| -> Result<(), BcfError> {
         let (external, guid) = (xot.add_name(EXTERNAL), xot.add_name(GUID));
         xot.descendants(document_element).collect::<Vec<_>>().into_iter().enumerate().try_for_each(|(position, node)| match xot.node_name(node).map(|id| xot.local_name_str(id)) {
             Some(REFERENCE) if xot.get_attribute(node, guid).is_none() => {
@@ -407,17 +405,16 @@ pub(super) fn document<T>(
                 Ok(())
             }
             Some(REFERENCED) => {
-                match xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()? {
-                    Some(true) => rename(xot, node, "Url"),
-                    Some(false) | None => {
-                        let location = resolve(entry, xot.string_value(node).trim())?;
-                        let content = open(&location).map_err(archive_error(&location))?;
-                        let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
-                        let identity = DocumentUuid::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
-                        rename(xot, node, "DocumentGuid");
-                        xot.text_content_mut(node).ok_or_else(|| BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None })?.set(identity.to_string());
-                        _ = held.borrow_mut().insert(identity, Document { filename, description: None, content });
-                    }
+                if xot.parent(node).and_then(|holder| xot.get_attribute(holder, external)).map(bool::decode).transpose()? == Some(true) {
+                    rename(xot, node, "Url");
+                } else {
+                    let location = resolve(entry, xot.string_value(node).trim())?;
+                    let content = open(&location).map_err(archive_error(&location))?;
+                    let filename = Text::try_new(Utf8UnixPath::new(&location).file_name().unwrap_or(&location))?;
+                    let identity = TypedUuid::<Document>::from_untyped_uuid(derived(&[filename.as_bytes(), &content]));
+                    rename(xot, node, "DocumentGuid");
+                    xot.text_content_mut(node).ok_or_else(|| BcfError::Element { entry: entry.into(), element: REFERENCED.into(), text: None })?.set(identity.to_string());
+                    drop(held.borrow_mut().insert(identity, Document { filename, description: None, content }));
                 }
                 Ok(())
             }
@@ -440,19 +437,17 @@ pub(super) fn document<T>(
         ];
         let document_element = xot.document_element(document)?;
         let namespace = xot.node_name(document_element).map_or_else(|| xot.no_namespace(), |id| xot.namespace_for_name(id));
-        if xot.name_ns("ProjectExtension", namespace).is_some_and(|expected| xot.node_name(document_element) == Some(expected)) {
-            rename(xot, document_element, PROJECT_INFO.1);
-        }
+        xot.name_ns("ProjectExtension", namespace).filter(|&expected| xot.node_name(document_element) == Some(expected)).into_iter().for_each(|_| rename(xot, document_element, PROJECT_INFO.1));
         UPGRADES.iter().try_for_each(|&(parents, child, renamed, ancestors)| -> Result<(), xot::Error> {
-            let moved = elements(xot, document_element, parents).into_iter().flat_map(|parent| named(xot, parent, child).collect::<Vec<_>>()).collect::<Vec<_>>();
+            let tree = &*xot;
+            let moved = elements(tree, document_element, parents).into_iter().flat_map(|parent| named(tree, parent, child)).collect::<Vec<_>>();
             moved.iter().try_for_each(|&node| xot.detach(node))?;
             NEVec::try_from_vec(moved).map_or(Ok(()), |moved| {
-                let synthesized_visibility = ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty();
+                let default_visibility = (ancestors == VISIBILITY_PATH && elements(xot, document_element, ancestors).is_empty()).then(|| xot.add_name(DEFAULT_VISIBILITY));
                 let target = ancestor(xot, document_element, ancestors)?;
-                if synthesized_visibility {
-                    let default_visibility = xot.add_name(DEFAULT_VISIBILITY);
-                    xot.set_attribute(target, default_visibility, "true");
-                }
+                default_visibility.into_iter().for_each(|attribute| {
+                    xot.set_attribute(target, attribute, "true");
+                });
                 moved.into_iter().try_for_each(|node| {
                     rename(xot, node, renamed);
                     xot.append(target, node)
@@ -463,9 +458,9 @@ pub(super) fn document<T>(
         let cameras = [ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA].map(|name| xot.name_ns(name, namespace));
         let aspect_ratio = xot.name_ns(ASPECT_RATIO, namespace);
         xot.descendants(document_element).collect::<Vec<_>>().into_iter().try_for_each(|node| -> Result<(), xot::Error> {
-            if let Some(value) = xot.get_attribute(node, external).map(str::to_owned) {
+            xot.get_attribute(node, external).map(str::to_owned).into_iter().for_each(|value| {
                 xot.set_attribute(node, is_external, value);
-            }
+            });
             let is_camera = xot.node_name(node).is_some_and(|id| cameras.contains(&Some(id)));
             if is_camera && aspect_ratio.is_none_or(|expected| xot.children(node).all(|child| xot.node_name(child) != Some(expected))) {
                 let ratio = appended(xot, node, ASPECT_RATIO)?;

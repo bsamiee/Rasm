@@ -9,7 +9,7 @@ import { ShapedText } from '#/shaping/shaped-text';
 import { CharacterStyle } from '#/style/character';
 import { ParagraphStyle } from '#/style/paragraph';
 import { CharacterClass } from '#/text/character-class';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Joining } from '#/text/joining';
 import type { ScriptRun } from '#/text/script';
 import { Span } from '#/text/span';
@@ -404,7 +404,7 @@ const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyRe
             Option.orElse(() => (halving ? own.face.glyph(codePoint) : Option.none())),
             Option.flatMap((glyph) => Option.map(Option.fromUndefinedOr(own.font.font.glyphExtents(glyph)), ({ xBearing, width }) => ({ advance: own.font.font.glyphHAdvance(glyph), left: xBearing, right: xBearing + width }))),
         );
-        return { span: cluster, codePoint, kind: CharacterClass.of(cluster.slice(text), { language: own.style.language, ink }), size: own.style.size, level: Option.match(own.run.direction, { onNone: () => 0, onSome: Direction.level }) };
+        return { span: cluster, codePoint, kind: CharacterClass.of(cluster.slice(text), { language: own.style.language, ink }), size: own.style.size, level: Option.match(own.run.direction, { onNone: () => 0, onSome: TextDirection.level }) };
     });
     const inner = units.filter((unit) => span.contains(unit.span.start));
     const edges = Record.map({ opening: Array.head(inner), closing: Array.last(inner) }, (edge, kind) =>

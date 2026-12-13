@@ -164,13 +164,10 @@ const vitestConfig = {
     withBrowser: (root: string, vite: Omit<TestProjectInlineConfiguration, 'test'>): ViteUserConfig =>
         vitestConfig.partition(root, ({ artifacts }) => ({
             node: {},
-            browser: {
-                ...vite,
-                test: {
-                    include: ['**/*.browser.test.ts'],
-                    browser: chromium(artifacts),
-                },
-            },
+            browser: mergeConfig(vite, {
+                optimizeDeps: { include: ['effect/ui/html/testing', 'effect/ui/testing'] },
+                test: { include: ['**/*.browser.test.ts'], browser: chromium(artifacts) },
+            }),
         })),
 } as const;
 

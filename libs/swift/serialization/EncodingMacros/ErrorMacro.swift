@@ -9,7 +9,32 @@ public import SwiftSyntaxMacros
 public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacro, Sendable {
     public static func expansion(
         of attribute: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo _: [TypeSyntax], in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [DeclSyntax] { try errorStorageMembers(macro: "@DomainError", of: attribute, on: declaration, in: context) }
+    ) throws(DiagnosticsError) -> [DeclSyntax] {
+        let structDecl =
+            switch declaration.as(StructDeclSyntax.self) {
+            case let target?: target
+            case nil: throw DiagnosticsError(refusing: attribute, "@\(attribute.attributeName.trimmedDescription) requires a struct")
+            }
+        let access = memberAccess(on: structDecl, owner: context.lexicalContext.first?.asProtocol((any DeclGroupSyntax).self))
+        let argument = statusCodeArgument(of: attribute)
+        let type = argument?.as(MemberAccessExprSyntax.self)
+        return switch (argument, type?.declName.baseName.tokenKind, type?.base) {
+        case (.some, .keyword(.self), let code?):
+            [
+                "\(access) let code: \(code)", "\(access) static var errorDomain: Swift::String { \(attribute.argument(named: "domain") ?? "Swift::String(reflecting: \(code).self)") }",
+                "\(access) var errorCode: Swift::Int { Swift::Int(\(attribute.argument(named: "value").map { path in ExprSyntax("code[keyPath: \(path)]") } ?? "code")) }",
+                "\(access) var errorDescription: Swift::String? { name }", "\(access) var errorUserInfo: [Swift::String: Any] { [Foundation::NSLocalizedDescriptionKey: name] }",
+                "\(access) init(_ code: \(code)) { self.code = code }"
+            ]
+        case (.some, _, _): throw DiagnosticsError(refusing: attribute, "Pass the native status code type as Type.self")
+        case (nil, _, _):
+            [
+                "\(access) let reason: Reason", "\(access) static var errorDomain: Swift::String { errorTag }", "\(access) var errorDescription: Swift::String? { reason.formattedDescription }",
+                "\(access) var recoverySuggestion: Swift::String? { reason.recoverySuggestion }",
+                "\(access) var errorUserInfo: [Swift::String: Any] { Foundation::NSError.userInfo(underlying: reason.underlyingErrors) }", "\(access) init(_ reason: Reason) { self.reason = reason }"
+            ]
+        }
+    }
 
     public static func expansion(
         of attribute: AttributeSyntax, attachedTo _: some DeclGroupSyntax, providingAttributesFor member: some DeclSyntaxProtocol, in _: some MacroExpansionContext
@@ -59,13 +84,6 @@ public struct DomainErrorMacro: MemberMacro, MemberAttributeMacro, ExtensionMacr
         }
         return conformance.isEmpty ? [] : [extensionDeclaration(of: type, conformingTo: conformance) {}]
     }
-}
-
-public struct ErrorStorageMacro: MemberMacro, Sendable {
-    /// Emits Foundation witnesses on the concrete type, as clients importing only its declaring module otherwise select Foundation's default implementations
-    public static func expansion(
-        of attribute: AttributeSyntax, providingMembersOf declaration: some DeclGroupSyntax, conformingTo _: [TypeSyntax], in context: some MacroExpansionContext
-    ) throws(DiagnosticsError) -> [DeclSyntax] { try errorStorageMembers(macro: "@ErrorStorage", of: attribute, on: declaration, in: context) }
 }
 
 public struct ErrorReasonMacro: ExtensionMacro, Sendable {
@@ -129,7 +147,6 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
             "\(analysis.access) var underlyingErrors: [any Swift::Error] { \(switchExpression(ExprSyntax("self"), cases: underlying)) }"
         ]
 
-        let requested = Set(protocols.compactMap(nominalName))
         let payloads = guaranteedTypes(in: nodes) { ($0.parameterClause?.parameters ?? []).flatMap { tupleLeaves(of: $0.type) } }
         let equalityNames = ["Self", unescape(analysis.declaration.name)]
         let customEquality = analysis.members.lazy.compactMap({ $0.unconditional?.as(FunctionDeclSyntax.self) }).contains { function in
@@ -137,21 +154,20 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
             return function.name.text == "==" && function.modifiers.contains { $0.name.tokenKind == .keyword(.static) } && parameters.count == 2
                 && parameters.allSatisfy { nominalName(of: $0.type).map(equalityNames.contains) ?? false }
         }
-        let reason = extensionDeclaration(
-            of: type, conformingTo: protocols.filter { ["ErrorReason", "Sendable"].contains(nominalName(of: $0) ?? "") },
-            whereClause: whereClause(for: payloads, conformingTo: "Swift::Sendable", on: analysis)
-        ) {
+        let reason = extensionDeclaration(of: type, conformingTo: protocols.filter { nominalName(of: $0) == "ErrorReason" }) {
             tagWitness.map { [MemberBlockItemSyntax(decl: $0)] } ?? []
             members.map { MemberBlockItemSyntax(decl: $0) }
         }
-        let equatable: [ExtensionDeclSyntax] =
-            !requested.contains("Equatable")
-            ? []
-            : customEquality
-                ? [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"]) {}]
-                : analysis.genericNames.isEmpty
-                    ? [] : [extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis)) {}]
-        return [reason] + equatable
+        let conformances: [ExtensionDeclSyntax] = protocols.compactMap { requested in
+            switch nominalName(of: requested) {
+            case "Sendable": extensionDeclaration(of: type, conformingTo: ["Swift::Sendable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Sendable", on: analysis)) {}
+            case "Equatable" where customEquality: extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"]) {}
+            case "Equatable" where !analysis.genericNames.isEmpty:
+                extensionDeclaration(of: type, conformingTo: ["Swift::Equatable"], whereClause: whereClause(for: payloads, conformingTo: "Swift::Equatable", on: analysis)) {}
+            default: nil
+            }
+        }
+        return [reason] + conformances
     }
 
     // --- [IDENTITY]
@@ -214,30 +230,3 @@ public struct ErrorReasonMacro: ExtensionMacro, Sendable {
 }
 
 private func statusCodeArgument(of attribute: AttributeSyntax) -> ExprSyntax? { attribute.arguments?.as(LabeledExprListSyntax.self)?.first.flatMap { $0.label == nil ? $0.expression : nil } }
-
-private func errorStorageMembers(macro: String, of attribute: AttributeSyntax, on declaration: some DeclGroupSyntax, in context: some MacroExpansionContext) throws(DiagnosticsError) -> [DeclSyntax] {
-    let structDecl =
-        switch declaration.as(StructDeclSyntax.self) {
-        case let target?: target
-        case nil: throw DiagnosticsError(refusing: attribute, "\(macro) requires a struct")
-        }
-    let access = memberAccess(on: structDecl, owner: context.lexicalContext.first?.asProtocol((any DeclGroupSyntax).self))
-    let argument = statusCodeArgument(of: attribute)
-    let type = argument?.as(MemberAccessExprSyntax.self)
-    return switch (argument, type?.declName.baseName.tokenKind, type?.base) {
-    case (.some, .keyword(.self), let code?):
-        [
-            "\(access) let code: \(code)", "\(access) static var errorDomain: Swift::String { \(attribute.argument(named: "domain") ?? "Swift::String(reflecting: \(code).self)") }",
-            "\(access) var errorCode: Swift::Int { Swift::Int(\(attribute.argument(named: "value").map { path in ExprSyntax("code[keyPath: \(path)]") } ?? "code")) }",
-            "\(access) var errorDescription: Swift::String? { name }", "\(access) var errorUserInfo: [Swift::String: Any] { [Foundation::NSLocalizedDescriptionKey: name] }",
-            "\(access) init(_ code: \(code)) { self.code = code }"
-        ]
-    case (.some, _, _): throw DiagnosticsError(refusing: attribute, "Pass the native status code type as Type.self")
-    case (nil, _, _):
-        [
-            "\(access) let reason: Reason", "\(access) static var errorDomain: Swift::String { errorTag }", "\(access) var errorDescription: Swift::String? { reason.formattedDescription }",
-            "\(access) var recoverySuggestion: Swift::String? { reason.recoverySuggestion }",
-            "\(access) var errorUserInfo: [Swift::String: Any] { Foundation::NSError.userInfo(underlying: reason.underlyingErrors) }", "\(access) init(_ reason: Reason) { self.reason = reason }"
-        ]
-    }
-}

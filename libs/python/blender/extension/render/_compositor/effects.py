@@ -1,6 +1,6 @@
 """Scene compositor effects: the effect a graph builder declares over its group interface and structure record with its operation facts and CPU stage, where its records come from, the entry record with its blend, and the entries a scene holds for it."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial
@@ -229,15 +229,10 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [ENTRIES]
 
-    def entries(self, identity: Identity, scene: bpy.types.Scene) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-        """Returns the entries whose groups hold either ownership mark of the effect, in stack order."""
+    def entries(self, identity: Identity, scene: bpy.types.Scene) -> Iterator[bpy.types.SceneCompositorEffect]:
+        """Yields the effect's owned entries in stack order."""
         keys = frozenset(owner.key for owner in self.ownerships)
-        return tuple(entry for entry, mark in marked(identity, scene) if mark.key in keys)
-
-    def earliest(self, identity: Identity, scene: bpy.types.Scene) -> Option[bpy.types.SceneCompositorEffect]:
-        """Returns the first entry of the effect in stack order."""
-        keys = frozenset(owner.key for owner in self.ownerships)
-        return option.of_optional(next((entry for entry, mark in marked(identity, scene) if mark.key in keys), None))
+        return (entry for entry, mark in marked(identity, scene) if mark.key in keys)
 
     @overload
     def read(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[Entry[CompositorRecord]]: ...
@@ -255,7 +250,10 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
     def current(self, identity: Identity, scene: bpy.types.Scene, *, form: type[CompositorRecord] | None = None) -> Outcome[Option[CompositorRecord]]:
         """Reads earliest owned record, Nothing when absent."""
         return (
-            self.earliest(identity, scene).map(lambda entry: self.read(identity, entry, form=self.record if form is None else form).map(lambda record: Some(record.record))).default_value(Ok(NOTHING))
+            option
+            .of_optional(next(self.entries(identity, scene), None))
+            .map(lambda entry: self.read(identity, entry, form=self.record if form is None else form).map(lambda record: Some(record.record)))
+            .default_value(Ok(NOTHING))
         )
 
     def named(self, identity: Identity, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.SceneCompositorEffect]:
@@ -389,7 +387,7 @@ class CompositorEffect(msgspec.Struct, frozen=True, kw_only=True):
         )
         walked = tuple(interface.walked())
         sockets = {
-            **{key: item[0] for key, item, _, _ in walked if isinstance(item, tuple)},
+            **{key: item[0] for key, item, _, _ in walked if not isinstance(item, InterfacePanel)},
             **{key: Socket(key=key, kind=bpy.types.NodeSocketBool) for key, item, _, _ in walked if isinstance(item, InterfacePanel) and item.toggle.is_some()},
         }
         render = Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene), "layer": layer}, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed("render")

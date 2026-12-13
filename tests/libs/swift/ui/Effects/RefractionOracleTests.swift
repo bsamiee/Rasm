@@ -31,7 +31,7 @@ import Testing
             specularStrength: 0.25)
 
         let uniforms = makeCenteredUniforms(for: insetEffect, canvasSize: CGSize(width: width, height: height), glassSize: CGSize(width: 32, height: 32), context: glassContext)
-        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
+        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device, bundle: EffectLibrary.bundle)
         let uniformsBuffer = try harness.makeBuffer(copying: uniforms)
         try await harness.runCompute(
             library: library, functionName: "clear_glass_effect", gridSize: MTLSize(width: width, height: height, depth: 1), threadgroupSize: MTLSize(width: 8, height: 8, depth: 1),
@@ -81,7 +81,7 @@ import Testing
         let uniforms = LiquidLensUniforms(
             bounds: SIMD4(0, 0, Float(width), Float(height)), tintColor: SIMD4(1, 1, 1, 0.06), rimColor: SIMD4(1, 1, 1, 0.5), center: SIMD2(Float(width) * 0.5, Float(height) * 0.5),
             extent: SIMD2(16, 16), cornerRadius: 8, thickness: 10, refractiveIndex: 1.52, dispersion: 1.8, fresnelStrength: 0.75, bandAngle: 0.6, bandWidth: 0.25, flags: [])
-        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device)
+        let library = try PipelineLibrary.loadEffectsLibrary(device: harness.device, bundle: EffectLibrary.bundle)
         let uniformsBuffer = try harness.makeBuffer(copying: uniforms)
         try await harness.runCompute(
             library: library, functionName: "liquid_lens_effect", gridSize: MTLSize(width: width, height: height, depth: 1), threadgroupSize: MTLSize(width: 8, height: 8, depth: 1),

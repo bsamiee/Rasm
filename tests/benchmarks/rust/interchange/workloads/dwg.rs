@@ -3,7 +3,7 @@ use core::{iter, mem};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use acadrust::entities::{Arc as CadArc, EntityType, Insert, Line, Spline, SplineFlags, Viewport};
+use acadrust::entities::{EntityType, Insert, Line, Spline, SplineFlags, Viewport};
 use acadrust::objects::{Layout, ObjectType, PlotPaperUnits};
 use acadrust::tables::BlockRecord;
 use acadrust::{CadDocument, DwgReadOptions, DxfVersion, ReadOutcome, Vector3};
@@ -31,7 +31,7 @@ impl Stroke {
     fn entity(self, x: f64) -> EntityType {
         match self {
             Self::Line => EntityType::Line(Line::from_coords(x, 0.0, 0.0, x + 4.0, 0.0, 0.0)),
-            Self::Arc => EntityType::Arc(CadArc::from_coords(x + 2.0, 2.0, 0.0, 2.0, 0.0, FRAC_PI_2)),
+            Self::Arc => EntityType::Arc(acadrust::entities::Arc::from_coords(x + 2.0, 2.0, 0.0, 2.0, 0.0, FRAC_PI_2)),
             Self::Spline => EntityType::Spline(Spline {
                 degree: 2,
                 flags: SplineFlags { rational: true, planar: true, ..SplineFlags::new() },

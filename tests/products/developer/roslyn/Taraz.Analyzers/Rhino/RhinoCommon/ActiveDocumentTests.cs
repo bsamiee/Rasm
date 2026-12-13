@@ -8,7 +8,7 @@ namespace Taraz.Analyzers.Tests.Rhino.RhinoCommon;
 
 public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentAnalyzer> {
     [Fact]
-    public Task ReportsActiveDocInDirectAndInheritedRhinoOverridesAndIgnoresComparisonsNameofDeferredAndProjectBaseOverrides() => VerifyAnalyzerAsync(
+    public Task UsesTheCommandDocumentForModelStateEvenInsideAComparison() => VerifyAnalyzerAsync(
         """
         using System;
         using Rhino;
@@ -21,21 +21,18 @@ public sealed class ActiveDocumentTests : CSharpAnalyzerVerifier<ActiveDocumentA
         internal sealed class DirectCommand : Command {
             public override string EnglishName => "Direct";
 
-            protected override Result RunCommand(RhinoDoc doc, RunMode mode) {
-                Func<uint> lambda = () => RhinoDoc.ActiveDoc.RuntimeSerialNumber;
-                int Local() => RhinoDoc.ActiveDoc.Objects.Count;
-                string label = nameof(RhinoDoc.ActiveDoc);
-                bool same = doc == RhinoDoc.ActiveDoc || doc != RhinoDoc.ActiveDoc;
-                bool serial = doc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
-                return same && serial && label.Length > 0 && ({|#0:RhinoDoc.ActiveDoc|}?.Objects.Count ?? 0) > lambda() + Local()
-                    ? Result.Success
-                    : Result.Failure;
-            }
+            protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+                => {|#0:RhinoDoc.ActiveDoc|}?.Objects.Count == 0 ? Result.Nothing : Result.Success;
         }
 
         internal sealed class InheritedCommand : CustomCommand {
-            protected override Result RunCommand(RhinoDoc currentDoc, RunMode mode) =>
-                {|#1:RhinoDoc.ActiveDoc|}.Objects.Count > 0 ? Result.Success : Result.Failure;
+            protected override Result RunCommand(RhinoDoc currentDoc, RunMode mode) {
+                if (RhinoDoc.ActiveDoc is null) return Result.Failure;
+                if (currentDoc == RhinoDoc.ActiveDoc) return Result.Success;
+                if (currentDoc.RuntimeSerialNumber == RhinoDoc.ActiveDoc?.RuntimeSerialNumber) return Result.Success;
+                RhinoApp.Idle += static (_, _) => _ = RhinoDoc.ActiveDoc?.Objects.Count;
+                return {|#1:RhinoDoc.ActiveDoc|}?.Objects.Count > 0 ? Result.Success : Result.Failure;
+            }
         }
 
         internal abstract class ProjectBase {

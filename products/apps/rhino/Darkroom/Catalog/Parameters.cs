@@ -1,5 +1,6 @@
 using System.Numerics;
 using Darkroom.Chain;
+using NodaTime;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -46,35 +47,35 @@ internal static class ReferenceFrame {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
+[ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<DarkroomReason>>]
 internal sealed partial class Hold {
-    private static readonly Duration s_shortest = Duration.FromMilliseconds(1);
-    private static readonly Duration s_longest = Duration.FromSeconds(8);
+    private static readonly NodaTime.Duration s_shortest = NodaTime.Duration.FromMilliseconds(1);
+    private static readonly NodaTime.Duration s_longest = NodaTime.Duration.FromSeconds(8);
 
     public static Hold MinValue { get; } = new(s_shortest);
 
-    public uint Period(Duration clock) => uint.CreateTruncating(Periods(clock));
+    public uint Period(NodaTime.Duration clock) => uint.CreateTruncating(Periods(clock));
 
-    public Duration Held(Duration clock) => Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
+    public NodaTime.Duration Held(NodaTime.Duration clock) => NodaTime.Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
 
-    private Int128 Periods(Duration clock)
+    private Int128 Periods(NodaTime.Duration clock)
         => Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds()) switch {
             var (period, remainder) => remainder < 0 ? period - 1 : period,
         };
 
-    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref Duration value)
+    static partial void ValidateFactoryArguments(ref Fault<DarkroomReason>? validationError, ref NodaTime.Duration value)
         => validationError = value >= s_shortest && value <= s_longest ? null
             : Fault.Of(DarkroomReason.HoldRange, value);
 }
 
-internal sealed record Timing(Duration Clock, float Pace) {
+internal sealed record Timing(NodaTime.Duration Clock, float Pace) {
     private const long Wrap = (1 << 14) * NodaConstants.NanosecondsPerSecond;
 
-    public static Timing Default { get; } = new(Duration.Zero, 1f);
+    public static Timing Default { get; } = new(NodaTime.Duration.Zero, 1f);
 
-    public Duration At(PassContext context)
-        => Duration.FromNanoseconds((Clock + context.Time.Map(time => time * Pace).IfNone(Duration.Zero)).ToInt128Nanoseconds() % Wrap);
+    public NodaTime.Duration At(PassContext context)
+        => NodaTime.Duration.FromNanoseconds((Clock + context.Time.Map(time => time * Pace).IfNone(NodaTime.Duration.Zero)).ToInt128Nanoseconds() % Wrap);
 }
 
 internal sealed record FieldPlacement(Vector2 Center, Angle Rotation) {

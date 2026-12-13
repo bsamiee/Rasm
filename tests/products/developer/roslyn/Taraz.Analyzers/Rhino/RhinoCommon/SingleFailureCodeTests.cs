@@ -34,6 +34,11 @@ public sealed class SingleFailureCodeTests : CSharpAnalyzerVerifier<SingleFailur
 
             internal static bool CountsAnyFailure(Mesh mesh, double edge)
                 => mesh.CollapseFacesByEdgeLength(false, edge) >= 0;
+
+            internal static bool CountsBothKnownFailures(Mesh mesh, double edge) {
+                int count = mesh.CollapseFacesByEdgeLength(false, edge);
+                return count == -1 || count == -2;
+            }
         }
         """,
         Diagnostic().WithLocation(0).WithArguments("CollapseFacesByEdgeLength", "-1"),

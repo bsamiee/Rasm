@@ -12,7 +12,7 @@ Node strips TypeScript type annotations by default and loads workspace source mo
 - Vite `build` depends on no upstream `build`
 - Nx resolves workspace plugin executors from source before `executors.json` `./dist/...` paths (`schema-utils.js` `resolveImplementation`)
 - Nx loads plugin `.ts` through native stripping, so `./dist/` paths serve only the published tarball and no setup build exists
-- `.config/pnpmfile.mjs` `beforePacking` gives each packed manifest its dist `exports` and `imports`, `repository` from git `origin`, and `license`
+- The [pack hook](../TypeScript.md#05-publishing) rewrites workspace source paths to the emitted modules consumers load
 - `.node.ts`, `.es5.ts`, and `.worker.ts` belong only in multi-runtime packages (`./logs.node` -> `./logs.node.ts`)
 - Packages compiled by one tsconfig program with `types: ["node"]` omit runtime suffixes
 

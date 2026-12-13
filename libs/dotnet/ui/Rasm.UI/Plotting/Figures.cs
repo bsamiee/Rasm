@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
-using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
@@ -201,7 +200,7 @@ public abstract partial record Figure : IInterpolated<Figure> {
     private static float Reach(Seq<SKPoint> line, SKPoint at) => line.IsEmpty ? float.PositiveInfinity : (float)DistanceComputer.PointToSegmentString(at.Coordinate, line.Coordinates);
 
     private static bool Inside(Seq<Seq<SKPoint>> rings, SKPoint at)
-        => rings.Filter(static ring => !ring.IsEmpty).Count(ring => PointLocation.IsInRing(at.Coordinate, (ring + ring.Take(1)).Coordinates)) % 2 is 1;
+        => int.IsOddInteger(rings.Filter(static ring => !ring.IsEmpty).Count(ring => PointLocation.IsInRing(at.Coordinate, (ring + ring.Take(1)).Coordinates)));
 
     private static void Filled(SKPathBuilder path, Seq<Seq<SKPoint>> rings) {
         if (rings.Count > 1) path.FillType = SKPathFillType.EvenOdd;
@@ -344,17 +343,45 @@ public abstract partial record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Graph(AxisRange Domain, Func<float, float> Function) : Figure {
-        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Tabulated(frame, pen).Edges(path, frame, pen);
+        internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen)
+            => Traced(frame, pen).Iter(line => Interpolation.Linear.Edges(path, line, [], pen.Density, closed: false));
 
-        internal override bool Hits(PlotFrame frame, SKPoint local, float reach) => Tabulated(frame, Pen.Hit).Hits(frame, local, reach);
+        internal override bool Hits(PlotFrame frame, SKPoint local, float reach)
+            => Traced(frame, Pen.Hit).Exists(line => Reach(line, local) <= reach);
 
         internal override Option<Datum> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
-            => frame.At(local).Map(at => new Datum(0, new Vector2(at.X, Function(at.X)))).Filter(static datum => float.IsFinite(datum.Value.Y));
+            => from at in frame.At(local)
+               where Domain.Contains(at.X)
+               let value = Function(at.X)
+               where float.IsFinite(value) && float.IsFinite(frame.Plane.Fraction(PhysicalAxis.Vertical, value))
+               select new Datum(0, new Vector2(at.X, value));
 
-        private Curve Tabulated(PlotFrame frame, Pen pen) {
-            float spanned = MathF.Abs(frame.Plane.Fraction(PhysicalAxis.Horizontal, Domain.To) - frame.Plane.Fraction(PhysicalAxis.Horizontal, Domain.From));
-            int count = int.Max(2, (int)MathF.Ceiling(spanned * frame.Pixels(PhysicalAxis.Horizontal) * pen.Density) + 1);
-            return new Curve(Domain, new Samples(Generate.LinearSpacedMap(count, Domain.From, Domain.To, at => Function((float)at))));
+        private Seq<Seq<SKPoint>> Traced(PlotFrame frame, Pen pen) {
+            PlotPlane plane = frame.Plane;
+            Axis across = plane.Dimension(PhysicalAxis.Horizontal).IfNone(PlotPlane.Cartesian.Unit.X);
+            Axis up = plane.Dimension(PhysicalAxis.Vertical).IfNone(PlotPlane.Cartesian.Unit.Y);
+            float width = pen.Device.MapVector(frame.Matrix.MapVector(1f, 0f)).Length;
+            float length = plane.Separable ? width : float.Max(width, pen.Device.MapVector(frame.Matrix.MapVector(0f, 1f)).Length);
+            return (from visible in Some((Low: float.Max(Domain.Low, across.Domain.Low), High: float.Min(Domain.High, across.Domain.High)))
+                    where visible.Low <= visible.High
+                    let ends = Domain.From < Domain.To ? (First: visible.Low, Last: visible.High) : (First: visible.High, Last: visible.Low)
+                    let start = across.Fraction(ends.First)
+                    let end = across.Fraction(ends.Last)
+                    let pixels = MathF.Abs(end - start) * length * plane.Length(PhysicalAxis.Horizontal)
+                    where pixels is >= 0f and < int.MaxValue
+                    let steps = int.Max(1, (int)MathF.Ceiling(pixels))
+                    select toSeq(Enumerable.Range(0, steps + 1)
+                        .Select(index => index switch {
+                            0 => ends.First,
+                            var last when last == steps => ends.Last,
+                            _ => float.Clamp(across.Value(float.Lerp(start, end, index / (float)steps)), visible.Low, visible.High),
+                        })
+                        .DistinctUntilChanged()
+                        .Select(at => (At: at, Value: float.IsFinite(at) ? Function(at) : float.NaN))
+                        .Select(held => float.IsFinite(held.Value) ? new Vector2(across.Fraction(held.At), up.Fraction(held.Value)) : new Vector2(float.NaN))
+                        .GroupAdjacent(static at => float.IsFinite(at.X) && float.IsFinite(at.Y))
+                        .Where(static run => run.Key)
+                        .Select(run => frame.Walked(toSeq(run), closed: false, pen)))).IfNone([]);
         }
     }
 

@@ -325,7 +325,8 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
         }.task(id: current) {
             switch boundary {
             case let boundary?:
-                switch await Result({ () async throws(CancellationError) in try await ContinuousClock.continuous.sleep(until: boundary) }) {
+                let delay = await Result(catching: { () async throws(any Error) in try await Task.sleep(until: boundary) })
+                switch delay {
                 case .success where !Task.isCancelled && playback == current: playback?.cursor = .now
                 case .success, .failure: break
                 }

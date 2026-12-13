@@ -11,8 +11,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.imaging.files.multilayer import Layer, Multilayer
 from rasm.records import accumulated, Fault, Outcome, Reason
@@ -56,7 +56,7 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     x: int
     y: int
-    planes: tuple[tuple[_EnginePass, npt.NDArray[np.float32]], *tuple[tuple[_EnginePass, npt.NDArray[np.float32]], ...]]
+    planes: tuple[tuple[_EnginePass, NDArray[numpy.float32]], *tuple[tuple[_EnginePass, NDArray[numpy.float32]], ...]]
     view: str
     stamps: tuple[tuple[str, str], ...] = ()
 
@@ -71,18 +71,18 @@ class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         (width, height), window = framing.bounds
         stamps = tuple((attribute.name, value) for part in islice(file.parts.values(), 1) for attribute in part.extra_attribs if isinstance(value := attribute.value, str))
 
-        def cropped(values: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        def cropped(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             bordered = isinstance(framing.extent, RenderRegion) and values.shape[:2] == (height, width)
-            return np.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
+            return numpy.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
 
-        def plane(owner: str, layer: Layer) -> Outcome[tuple[str, str, _EnginePass, npt.NDArray[np.float32]]]:
+        def plane(owner: str, layer: Layer) -> Outcome[tuple[str, str, _EnginePass, NDArray[numpy.float32]]]:
             name = layer.name[len(owner) + 1 :]
             known = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}.get(name, layer.channels)
             declared = _EnginePass(name=name, chanid="".join(known))
             return file.plane(layer, known).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
 
-        def grouped(planes: tuple[tuple[str, str, _EnginePass, npt.NDArray[np.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
-            held: dict[str, dict[str, list[tuple[_EnginePass, npt.NDArray[np.float32]]]]] = {}
+        def grouped(planes: tuple[tuple[str, str, _EnginePass, NDArray[numpy.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
+            held: dict[str, dict[str, list[tuple[_EnginePass, NDArray[numpy.float32]]]]] = {}
             for owner, view, declared, values in planes:
                 held.setdefault(owner, {}).setdefault(view, []).append((declared, values))
             return {owner: tuple(cls(x=0, y=0, planes=(found[0], *found[1:]), view=view, stamps=stamps) for view, found in views.items()) for owner, views in held.items()}

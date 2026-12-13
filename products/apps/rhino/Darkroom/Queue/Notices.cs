@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using NodaTime;
+using NodaTime.TimeZones;
 using NtfyCator.Messages;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 using Rasm.Telemetry;
 
 namespace Darkroom.Queue;
@@ -29,7 +31,7 @@ internal abstract partial record QueueEvent {
         public override string Description(DateTimeZone zone) => Reading.Description(zone);
     }
 
-    public sealed record Complete(long Frames, Duration Elapsed) : QueueEvent(NtfyPriority.Default, "white_check_mark", "{0} render queue finished") {
+    public sealed record Complete(long Frames, NodaTime.Duration Elapsed) : QueueEvent(NtfyPriority.Default, "white_check_mark", "{0} render queue finished") {
         public override string Description(DateTimeZone zone) => LocalText.Of("{0} frames in {1:-H:mm:ss}", Frames, Elapsed).Local;
     }
 
@@ -52,7 +54,7 @@ internal sealed partial class NoticeSender : IDisposable {
 
     // --- [STATE]
 
-    private readonly HttpClient _client = new() { Timeout = Duration.FromSeconds(10).ToTimeSpan() };
+    private readonly HttpClient _client = new() { Timeout = NodaTime.Duration.FromSeconds(10).ToTimeSpan() };
     private readonly IO<NoticeSettings> _settings;
     private readonly TimeProvider _clock;
 
@@ -65,7 +67,7 @@ internal sealed partial class NoticeSender : IDisposable {
     // --- [DELIVERY]
 
     public IO<Unit> Notify(QueueEvent queued)
-        => (from description in IO.lift(() => queued.Description(_clock.ToZonedClock().Zone))
+        => (from description in IO.lift(() => queued.Description(BclDateTimeZone.FromTimeZoneInfo(_clock.LocalTimeZone)))
             from logged in IO.lift(() => Noticed(Session.Logger, queued.Title, description))
             from held in _settings
             from sent in held.Topic.Traverse(topic => Sent(held.Server, topic, queued, description)).As()

@@ -1,14 +1,10 @@
 """TRZ106: names one unit reads or none reads, private names read outside their module, and private-module exports no other file reads, counted across the cross-module reader graph of every file in the build."""
 
-from contextlib import chdir
-from dataclasses import replace
+from collections.abc import Callable
 from pathlib import Path
 from textwrap import dedent
 
-import pytest
-from refurb.error import Error, ErrorCode
-from refurb.main import run_refurb
-from refurb.settings import load_settings
+from refurb.error import Error
 from refurb_taraz.readers import ErrorNameReaders
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -97,7 +93,10 @@ CASES = frozendict(
         def offered(value: float) -> float:
             return value
 
-        __all__ = ["offered"]
+        def _hook(code: int) -> int:
+            return code - 1
+
+        __all__: tuple[str, ...] = ("offered", "_hook")
     """),
     class_members=dedent("""\
         class _Helper:
@@ -134,12 +133,19 @@ CASES = frozendict(
         def read() -> int:
             return _FOLDED + len(_REBUILT) + len(_BUILT_BY_CALL)
     """),
+    unrelated_members=dedent("""\
+        class Other:
+            def _never_read(self, value: float) -> float:
+                return value + 2
+
+            def measured(self, value: float) -> float:
+                return self._never_read(value) + self._never_read(0)
+    """),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["nested_readers", "_shapes", "shapes_reader", "aliased_reader", "public_exports", "class_members", "rebuilt_constants"])
 def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A name reports by the readers the build graph gives it, each message naming its kind.
 
@@ -150,7 +156,7 @@ def test_a_name_reports_by_the_readers_the_build_graph_gives_it(unmatched: froze
     assert unmatched[case] == ((), ())
 
 
-def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path) -> None:
+def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path, check_sources: Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]) -> None:
     """Functions named in `[project.scripts]` or `[project.entry-points]` are treated as public roots while unlisted private siblings still report."""
     (tmp_path / "pyproject.toml").write_text(
         dedent("""\
@@ -180,24 +186,21 @@ def test_pyproject_scripts_and_entry_points_exempt_their_targets(tmp_path: Path)
         """),
         encoding="utf-8",
     )
-    with chdir(tmp_path):
-        settings = load_settings([])
-        found = run_refurb(replace(settings, files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReaders)}))
-    errors = [error for error in found if isinstance(error, Error)]
-    assert [(error.line, error.msg) for error in errors] == [(7, "`_orphan` has no reader, delete it")]
+    found = check_sources(tmp_path, (entry_path,), RULES)
+    assert [(error.line, error.msg) for error in found] == [(7, "`_orphan` has no reader, delete it")]
 
 
-def test_reader_index_uses_the_current_mypy_build(tmp_path: Path) -> None:
+def test_reader_index_uses_the_current_mypy_build(tmp_path: Path, check_sources: Callable[[Path, tuple[Path, ...], tuple[type[Error], ...]], tuple[Error, ...]]) -> None:
     """Adding a qualified reader between builds changes which declaration is still unused."""
     provider = tmp_path / "provider.py"
     consumer = tmp_path / "consumer.py"
     provider.write_text("def _supply() -> int:\n    return 7\n", encoding="utf-8")
     consumer.write_text("def received() -> int:\n    return 0\n", encoding="utf-8")
-    with chdir(tmp_path):
-        settings = replace(load_settings([]), files=[str(tmp_path)], enable_all=False, disable_all=True, enable={ErrorCode.from_error(ErrorNameReaders)})
-        before = tuple(error.msg for error in run_refurb(settings) if isinstance(error, Error))
-        consumer.write_text("import provider\n\ndef received() -> int:\n    return provider._supply()\n", encoding="utf-8")
-        after = tuple(error.msg for error in run_refurb(settings) if isinstance(error, Error))
+    before = check_sources(tmp_path, (provider, consumer), RULES)
+    consumer.write_text("import provider\n\ndef received() -> int:\n    return provider._supply()\n", encoding="utf-8")
+    after = check_sources(tmp_path, (provider, consumer), RULES)
 
-    assert before == ("`_supply` has no reader, delete it",)
-    assert after == ("`_supply` is read outside `provider`, rebuild its reader around the capability the owning module exposes",)
+    assert tuple((Path(error.filename or "").name, error.msg) for error in before) == (("provider.py", "`_supply` has no reader, delete it"),)
+    assert tuple((Path(error.filename or "").name, error.msg) for error in after) == (
+        ("consumer.py", "`_supply` is read outside `provider`, rebuild its reader around the capability the owning module exposes"),
+    )

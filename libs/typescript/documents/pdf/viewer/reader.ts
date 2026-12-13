@@ -1,7 +1,7 @@
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import { Messages } from '@rasm/web-ui/messages';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Array, Effect, Filter, Function, Match, Number, Option, Predicate, Queue, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
@@ -430,7 +430,7 @@ const Reader = Object.assign(
                                           h.div
                                               .attr('data-pdf-reader-query', '')
                                               .on('keydown', findShortcuts, { preventDefault: true })
-                                              .children(Field(h, { key: 'query', props: { label: text.search, type: 'search', value: finding.query }, onEmit: { Edited: ({ value }) => Message.QueryEdited({ query: value }), Left: () => undefined } })),
+                                              .children(FormField(h, { key: 'query', props: { label: text.search, type: 'search', value: finding.query }, onEmit: { Edited: ({ value }) => Message.QueryEdited({ query: value }), Left: () => undefined } })),
                                           [
                                               { key: 'previous', name: text.previousMatch, icon: ChevronUp, previous: true },
                                               { key: 'next', name: text.nextMatch, icon: ChevronDown, previous: false },
@@ -460,13 +460,13 @@ const Reader = Object.assign(
                         .children(h.div.class('pdfViewer')),
                 ),
                 full
-                    ? Dialog(h, {
+                    ? OverlayDialog(h, {
                           key: 'password',
                           props: { open: Option.isSome(locked), title: text.locked, description: text.unlock },
                           onEmit: { RequestedClose: () => Message.PasswordDismissed(), Settled: () => undefined },
                           slots: {
                               body: h.form.on('submit', Message.PasswordSubmitted(), { preventDefault: true }).children(
-                                  Field(h, {
+                                  FormField(h, {
                                       key: 'password',
                                       props: { label: text.password, type: 'password', required: true, value: Option.match(locked, { onNone: () => '', onSome: ({ draft }) => draft }), errors: Option.exists(locked, ({ rejected }) => rejected) ? [text.rejected] : [] },
                                       onEmit: { Edited: ({ value }) => Message.PasswordEdited({ draft: value }), Left: () => undefined },

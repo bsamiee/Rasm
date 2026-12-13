@@ -2,6 +2,7 @@
 
 #include <benchmark/counter.h>
 #include <benchmark/state.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -51,7 +52,7 @@ constexpr auto ratio(std::uint64_t numerator, std::uint64_t denominator) noexcep
 auto verify_thermal(benchmark::State& state, Thermal_state before) -> void {
     const Thermal_state after = thermal_state();
     std::ranges::for_each(after > before ? std::optional{after} : std::nullopt, [&state, before](Thermal_state risen) {
-        verify_oracle(state, false, std::format("thermal state rose from {} to {} during the loop", thermal_names[std::to_underlying(before)], thermal_names[std::to_underlying(risen)]));
+        verify_oracle(state, false, std::format("thermal state rose from {} to {} during the loop", magic_enum::enum_name(before), magic_enum::enum_name(risen)));
     });
 }
 

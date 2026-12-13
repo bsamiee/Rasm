@@ -19,7 +19,7 @@ from zipfile import ZipFile
 
 from anyio import amap, run
 from anyio.to_process import run_sync
-import libcst as cst
+import libcst
 from libcst.helpers import get_full_name_for_node_or_raise
 import msgspec
 from packaging.metadata import Metadata
@@ -38,11 +38,11 @@ class _LocalWheel(msgspec.Struct, frozen=True):
     wheel: str
 
 
-class _Imports(cst.CSTTransformer):
+class _Imports(libcst.CSTTransformer):
     def __init__(self, portions: frozenset[str], levels: int, /) -> None:
         self._portions = portions
         self._roots = frozenset(name.partition(".")[0] for name in portions)
-        self._relative = (cst.Dot(),) * levels
+        self._relative = (libcst.Dot(),) * levels
 
     def _owned(self, name: str, /) -> bool:
         return name in self._portions or any(name.startswith(f"{portion}.") for portion in self._portions)
@@ -51,7 +51,7 @@ class _Imports(cst.CSTTransformer):
         return self._owned(name) or any(portion.startswith(f"{name}.") for portion in self._portions)
 
     @override
-    def leave_ImportFrom(self, original_node: cst.ImportFrom, updated_node: cst.ImportFrom) -> cst.ImportFrom:
+    def leave_ImportFrom(self, original_node: libcst.ImportFrom, updated_node: libcst.ImportFrom) -> libcst.ImportFrom:
         if original_node.relative or original_node.module is None:
             return updated_node
         module = get_full_name_for_node_or_raise(original_node.module)
@@ -59,28 +59,28 @@ class _Imports(cst.CSTTransformer):
             return updated_node
         if not self._owned(module):
             names = original_node.names
-            imports = ("*",) if isinstance(names, cst.ImportStar) else tuple(alias.evaluated_name for alias in names)
+            imports = ("*",) if isinstance(names, libcst.ImportStar) else tuple(alias.evaluated_name for alias in names)
             if (missing := next((name for leaf in imports if not self._available(name := f"{module}.{leaf}")), None)) is not None:
                 raise ValueError(f"import {missing} is outside the vendored portions")
         return updated_node.with_changes(relative=self._relative)
 
     @override
-    def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import | cst.FlattenSentinel[cst.BaseSmallStatement]:
+    def leave_Import(self, original_node: libcst.Import, updated_node: libcst.Import) -> libcst.Import | libcst.FlattenSentinel[libcst.BaseSmallStatement]:
         entries = tuple((alias, alias.evaluated_name) for alias in updated_node.names)
         if all(name.partition(".")[0] not in self._roots for _, name in entries):
             return updated_node
-        return cst.FlattenSentinel(starmap(self._import, entries))
+        return libcst.FlattenSentinel(starmap(self._import, entries))
 
-    def _import(self, alias: cst.ImportAlias, name: str, /) -> cst.BaseSmallStatement:
+    def _import(self, alias: libcst.ImportAlias, name: str, /) -> libcst.BaseSmallStatement:
         """Rebind one vendored import through `__import__`, as a nonempty `fromlist` returns the named module even where its parent exports a same-named attribute."""
         if (root := name.partition(".")[0]) not in self._roots:
-            return cst.Import((alias.with_changes(comma=cst.MaybeSentinel.DEFAULT),))
+            return libcst.Import((alias.with_changes(comma=libcst.MaybeSentinel.DEFAULT),))
         if not self._available(name):
             raise ValueError(f"import {name} is outside the vendored portions")
         binding = alias.evaluated_alias
         fromlist = ', fromlist=("__name__",)' if binding is not None else ""
-        imported = cst.parse_expression(f"__import__({name!r}, globals(){fromlist}, level={len(self._relative)})")
-        return cst.Assign((cst.AssignTarget(cst.Name(binding or root)),), imported)
+        imported = libcst.parse_expression(f"__import__({name!r}, globals(){fromlist}, level={len(self._relative)})")
+        return libcst.Assign((libcst.AssignTarget(libcst.Name(binding or root)),), imported)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -156,7 +156,7 @@ def _stage_wheels(stage: Path, inputs: tuple[_LocalWheel, ...], /) -> dict[str, 
 
 def _rewrite(stage: Path, portions: frozenset[str], module: Path, /) -> None:
     source = module.read_bytes()
-    rewritten = cst.parse_module(source).visit(_Imports(portions, len(module.relative_to(stage).parts))).bytes
+    rewritten = libcst.parse_module(source).visit(_Imports(portions, len(module.relative_to(stage).parts))).bytes
     if source != rewritten:
         module.write_bytes(rewritten)
 

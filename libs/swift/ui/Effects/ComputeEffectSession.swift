@@ -17,7 +17,9 @@ public final class ComputeEffectSession: Sendable {
         let effect: ObjectIdentifier
     }
 
-    private final class Storage: Sendable { let held = Mutex<(queue: (any MTL4CommandQueue)?, revision: UInt64, resources: [ResourceSlot: (key: any Sendable, value: any Sendable)])>((nil, 0, [:])) }
+    private final class Storage: Sendable {
+        let held = Mutex<(queue: (any MTL4CommandQueue)?, revision: UInt64, resources: [ResourceSlot: (key: [ConcurrencyExtras.AnyHashableSendable], value: any Sendable)])>((nil, 0, [:]))
+    }
 
     public convenience init(device: any MTLDevice) { self.init(device: device, storage: Storage(), scope: []) }
 
@@ -42,9 +44,11 @@ public final class ComputeEffectSession: Sendable {
 
     // --- [RESOURCES]
 
-    internal func resources<each Key: Equatable & Sendable, Value: Sendable>(
+    internal func resources<each Key: Hashable & Sendable, Value: Sendable>(
         of effect: Any.Type, for key: (repeat each Key), in graph: borrowing PassGraph, make: () throws(RenderingError) -> Value
     ) throws(RenderingError) -> Value {
+        var signature = [ConcurrencyExtras.AnyHashableSendable(ObjectIdentifier((repeat each Key).self))]
+        repeat signature.append(ConcurrencyExtras.AnyHashableSendable(each key))
         let queue = graph.commandQueue
         let revision = graph.historyRevision
         return try storage.held.withLock { held throws(RenderingError) in
@@ -59,18 +63,12 @@ public final class ComputeEffectSession: Sendable {
                 held.revision = revision
             }
             let slot = ResourceSlot(scope: scope, effect: ObjectIdentifier(effect))
-            let current = held.resources[slot].flatMap { entry -> Value? in
-                switch entry.key {
-                case let previous as (repeat each Key) where Self.packsEqual(previous, key): entry.value as? Value
-                default: nil
-                }
-            }
-            switch current {
-            case let current?: return current
+            switch held.resources[slot].flatMap({ entry in entry.key == signature ? entry.value as? Value : nil }) {
+            case let value?: return value
             case nil:
                 let value = try make()
                 held.queue = queue
-                held.resources[slot] = (key, value)
+                held.resources[slot] = (signature, value)
                 return value
             }
         }
@@ -119,13 +117,6 @@ public final class ComputeEffectSession: Sendable {
         case let resource?: resource
         case nil: throw RenderingError(.unavailable(missing))
         }
-    }
-
-    private static func packsEqual<each Element: Equatable>(_ lhs: (repeat each Element), _ rhs: (repeat each Element)) -> Bool {
-        var matches = true
-        func check<T: Equatable>(_ left: T, _ right: T) { matches = matches && left == right }
-        repeat check(each lhs, each rhs)
-        return matches
     }
 }
 

@@ -1,0 +1,572 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using AppKit;
+using CoreAnimation;
+using CoreGraphics;
+using Rasm.RhinoCommon.Display;
+using Rasm.RhinoCommon.Persistence;
+using Rasm.RhinoCommon.UI;
+using Rhino.ApplicationSettings;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.UI.Theme;
+using Wacton.Unicolour;
+
+namespace Rasm.RhinoCommon.Widgets;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class WidgetRole {
+    public static readonly WidgetRole Handle = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Point = PointStyle.RoundControlPoint, Extent = Some(Scalar.PointSize * 5d), Fill = Some<WidgetPaint>(WidgetStyleSheet.Ground), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 0.30d,
+        States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = Some<WidgetPaint>(WidgetStyleSheet.Feedback) })),
+    }));
+    public static readonly WidgetRole Axis = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.75d), Extent = Some<Scalar>(GumballSettings.TipLength), Inner = Some<Scalar>(GumballSettings.TipWidth), OccludedOpacity = 1d,
+    }));
+    public static readonly WidgetRole Line = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.5d), OccludedOpacity = 0.30d }));
+    public static readonly WidgetRole Trace = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1d), OccludedOpacity = 0.30d }));
+    public static readonly WidgetRole Guide = new(static () =>
+        WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1d), Dash = (4d, 4d), OccludedOpacity = 0.30d }));
+    public static readonly WidgetRole Sweep = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.16d), OccludedOpacity = 0.30d, States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.24d) })),
+    }));
+    public static readonly WidgetRole Preview = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Feedback), Width = Some<Scalar>(1d) }));
+    public static readonly WidgetRole Tick = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(1.25d), Halo = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.75d), OccludedOpacity = 0.30d,
+    }));
+    public static readonly WidgetRole TickLabel = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Ink = Some<WidgetPaint>(WidgetStyleSheet.Ink), FontSize = Some<Scalar>(11d), Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.86d), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.12d), Width = Some<Scalar>(1d),
+        Corner = Some<Scalar>(3d), Inset = new Vector2d(4d, 1d), Gap = 4d, OccludedOpacity = 0.30d,
+    }));
+    public static readonly WidgetRole Readout = new(static () => WidgetStyleSheet.s_floatingStates);
+    public static readonly WidgetRole Snap = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Tracking), Width = Some<Scalar>(1d), Dash = (3d, 3d), Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(3d), Opacity = Some<Scalar>(0.45d),
+        States = HashMap((WidgetStyleState.Selected, new WidgetStyle {
+            Fill = Some<WidgetPaint>(WidgetStyleSheet.Captured), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Captured), Halo = Some<WidgetPaint>(WidgetStyleSheet.GroundHalo), Extent = Some<Scalar>(6d), Opacity = Some<Scalar>(1d),
+        })),
+    }));
+    public static readonly WidgetRole Modified = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Point = PointStyle.RoundControlPoint, Extent = Some(Scalar.PointSize), Fill = Some<WidgetPaint>(WidgetStyleSheet.Modified), Stroke = Some<WidgetPaint>(WidgetStyleSheet.Modified), Width = Some<Scalar>(1d),
+        OccludedOpacity = 0.30d,
+    }));
+    public static readonly WidgetRole Marquee = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowStrokeColor))),
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowFillColor))),
+        Width = Some<Scalar>(1d), OccludedOpacity = 1d,
+    }));
+    public static readonly WidgetRole Candidate = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Stroke = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.EditCandidateColor))),
+    }));
+    public static readonly WidgetRole Falloff = new(static () => WidgetStyleSheet.s_viewportStates.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(SoftTransformSettings), nameof(SoftTransformSettings.FalloffColor))), OccludedOpacity = 0.30d,
+    }));
+    public static readonly WidgetRole Tooltip = new(static () => WidgetStyleSheet.s_floatingStates.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.BackgroundColor))),
+        Ink = Some<WidgetPaint>(WidgetStyleSheet.Setting(typeof(CursorTooltipSettings), nameof(CursorTooltipSettings.TextColor))),
+    }));
+    public static readonly WidgetRole Panel = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
+        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ground, 0.92d), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d), Width = Some<Scalar>(1d), Corner = Some<Scalar>(10d), Inset = new Vector2d(12d, 12d), Gap = 6d,
+    }));
+    public static readonly WidgetRole Title = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { FontSize = Some<Scalar>(13d), Weight = Font.FontWeight.Semibold }));
+    public static readonly WidgetRole Section = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { FontSize = Some<Scalar>(11d), Ink = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.72d) }));
+    public static readonly WidgetRole Caption = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Ink = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.72d) }));
+    public static readonly WidgetRole Field = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Ground.With(new ColorModifier.Mix(WidgetStyleSheet.Ink, 0.06d))), Stroke = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d), Width = Some<Scalar>(1d), Corner = Some<Scalar>(4d),
+    }));
+    public static readonly WidgetRole Track = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.14d) }));
+    public static readonly WidgetRole Indicator = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
+        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.26d),
+        States = HashMap(
+            (WidgetStyleState.Selected, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.38d) }),
+            (WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.38d) })),
+    }));
+    public static readonly WidgetRole Span = new(static () => Indicator.Style().Combine(new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(2d) }));
+    public static readonly WidgetRole Segment = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
+        Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.21d), Corner = Some<Scalar>(3d), States = HashMap((WidgetStyleState.Selected, new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.29d) })),
+    }));
+    public static readonly WidgetRole Button = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle { Fill = WidgetStyleSheet.Tint(WidgetStyleSheet.Ink, 0.21d), Corner = Some<Scalar>(4d) }));
+    public static readonly WidgetRole Primary = new(static () => WidgetStyleSheet.s_panelStates.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(WidgetStyleSheet.Ink), Ink = Some<WidgetPaint>(WidgetStyleSheet.Ground), Corner = Some<Scalar>(4d),
+        States = HashMap(
+            (WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Toward(WidgetStyleSheet.Ground, 0.10d) }),
+            (WidgetStyleState.Pressed, new WidgetStyle { Fill = WidgetStyleSheet.Toward(WidgetStyleSheet.Ground, 0.18d) })),
+    }));
+
+    [UseDelegateFromConstructor]
+    internal partial WidgetStyle Style();
+}
+
+[SmartEnum]
+public sealed partial class WidgetStyleState {
+    public static readonly WidgetStyleState Hover = new(rasm_rhino_style_state.hover);
+    public static readonly WidgetStyleState Pressed = new(rasm_rhino_style_state.pressed);
+    public static readonly WidgetStyleState Selected = new(rasm_rhino_style_state.selected);
+    public static readonly WidgetStyleState Focused = new(rasm_rhino_style_state.focused);
+    public static readonly WidgetStyleState Disabled = new(rasm_rhino_style_state.disabled);
+    public static readonly WidgetStyleState Faulted = new(rasm_rhino_style_state.faulted);
+
+    internal rasm_rhino_style_state Lowered { get; }
+}
+
+[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None)]
+public abstract partial record WidgetPaint {
+
+    // --- [CASES]
+
+    public sealed record Fixed(ColorBinding Color) : WidgetPaint;
+
+    public sealed record Hsv(Scalar Hue, Scalar Saturation, Scalar Value, Scalar Alpha) : WidgetPaint;
+
+    public sealed record Ramp(Scalar At, Seq<GradientStop> Stops) : WidgetPaint;
+
+    public sealed record Shifted(params Seq<ColorModifier> By) : WidgetPaint;
+
+    // --- [CONVERSIONS]
+
+    public static implicit operator WidgetPaint(ColorBinding color) => new Fixed(color);
+
+    public static implicit operator WidgetPaint(Unicolour color) => new Fixed(new ColorBinding.Set(color));
+
+    public static WidgetPaint Of(Property<Unicolour> color) => new Hsv(color[0], color[1], color[2], color[3]);
+
+    // --- [MODIFIERS]
+
+    internal Fin<WidgetPaint> Modified(ColorModifier modifier)
+        => Switch(
+            modifier,
+            @fixed: static (modifier, painted) => new Fixed(painted.Color.With(modifier)),
+            hsv: static (modifier, painted) => modifier is ColorModifier.Mix(var toward, var amount)
+                ? new Ramp(amount, [new GradientStop(0d, painted), new GradientStop(1d, toward)])
+                : Fault.Of(RhinoReason.Unsupported, (painted, modifier)),
+            ramp: static (modifier, painted) => painted.Stops
+                .Traverse(stop => stop.Color.Match<Fin<GradientStop>>(Left: binding => stop with { Color = binding.With(modifier) }, Right: hsv => Fault.Of(RhinoReason.Unsupported, (hsv, modifier))))
+                .As()
+                .Map(stops => (WidgetPaint)(painted with { Stops = stops })),
+            shifted: static (modifier, painted) => new Shifted(painted.By.Add(modifier)));
+}
+
+public sealed record GradientStop(Scalar Position, Either<ColorBinding, WidgetPaint.Hsv> Color) {
+    public Option<StateEdit> Removed { get; init; }
+}
+
+public sealed record Gradient(Place From, Place To, GradientType Type, Seq<GradientStop> Stops) {
+    public Scalar Repeat { get; init; } = 1d;
+}
+
+public sealed record WidgetShadow(Vector2d Offset, double Blur, double Alpha);
+
+public sealed record WidgetTransition(NodaTime.Duration Over) {
+    public Option<(double X1, double Y1, double X2, double Y2)> Curve { get; init; }
+}
+
+public sealed record WidgetStyle : Monoid<WidgetStyle> {
+
+    // --- [PAINTS]
+
+    public Option<WidgetPaint> Stroke { get; init; }
+    public Option<WidgetPaint> Fill { get; init; }
+    public Option<WidgetPaint> Ink { get; init; }
+    public Option<WidgetPaint> Halo { get; init; }
+    public Option<WidgetPaint> Preview { get; init; }
+    public Option<WidgetShadow> Shadow { get; init; }
+    public Option<Scalar> Opacity { get; init; }
+    public Option<double> OccludedOpacity { get; init; }
+    public Option<double> InactiveOpacity { get; init; }
+    public Option<double> InactiveWidth { get; init; }
+    public Option<double> GhostedOpacity { get; init; }
+    public Option<Interval> Fade { get; init; }
+
+    // --- [SIZES]
+
+    public Option<Scalar> Width { get; init; }
+    public Option<double> WidthFactor { get; init; }
+    public Option<double> HaloWidth { get; init; }
+    public Option<(double On, double Off)> Dash { get; init; }
+    public Option<Scalar> Extent { get; init; }
+    public Option<Scalar> Inner { get; init; }
+    public Option<Scalar> Corner { get; init; }
+    public Option<double> PickboxRadius { get; init; }
+    public Option<Vector2d> Inset { get; init; }
+    public Option<double> Gap { get; init; }
+    public Option<PointStyle> Point { get; init; }
+
+    // --- [TEXT]
+
+    public Option<string> Face { get; init; }
+    public Option<Scalar> FontSize { get; init; }
+    public Option<Font.FontWeight> Weight { get; init; }
+    public Option<Font.FontStyle> Slant { get; init; }
+    public Option<Font.FontStretch> Stretch { get; init; }
+    public Option<double> Tracking { get; init; }
+    public Option<bool> Uppercase { get; init; }
+
+    // --- [STATES]
+
+    public Option<WidgetTransition> Transition { get; init; }
+    public HashMap<WidgetStyleState, WidgetStyle> States { get; init; }
+
+    // --- [COMPOSITION]
+
+    public static WidgetStyle Empty { get; } = new();
+
+    public WidgetStyle Combine(WidgetStyle other)
+        => new() {
+            Stroke = other.Stroke | Stroke,
+            Fill = other.Fill | Fill,
+            Ink = other.Ink | Ink,
+            Halo = other.Halo | Halo,
+            Preview = other.Preview | Preview,
+            Shadow = other.Shadow | Shadow,
+            Opacity = other.Opacity | Opacity,
+            OccludedOpacity = other.OccludedOpacity | OccludedOpacity,
+            InactiveOpacity = other.InactiveOpacity | InactiveOpacity,
+            InactiveWidth = other.InactiveWidth | InactiveWidth,
+            GhostedOpacity = other.GhostedOpacity | GhostedOpacity,
+            Fade = other.Fade | Fade,
+            Width = other.Width | Width,
+            WidthFactor = other.WidthFactor | WidthFactor,
+            HaloWidth = other.HaloWidth | HaloWidth,
+            Dash = other.Dash | Dash,
+            Extent = other.Extent | Extent,
+            Inner = other.Inner | Inner,
+            Corner = other.Corner | Corner,
+            PickboxRadius = other.PickboxRadius | PickboxRadius,
+            Inset = other.Inset | Inset,
+            Gap = other.Gap | Gap,
+            Point = other.Point | Point,
+            Face = other.Face | Face,
+            FontSize = other.FontSize | FontSize,
+            Weight = other.Weight | Weight,
+            Slant = other.Slant | Slant,
+            Stretch = other.Stretch | Stretch,
+            Tracking = other.Tracking | Tracking,
+            Uppercase = other.Uppercase | Uppercase,
+            Transition = other.Transition | Transition,
+            States = States.Union(other.States, Merge: static (_, under, over) => under.Combine(over)),
+        };
+}
+
+public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Series), WidgetStyle> Styles) : Monoid<WidgetStyleSheet> {
+
+    // --- [PAINTS]
+
+    internal static ThemeKey PanelBackground { get; } = new ThemeKey.Entry(Zone.Content, nameof(ThemeZone.Background));
+    internal static ColorBinding Ground { get; } = new ColorBinding.Inherit(new ThemeKey.Ground(), []);
+    internal static ColorBinding GroundHalo { get; } = Ground.With(Alpha(0.7d));
+    internal static ColorBinding PanelGround { get; } = new ColorBinding.Inherit(PanelBackground, []);
+    internal static ColorBinding Ink { get; } = Text(Legible(4.5d));
+    internal static ColorBinding PanelInk { get; } = Text(new ColorModifier.Legible(PanelBackground, 4.5d));
+    internal static ColorBinding Accent { get; } = Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectedObjectColor));
+    internal static ColorBinding Feedback { get; } = Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.FeedbackColor), Legible(3d));
+    internal static ColorBinding Focus { get; } = Accent.With(Legible(3d));
+    internal static ColorBinding Tracking { get; } = Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.TrackingColor));
+    internal static ColorBinding Captured { get; } = Setting(typeof(SmartTrackSettings), nameof(SmartTrackSettings.ActivePointColor));
+    internal static ColorBinding Modified { get; } = new ColorBinding.Inherit(new ThemeKey.Paint(PaintColor.ModifiedValueControlColor), [Legible(3d)]);
+
+    internal static ColorBinding.Inherit Setting(Type owner, string member, params Seq<ColorModifier> modifiers) => new(new ThemeKey.Setting(owner, member), modifiers);
+
+    private static ColorBinding.Inherit Text(ColorModifier legible)
+        => new(new ThemeKey.Entry(Zone.Content, RhinoTheme.Combine(owner: null, nameof(ThemeZone.Text), nameof(TextThemeElement.Enabled))), [legible]);
+
+    private static ColorModifier.Legible Legible(double ratio) => new(new ThemeKey.Ground(), ratio);
+
+    private static ColorModifier.Adjust Alpha(double alpha) => new(ColorChannel.Alpha, alpha);
+
+    // --- [STATES]
+
+    internal static WidgetTransition ValueTransition { get; } = Over(150d);
+
+    private static readonly WidgetStyle s_states = Toward(Ground, 0.7d) switch {
+        var dimmed => new() {
+            Transition = ValueTransition,
+            States = HashMap(
+                (WidgetStyleState.Disabled, new WidgetStyle { Fill = dimmed, Stroke = dimmed, Ink = dimmed, Halo = dimmed, Opacity = Some<Scalar>(0.48d) }),
+                (WidgetStyleState.Faulted, new WidgetStyle { Stroke = Some<WidgetPaint>(Feedback), Dash = (3d, 2d), WidthFactor = 1.5d, Transition = Over(80d) })),
+        },
+    };
+
+    internal static readonly WidgetStyle s_viewportStates = s_states.Combine(new WidgetStyle {
+        Halo = Some<WidgetPaint>(GroundHalo),
+        HaloWidth = 1d,
+        InactiveOpacity = 0.32d,
+        InactiveWidth = 0.75d,
+        GhostedOpacity = 0.40d,
+        States = HashMap(
+            (WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1.5d, Transition = Over(120d) }),
+            (WidgetStyleState.Pressed, new WidgetStyle { WidthFactor = 1.5d, Stroke = Some<WidgetPaint>(Feedback), Transition = Over(80d) }),
+            (WidgetStyleState.Selected, new WidgetStyle {
+                Stroke = Some<WidgetPaint>(new ColorBinding.Contrasting(Accent, 3d, Accent, Ink)),
+                Halo = Some<WidgetPaint>(new ColorBinding.Contrasting(Accent, 3d, GroundHalo, Accent)),
+                HaloWidth = 2d,
+                Transition = Over(120d),
+            }),
+            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d) })),
+    });
+
+    internal static readonly WidgetStyle s_panelStates = s_states.Combine(new WidgetStyle {
+        Ink = Some<WidgetPaint>(Ink),
+        Extent = Some<Scalar>(22d),
+        FontSize = Some<Scalar>(12d),
+        InactiveOpacity = 0.32d,
+        GhostedOpacity = 0.40d,
+        States = HashMap(
+            (WidgetStyleState.Hover, new WidgetStyle { Fill = Toward(Ink, 0.06d), Stroke = Toward(Ink, 0.06d), Transition = Over(120d) }),
+            (WidgetStyleState.Pressed, new WidgetStyle { Fill = Toward(Ink, 0.12d), Stroke = Toward(Ink, 0.12d), Transition = Over(80d) }),
+            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Transition = Over(100d) })),
+    });
+
+    internal static readonly WidgetStyle s_floatingStates = s_states.Combine(new WidgetStyle {
+        Fill = Some<WidgetPaint>(PanelGround.With(Alpha(0.92d))),
+        Stroke = Some<WidgetPaint>(PanelInk.With(Alpha(0.14d))),
+        Ink = Some<WidgetPaint>(PanelInk),
+        Width = Some<Scalar>(1d),
+        Corner = Some<Scalar>(6d),
+        Inset = new Vector2d(6d, 3d),
+        Gap = 12d,
+        FontSize = Some<Scalar>(12d),
+    });
+
+    private static readonly Seq<WidgetRole> s_stroked = [WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview];
+
+    private static WidgetTransition Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds));
+
+    internal static Option<WidgetPaint> Toward(ColorBinding target, double amount) => Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(target, amount)));
+
+    // --- [SHEETS]
+
+    public static WidgetStyleSheet Empty { get; } = new(HashMap<(WidgetRole, Option<uint>), WidgetStyle>());
+
+    internal static WidgetStyleSheet Base
+        => new(toHashMap(
+            toSeq(WidgetRole.Items).Map(static role => Row(role, role.Style()))
+            + Seq(Row(WidgetRole.Marquee, 1u, new WidgetStyle {
+                Stroke = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingStrokeColor))),
+                Fill = Some<WidgetPaint>(Setting(typeof(AppearanceSettings), nameof(AppearanceSettings.SelectionWindowCrossingFillColor))),
+            }))
+            + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) =>
+                Row(WidgetRole.Handle, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])) }))
+            + Seq(nameof(GumballSettings.XAxisColor), nameof(GumballSettings.YAxisColor), nameof(GumballSettings.ZAxisColor)).Map(static (member, index) =>
+                Row(WidgetRole.Axis, (uint)index, new WidgetStyle { Stroke = Some<WidgetPaint>(Setting(typeof(GumballSettings), member, Legible(3d))) }))));
+
+    internal WidgetStyle this[WidgetRole role, Option<uint> series]
+        => new WidgetStyle { Preview = Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) }
+            .Combine(Styles.Find((role, Option<uint>.None)).IfNone(WidgetStyle.Empty))
+            .Combine(series.Bind(held => Styles.Find((role, Some(held)))).IfNone(WidgetStyle.Empty));
+
+    public WidgetStyleSheet Combine(WidgetStyleSheet other) => new(Styles.Union(other.Styles, Merge: static (_, under, over) => under.Combine(over)));
+
+    public WidgetStyleSheet Tinted(ColorBinding paint)
+        => Combine(new WidgetStyleSheet(toHashMap(
+            s_stroked.Map(role => Row(role, Option<uint>.None, new WidgetStyle { Stroke = Some<WidgetPaint>(paint.With(Legible(3d))) }))
+            + Seq(Row(WidgetRole.TickLabel, Option<uint>.None, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
+
+    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, Option<uint> series, WidgetStyle style) => ((role, series), style);
+
+    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style) => Row(role, Option<uint>.None, style);
+
+    internal static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
+}
+
+internal sealed record StyleEnvironment(
+    HashMap<ThemeKey, Unicolour> Palette,
+    Unicolour View,
+    Unicolour Panel,
+    AccessibilityDisplay Accessibility,
+    HashMap<(double Blur, double Alpha, double Corner), rasm_rhino_handle> Shadows,
+    double PickboxRadius,
+    string Face,
+    (double X1, double Y1, double X2, double Y2) Ease) {
+    public bool Dark => ColorModifier.IsDark(View);
+
+    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour on, double floor, bool opaque)
+        => RhinoTheme.Resolved(binding, Palette, on, floor).Map(color => new rasm_rhino_color {
+            argb = unchecked((uint)RhinoTheme.ToColor(opaque ? on.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color).ToArgb()),
+        });
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[SupportedOSPlatform("macos")]
+internal static class Styles {
+
+    // --- [ENVIRONMENTS]
+
+    private static readonly Atom<HashMap<((double Blur, double Alpha, double Corner) Shape, double Scale), rasm_rhino_handle>> s_shadows = Atom(HashMap<((double, double, double), double), rasm_rhino_handle>());
+
+    internal static IO<(StyleEnvironment First, StyleEnvironment Alternate)> Environments(Seq<WidgetStyle> styles)
+        => from palette in RhinoTheme.HostPalette
+           from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
+           from panel in IO.lift(palette.Find(WidgetStyleSheet.PanelBackground).ToFin(Fault.Of(RhinoReason.Missing, WidgetStyleSheet.PanelBackground)))
+           from other in IO.lift(() => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(darkMode: !ColorModifier.IsDark(view)).ViewportBackgroundColor))
+           from accessibility in IHostPlatform.Current.Accessibility
+           from host in IO.lift(static () => (ModelAidSettings.MousePickboxRadius, Face: AppearanceSettings.DefaultFontFaceName, Ease: Eased(), Scale: NSScreen.Screens.Max(static screen => screen.BackingScaleFactor)))
+           from shadows in accessibility.ReduceTransparency
+               ? IO.pure(HashMap<(double, double, double), rasm_rhino_handle>())
+               : styles.Choose(static style => style.Shadow.Map(shadow => (shadow.Blur, shadow.Alpha, Corner: CornerOf(style))))
+                   .Distinct()
+                   .Traverse(key => Shadowed(key, host.Scale))
+                   .As()
+                   .Map(static held => toHashMap(held))
+           select new StyleEnvironment(palette, view, panel, accessibility, shadows, host.MousePickboxRadius, host.Face, host.Ease) switch {
+               var first => (first, first with { View = other }),
+           };
+
+    private static IO<((double Blur, double Alpha, double Corner) Key, rasm_rhino_handle Image)> Shadowed((double Blur, double Alpha, double Corner) key, double scale)
+        => s_shadows.Value.Find((key, scale)).Match(
+            Some: image => IO.pure((key, image)),
+            None: () => (from shape in Blurred(key.Blur, key.Alpha, key.Corner, scale)
+                         from image in shape.Acquire()
+                         from held in IO.lift(() => s_shadows.Swap(known => known.AddOrUpdate((key, scale), image)))
+                         from forgotten in Products.Released(IO.lift(() => ignore(s_shadows.Swap(known => known.Remove((key, scale))))))
+                         select (key, image)).Scoped());
+
+    private static IO<DisplayImage> Blurred(double blur, double alpha, double corner, double scale)
+        => IO.lift(() => {
+            int slice = (int)double.Ceiling((blur + corner) * scale);
+            int side = (2 * slice) + 1;
+            NFloat round = (NFloat)(corner * scale);
+            double edge = slice - round;
+            double reach = side + (6d * blur * scale);
+            double away = (2d * side) + reach;
+            byte[] pixels = new byte[side * side * 4];
+            using CGColorSpace? space = CGColorSpace.CreateSrgb();
+            using CGBitmapContext context = new(pixels, side, side, 8, side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
+            using NSColor shadow = NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha);
+            Seq((false, false), (true, false), (false, true), (true, true)).Iter(quadrant => {
+                (bool right, bool far) = quadrant;
+                using CGPath shape = new();
+                shape.AddRoundedRect(new CGRect((right ? side - edge - reach : edge) + away, far ? side - edge - reach : edge, reach, reach), round, round);
+                context.SaveState();
+                context.ClipToRect(new CGRect(right ? slice + 1d : 0d, far ? slice + 1d : 0d, right ? slice : slice + 1d, far ? slice : slice + 1d));
+                context.SetShadow(new CGSize(-away, 0d), (NFloat)(blur * scale), shadow.CGColor);
+                context.AddPath(shape);
+                context.FillPath();
+                context.RestoreState();
+            });
+
+            return (DisplayImage)new DisplayImage.Pixels(pixels, new(side, side));
+        });
+
+    private static (double X1, double Y1, double X2, double Y2) Eased() {
+        using CAMediaTimingFunction curve = CAMediaTimingFunction.FromName(CAMediaTimingFunction.EaseOut);
+        return (curve.GetControlPoint(1), curve.GetControlPoint(2)) switch {
+            var (first, second) => (first.X, first.Y, second.X, second.Y),
+        };
+    }
+
+    internal static rasm_rhino_transition Transition(WidgetTransition transition, StyleEnvironment environment)
+        => transition.Curve.IfNone(environment.Ease) switch {
+            var (x1, y1, x2, y2) => new rasm_rhino_transition { seconds = environment.Accessibility.ReduceMotion ? 0d : transition.Over.TotalSeconds, x1 = x1, y1 = y1, x2 = x2, y2 = y2 },
+        };
+
+    private static double CornerOf(WidgetStyle style) => style.Corner.Bind(static corner => corner is Scalar.Constant(var value) ? Some(value) : None).IfNone(0d);
+
+    // --- [ROWS]
+
+    extension(DisplayList list) {
+        internal Fin<rasm_rhino_style> Style(WidgetStyle style, StyleEnvironment environment, Unicolour on)
+            => (style with { States = HashMap<WidgetStyleState, WidgetStyle>() }) switch {
+                var idle => (
+                    (State: rasm_rhino_style_state.idle, Style: idle).Cons(toSeq(WidgetStyleState.Items).Map(state => (State: state.Lowered, Style: idle.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)))))
+                        .Traverse(entered => list.Surface(idle, entered.Style, entered.State, environment, on).Map(surface => (entered.State, Surface: surface)))
+                        .As(),
+                    list.Paint(style.Preview, None, environment, on, Floor(environment, 4.5d), opaque: false))
+                    .Apply((surfaces, preview) => {
+                        rasm_rhino_style lowered = new() {
+                            preview = preview,
+                            shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, CornerOf(style))).Map(image =>
+                                new rasm_rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(new rasm_rhino_shadow()),
+                            font = list.Fonts.Interned(new rasm_rhino_font {
+                                family = list.Lowered(style.Face.IfNone(environment.Face)),
+                                weight = style.Weight.IfNone(Font.FontWeight.Normal),
+                                style = style.Slant.IfNone(Font.FontStyle.Upright),
+                                stretch = style.Stretch.IfNone(Font.FontStretch.Medium),
+                            }),
+                            inset = style.Inset.IfNone(Vector2d.Zero),
+                            fade = style.Fade.IfNone(new Interval()),
+                            gap = style.Gap.IfNone(0d),
+                            pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),
+                            occluded_opacity = style.OccludedOpacity.IfNone(0d),
+                            inactive_opacity = style.InactiveOpacity.IfNone(1d),
+                            inactive_width = style.InactiveWidth.IfNone(1d),
+                            ghosted_opacity = style.GhostedOpacity.IfNone(0d),
+                            tracking = style.Tracking.IfNone(0d),
+                            point_style = style.Point.IfNone(PointStyle.Simple),
+                            flags = style.Uppercase.Exists(static uppercase => uppercase) ? rasm_rhino_style_flags.uppercase : default,
+                        };
+                        Span<rasm_rhino_state_style> states = lowered.states;
+                        foreach ((rasm_rhino_style_state state, rasm_rhino_state_style surface) in surfaces.AsSpan())
+                            states[(int)state] = surface;
+                        return lowered;
+                    })
+                    .As(),
+            };
+
+        internal Fin<rasm_rhino_gradient> Fill(Gradient gradient, StyleEnvironment environment, Unicolour on)
+            => list.StopRows(gradient.Stops, environment, on, Floor(environment, 4.5d), opaque: false).Map(stops => new rasm_rhino_gradient {
+                from = list.Lowered(gradient.From),
+                to = list.Lowered(gradient.To),
+                repeat = list.Lowered(gradient.Repeat),
+                stops = stops,
+                type = gradient.Type,
+            });
+
+        private Fin<rasm_rhino_state_style> Surface(WidgetStyle idle, WidgetStyle state, rasm_rhino_style_state entered, StyleEnvironment environment, Unicolour on)
+            => (environment.Accessibility.DifferentiateWithoutColor && entered is rasm_rhino_style_state.hover or rasm_rhino_style_state.pressed or rasm_rhino_style_state.selected) switch {
+                var marked => (
+                        list.Paint(state.Fill, idle.Fill, environment, on, Floor(environment, 4.5d), (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) && state.Ink.IsSome),
+                        list.Paint(state.Stroke, idle.Stroke, environment, on, Floor(environment, 4.5d), opaque: false),
+                        list.Paint(state.Ink, idle.Ink, environment, on, Floor(environment, 7d), opaque: false),
+                        list.Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, on, Floor(environment, 4.5d), opaque: false))
+                    .Apply((fill, stroke, ink, halo) => new rasm_rhino_state_style {
+                        fill = fill,
+                        stroke = stroke,
+                        ink = ink,
+                        halo = halo,
+                        width = list.Lowered(Plus(Times(state.Width.IfNone(0d), marked ? Math.Max(state.WidthFactor.IfNone(1d), 1.5d) : state.WidthFactor.IfNone(1d)), environment.Accessibility.IncreaseContrast ? 0.5d : 0d)),
+                        opacity = list.Lowered(state.Opacity.IfNone(1d) switch {
+                            var stated => stated is Scalar.Constant(> 0d and < 1d) && (environment.Accessibility.ReduceTransparency || environment.Accessibility.IncreaseContrast) ? 1d : stated,
+                        }),
+                        extent = list.Lowered(state.Extent.IfNone(0d)),
+                        inner = list.Lowered(state.Inner.IfNone(0d)),
+                        corner = list.Lowered(state.Corner.IfNone(0d)),
+                        font_size = list.Lowered(state.FontSize.IfNone(0d)),
+                        transition = state.Transition.Map(timing => Transition(timing, environment)).IfNone(new rasm_rhino_transition()),
+                        halo_width = state.HaloWidth.IfNone(marked ? 1d : 0d) + (environment.Accessibility.IncreaseContrast ? 0.5d : 0d),
+                        dash_on = state.Dash.Map(static dash => dash.On).IfNone(0d),
+                        dash_off = state.Dash.Map(static dash => dash.Off).IfNone(0d),
+                    })
+                    .As(),
+            };
+
+        private Fin<rasm_rhino_paint> Paint(Option<WidgetPaint> paint, Option<WidgetPaint> idle, StyleEnvironment environment, Unicolour on, double floor, bool opaque)
+            => paint.Match(
+                Some: held => held.Switch(
+                    (List: list, Idle: idle, StyleEnvironment: environment, On: on, Floor: floor, Opaque: opaque),
+                    @fixed: static (state, painted) => state.StyleEnvironment.Color(painted.Color, state.On, state.Floor, state.Opaque).Map(static color => new rasm_rhino_paint { color = color }),
+                    hsv: static (state, painted) => new rasm_rhino_paint { color_components = state.List.Hued(painted) },
+                    ramp: static (state, painted) => state.List.StopRows(painted.Stops, state.StyleEnvironment, state.On, state.Floor, state.Opaque).Map(stops => new rasm_rhino_paint { at = state.List.Lowered(painted.At), stops = stops }),
+                    shifted: static (state, painted) => state.Idle.Traverse(prior => painted.By.FoldM(prior, static (paint, modifier) => paint.Modified(modifier)).As()).As()
+                        .Bind(shifted => state.List.Paint(shifted, None, state.StyleEnvironment, state.On, state.Floor, state.Opaque))),
+                None: static () => new rasm_rhino_paint());
+
+        private Fin<rasm_rhino_range> StopRows(Seq<GradientStop> stops, StyleEnvironment environment, Unicolour on, double floor, bool opaque)
+            => stops.Traverse(stop => stop.Color.Match(
+                    Left: binding => environment.Color(binding, on, floor, opaque).Map(color => new rasm_rhino_stop { position = list.Lowered(stop.Position), color = color }),
+                    Right: hsv => new rasm_rhino_stop { position = list.Lowered(stop.Position), color_components = list.Hued(hsv) }))
+                .As()
+                .Map(rows => list.Stops.Add(rows, static row => row));
+
+        private rasm_rhino_range Hued(WidgetPaint.Hsv paint) => list.Scalars.Add(Seq(paint.Hue, paint.Saturation, paint.Value, paint.Alpha), list.Lowered);
+    }
+
+    private static double Floor(StyleEnvironment environment, double raised) => environment.Accessibility.IncreaseContrast ? raised : 0d;
+
+    private static Scalar Times(Scalar scalar, double factor)
+        => factor is 1d ? scalar : scalar is Scalar.Constant(var value) ? value * factor : scalar * factor;
+
+    private static Scalar Plus(Scalar scalar, double amount)
+        => amount is 0d ? scalar : scalar is Scalar.Constant(var value) ? value + amount : scalar + amount;
+}

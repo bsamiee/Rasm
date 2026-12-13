@@ -33,16 +33,19 @@ where R: Rng + ?Sized {
         space,
         match design {
             Design::Random { points } => DMatrix::from_fn(dimensions.get(), points.get(), |_, _| rng.random()),
-            Design::LatinHypercube { points } => DMatrix::from_row_iterator(dimensions.get(), points.get(), gen {
-                let strata = points.get() as f64;
-                for _ in 0..dimensions.get() {
-                    let mut permutation = (0..points.get()).collect::<Vec<_>>();
-                    permutation.shuffle(rng);
-                    for stratum in permutation {
-                        yield (stratum as f64 + rng.random::<f64>()) / strata;
-                    }
-                }
-            }),
+            Design::LatinHypercube { points } => {
+                let count = points.get();
+                let mut strata = Vec::with_capacity(count);
+                let draws = iter::repeat_n(0..count, dimensions.get()).flatten().map(|column| {
+                    _ = (column == 0).then(|| {
+                        strata.clear();
+                        strata.extend(0..count);
+                        strata.shuffle(rng);
+                    });
+                    (strata[column] as f64 + rng.random::<f64>()) / count as f64
+                });
+                DMatrix::from_row_iterator(dimensions.get(), count, draws)
+            }
             Design::Sobol { window, seed } => sobol(dimensions.get(), window, seed),
             Design::Factorial { levels } => {
                 let points = iter::repeat_n(NonZero::<usize>::from(levels), dimensions.get())

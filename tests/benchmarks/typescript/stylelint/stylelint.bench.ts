@@ -1,5 +1,5 @@
-import { once } from 'node:events';
-import { join } from 'node:path';
+import { on } from 'node:events';
+import { join, relative } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { layer } from '@effect/platform-node/NodeServices';
 import { BenchmarkCase } from '@rasm/testing/bench/case';
@@ -32,23 +32,25 @@ const decodeCold = Schema.decodeUnknownSync(Schema.Tuple([Schema.Struct({ overri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lint = <S extends { readonly file: string; readonly code: string }>(sheets: readonly S[], config: (sheet: S) => Config) => Promise.all(Array.map(sheets, (sheet) => stylelint.lint({ code: sheet.code, codeFilename: sheet.file, config: config(sheet) })));
-
-const linted = {
+const linted = <S extends { readonly file: string; readonly code: string }>(sheets: readonly S[], config: (sheet: S) => Config) => ({
+    work: () => Promise.all(Array.map(sheets, (sheet) => stylelint.lint({ code: sheet.code, codeFilename: sheet.file, config: config(sheet) }))),
     validate: (runs: readonly LinterResult[]) => {
-        assert.isTrue(Array.every(runs, ({ results }) => results.length === 1));
+        assert.deepStrictEqual(
+            runs.map(({ results }) => results.map(({ source, ignored }) => [source, ignored ?? false])),
+            sheets.map(({ file }) => [[file, false]]),
+        );
         assert.deepStrictEqual(
             Array.flatMap(runs, ({ results }) => Array.flatMap(results, ({ invalidOptionWarnings, parseErrors }) => [...invalidOptionWarnings, ...parseErrors])),
             [],
         );
     },
-    fingerprint: (runs: readonly LinterResult[]) => Array.flatMap(runs, ({ results }) => Array.flatMap(results, ({ warnings }) => Array.map(warnings, ({ rule, line, column }) => `${rule}:${line}:${column}`))),
-};
+    fingerprint: (runs: readonly LinterResult[]) => runs.flatMap(({ results }) => results.map(({ source, warnings }) => [relative(import.meta.dirname, source ?? ''), warnings.map(({ rule, line, column, text }) => [rule, line, column, text])])),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('stylelint-taraz', () => {
-    it('cold import of each entry measured inside a fresh worker', ({ bench }) =>
+    it('cold import of each entry measured inside a fresh worker', ({ bench, signal }) =>
         Effect.gen(function* () {
             const exported = yield* Effect.forEach(ENTRIES, (specifier) => Effect.promise(() => import(specifier).then((module: Record.ReadonlyRecord<string, unknown>) => Record.keys(module).join(','))));
             yield* Effect.promise(() =>
@@ -57,7 +59,10 @@ describe('stylelint-taraz', () => {
                         BenchmarkCase.async(bench, `import ${specifier} cold`, {
                             work: async () => {
                                 await using worker = new Worker(new URL('cold-import.worker.ts', import.meta.url), { workerData: specifier, execArgv: [] });
-                                return Array.headNonEmpty(decodeCold(await once(worker, 'message')));
+                                await using replies = on(worker, 'message', { close: ['exit'], signal });
+                                const reply = await replies.next();
+                                assert.strictEqual(reply.done, false, `${specifier} worker exited before reporting its import`);
+                                return Array.headNonEmpty(decodeCold(reply.value));
                             },
                             validate: (loaded) => assert.strictEqual(loaded.exported, names),
                             fingerprint: Struct.get('exported'),
@@ -79,12 +84,31 @@ describe('stylelint-taraz', () => {
                     }),
                 ),
             );
+            assert.isNotEmpty(sheets, 'pinned Stylelint corpus');
             yield* Effect.promise(() =>
                 bench.compare(
-                    BenchmarkCase.async(bench, 'stylelint.lint preset over pinned sheets', { work: () => lint(sheets, () => taraz), ...linted }),
-                    BenchmarkCase.async(bench, 'stylelint.lint preset with package reference files over pinned sheets', { work: () => lint(sheets, ({ references }) => ({ ...taraz, ...references })), ...linted }),
-                    BenchmarkCase.async(bench, 'stylelint.lint preset over 500-rule sheet', { work: () => lint([STRESS], () => taraz), ...linted }),
-                    ...Array.map(taraz.plugins, (plugin) => BenchmarkCase.async(bench, `${plugin.ruleName} over pinned sheets`, { work: () => lint(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: taraz.rules[plugin.ruleName] } })), ...linted })),
+                    BenchmarkCase.async(
+                        bench,
+                        'stylelint.lint preset over pinned sheets',
+                        linted(sheets, () => taraz),
+                    ),
+                    BenchmarkCase.async(
+                        bench,
+                        'stylelint.lint preset with package reference files over pinned sheets',
+                        linted(sheets, ({ references }) => ({ ...taraz, ...references })),
+                    ),
+                    BenchmarkCase.async(
+                        bench,
+                        'stylelint.lint preset over 500-rule sheet',
+                        linted([STRESS], () => taraz),
+                    ),
+                    ...Array.map(taraz.plugins, (plugin) =>
+                        BenchmarkCase.async(
+                            bench,
+                            `${plugin.ruleName} over pinned sheets`,
+                            linted(sheets, () => ({ plugins: [plugin], rules: { [plugin.ruleName]: taraz.rules[plugin.ruleName] } })),
+                        ),
+                    ),
                 ),
             );
         }).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise));

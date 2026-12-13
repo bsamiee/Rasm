@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-`UndefinedOr.match` and `UndefinedOr.map` operate directly on an optional value. Extracting the value immediately after wrapping it is an identity or a nullish fallback, depending on which absence markers each step accepts.
+`UndefinedOr.match` and `UndefinedOr.map` operate directly on an optional value. A presence test can compare that value directly. An immediate unwrap returns the original value or normalizes its absence marker. Keep each conversion’s meaning of absence and evaluate a fallback only on absence.
 
 ## [02]-[REFUSED]
 

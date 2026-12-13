@@ -6,7 +6,7 @@
         "module": "preserve",
         "types": ["vite/client"]
     },
-    "include": ["*.browser.test.ts"],
+    "include": ["**/*.browser.test.ts"],
     "references": [
         {
             "path": "../../../../../libs/typescript/web/media"

@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using Rasm.Rhino.Document.Files;
+using Rasm.RhinoCommon.Document.Files;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
@@ -13,7 +13,7 @@ using Xunit.v3;
 [assembly: Parallelization(Mode = ParallelMode.None)]
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -90,5 +90,5 @@ internal static partial class RhinoProcess {
     internal const string HostKind = "test";
 
     private static partial Task<int> RunAsync(string[] args, string launchDirectory)
-        => TestPlatformTestFramework.RunAsync(args, TestExtensions.AddSelfRegisteredExtensions);
+        => TestPlatformTestFramework.RunAsync(args, static (builder, arguments) => builder.AddSelfRegisteredExtensions(arguments));
 }

@@ -12,7 +12,7 @@ lazy from expression import Ok
 lazy from fontTools.misc.transform import Offset, Scale
 lazy from fontTools.unicodedata import Blocks
 lazy import msgspec
-lazy import numpy as np
+lazy import numpy
 lazy from scipy.special import cosdg, sindg
 
 lazy from rasm.records import Outcome
@@ -64,7 +64,7 @@ class Locale(measures.Rule, frozen=True, kw_only=True):
                     (2 * (radius + step), (), tuple(zip(radius + step - x + radius * cosdg(turns), reference.middle[1] - y + radius * sindg(turns), strict=True)))
                     for _, cell, step in ring
                     if sign.height is not None
-                    for radius, turns, (x, y) in ((sign.height * reference.height / 2, np.linspace(0.0, 360.0, sign.around, endpoint=False), cell.middle),)
+                    for radius, turns, (x, y) in ((sign.height * reference.height / 2, numpy.linspace(0.0, 360.0, sign.around, endpoint=False), cell.middle),)
                 )
                 if sign.around
                 else (

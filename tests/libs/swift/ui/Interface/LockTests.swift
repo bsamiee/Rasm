@@ -3,8 +3,8 @@ internal import ConcurrencyExtras
 internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
-internal import Keyboard
 internal import Interface
+internal import Keyboard
 internal import Synchronization
 internal import Testing
 
@@ -18,8 +18,8 @@ private final class RecordedLockState: Sendable {
     let sessionAvailable = Mutex(true)
     let delta = Mutex<(x: Int32, y: Int32)>((0, 0))
 
-    var driver: LockDriver {
-        LockDriver(
+    var driver: PointerLockDriver {
+        PointerLockDriver(
             associateCursor: { connected in
                 self.associations.withLock { values in values.append(connected) }
                 return self.associationResult.withLock { status in status }
@@ -47,10 +47,10 @@ private func makeRightMouseDownEvent() -> NSEvent? {
 @Suite @MainActor struct LockTests {
     @Test func lockBalancesCursorHideAndAssociationAcrossUnlockAndDeinit() {
         let recorded = RecordedLockState()
-        var reasons: [LockReleaseReason] = []
+        var reasons: [PointerLockReleaseReason] = []
 
         do {
-            let lock = Lock(driver: recorded.driver)
+            let lock = PointerLock(driver: recorded.driver)
             let acquired = lock.lock(onDelta: { _ in }, onRelease: { reason in reasons.append(reason) })
             #expect(acquired)
             #expect(lock.isLocked)
@@ -77,7 +77,7 @@ private func makeRightMouseDownEvent() -> NSEvent? {
 
     @Test func lockReleasesOnEscapeCommandModifierAndRightClick() throws {
         let recorded = RecordedLockState()
-        let lock = Lock(driver: recorded.driver)
+        let lock = PointerLock(driver: recorded.driver)
 
         let escapeEvent = try #require(makeKeyDownEvent(keyCode: UInt16(Key.Special.escape.codes.key)))
         let lockedForEscape = lock.lock(onDelta: { _ in })
@@ -103,9 +103,9 @@ private func makeRightMouseDownEvent() -> NSEvent? {
     @Test func lockRejectsUnavailableSessionAssociationFailureAndPausedActivity() {
         let recorded = RecordedLockState()
         recorded.sessionAvailable.withLock { available in available = false }
-        let lock = Lock(driver: recorded.driver)
+        let lock = PointerLock(driver: recorded.driver)
 
-        var released: LockReleaseReason?
+        var released: PointerLockReleaseReason?
         let blockedBySession = lock.lock(onDelta: { _ in }, onRelease: { reason in released = reason })
         #expect(!blockedBySession)
         expectNoDifference(recorded.hideCount.withLock { count in count }, 0)
@@ -139,8 +139,8 @@ private func makeRightMouseDownEvent() -> NSEvent? {
     @Test func lockReleasesAutomaticallyWhenSessionStreamDrops() async {
         let (stream, continuation) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let unhideCount = Mutex(0)
-        let lock = Lock(
-            driver: LockDriver(
+        let lock = PointerLock(
+            driver: PointerLockDriver(
                 associateCursor: { _ in .success }, hideCursor: {}, unhideCursor: { unhideCount.withLock { count in count += 1 } }, readDelta: { (0, 0) }, isSessionAvailable: { true },
                 sessionAvailabilityChanges: { stream }), applicationNotifications: NotificationCenter())
 

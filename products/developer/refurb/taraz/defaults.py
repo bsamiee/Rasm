@@ -131,7 +131,7 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     errors.extend(
         ErrorRestatedDefault.from_node(value, f"`{name}={stringify(value)}` restates the default `{declared.name}` declares, omit `{name}`")
         for call in nodes
-        if isinstance(call, CallExpr) and any(call.arg_names)
+        if isinstance(call, CallExpr) and any(call.arg_names) and not any(kind.is_star() for kind in call.arg_kinds)
         if isinstance(declared := _declared(assigned, call.callee), TypeInfo) or (isinstance(declared, FuncDef) and declared in functions)
         for name, value in zip(call.arg_names, call.args)
         if name is not None

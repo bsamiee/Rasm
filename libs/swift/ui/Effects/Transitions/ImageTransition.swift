@@ -36,7 +36,7 @@ public struct TransitionFieldGrid: Equatable, Sendable {
             case nil: throw .init(.unavailable(.texture(width: columns, height: rows)))
             }
         values.withUnsafeBytes { bytes in
-            switch unsafe bytes.baseAddress {
+            switch bytes.baseAddress {
             case let address?: unsafe texture.replace(region: MTLRegionMake2D(0, 0, columns, rows), mipmapLevel: 0, withBytes: address, bytesPerRow: columns * MemoryLayout<SIMD2<Float>>.stride)
             case nil: ()
             }

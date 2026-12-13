@@ -17,7 +17,6 @@ namespace {
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
 using test::metal::Fill;
-using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -41,17 +40,15 @@ constexpr std::size_t histogram_planes = 4U;
             .transform([&](const auto& held) {
                 const auto& [parameters, origin, bins, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
-                    return std::vector<Step>{
-                        Fill{.buffer = bins},
-                        Dispatch{
-                            .entry = "histogram_accumulate",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = parameters}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
-                            .textures = {{.index = 0, .texture = input}},
-                        },
+                    return Dispatch{
+                        .entry = "histogram_accumulate",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = parameters}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = bins}},
+                        .textures = {{.index = 0, .texture = input}},
                     };
                 };
-                return Workload{.frames = {frame(first), frame(second)}, .output = bins, .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
+                const Fill reset{.buffer = bins};
+                return Workload{.frames = {{reset, frame(first)}, {reset, frame(second)}}, .output = bins, .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
             });
     });
 }
@@ -72,16 +69,14 @@ constexpr std::size_t histogram_planes = 4U;
             .transform([&](const auto& held) {
                 const auto& [settings, output, first, second] = held;
                 const auto frame = [&](id<MTLTexture> input) {
-                    return std::vector<Step>{
-                        Dispatch{
-                            .entry = "luminance_samples",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = settings}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
-                        },
+                    return Dispatch{
+                        .entry = "luminance_samples",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = settings}},
+                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = input}},
                     };
                 };
-                return Workload{.frames = {frame(first), frame(second)}, .output = output, .bytes = extent.pixels() * (texel_bytes + sizeof(float)), .complexity = extent.pixels()};
+                return Workload{.frames = {{frame(first)}, {frame(second)}}, .output = output, .bytes = extent.pixels() * (texel_bytes + sizeof(float)), .complexity = extent.pixels()};
             });
     });
 }

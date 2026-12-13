@@ -41,6 +41,12 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
                     return {|#3:owner.Memory|};
             }
 
+            internal static Memory<byte> OwnerAlias() {
+                using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent(4);
+                IMemoryOwner<byte> alias = owner;
+                return {|#6:alias.Memory|};
+            }
+
             internal static ReadOnlyMemory<byte> Forwarded(bool first) {
                 using IMemoryOwner<byte> left = MemoryPool<byte>.Shared.Rent(4);
                 using IMemoryOwner<byte> right = MemoryPool<byte>.Shared.Rent(4);
@@ -56,7 +62,35 @@ public sealed class BorrowedMemoryEscapeTests : CSharpAnalyzerVerifier<BorrowedM
         Diagnostic().WithLocation(2).WithArguments("bytes.Span"),
         Diagnostic().WithLocation(3).WithArguments("owner.Memory"),
         Diagnostic().WithLocation(4).WithArguments("owner.Memory[..4]"),
-        Diagnostic().WithLocation(5).WithArguments("bytes"));
+        Diagnostic().WithLocation(5).WithArguments("bytes"),
+        Diagnostic().WithLocation(6).WithArguments("alias.Memory"));
+
+    [Fact]
+    public Task ReportsPooledSegmentsPastStreamDisposalAndAllowsOwnedCopies() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Buffers;
+        using Microsoft.IO;
+
+        internal static class Buffers {
+            internal static ReadOnlySequence<byte> Borrowed(RecyclableMemoryStreamManager manager) {
+                using RecyclableMemoryStream stream = manager.GetStream();
+                return {|#0:stream.GetReadOnlySequence().Slice(0)|};
+            }
+
+            internal static ReadOnlyMemory<byte> FirstSegment(RecyclableMemoryStreamManager manager) {
+                using RecyclableMemoryStream stream = manager.GetStream();
+                return {|#1:stream.GetReadOnlySequence().First|};
+            }
+
+            internal static byte[] Copied(RecyclableMemoryStreamManager manager) {
+                using RecyclableMemoryStream stream = manager.GetStream();
+                return stream.GetReadOnlySequence().ToArray();
+            }
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("stream.GetReadOnlySequence().Slice(0)"),
+        Diagnostic().WithLocation(1).WithArguments("stream.GetReadOnlySequence().First"));
 
     [Fact]
     public Task ReportsCommunityToolkitViewsAgainstTheRealPackage() => VerifyAnalyzerAsync(

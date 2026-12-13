@@ -13,6 +13,8 @@ using Xunit.Sdk;
 
 namespace Rasm.Imaging.Tests;
 
+using UnitsNet;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Collection<ImageProbeGroup>]

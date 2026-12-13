@@ -1,5 +1,5 @@
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
-import { Dialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Option, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -43,7 +43,7 @@ const Overview = Html.component({
     },
     view: (h) => {
         const { props } = h;
-        return Dialog(h, {
+        return OverlayDialog(h, {
             key: 'overview-dialog',
             props: { open: props.open, id: props.popupId, title: 'Contact sheet', description: props.title },
             onEmit: { RequestedClose: () => OverviewMessage.RequestedClose(), Settled: () => undefined },

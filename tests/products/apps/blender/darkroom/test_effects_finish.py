@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
-import numpy as np
+import numpy
 import OpenImageIO
 import PyOpenColorIO
 import pytest
@@ -29,21 +29,21 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
     """`Pixelation` averages blocks; `Palette` quantizes onto exact `{0, 0.5, 1}` levels, preserves Bayer spatial mean, and retains HSY hue; `Pattern` halftone matches black/white/midtone coverage."""
     patterns_mod = darkroom.module("effects.finish.patterns")
 
-    checker = np.zeros((16, 16, 4), dtype=np.float32)
+    checker = numpy.zeros((16, 16, 4), dtype=numpy.float32)
     checker[..., 3] = 1.0
     checker[0::2, 0::2, :3] = 1.0
     checker[1::2, 1::2, :3] = 1.0
     mosaic_entry = darkroom.place(camera_scene, patterns_mod.pixelation, values={"structure": "Mosaic", "mosaic_size": 0.25})
     mosaic_out = sampler((mosaic_entry,), checker)
-    assert_pixels_close(mosaic_out[..., :3], np.full((16, 16, 3), 0.5, dtype=np.float32), rtol=0.0, atol=3e-2, label="mosaic-checker-mean")
+    assert_pixels_close(mosaic_out[..., :3], numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), rtol=0.0, atol=3e-2, label="mosaic-checker-mean")
 
-    ramp = np.zeros((16, 16, 4), dtype=np.float32)
-    ramp[..., :3] = np.linspace(0.0, 1.0, 16, dtype=np.float32)[None, :, None]
+    ramp = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    ramp[..., :3] = numpy.linspace(0.0, 1.0, 16, dtype=numpy.float32)[None, :, None]
     ramp[..., 3] = 1.0
     pal_3 = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": False, "posterize_retain_hue": 0.0})
     quantized = sampler((pal_3,), ramp)[0, :, 0]
-    nearest_level = np.round(quantized * 2.0) / 2.0
-    np.testing.assert_allclose(quantized, nearest_level, atol=2e-3)
+    nearest_level = numpy.round(quantized * 2.0) / 2.0
+    numpy.testing.assert_allclose(quantized, nearest_level, atol=2e-3)
 
     mid_tile = uniform_rgba((0.25, 0.25, 0.25), shape=(16, 16))
     pal_bayer = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": True, "posterize_dither_value": 1.0})
@@ -104,7 +104,7 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
     )
     uniform = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
     paper_out = sampler((edges_entry,), uniform)
-    assert_pixels_close(paper_out[..., :3], np.ones((16, 16, 3), dtype=np.float32), rtol=0.0, atol=2e-3, label="edges-uniform-paper")
+    assert_pixels_close(paper_out[..., :3], numpy.ones((16, 16, 3), dtype=numpy.float32), rtol=0.0, atol=2e-3, label="edges-uniform-paper")
 
     step = uniform_rgba((0.0, 0.0, 0.0), shape=(16, 16))
     step[:, 8:, :3] = 1.0
@@ -123,20 +123,20 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(dar
     precision = darkroom.imaging.Precision(power=2, replicates=2)
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
-    pts = np.array([[0.5, 0.5], [0.1, 0.1]], dtype=np.float64)
-    assert np.array_equal(settled(collapsed_gate.sampled(darkroom.identity, pts, (1.0, 1.0), seed=0)), np.zeros((2, 1), dtype=np.float64))
+    pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
+    assert numpy.array_equal(settled(collapsed_gate.sampled(darkroom.identity, pts, (1.0, 1.0), seed=0)), numpy.zeros((2, 1), dtype=numpy.float64))
 
     open_gate = damage_mod.Gate(inset=0.1, radius=0.0, feather=0.0, roughness=0.0)
-    open_cov = settled(open_gate.sampled(darkroom.identity, np.array([[0.5, 0.5], [0.01, 0.01]], dtype=np.float64), (1.0, 1.0), seed=0))
+    open_cov = settled(open_gate.sampled(darkroom.identity, numpy.array([[0.5, 0.5], [0.01, 0.01]], dtype=numpy.float64), (1.0, 1.0), seed=0))
     assert float(open_cov[0, 0]) == 1.0
     assert float(open_cov[1, 0]) == 0.0
 
     no_scratches = damage_mod.Scratches(width=0.0).covered(raster, (1.0, 1.0), 1.0, seed=1)
-    assert np.array_equal(no_scratches, np.zeros((12, 2), dtype=np.float64))
+    assert numpy.array_equal(no_scratches, numpy.zeros((12, 2), dtype=numpy.float64))
     scratches = damage_mod.Scratches(count=5.0, width=0.05, white=0.5).covered(raster, (1.0, 1.0), 1.0, seed=1)
     assert scratches.shape == (12, 2)
-    assert np.all((scratches >= 0.0) & (scratches <= 1.0 + 1e-6))
-    assert np.all(scratches[:, 1] <= scratches[:, 0] + 1e-6)
+    assert numpy.all((scratches >= 0.0) & (scratches <= 1.0 + 1e-6))
+    assert numpy.all(scratches[:, 1] <= scratches[:, 0] + 1e-6)
 
     entry = darkroom.place(camera_scene, damage_mod.damage)
     defaults = dict(darkroom.render.valued(settled(darkroom.render.captured(darkroom.identity, entry))))
@@ -145,7 +145,7 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(dar
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
     est_off = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, all_off, precision=precision))).value
     assert_pixels_close(settled(darkroom.imaging.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
-    assert float(np.max(est_off.standard_error)) == 0.0
+    assert float(numpy.max(est_off.standard_error)) == 0.0
 
     gated = all_off | {"gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
     est_gate = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, gated, precision=precision))).value
@@ -163,9 +163,9 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
     entry = darkroom.place(camera_scene, emulation_mod.emulation)
     defaults = dict(darkroom.render.valued(settled(darkroom.render.captured(darkroom.identity, entry))))
 
-    grad = np.zeros((32, 32, 4), dtype=np.float32)
-    grad[..., 0] = np.linspace(0.05, 0.95, 32, dtype=np.float32)[None, :]
-    grad[..., 1] = np.linspace(0.95, 0.05, 32, dtype=np.float32)[:, None]
+    grad = numpy.zeros((32, 32, 4), dtype=numpy.float32)
+    grad[..., 0] = numpy.linspace(0.05, 0.95, 32, dtype=numpy.float32)[None, :]
+    grad[..., 1] = numpy.linspace(0.95, 0.05, 32, dtype=numpy.float32)[:, None]
     grad[..., 2] = 0.5 * (grad[..., 0] + grad[..., 1])
     grad[..., 3] = 1.0
 
@@ -179,8 +179,8 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
 
     low_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
     high_px = settled(darkroom.imaging.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))
-    rmse_low = float(np.sqrt(np.mean((low_px - grad[..., :3]) ** 2)))
-    rmse_high = float(np.sqrt(np.mean((high_px - grad[..., :3]) ** 2)))
+    rmse_low = float(numpy.sqrt(numpy.mean((low_px - grad[..., :3]) ** 2)))
+    rmse_high = float(numpy.sqrt(numpy.mean((high_px - grad[..., :3]) ** 2)))
     assert rmse_high < rmse_low
     assert rmse_low > 0.005
 
@@ -211,12 +211,12 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     mid = uniform_rgba((0.5, 0.5, 0.5), shape=(16, 16))
     dithered_mid = sampler((dither_entry,), mid)
     delta_mid = dithered_mid[..., :3] - 0.5
-    assert float(np.max(np.abs(delta_mid))) <= step + 1e-5
-    assert float(np.std(delta_mid)) > 1e-4
+    assert float(numpy.max(numpy.abs(delta_mid))) <= step + 1e-5
+    assert float(numpy.std(delta_mid)) > 1e-4
 
     for endpoint in (0.0, 1.0):
         plane = uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))
-        assert float(np.max(np.abs(sampler((dither_entry,), plane)[..., :3] - endpoint))) <= 0.5 * step + 1e-4
+        assert float(numpy.max(numpy.abs(sampler((dither_entry,), plane)[..., :3] - endpoint))) <= 0.5 * step + 1e-4
 
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
@@ -234,7 +234,7 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     assert png_path.is_file()
     read_back = settled(darkroom.imaging.read_file(png_path, ocio_config))
     assert read_back.pixels.shape[:2] == (16, 16)
-    assert np.all(np.isfinite(read_back.pixels))
+    assert numpy.all(numpy.isfinite(read_back.pixels))
 
     settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)

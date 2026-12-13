@@ -1,0 +1,5 @@
+is_global = true
+
+# --- [DOTNET_ANALYZERS] -----------------------------------------------------------------
+
+dotnet_code_quality.CA2241.additional_string_formatting_methods = M:Rasm.RhinoCommon.LocalText.Of(System.String,System.ReadOnlySpan{System.Object})

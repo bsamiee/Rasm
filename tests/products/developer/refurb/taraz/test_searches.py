@@ -2,13 +2,13 @@
 
 from textwrap import dedent
 
-import pytest
+from refurb_taraz.calls import ErrorMisusedCall
 from refurb_taraz.searches import ErrorCollectedSearch
 from refurb_taraz.statements import ErrorStatementForm
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-RULES = (ErrorCollectedSearch, ErrorStatementForm)
+RULES = (ErrorCollectedSearch, ErrorMisusedCall, ErrorStatementForm)
 CASES = frozendict(
     matches=dedent("""\
         from re import compile, findall, finditer
@@ -75,6 +75,7 @@ CASES = frozendict(
     """),
     decisions=dedent("""\
         import os
+        from collections.abc import Callable
         from pathlib import Path
 
         class Registry:
@@ -102,13 +103,57 @@ CASES = frozendict(
             if not os.path.exists(path):  # expect: TRZ114 "Existence test" "races"
                 return ""
             return path.read_text()
+
+        def deferred(path: Path) -> Callable[[], str]:
+            if path.exists():
+                return lambda: path.read_text()
+            return str
+
+        def redirected(path: Path, replacement: Path) -> str:
+            if path.exists():
+                path = replacement
+                return path.read_text()
+            return ""
+
+        def fallback(path: Path, replacement: Path) -> str:
+            if not path.exists():
+                return ""
+            path = replacement
+            return path.read_text()
+
+        def captured(path: Path) -> Callable[[], str]:
+            if path.exists():  # expect: TRZ114 "Existence test" "races"
+                return lambda text=path.read_text(): text
+            return str
+    """),
+    filesystem_effects=dedent("""\
+        from collections.abc import Callable
+        from pathlib import Path
+        from shutil import rmtree
+        from tempfile import gettempdir
+
+        def clear(folder: Path) -> None:
+            rmtree(folder, True)  # expect: TRZ110 `ignore_errors=True` "discards every removal failure"
+            rmtree(folder, ignore_errors=True)  # expect: TRZ110 `ignore_errors=True` "discards every removal failure"
+            rmtree(folder, ignore_errors=False)
+
+        async def ambient() -> str:
+            return gettempdir()  # expect: TRZ110 `anyio.gettempdir` "blocks the event loop"
+
+        async def deferred() -> Callable[[], str]:
+            return lambda: gettempdir()
+
+        async def eager() -> list[str]:
+            return [gettempdir() for _ in range(2)]  # expect: TRZ110 `anyio.gettempdir`
+
+        async def captured() -> Callable[[], str]:
+            return lambda folder=gettempdir(): folder  # expect: TRZ110 `anyio.gettempdir`
     """),
 )
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", tuple(CASES))
 def test_search_reports_match_an_observable_cost_or_unspecified_order(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
     """A finding identifies an allocation, a capture contract, or an unspecified order."""
     assert unmatched[case] == ((), ())

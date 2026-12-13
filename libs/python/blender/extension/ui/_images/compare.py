@@ -11,7 +11,7 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import Outcome, paired
 
@@ -143,7 +143,7 @@ class _CompareOverlay(msgspec.Struct, frozen=True, kw_only=True):
 
         match canvas.space:
             case bpy.types.SpaceImageEditor(display_channels=channels) as space:
-                across, up = np.asarray(space.zoom)
+                across, up = numpy.asarray(space.zoom)
                 for compare in self.compare(bpy.context).to_list():
                     laid = _CompareLayout.of(compare, framed(canvas.region), canvas.extent, (texture.width * across, texture.height * up), names, metrics, metrics.font(style))
                     texture.filter_mode(min(across, up) < 1.0)

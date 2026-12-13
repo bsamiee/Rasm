@@ -1,10 +1,10 @@
 # [PURE_UI_CALLBACK]
 
-`taraz/pure-ui-callback` reports browser reads, effect runs, and component definitions inside UI lifecycle callbacks.
+`taraz/pure-ui-callback` reports host reads, effect runs, and component definitions inside UI lifecycle callbacks.
 
 ## [01]-[REASON]
 
-`update`, `view`, `head`, and `parts` also run on the server and in tests, so they read only their model and props. Browser reads move to `Mount.make`, `HtmlCommand`, or `HtmlSubscription`, and effects return as a `Command`, a `Subscription`, or a message. A component defined in a callback or factory is a new component on each run and loses its state, so components and constant keymaps (`HtmlKeyboard.shortcuts`) sit at module scope.
+`update`, `view`, `head`, and `parts` also run on the server and in tests. Read their model and props, and pass clock, randomness, and network results through messages or input values. Browser work belongs in an event handler, `Mount.make`, `HtmlCommand`, or `HtmlSubscription`. A component defined in a callback or factory creates a new component on each run, so components and constant keymaps (`HtmlKeyboard.shortcuts`) sit at module scope.
 
 ## [02]-[REFUSED]
 

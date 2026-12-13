@@ -240,6 +240,15 @@ describe('Text extraction, Geometric XY-cut ordering, and Layout.search', () => 
             assert.strictEqual(layout.search('resume', { ignoreCase: true }).length, 1);
             assert.strictEqual(layout.search('caf\u00E9', { ignoreCase: true, ignoreDiacritics: true }).length, 1);
             assert.strictEqual(layout.search(/#\d{4}/u).length, 1);
+            const words = layout.words();
+            assert.deepStrictEqual(
+                words.map(({ text }) => text),
+                ['Cafe', 'summary', 'and', 'RESUME', '2026', 'Invoice', '4291', 'due'],
+            );
+            assert.deepStrictEqual(
+                words.map(({ characters }) => characters.map(({ text }) => text).join('')),
+                words.map(({ text }) => text),
+            );
 
             const html = yield* Document.open(bytes).pipe(
                 Effect.flatMap((doc) => Text.write(doc, 'html')),

@@ -11,7 +11,7 @@ from expression import NOTHING, Option, option, Some
 from expression.extra.result import catch
 from mathutils import Color
 import msgspec
-import numpy as np
+import numpy
 
 from rasm.records import accumulated, Fault, Outcome, paired, reached, Retention, typed
 
@@ -164,7 +164,7 @@ def _lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outco
         socket="Shader",
     )
     visibility = Snapshot.of(bpy.types.Object, {("visible_camera",): record.camera, ("visible_shadow",): False, ("show_wire",): True, ("show_all_edges",): True})
-    vertices = Descriptor.quantized(VERTEX, np.array(((-half, -half, 0.0), (-half, half, 0.0), (half, half, 0.0), (half, -half, 0.0)), dtype=np.float64))
+    vertices = Descriptor.quantized(VERTEX, numpy.array(((-half, -half, 0.0), (-half, half, 0.0), (half, half, 0.0), (half, -half, 0.0)), dtype=numpy.float64))
 
     def built() -> Outcome[bpy.types.Material]:
         return kept_block(catch(bpy.data.materials.new, exception=RuntimeError)(item.name).map_error(partial(Fault.of, Refusal.REFUSED, f"{item.name} material")), emptied)
@@ -177,7 +177,7 @@ def _lit(record: MeshLight, item: bpy.types.Object, identity: Identity) -> Outco
                     bpy.types.ShaderNodeTree, Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", sides if record.single_sided else emission),), members={"is_active_output": True})
                 ),
                 vertices,
-            ).bind(lambda prepared: shaped(mesh, prepared[1], np.arange(4).reshape(1, 4)).map(lambda _: prepared[0]))
+            ).bind(lambda prepared: shaped(mesh, prepared[1], numpy.arange(4).reshape(1, 4)).map(lambda _: prepared[0]))
         )
         .bind(
             lambda wanted: _MeshLights.material.made(

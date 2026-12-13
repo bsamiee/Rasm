@@ -1,7 +1,7 @@
 import { Array, Data, Option, Order, Struct } from 'effect';
 import { Line } from '#/composition/line';
 import type { Paragraph } from '#/composition/paragraph';
-import { Direction } from '#/text/direction';
+import { TextDirection } from '#/text/direction';
 import { Span } from '#/text/span';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,15 +17,15 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                 Array.flatMap(
                     Array.sortWith(line.placed(), ({ run }) => line.runs.indexOf(run), Order.Number),
                     ({ run, glyphs, ...edges }): Array.NonEmptyReadonlyArray<Position> => {
-                        const direction = Direction.ofLevel(run.level);
+                        const direction = TextDirection.ofLevel(run.level);
                         const inner = Span.graphemes(source, run.span).slice(0, -1).map(Struct.get('end'));
                         const xs = Line.Run.match(run, {
                             Shaped: ({ shaped, face, font, span }) => {
                                 const cells = Array.sortWith(Array.match(glyphs, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((one, other) => one.cluster === other.cluster) }), (cell) => Array.headNonEmpty(cell).cluster, Order.Number);
                                 const stops = Array.zipWith(cells, [...cells.slice(1).map((cell) => Array.headNonEmpty(cell).cluster), shaped.span.end], (cell, end) => {
                                     const bounds = { left: Array.headNonEmpty(cell).pen.x, right: Array.lastNonEmpty(cell).pen.x + Array.lastNonEmpty(cell).xAdvance };
-                                    const first = bounds[Direction.toPhysical(direction, 'start')];
-                                    const last = bounds[Direction.toPhysical(direction, 'end')];
+                                    const first = bounds[TextDirection.toPhysical(direction, 'start')];
+                                    const last = bounds[TextDirection.toPhysical(direction, 'end')];
                                     const graphemes = Span.graphemes(shaped.text, Span.make({ start: Array.headNonEmpty(cell).cluster, end }));
                                     const carets =
                                         graphemes.length > 1
@@ -57,13 +57,13 @@ class Caret extends Data.Class<{ readonly positions: Array.NonEmptyReadonlyArray
                                     Array.get(aligned, offset(boundary) - from).pipe(
                                         Option.getOrElse(() => rest),
                                         (at) => Array.findLast(stops, ({ start }) => start <= at),
-                                        Option.match({ onNone: () => edges[Direction.toPhysical(direction, 'start')], onSome: Struct.get('x') }),
+                                        Option.match({ onNone: () => edges[TextDirection.toPhysical(direction, 'start')], onSome: Struct.get('x') }),
                                     ),
                                 );
                             },
                             Inline: () => [],
                         });
-                        return [{ offset: run.span.start, x: edges[Direction.toPhysical(direction, 'start')], level: run.level }, ...Array.zipWith(inner, xs, (at, x) => ({ offset: at, x, level: run.level })), { offset: run.span.end, x: edges[Direction.toPhysical(direction, 'end')], level: run.level }];
+                        return [{ offset: run.span.start, x: edges[TextDirection.toPhysical(direction, 'start')], level: run.level }, ...Array.zipWith(inner, xs, (at, x) => ({ offset: at, x, level: run.level })), { offset: run.span.end, x: edges[TextDirection.toPhysical(direction, 'end')], level: run.level }];
                     },
                 ),
                 (before, after) => before.offset === after.offset && before.level === after.level,

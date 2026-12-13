@@ -133,8 +133,9 @@ where K: Ord + Send {
         }
     }
     #[stacksafe::stacksafe]
-    fn pruned(elements: Vec<Element>, first: usize, reworked: &(impl Fn(usize, Path) -> Result<Option<Path>, LineworkError> + Sync)) -> Result<Vec<Element>, NEVec<LineworkError>> {
+    fn pruned(elements: StackSafe<Vec<Element>>, first: usize, reworked: &(impl Fn(usize, Path) -> Result<Option<Path>, LineworkError> + Sync)) -> Result<Vec<Element>, NEVec<LineworkError>> {
         elements
+            .into_inner()
             .into_iter()
             .enumerate()
             .scan(first, |next, (index, element)| {
@@ -149,7 +150,7 @@ where K: Ord + Send {
                     .map(|outcome| outcome.map(|remaining| Element::Stroke { path: remaining, pen, linetype }))
                     .map_err(|source| LineworkError::element(index)(source.into()))
                     .transpose(),
-                Element::Clip { region, keep, elements: grouped } => pruned(grouped.into_inner(), stroke, reworked)
+                Element::Clip { region, keep, elements: grouped } => pruned(grouped, stroke, reworked)
                     .map(|inner| (!inner.is_empty()).then_some(Element::Clip { region, keep, elements: inner.into() }))
                     .map_err(LineworkError::element(index))
                     .transpose(),
@@ -245,7 +246,7 @@ where K: Ord + Send {
             Ok(Some(path))
         }
     };
-    pruned(elements, 0, &reworked)
+    pruned(elements.into(), 0, &reworked)
 }
 
 #[must_use]

@@ -75,6 +75,7 @@ func gather<Root, each Value>(_ roots: [Root], _ paths: repeat KeyPath<Root, [ea
 - Packs sharing an expansion (`(each A, each B)`) take one length
 - `async` closures taking a parameter pack crash the compiler under `NonisolatedNonsendingByDefault`; take the pack as one tuple parameter
 - Closure literals over a generic pack tuple (`Job { values in body(values) }`) crash it or never finish; pass the function (`Job(run: body)`)
+- Build a heterogeneous cache key from its pack before entering `Mutex.withLock`, keeping the pack's type identity when storing type-erased values
 - Value generic parameters take `Int` alone, and a type position refuses arithmetic (`[rows * columns of T]`), `LiteralExpressions` included
 
 ## [02]-[EXPRESSIONS]

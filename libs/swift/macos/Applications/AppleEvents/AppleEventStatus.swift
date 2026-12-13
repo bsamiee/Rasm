@@ -1,6 +1,6 @@
 public import CoreServices.AE
 public import Encoding
-public import Foundation
+internal import Foundation
 
 // --- [ERRORS] --------------------------------------------------------------------------
 

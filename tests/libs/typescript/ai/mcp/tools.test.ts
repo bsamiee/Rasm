@@ -7,7 +7,6 @@ import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PROTOCOL = McpProtocol.v2026_07_28;
 const CALLS = [
     { name: 'test_error_handling', isError: true, blocks: [{ type: 'text', text: 'This tool intentionally returns an error for testing' }] },
     {
@@ -36,7 +35,7 @@ describe('results', () => {
     it.live(
         'lists output schema declaring handle only for the structured tool',
         Effect.fnUntraced(function* () {
-            const { answer } = yield* Fixtures.opened(PROTOCOL);
+            const { answer } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
             assert.deepStrictEqual(
                 Array.flatMap(result.tools, ({ name, outputSchema }) => (outputSchema === undefined ? [] : [[name, Record.has(outputSchema.properties, 'handle')]])),
@@ -48,7 +47,7 @@ describe('results', () => {
     it.live.each(CALLS)(
         'answers $name with an issued handle, the declared outcome and complete payload',
         Effect.fnUntraced(function* ({ name, isError, blocks }) {
-            const { tool, probe } = yield* Fixtures.opened(PROTOCOL);
+            const { tool, probe } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(tool(name), Schema.decodeUnknownEffect(Called));
             const [leading, ...content] = result.content;
             yield* Effect.fromOption(Fixtures.issued(Fixtures.lines({ content: [leading] })[0]));
@@ -59,7 +58,7 @@ describe('results', () => {
     it.live(
         'mirrors the structured result including its issued handle in a single leading text block',
         Effect.fnUntraced(function* () {
-            const { called, probe } = yield* Fixtures.opened(PROTOCOL);
+            const { called, probe } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const result = yield* called('test_structured');
             const structured = yield* Schema.decodeUnknownEffect(Weather)(result.structuredContent);
             const mirror = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Weather))(Fixtures.lines(result)[0]);
@@ -73,7 +72,7 @@ describe('tool calls through the server', () => {
     it.live(
         'answers a handle it never issued with an error result and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* Fixtures.opened(PROTOCOL);
+            const { probe, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const refused = yield* called('test_value', { value: 'kept', handle: 'no-such-handle' });
             assert.deepStrictEqual([refused.isError, Fixtures.lines(refused), yield* Ref.get(probe.calls)], [true, ['handle no-such-handle: not issued here, omit handle for a new one'], []]);
         }),
@@ -101,7 +100,7 @@ describe('tool calls through the server', () => {
     it.live(
         'answers a key its strict tool does not take with an error result naming the key, and never runs the tool',
         Effect.fnUntraced(function* () {
-            const { probe, called } = yield* Fixtures.opened(PROTOCOL);
+            const { probe, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const started = yield* called('test_simple_text');
             const handle = yield* Effect.fromOption(Fixtures.issued(Fixtures.lines(started)[0]));
             const refused = yield* called('test_value', { handle, value: 'kept', valu: 'kept' });
@@ -126,7 +125,7 @@ describe('tool calls through the server', () => {
     it.live(
         'lists no hidden tool, refuses a call to it as an unknown tool, and never runs it',
         Effect.fnUntraced(function* () {
-            const { probe, tool, answer } = yield* Fixtures.opened(PROTOCOL);
+            const { probe, tool, answer } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const { result } = yield* Effect.flatMap(answer('tools/list'), Schema.decodeUnknownEffect(Listed));
             const { error } = yield* Effect.flatMap(tool('test_hidden'), Schema.decodeUnknownEffect(Refused));
             assert.deepStrictEqual([Array.map(result.tools, Struct.get('name')).includes('test_hidden'), error.code, yield* Ref.get(probe.calls)], [false, -32_602, []]);
@@ -138,7 +137,7 @@ describe('client input of a stateless client', () => {
     it.live(
         'seals the state of an input request so the client cannot read it, opens it on the retry of the same tool, and names on the retry the handle the first call started',
         Effect.fnUntraced(function* () {
-            const { tool, called } = yield* Fixtures.opened(PROTOCOL);
+            const { tool, called } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
             const answered = yield* Effect.flatMap(tool('test_input', {}, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Fixtures.Called));
             const [line, body] = Fixtures.lines(answered.result);
@@ -150,7 +149,7 @@ describe('client input of a stateless client', () => {
     it.live(
         'answers a request state sealed for another tool with an error result naming the refusal, without running the tool',
         Effect.fnUntraced(function* () {
-            const { probe, tool } = yield* Fixtures.opened(PROTOCOL);
+            const { probe, tool } = yield* Fixtures.opened(McpProtocol.v2026_07_28);
             const asked = yield* Effect.flatMap(tool('test_input'), Schema.decodeUnknownEffect(Asked));
             const refused = yield* Effect.flatMap(tool('test_value', { value: 'replayed' }, { requestState: asked.result.requestState }), Schema.decodeUnknownEffect(Fixtures.Called));
             assert.deepStrictEqual([refused.result.isError, Fixtures.lines(refused.result), yield* Ref.get(probe.calls)], [true, ['requestState: not issued for this tool here, call again without it'], ['test_input']]);

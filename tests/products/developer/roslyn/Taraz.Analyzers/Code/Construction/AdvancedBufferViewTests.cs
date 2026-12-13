@@ -35,11 +35,45 @@ public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBuf
                 source.CopyTo({|#4:rows[1..]|});
             }
 
+            internal static void CommitViaAlias(IBufferWriter<byte> writer, IBufferWriter<byte> other) {
+                IBufferWriter<byte> alias = writer;
+                Span<byte> rows = writer.GetSpan(1);
+                alias.Advance(1);
+                {|#7:rows|}.Clear();
+                alias = other;
+                Span<byte> fresh = writer.GetSpan(1);
+                alias.Advance(1);
+                fresh.Clear();
+            }
+
+            internal static ref byte WritableElement(IBufferWriter<byte> writer) {
+                Span<byte> rows = writer.GetSpan(1);
+                writer.Advance(1);
+                return ref {|#8:rows|}[0];
+            }
+
+            internal static void WriteThroughRef(IBufferWriter<byte> writer) {
+                Span<byte> rows = writer.GetSpan(1);
+                ref byte cell = ref rows[0];
+                writer.Advance(1);
+                {|#9:cell|} = 4;
+            }
+
             internal static Memory<byte> Committed(ArrayBufferWriter<byte> writer, bool shortWrite) {
                 Memory<byte> rows = writer.GetMemory(4);
                 if (shortWrite) writer.Advance(2);
                 else writer.Advance(4);
                 return {|#5:rows[..2]|};
+            }
+
+            internal static Action<IBufferWriter<byte>> NestedWriter() {
+                using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent();
+                return static writer => {
+                    Span<byte> rows = writer.GetSpan(1);
+                    writer.Advance(1);
+                    {|#6:rows|}[0] = 3;
+                    throw new InvalidOperationException();
+                };
             }
         }
         """,
@@ -48,7 +82,11 @@ public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBuf
         Diagnostic().WithLocation(2).WithArguments("rows"),
         Diagnostic().WithLocation(3).WithArguments("rows.Slice(0, 1)"),
         Diagnostic().WithLocation(4).WithArguments("rows[1..]"),
-        Diagnostic().WithLocation(5).WithArguments("rows[..2]"));
+        Diagnostic().WithLocation(5).WithArguments("rows[..2]"),
+        Diagnostic().WithLocation(6).WithArguments("rows"),
+        Diagnostic().WithLocation(7).WithArguments("rows"),
+        Diagnostic().WithLocation(8).WithArguments("rows"),
+        Diagnostic().WithLocation(9).WithArguments("cell"));
 
     [Fact]
     public Task AllowsFreshViewsUnrelatedWritersAndReadonlyResults() => VerifyAnalyzerAsync(
@@ -115,6 +153,14 @@ public sealed class AdvancedBufferViewTests : CSharpAnalyzerVerifier<AdvancedBuf
             }
 
             private static byte Read(ref byte value) => value;
+
+            internal static Action<Span<byte>> NestedTarget() {
+                using IMemoryOwner<byte> owner = MemoryPool<byte>.Shared.Rent();
+                return static target => {
+                    target[0] = 3;
+                    throw new InvalidOperationException();
+                };
+            }
         }
         """);
 }

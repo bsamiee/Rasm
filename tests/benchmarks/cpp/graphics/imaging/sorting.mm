@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
+#include <variant>
 #include <vector>
 
 #include "cases.hpp"
@@ -19,7 +20,6 @@ namespace {
 
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
-using test::metal::Step;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -61,7 +61,7 @@ auto network_of(std::uint32_t width) -> std::vector<std::array<std::uint32_t, 2>
                 const auto& [settings, stages, keys, even, odd, first, second] = held;
                 const std::array pair{even, odd};
                 const auto frame = [&](id<MTLTexture> input) {
-                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> Step {
+                    return std::views::indices(network.size() + 1U) | std::views::transform([&](std::size_t pass) -> std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy> {
                         return pass == 0U ? Dispatch{.entry = "spans",
                                                 .grid = extent.size(),
                                                 .buffers = {{.index = 0, .buffer = settings}},

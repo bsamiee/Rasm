@@ -12,8 +12,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import imagecodecs
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -146,14 +146,14 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
         """Spec attributes of compression, none for writer default."""
         return self.compression.map(lambda compression: compression.attributes).default_value(())
 
-    def stored(self, plane: npt.NDArray[np.float32], /) -> Outcome[npt.NDArray[Coded]]:
+    def stored(self, plane: NDArray[numpy.float32], /) -> Outcome[NDArray[Coded]]:
         """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin, or `FAILED` fault."""
         match self.depth:
             case Depth.UINT8 | Depth.UINT16:
                 return self.depth.coded(unassociated(plane), self.coding)
             case Depth.HALF:
-                bound = float(np.finfo(np.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
-                return Ok(np.clip(plane, -bound, bound))
+                bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
+                return Ok(numpy.clip(plane, -bound, bound))
             case Depth.FLOAT:
                 return Ok(plane)
 
@@ -218,13 +218,13 @@ class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     spec: OpenImageIO.ImageSpec
     attributes: tuple[tuple[str, OpenImageIO.TypeDesc, object], ...]
-    pixels: Callable[[], Outcome[npt.NDArray[Coded]]]
+    pixels: Callable[[], Outcome[NDArray[Coded]]]
 
 
 class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Associated float pixels, colorspace, and native source header of an image file."""
 
-    pixels: npt.NDArray[np.float32]
+    pixels: NDArray[numpy.float32]
     colorspace: str
     header: OpenImageIO.ImageSpec = msgspec.field(default_factory=OpenImageIO.ImageSpec)
 
@@ -262,7 +262,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 *storage.attributes,
                 ("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, int(coded)),
                 ("tiff:half", OpenImageIO.TypeInt, 1),
-                *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), np.frombuffer(data, np.uint8)) for data in icc.to_list() if channels >= 3),
+                *(("ICCProfile", OpenImageIO.TypeDesc(f"uint8[{len(data)}]"), numpy.frombuffer(data, numpy.uint8)) for data in icc.to_list() if channels >= 3),
                 *(
                     ("CICP", OpenImageIO.TypeDesc("int[4]"), (code[0], code[1], 0, 1))
                     for code in identifier
@@ -332,30 +332,30 @@ def read_file(
     return opened(path, decoded, options=options)
 
 
-def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, channels: Option[tuple[int, ...]] = NOTHING) -> Outcome[npt.NDArray[np.float32]]:
+def read_pixels(path: pathlib.Path, image: OpenImageIO.ImageInput, spec: OpenImageIO.ImageSpec, *, subimage: int = 0, channels: Option[tuple[int, ...]] = NOTHING) -> Outcome[NDArray[numpy.float32]]:
     """Returns selected float32 channels through one span read, every channel when absent, or an `UNREADABLE` fault."""
     if channels == Some(()):
-        return Ok(np.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=np.float32))
+        return Ok(numpy.empty((*((spec.depth,) if spec.depth > 1 else ()), spec.height, spec.width, 0), dtype=numpy.float32))
     first, last = channels.map(lambda selected: (min(selected), max(selected) + 1)).default_value((0, spec.nchannels))
     return (
         option
         .of_optional(image.read_image(subimage, 0, first, last, OpenImageIO.FLOAT))
-        .map(lambda span: channels.map(lambda selected: np.take(span, np.subtract(selected, first), axis=-1)).default_value(span))
+        .map(lambda span: channels.map(lambda selected: numpy.take(span, numpy.subtract(selected, first), axis=-1)).default_value(span))
         .to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror()))
     )
 
 
-def read_codes(path: pathlib.Path) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
     """Reads native uniform unsigned eight-bit or sixteen-bit codes, preserving stored alpha association, absent for other channel storage."""
     options = OpenImageIO.ImageSpec()
     options.attribute("oiio:UnassociatedAlpha", 1)
 
-    def decoded(image: OpenImageIO.ImageInput) -> Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]:
+    def decoded(image: OpenImageIO.ImageInput) -> Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]:
         spec = image.spec()
         formats = spec.get_channelformats()
         match formats:
             case (kind, *_) if kind.basetype in {OpenImageIO.UINT8, OpenImageIO.UINT16} and OpenImageIO.TypeDesc.all_types_equal(list(formats)):
-                codes: npt.NDArray[np.uint8 | np.uint16] | None = image.read_image(0, 0, 0, spec.nchannels, kind)
+                codes: NDArray[numpy.uint8 | numpy.uint16] | None = image.read_image(0, 0, 0, spec.nchannels, kind)
                 return option.of_optional(codes).to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, image.geterror())).map(Some)
             case _:
                 return Ok(NOTHING)
@@ -431,7 +431,7 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 # --- [CODECS]
 
 
-def generations(rgb: npt.NDArray[np.uint8], *, quality: int, subsampling: Subsampling, count: int) -> Outcome[npt.NDArray[np.uint8]]:
+def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsampling, count: int) -> Outcome[NDArray[numpy.uint8]]:
     """Returns eight-bit RGB after `count` in-memory JPEG encode and decode cycles at `quality` and chroma subsampling, or a `FAILED` fault."""
     sampling = subsampling.replace(":", "")
     try:

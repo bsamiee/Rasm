@@ -52,9 +52,9 @@ auto settle(Submit& submit) -> std::expected<double, std::string> {
 
 class Gpu_case {
 public:
-    using Output = std::variant<id<MTLBuffer>, id<MTLTexture>>;
-
-    static auto open(const test::metal::Compute_harness& harness, std::span<const std::vector<test::metal::Step>> frames, Output output) -> std::expected<Gpu_case, std::string>;
+    static auto open(const test::metal::Compute_harness& harness,
+        std::span<const std::vector<std::variant<test::metal::Dispatch, test::metal::Fill, test::metal::Copy>>> frames,
+        std::variant<id<MTLBuffer>, id<MTLTexture>> output) -> std::expected<Gpu_case, std::string>;
 
     auto measure(benchmark::State& state) -> void;
 
@@ -65,7 +65,10 @@ private:
         std::size_t last;
     };
 
-    Gpu_case(test::metal::Compute_harness harness, std::vector<std::vector<test::metal::Command>> frames, Output output, std::vector<std::uint64_t> expected)
+    Gpu_case(test::metal::Compute_harness harness,
+        std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy>>> frames,
+        std::variant<id<MTLBuffer>, id<MTLTexture>> output,
+        std::vector<std::uint64_t> expected)
         : harness_{std::move(harness)}, frames_{std::move(frames)}, output_{std::move(output)}, expected_{std::move(expected)} {}
 
     auto schedule(std::size_t repeats) -> void;
@@ -73,10 +76,10 @@ private:
     auto drain() -> std::expected<std::size_t, std::string>;
 
     test::metal::Compute_harness harness_;
-    std::vector<std::vector<test::metal::Command>> frames_;
-    Output output_;
+    std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy>>> frames_;
+    std::variant<id<MTLBuffer>, id<MTLTexture>> output_;
     std::vector<std::uint64_t> expected_;
-    std::vector<std::vector<test::metal::Command>> batches_{};
+    std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy>>> batches_{};
     std::size_t repeats_{};
     std::optional<Submission> pending_{};
     std::size_t next_{};

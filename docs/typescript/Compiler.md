@@ -25,9 +25,10 @@ Coupling and configuration constraints:
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
 - Conformance (`tools/conformance/typescript/rule.ts`) rejects `"composite": false`, `compilerOptions.paths`, and redundant `include: ["**/*"]`
 - Emitting configs omit `exclude` when every entry is a TypeScript default and keep `outDir` (`"dist"`) inside any explicit non-empty `exclude`
-- Referenced private programs set `emitDeclarationOnly: true`, using `"outDir": "${configDir}/.types"` on multi-config web apps (`portfolio`)
+- Referenced private programs set `emitDeclarationOnly: true`. The `hooks` and `portfolio` web apps use `"outDir": "${configDir}/.types"` to separate compiler output from Vite bundles
 - Private leaves and test suites outside `tests/support/**` set `noEmit: true`
-- Programs extend root `tsconfig.base.json`, and runtime layers join by specifier (`@rasm/uxp`, `@rasm/claude-harness` `tsconfig.base.json`)
+- UXP programs extend the root `tsconfig.base.json` followed by `@rasm/uxp/tsconfig.base.json`
+- Claude hook programs and tests extend `libs/typescript/ai/claude-harness/tsconfig.base.json` by relative path. Resolving it through a package symlink breaks the nested workspace path in Rolldown and Vitest
 - `@rasm/uxp/tsconfig.base.json` is published and self-contained, extending nothing outside its tarball
 - Package solution configs (`"files": []` and `references`) extend nothing and set `composite` alone, which TS6306 requires of a referenced project
 - Root `tsconfig.json` extends the base for `@nx/js` solution detection

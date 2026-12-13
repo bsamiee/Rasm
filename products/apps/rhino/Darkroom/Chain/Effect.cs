@@ -4,10 +4,10 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal;
-using Rasm.Rhino;
-using Rasm.Rhino.Objects;
-using Rasm.Rhino.Render.Effects;
-using Rasm.Rhino.Render.Sessions;
+using Rasm.RhinoCommon;
+using Rasm.RhinoCommon.Objects;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Sessions;
 using Rhino;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -20,7 +20,7 @@ internal sealed record ChainFrame(ChainState State, ChainScene Scene, Seq<GuideR
 
     // --- [CAPTURE]
 
-    public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<Duration> time)
+    public static IO<ChainFrame> Captured(RhinoDoc doc, ChainState state, PixelExtent extent, Option<NodaTime.Duration> time)
         => from scene in ChainScene.Sourced(doc, extent, time)
            from guides in GuideRoles.Filled(doc, state.Needs)
            from gamma in Lights.PostProcessGamma(doc).Bind(static exponent => IO.lift(exponent.Traverse(static held => Transfer.Gamma.Of(held)).As()))

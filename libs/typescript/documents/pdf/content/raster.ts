@@ -1,5 +1,5 @@
 import { Length } from '@rasm/vector/primitives/length';
-import { Effect, Schema, Struct } from 'effect';
+import { Effect, Number, Option, Schema, Struct } from 'effect';
 import { Transferable } from 'effect/workers';
 import type { ColorSpace, ColorSpaceType, DisplayList, PageBox, PDFDocument, Pixmap } from 'mupdf';
 import { Document } from '#/document';
@@ -20,7 +20,7 @@ const SPACES = {
 } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const RGBA = ['red', 'green', 'blue', 'alpha'] as const;
 const OPAQUE = 2 ** (8 * Uint8ClampedArray.BYTES_PER_ELEMENT) - 1;
-const STRAIGHT_ALPHA = Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => (opacity === 0 ? 0 : OPAQUE / opacity));
+const STRAIGHT_ALPHA = Float64Array.from({ length: OPAQUE + 1 }, (_, opacity) => Number.divide(OPAQUE, opacity).pipe(Option.getOrElse(() => 0)));
 const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
 
 // --- [MODELS] --------------------------------------------------------------------------

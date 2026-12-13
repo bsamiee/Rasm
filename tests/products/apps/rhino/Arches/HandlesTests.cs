@@ -1,5 +1,5 @@
-using Rasm.Rhino.Document.Units;
-using Rasm.Rhino.Widgets;
+using Rasm.RhinoCommon.Document.Units;
+using Rasm.RhinoCommon.Widgets;
 using Rhino;
 using Rhino.UI;
 using Xunit;

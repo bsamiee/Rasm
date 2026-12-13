@@ -7,6 +7,7 @@ import { ViewingConditions } from '@rasm/color/vision/viewing-conditions';
 import { MapToAdaptiveCuspL, MapToAdaptiveGray } from '@texel/color';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Number, Option } from 'effect';
+import { assertSamples } from '#/samples';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -177,6 +178,10 @@ describe('@rasm/color gamut mapping, interpolation, viewing conditions, and CVD'
         assert.strictEqual(simulatedRaster.space, spaces.sRGB);
         assert.notDeepEqual([...simulatedRaster.data], [...raster.data]);
         const simulatedColor = Deficiency.simulate(Deficiency.cases.Dichromacy.make({ cone: 'L' }), Color.of(spaces.sRGB, [230 / 255, 40 / 255, 30 / 255]));
-        Array.zip(simulatedRaster.data, simulatedColor.coords).forEach(([got, want]) => assert.closeTo(got, Math.round(Option.fromNullOr(want).pipe(Option.getOrThrow, Number.clamp({ minimum: 0, maximum: 1 })) * 255), 1));
+        assertSamples(
+            simulatedRaster.data,
+            simulatedColor.coords.map((channel) => Math.round(Option.fromNullOr(channel).pipe(Option.getOrThrow, Number.clamp({ minimum: 0, maximum: 1 })) * 255)),
+            { tolerance: 1 },
+        );
     });
 });

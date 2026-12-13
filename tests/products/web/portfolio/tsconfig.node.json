@@ -4,7 +4,7 @@
         "noEmit": true,
         "types": ["node"]
     },
-    "include": ["page.test.ts", "vitest.config.ts"],
+    "exclude": ["**/*.browser.test.ts"],
     "references": [
         {
             "path": "../../../../libs/typescript/web/ui"

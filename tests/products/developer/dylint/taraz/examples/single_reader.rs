@@ -1,6 +1,9 @@
 #![cfg_attr(dylint_lib = "taraz", allow(forwarding_function, statement_control_flow, reason = "these lints fire incidentally here and are exercised by their own fixtures"))]
 
+use core::ffi::{c_int, c_void};
 use core::hint::black_box;
+use core::num::NonZero;
+use core::ptr::NonNull;
 use std::sync::LazyLock;
 
 use serde::{Serialize, Serializer};
@@ -78,6 +81,11 @@ struct Cursor {
     position: usize,
 }
 
+enum Tree<'a> {
+    Leaf,
+    Branch(&'a [Self]),
+}
+
 impl Window {
     const MULTIPLE: usize = 3;
     const OFFSET: usize = 1;
@@ -133,11 +141,46 @@ impl Report {
     fn rendered<S: Serializer>(ports: &usize, serializer: S) -> Result<S::Ok, S::Error> { serializer.collect_str(&format_args!("{ports} ports")) }
 }
 
+#[expect(unsafe_code, reason = "native buffer fixture exercises ownership across C calls")]
+unsafe extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+    fn memset(address: *mut c_void, byte: c_int, count: usize) -> *mut c_void;
+    fn free(address: *mut c_void);
+}
+
+struct NativeBuffer(NonNull<c_void>);
+
+#[expect(unsafe_code, reason = "the C allocation owns at least one initialized byte")]
+impl NativeBuffer {
+    fn initialized(bytes: NonZero<usize>, byte: c_int) -> Option<Self> {
+        let address = NonNull::new(unsafe { malloc(bytes.get()) })?;
+        unsafe { memset(address.as_ptr(), byte, bytes.get()) };
+        Some(Self(address))
+    }
+
+    fn cleared(&mut self) { unsafe { memset(self.0.as_ptr(), 0, 1) }; } //~ single_reader
+}
+
+#[expect(unsafe_code, reason = "the buffer address came from malloc")]
+impl Drop for NativeBuffer {
+    fn drop(&mut self) { unsafe { free(self.0.as_ptr()) } }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn digits(text: &str) -> usize { text.chars().filter(char::is_ascii_digit).count() } //~ single_reader
 
-fn parsed(text: &str) -> usize { digits(text).min(LIMIT) }
+fn assignments(text: &str) -> usize {
+    let assigned = |argument: &str| argument.split_once('=').is_some_and(|(name, value)| !name.is_empty() && !value.is_empty());
+    text.split_ascii_whitespace().filter(|argument| assigned(argument)).count()
+}
+
+fn parsed(supervisor: Supervisor, text: &str) -> usize {
+    match supervisor {
+        Supervisor::Launchd => digits(text).min(LIMIT),
+        Supervisor::Systemd => assignments(text),
+    }
+}
 
 fn countdown(steps: usize) -> usize { if steps == 0 { 0 } else { countdown(steps.strict_sub(1)) } } //~ single_reader
 
@@ -308,6 +351,24 @@ fn compared(width: usize) -> usize { spanned(&Window { width }, &Window { width:
 
 fn outlined(side: usize) -> usize { shapes::perimeter(side).strict_add(shapes::area(side)) }
 
+fn leaves(value: &Tree<'_>) -> usize {
+    fn count(value: &Tree<'_>) -> usize {
+        match value {
+            Tree::Branch(items) => items.iter().map(count).sum(),
+            Tree::Leaf => 1,
+        }
+    }
+    count(value)
+}
+
+fn composite(value: &Tree<'_>) -> bool { leaves(value) > 1 }
+
+fn native_buffer(bytes: NonZero<usize>, byte: c_int) -> Option<NativeBuffer> {
+    let mut buffer = NativeBuffer::initialized(bytes, byte)?;
+    buffer.cleared();
+    Some(buffer)
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 #[tokio::main]
@@ -317,10 +378,23 @@ async fn main() {
     let grid = Grid { cells: [0; 4] };
     let cursor = Cursor { position: 2 };
     black_box(&stepped(&cursor));
-    black_box(&(parsed("a1b2"), started(3), first(" x "), second(" y "), titled(), direct("z"), measuring("w"), window.clamped(), window.squared()));
+    black_box(&(
+        parsed(Supervisor::Launchd, "a1b2"),
+        parsed(Supervisor::Systemd, "x=1 y=2"),
+        started(3),
+        first(" x "),
+        second(" y "),
+        titled(),
+        direct("z"),
+        measuring("w"),
+        window.clamped(),
+        window.squared(),
+    ));
     black_box(&(built(5).width, relayed("e"), visible("v"), outer("o"), sided(4), Report { ports: 6 }, widened(2), narrowed(8), compared(5)));
     black_box(&(padded(), gridded(&grid), SEED, STEPS, window.tripled(), window.scale(), grid.scale()));
     black_box(&(Buffer { items: vec![1_u16] }.bytes(), sized(), port(1), kept(), counted("a"), grade(6), wrapped(3), layered(5), paired(4_u8), doubled(5_u8), tripled(7_u8)));
     black_box((raw_visible("12"), escaped_visible("AB"), outlined(3), difference("hi a", "hi bye")));
     black_box((listing(Supervisor::Launchd, 2), listing(Supervisor::Systemd, 2), halting(Supervisor::Systemd, 40), halting(Supervisor::Launchd, 40), summing(1), engined()));
+    black_box(composite(&Tree::Branch(&[Tree::Leaf, Tree::Branch(&[Tree::Leaf])])));
+    black_box(native_buffer(NonZero::<usize>::MIN, 7));
 }

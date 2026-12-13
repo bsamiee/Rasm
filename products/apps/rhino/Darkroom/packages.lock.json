@@ -222,7 +222,7 @@
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
-      "rasm.rhino": {
+      "rasm.rhinocommon": {
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.HighPerformance": "[8.4.2, )",

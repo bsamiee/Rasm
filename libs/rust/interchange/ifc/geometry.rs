@@ -270,7 +270,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             }
         })
     };
-    let forms: [(&str, &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>); 4] = [
+    let forms: [(&str, &dyn Fn(&Composed) -> Validated<Option<Shape>, IfcError>); _] = [
         (Mesh::ID, &|node: &Composed| {
             form::<Mesh>(node, |Mesh { points, face_vertex_indices }| {
                 let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: Mesh::ID.into(), reason };
@@ -345,8 +345,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             )
         });
         let color = attribute::<DiffuseColor>(node).and_then(|diffuse| {
-            attribute::<Opacity>(node)
-                .map(|opacity| (diffuse.map(|DiffuseColor(components)| OpaqueColor::<Srgb>::new(components.map(NormalizedF32::get))), opacity.map(|Opacity(alpha)| alpha)))
+            attribute::<Opacity>(node).map(|opacity| (diffuse.map(|DiffuseColor(components)| OpaqueColor::<Srgb>::new(components.map(NormalizedF32::get))), opacity.map(|Opacity(alpha)| alpha)))
         });
         let shown = attribute::<Visibility>(node).map(|record| record.is_none_or(|Visibility { visibility }| matches!(visibility, VisibilityToken::Inherited)));
         Validated::from(local).map4(Validated::from(color), Validated::from(attribute::<Material>(node)), Validated::from(shown), |local, (diffuse, opacity), material, shown| {

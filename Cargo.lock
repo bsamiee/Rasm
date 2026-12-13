@@ -10648,7 +10648,6 @@ dependencies = [
  "jiff 1.1.0",
  "nalgebra",
  "newtype-uuid",
- "newtype-uuid-macros",
  "nonempty-collections",
  "nutype",
  "rasm-drawing",
@@ -10924,6 +10923,7 @@ dependencies = [
  "itertools 0.15.0",
  "kurbo",
  "nalgebra",
+ "newtype-uuid",
  "nonempty-collections",
  "parry3d-f64",
  "rand 0.10.4",
@@ -12308,6 +12308,7 @@ dependencies = [
  "rayon",
  "rstest",
  "serde_json",
+ "serde_path_to_error",
  "thiserror 2.0.21",
  "typed_floats",
 ]
@@ -14935,7 +14936,9 @@ name = "taraz-tests"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "arc-swap",
  "cargo_metadata",
+ "cavalier_contours",
  "clap",
  "derive_more",
  "fs-err",

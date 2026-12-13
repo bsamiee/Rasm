@@ -8,20 +8,39 @@ use core::hint::black_box;
 type Endpoints = [u32; 2]; //~ type_alias
 
 trait Comparable = Ord; //~ type_alias
+trait Lasting = 'static; //~ type_alias
 
 trait Snapshot = Copy + Debug;
 
 type Reading = Option<impl Debug>;
 
+struct Word;
+
+impl core::ops::Add<u8> for Word {
+    type Output = u8;
+
+    fn add(self, value: u8) -> Self::Output { value.saturating_add(1) }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn compared(pair: Endpoints) -> impl Comparable { pair }
 
-fn captured(value: impl Snapshot) -> impl Snapshot { value }
+fn captured(value: impl Snapshot + Lasting) -> impl Snapshot { value }
 
 #[define_opaque(Reading)]
 fn reading(sample: u32) -> Reading { Some(sample) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-fn main() { black_box((compared([1, 2]), captured(3), reading(4))); }
+fn main() {
+    let sample = 5_u32;
+    let protocol = Word + 5;
+    let alias = sample; //~ value_alias
+    let limit = u32::MAX; //~ value_alias
+    let local = protocol;
+    let backing = String::from("owned");
+    let moved = backing;
+    let inspected = |value: &u8| *value;
+    black_box((compared([1, 2]), captured(3), reading(alias), Word, inspected(&local), moved, limit));
+}

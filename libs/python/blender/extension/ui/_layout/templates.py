@@ -9,8 +9,8 @@ from typing import Annotated, override
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import Outcome
 
@@ -170,7 +170,7 @@ class Picture[S](ConditionalRow, frozen=True, kw_only=True):
         """Returns the draw rendering the part once per refresh and interface scale."""
         return Ok(partial(self.shown, identity))
 
-    def rendered(self, canvas: Canvas) -> Outcome[Option[npt.NDArray[np.float32]]]:
+    def rendered(self, canvas: Canvas) -> Outcome[Option[NDArray[numpy.float32]]]:
         """Renders the part's current state at its size in the canvas's metrics and theme, Nothing while the part holds no state."""
         width, height = self.size(canvas.metrics)
         return self.part.read(canvas.metrics).bind(

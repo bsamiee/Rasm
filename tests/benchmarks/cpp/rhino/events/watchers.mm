@@ -25,7 +25,6 @@ using rhino::events::Subscription;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto watched = rasm_rhino_event_kind_delete_layer_check;
 constexpr std::uint32_t events_per_drain = 256U;
 constexpr double drain_timeout_seconds = 5.0;
 
@@ -49,7 +48,7 @@ public:
     using Watcher::Watcher;
 
     auto emit(std::uint32_t value) const -> void {
-        deliver(watched, [value] { return rhino::events::Event{.value = value}; });
+        deliver(rasm_rhino_event_kind_delete_layer_check, [value] { return rhino::events::Event{.value = value}; });
     }
 
     auto enable() -> std::expected<void, rhino::Refusal> override { return {}; }
@@ -60,7 +59,7 @@ public:
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto subscribed(rhino::events::Watcher& watcher, Received& received) -> std::shared_ptr<Subscription> {
-    const auto subscription = std::make_shared<Subscription>(rhino::events::bit_for(watched),
+    const auto subscription = std::make_shared<Subscription>(rhino::events::bit_for(rasm_rhino_event_kind_delete_layer_check),
         rasm_rhino_event_watcher_callbacks{
             .on =
                 [](void* context, const rasm_rhino_event* event) static {

@@ -8,6 +8,25 @@ namespace Taraz.Analyzers.Tests.Code.Members;
 
 public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer> {
     [Fact]
+    public Task ReportsRejectionFromAWrapperDeclaredInAnotherFile() => VerifyAsync(new() {
+        TestState = { Sources = {
+            ("/Caller.cs", """
+            internal static class Caller {
+                internal static int Read(string value) => {|#0:Lookup.Read(value)|};
+            }
+            """),
+            ("/Lookup.cs", """
+            using System;
+
+            internal static class Lookup {
+                internal static int Read(string value) => TryRead(value, out int found) ? found : throw new ArgumentException();
+                internal static bool TryRead(string value, out int found) => (found = value.Length) > 0;
+            }
+            """),
+        }, },
+    }, Diagnostic().WithLocation(0).WithArguments("Lookup.Read(value)", "TryRead"));
+
+    [Fact]
     public Task ReportsMembersThatThrowOnRejectionAndLeavesUnrelatedOrInaccessibleSiblingsAlone() => new CSharpAnalyzerTest<TrySiblingAnalyzer> {
         TestCode = """
             using Catalog;
@@ -91,6 +110,15 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
                 internal static int Unrelated(IDictionary<string, int> entries, IDictionary<string, int> other, string key) =>
                     other.ContainsKey(key) ? {|#2:entries[key]|} : -1;
                 internal static int Guarded(IDictionary<string, int> entries, string key) => entries.ContainsKey(key) ? entries[key] : -1;
+                internal static int GuardClause(IDictionary<string, int> entries, string key) {
+                    if (!entries.ContainsKey(key)) return -1;
+                    return entries[key];
+                }
+                internal static int ChangedKey(IDictionary<string, int> entries, string key, string next) {
+                    if (!entries.ContainsKey(key)) return -1;
+                    key = next;
+                    return {|#5:entries[key]|};
+                }
                 internal static int Built(string[] names) {
                     var table = names.ToDictionary(name => name, name => name.Length);
                     return names.Sum(name => table[name]);
@@ -110,6 +138,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
             Diagnostic().WithLocation(2).WithArguments("entries[key]", "TryGetValue"),
             Diagnostic().WithLocation(3).WithArguments("map[key]", "TryGetValue"),
             Diagnostic().WithLocation(4).WithArguments("entries[key]", "TryGetValue"),
+            Diagnostic().WithLocation(5).WithArguments("entries[key]", "TryGetValue"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 
@@ -132,6 +161,8 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
                     return {|#3:BinaryPrimitives.ReadUInt32BigEndian(source)|};
                 }
                 internal static int Number(string text) => {|#4:int.Parse(text)|};
+                internal static int Named(string text) =>
+                    {|#5:int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)|};
                 internal static int FixedNumber => int.Parse("123");
             }
             """,
@@ -141,6 +172,7 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingAnalyzer>
             Diagnostic().WithLocation(2).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
             Diagnostic().WithLocation(3).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", "TryReadUInt32BigEndian"),
             Diagnostic().WithLocation(4).WithArguments("int.Parse(text)", "TryParse"),
+            Diagnostic().WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", "TryParse"),
         },
     }.RunAsync(TestContext.Current.CancellationToken);
 }

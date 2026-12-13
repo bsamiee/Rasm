@@ -1,7 +1,7 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
-import { Field } from '@rasm/web-ui/form/field';
+import { FormField } from '@rasm/web-ui/form/field';
 import type { Overlay } from '@rasm/web-ui/overlay/host';
 import { Schema, Struct } from 'effect';
 import type { Command, Renderer } from 'effect/ui';
@@ -97,7 +97,7 @@ const Entries = {
     ) => {
         const { entry, detailsOpen, titleRef, onToggleDetails, onField, onKind, onClearCover } = options;
         const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string, ref?: Renderer.Ref<HTMLInputElement>) =>
-            Field(h, {
+            FormField(h, {
                 key: `entry-${entry.id}-${key}`,
                 props: { label, value: entry[key] ?? '', ...(ref === undefined ? {} : { ref }) },
                 onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined },
@@ -119,7 +119,7 @@ const Entries = {
                     ),
                     h.div.attr('data-stack', '').children(
                         h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
-                        Field(h, {
+                        FormField(h, {
                             key: `entry-${entry.id}-description`,
                             props: { label: 'Description', type: 'textarea', value: entry.description ?? '' },
                             onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined },

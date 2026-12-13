@@ -15,6 +15,8 @@ using Wacton.Unicolour;
 
 namespace Rasm.UI.Tests;
 
+using NodaTime;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class CoreStateTests {

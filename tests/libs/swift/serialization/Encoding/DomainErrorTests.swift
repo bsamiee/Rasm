@@ -2,12 +2,12 @@ internal import CustomDump
 internal import Darwin
 public import Encoding
 internal import Foundation
-internal import Synchronization
-internal import Testing
-internal import TestSupport
-internal import notify
-import Search
 import Processes
+import Search
+internal import Synchronization
+internal import TestSupport
+internal import Testing
+internal import notify
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,7 +15,7 @@ private final class PhantomMarker {}
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-private struct SampleError: ModuleError, Equatable {
+private struct SampleError: ModuleError {
     @ErrorReason enum Reason {
         case notOnConsole
         case missingASCII
@@ -40,7 +40,7 @@ private struct SampleError: ModuleError, Equatable {
     init(_ reason: Reason, recoverySuggestion: String? = nil) { (self.reason, self.recoverySuggestion) = (reason, recoverySuggestion) }
 }
 
-private struct CustomOverrideError: ModuleError, Equatable {
+private struct CustomOverrideError: ModuleError {
     @ErrorReason enum Reason { case denied(Int) }
 
     let reason: Reason
@@ -73,19 +73,19 @@ private struct TuplePayloadError: ModuleError, Equatable { let reason: TuplePayl
 
 public enum PublicExtensionReasonHost: Sendable {}
 
-public extension PublicExtensionReasonHost {
+extension PublicExtensionReasonHost {
     #if true
-        @ErrorReason enum Nested { case ping(Int) }
+        @ErrorReason public enum Nested { case ping(Int) }
     #endif
 }
 
 package enum PackageExtensionReasonHost {}
 
-package extension PackageExtensionReasonHost { @ErrorReason enum Nested { case pong(String) } }
+extension PackageExtensionReasonHost { @ErrorReason package enum Nested { case pong(String) } }
 
 @MainActor @ErrorReason private enum TopLevelIsolatedReason { case denied(String) }
 
-@MainActor private struct IsolatedError: ModuleError, Equatable {
+@MainActor private struct IsolatedError: ModuleError {
     @ErrorReason enum Reason { case denied(String) }
 
     let reason: Reason
@@ -113,7 +113,7 @@ private struct SampledError: DomainError {
     init(_ reason: CountingError.Reason) { self.reason = reason }
 }
 
-private struct CountingError: ModuleError, Equatable {
+private struct CountingError: ModuleError {
     @ErrorReason(tag: "CounterError") enum Reason { case sampled(CountingFact) }
 
     let reason: Reason
@@ -266,8 +266,7 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let error = SampledError(.sampled(CountingFact()))
-        expectNoDifference(
-            String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
+        expectNoDifference(String(decoding: try encoder.encode(error), as: UTF8.self), #"{"_tag":"CounterError","message":"sampled call-1","reason":"sampled","values":["call-1"]}"#)
     }
 
     @Test func formatsFactsDeterministicallyAcrossContainersTuplesEnumsAndErrors() {
@@ -350,16 +349,16 @@ private let missDescriptionCases: [(SearchError.Reason, String?, [String], Strin
             causes: [MultiCauseError(causes: [NSError(domain: "Test", code: 3), NSError(domain: "Test", code: 4)], code: 1), MultiCauseError(causes: [NSError(domain: "Test", code: 5)], code: 2)],
             code: 0)
         var visited: [Int] = []
-        let walked = EncodedError(error: root).causes { error in
+        let walked = EncodedError(error: root).causes(stoppingAt: { error in
             let code = (error as NSError).code
             visited.append(code)
             return code == 4 || code == 5
-        }
+        })
         expectNoDifference(visited, [0, 1, 2, 3, 4])
         expectNoDifference(walked.map(\.bridged.code), [0, 1, 2, 3, 4])
         expectNoDifference(walked.map(\.parent), [nil, 0, 0, 1, 1])
 
-        let rootMatch = EncodedError(error: root).causes { error in (error as NSError).code == 0 }
+        let rootMatch = EncodedError(error: root).causes(stoppingAt: { error in (error as NSError).code == 0 })
         expectNoDifference(rootMatch.map(\.bridged.code), [0])
     }
 

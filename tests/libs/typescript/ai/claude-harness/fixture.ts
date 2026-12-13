@@ -1,6 +1,6 @@
 import { makeEngine } from '@rasm/claude-harness/host/engine';
 import type { EngineInterface, ModelCompleteResult, StoreCondition, StoreDeleteResult, StoreRead, StoreSetResult } from 'claude-code';
-import { Array, Effect, FiberSet, Function, HashSet, MutableRef, Number, Option, Record, Ref, SubscriptionRef } from 'effect';
+import { Effect, FiberSet, Function, HashSet, MutableRef, Number, Option, Record, Ref, SubscriptionRef } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ const HarnessFixture = {
     }),
     store: (initial: Readonly<Record<string, StoreRead>> = {}) => {
         const entries = new Map(Record.toEntries(initial));
-        const sequence = MutableRef.make(Math.max(0, ...Array.map(Record.values(initial), ({ version }) => version)));
+        const sequence = MutableRef.make(Record.reduce(initial, 0, (maximum, { version }) => Math.max(maximum, version)));
         const read = (key: string): StoreRead => entries.get(key) ?? { version: 0, value: undefined };
         const put = (key: string, value: unknown) => {
             const version = MutableRef.updateAndGet(sequence, Number.increment);

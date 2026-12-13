@@ -106,6 +106,13 @@ internal sealed class RhinoReceivers(ControlFlow flow, ImmutableArray<ISymbol> c
             };
 }
 
+internal static class RhinoResults {
+    internal static bool Discarded(IInvocationOperation invocation)
+        => Chain<IOperation>(invocation, static value => Consumer(value) is IConditionalAccessOperation access && Stripped(access.WhenNotNull) == value
+                ? access : null).Last() is var result
+            && Consumer(result) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation };
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -113,15 +120,38 @@ public sealed class ActiveDocumentAnalyzer() : RuleAnalyzer(Descriptors.s_active
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
         HostTypes host = HostTypes.For(compilation);
         ImmutableArray<IAssemblySymbol> hosts = [.. new[] { host.RhinoDoc?.ContainingAssembly, host.Component?.ContainingAssembly }.OfType<IAssemblySymbol>()];
+        ImmutableArray<ISymbol> serialNumbers = Declared(compilation, "P:Rhino.RhinoDoc.RuntimeSerialNumber");
         bool Hosted(ISymbol member) => hosts.Any(held => Same(member.ContainingAssembly, held));
-        static bool Compared(IOperation operation)
-            => Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation))
-                is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals };
+        bool Compared(IPropertyReferenceOperation operation, IParameterSymbol given)
+            => (Consumer(operation), Chain(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IConversionOperation or IConditionalAccessOperation or IMemberReferenceOperation))) switch {
+                (IIsPatternOperation { Pattern: var pattern }, _) => NullPattern(pattern),
+                (_, IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right })
+                    => (Identity(left) == operation && (Null(right) || GivenIdentity(right, given)))
+                        || (Identity(right) == operation && (Null(left) || GivenIdentity(left, given))),
+                _ => false,
+            };
+
+        bool GivenIdentity(IOperation value, IParameterSymbol given)
+            => Identity(value) is IParameterReferenceOperation parameter && Same(parameter.Parameter, given);
+
+        IOperation Identity(IOperation value) => Stripped(value) switch {
+            IPropertyReferenceOperation { Property: var property, Instance: { } doc } when Among(property, serialNumbers) => Stripped(doc),
+            IConditionalAccessOperation { Operation: var doc, WhenNotNull: IPropertyReferenceOperation { Property: var property } } when Among(property, serialNumbers) => Stripped(doc),
+            var candidate => candidate,
+        };
+
+        static bool Null(IOperation value) => value.ConstantValue is { HasValue: true, Value: null };
+        static bool NullPattern(IPatternOperation pattern) => pattern switch {
+            IConstantPatternOperation { Value: var value } => Null(value),
+            INegatedPatternOperation { Pattern: var negated } => NullPattern(negated),
+            _ => false,
+        };
         return host.RhinoDoc is { } document && document.GetMembers("ActiveDoc") is [IPropertySymbol active, ..]
             ? [new Rule.Operations<IPropertyReferenceOperation>([OperationKind.PropertyReference], (reference, analysis) =>
-                analysis.ContainingSymbol is IMethodSymbol owner && Same(reference.Property, active) && !Compared(reference)
+                analysis.ContainingSymbol is IMethodSymbol owner && Same(reference.Property, active)
                 && Ancestor<IOperation>(reference, static held => held is INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation) is null
                 && Fulfills(owner, Hosted) && owner.Parameters.FirstOrDefault(parameter => Same(parameter.Type, document)) is { } given
+                && !Compared(reference, given)
                     ? [Diagnostic.Create(Descriptors.s_activeDocument, reference.Syntax.GetLocation(), given.Name)]
                     : [])]
             : [];
@@ -151,20 +181,20 @@ public sealed class ScriptRunnerAnalyzer() : RuleAnalyzer(Descriptors.s_scriptRu
                     CallGraph graph = new(flow, ledger.Bodies, analysis.CancellationToken);
                     IEnumerable<IInvocationOperation> Executed(IMethodSymbol root)
                         => ControlFlow.Trace<IMethodSymbol, IInvocationOperation>([root], method => {
-                            IEnumerable<IInvocationOperation> calls = graph.Operations(method).OfType<IInvocationOperation>();
-                            return (calls.SelectMany(graph.Invoked), calls.Where(call => Among(call.TargetMethod, scripts)));
+                            ImmutableArray<IOperation> operations = graph.Operations(method);
+                            return (operations.SelectMany(graph.Invoked), operations.OfType<IInvocationOperation>().Where(call => Among(call.TargetMethod, scripts)));
                         }, depthFirst: false, analysis.CancellationToken);
-                    global::System.Collections.Immutable.ImmutableArray<(global::Microsoft.CodeAnalysis.SyntaxNode Syntax, global::Microsoft.CodeAnalysis.Diagnostic Diagnostic)> watched = (from watcher in watchers
-                                   from handler in ledger.Cases<IMethodSymbol>(watcher)
-                                   from call in Executed(handler)
-                                   select (call.Syntax, Diagnostic: Diagnostic.Create(Descriptors.s_scriptInEventWatcher, call.Syntax.GetLocation(), Label(watcher))))
-                        .GroupBy(static finding => finding.Syntax).Select(static group => group.First()).ToImmutableArray();
-                    return watched.Select(static finding => finding.Diagnostic).Concat(
+                    ILookup<SyntaxNode, Diagnostic> watched = (from watcher in watchers
+                        from handler in ledger.Cases<IMethodSymbol>(watcher)
+                        from call in Executed(handler)
+                        select (call.Syntax, Diagnostic: Diagnostic.Create(Descriptors.s_scriptInEventWatcher, call.Syntax.GetLocation(), Label(watcher))))
+                        .ToLookup(static finding => finding.Syntax, static finding => finding.Diagnostic);
+                    return watched.Select(static group => group.First()).Concat(
                         from implementation in CallGraph.Implementations(compilation.Assembly.GlobalNamespace, entry, [.. ledger.Cases<IMethodSymbol>(entry)], analysis.CancellationToken)
                         where Bases(implementation.Type).Select(held => Marked(held, host.CommandStyle)).FirstOrDefault(static style => style is not null)
                             is not { ConstructorArguments: [{ Value: int styles }] } || (styles & runner) is 0
                         from call in Executed(implementation.Method)
-                        where !watched.Any(finding => finding.Syntax == call.Syntax)
+                        where !watched.Contains(call.Syntax)
                         select Diagnostic.Create(Descriptors.s_scriptRunner, call.Syntax.GetLocation(), implementation.Type.Name));
                 })]
             : [];
@@ -176,7 +206,7 @@ public sealed class DisplayModeOverrideAnalyzer() : RuleAnalyzer(Descriptors.s_d
     private protected override IEnumerable<Rule> Rules(Compilation compilation)
         => Members(HostTypes.For(compilation).ObjectAttributes, "SetDisplayModeOverride") is { IsEmpty: false } overrides
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (invocation, _) =>
-                Among(invocation.TargetMethod, overrides) && Consumer(invocation) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
+                Among(invocation.TargetMethod, overrides) && !RhinoResults.Discarded(invocation)
                     ? [Diagnostic.Create(Descriptors.s_displayModeOverride, invocation.Syntax.GetLocation(), invocation.Syntax)]
                     : [])]
             : [];
@@ -190,14 +220,20 @@ public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
         INamedTypeSymbol? supported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.SupportedOSPlatformAttribute");
         INamedTypeSymbol? unsupported = types.GetOrCreateTypeByMetadataName("System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
         INamedTypeSymbol? system = types.Resolved(typeof(OperatingSystem));
-        ImmutableArray<(ISymbol Member, string Fact, string Remedy)> broken = [
+        ImmutableArray<ISymbol> opens = Declared(compilation,
+            "M:Rhino.RhinoDoc.Open(System.String,System.Boolean@)", "M:Rhino.RhinoDoc.OpenInteractive(System.String,System.Boolean@)");
+        ImmutableArray<(ISymbol Member, string Fact, string Remedy)> failures = [
             .. from member in host.NamedViewTable?.GetMembers("RestoreWithAspectRatio") ?? []
             select (member, "asserts and aborts Rhino when a docked target's aspect differs from its named view's", "guard it with `!OperatingSystem.IsMacOS()`"),
             .. from member in host.RhinoView?.GetMembers("Floating") ?? []
             select (member, "destroys a floated view in place of docking it", "guard it with `!OperatingSystem.IsMacOS()`"),
             .. from member in compilation.GetEntryPoint(CancellationToken.None) is null ? Members(types.GetOrCreateTypeByMetadataName("System.Environment"), "GetCommandLineArgs") : []
             select (member, "returns only Rhino's .NET startup assembly", "read `NSProcessInfo.ProcessInfo.Arguments`"),
+            .. from member in opens
+            select (member, "can return null before the document window opens", "wait for document readiness before treating null as a failure"),
         ];
+        ImmutableDictionary<ISymbol, (string Fact, string Remedy)> broken = failures
+            .ToImmutableDictionary(static row => row.Member, static row => (row.Fact, row.Remedy), SymbolEqualityComparer.Default);
         ImmutableArray<ISymbol> mac = [.. Members(system, "IsMacOS"), .. host.HostUtils?.GetMembers("RunningOnOSX") ?? []];
         ImmutableArray<ISymbol> others = [
             .. system?.GetMembers().OfType<IMethodSymbol>()
@@ -210,11 +246,16 @@ public sealed class MacGuardAnalyzer() : RuleAnalyzer(Descriptors.s_macGuard) {
             && (platform.StartsWith("macos", StringComparison.OrdinalIgnoreCase) || platform.StartsWith("osx", StringComparison.OrdinalIgnoreCase));
         bool Excluding(ISymbol container)
             => container.GetAttributes() is var marks
-            && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && Mac(mark))
+            && (marks.Any(mark => Same(mark.AttributeClass, unsupported) && mark.ConstructorArguments is [{ Value: string platform }]
+                    && (string.Equals(platform, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(platform, "osx", StringComparison.OrdinalIgnoreCase)))
                 || (marks.Where(mark => Same(mark.AttributeClass, supported)).ToImmutableArray() is { IsEmpty: false } allowed && !allowed.Any(Mac)));
         return host.RhinoView is null ? [] : [new Rule.Operations<IOperation>([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.SimpleAssignment], (operation, analysis) =>
-            (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value.ConstantValue: { HasValue: true, Value: false } } ? written : Target(operation)) is { } member
-            && broken.FirstOrDefault(row => Same(member, row.Member)) is { Member: not null } row
+            (operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var written }, Value: var value }
+                && flow.Origins(ControlFlow.At(value), analysis.CancellationToken) is { IsEmpty: false } origins
+                && origins.All(static origin => origin.Operation.ConstantValue is { HasValue: true, Value: false }) ? written : Target(operation)) is { } member
+            && broken.TryGetValue(member, out (string Fact, string Remedy) row)
+            && (!Among(member, opens) || (Consumer(operation) is ICoalesceOperation { Value: var opened, WhenNull: var absent }
+                && Stripped(opened) == operation && Stripped(absent) is IThrowOperation))
             && !Containers(analysis.ContainingSymbol).Any(Excluding)
             && !flow.Guarded(operation, (condition, holds) => HostConditions.Implies(flow, condition, holds,
                 (test, held) => Among(test, held ? others : mac),
@@ -230,7 +271,7 @@ public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.s_d
         => Members(HostTypes.For(compilation).RhinoDoc, "BeginUndoRecord").Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_String }]).ToImmutableArray()
             is { IsEmpty: false } begins
             ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                Among(call.TargetMethod, begins) && Consumer(call) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
+                Among(call.TargetMethod, begins) && RhinoResults.Discarded(call)
                     ? [Diagnostic.Create(Descriptors.s_discardedUndoSerial, call.Syntax.GetLocation(), call.Syntax)]
                     : [])]
             : [];
@@ -239,18 +280,19 @@ public sealed class DiscardedUndoSerialAnalyzer() : RuleAnalyzer(Descriptors.s_d
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EmptyStringDeleteAnalyzer() : RuleAnalyzer(Descriptors.s_emptyStringDelete) {
     private protected override IEnumerable<Rule> Rules(Compilation compilation) {
-        ImmutableArray<ISymbol> empty = [.. compilation.GetSpecialType(SpecialType.System_String).GetMembers().Where(static member => member is IFieldSymbol { IsStatic: true, IsReadOnly: true, Type.SpecialType: SpecialType.System_String })];
+        ImmutableArray<ISymbol> empty = Declared(compilation, "F:System.String.Empty");
+        ControlFlow flow = ControlFlow.For(compilation);
         return HostTypes.For(compilation).StringTables.SelectMany(static table => Members(table, "SetString"))
             .Where(static method => method.Parameters is [_, _] or [_, _, _] && method.Parameters.All(static parameter => parameter.Type.SpecialType is SpecialType.System_String)).ToImmutableArray()
             is { IsEmpty: false } writes
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
+            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
                 Among(call.TargetMethod, writes) && call.Instance is { } table
                 && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == call.TargetMethod.Parameters.Length - 1) is { Value: var value }
-                && Stripped(value) switch {
+                && flow.Origins(ControlFlow.At(value), analysis.CancellationToken) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
                     { ConstantValue: { HasValue: true, Value: null or "" } } => true,
                     IFieldReferenceOperation { Field: var field } => Among(field, empty),
                     _ => false,
-                }
+                })
                     ? [Diagnostic.Create(Descriptors.s_emptyStringDelete, call.Syntax.GetLocation(), table.Syntax, value.Syntax)]
                     : [])]
             : [];
@@ -273,16 +315,115 @@ public sealed class LoadProtectionBesideOutAnalyzer() : RuleAnalyzer(Descriptors
                 _ => false,
             };
         HostTypes host = HostTypes.For(compilation);
+        ControlFlow flow = ControlFlow.For(compilation);
+        static bool Read(IOperation read) => Consumer(read) is not ISimpleAssignmentOperation { Target: var target } || target != read;
         return Members(host.PlugInInfo, "IsLoadProtected").Concat(Members(host.PlugIn, "GetLoadProtection"))
             .Where(static method => method.Parameters is [.., { RefKind: RefKind.Out, Type.SpecialType: SpecialType.System_Boolean }]).ToImmutableArray() is { IsEmpty: false } protections
-            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, _) =>
-                Among(call.TargetMethod, protections) && Consumer(call) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }) && !Presence(call)
+            ? [new Rule.Operations<IInvocationOperation>([OperationKind.Invocation], (call, analysis) =>
+                Among(call.TargetMethod, protections) && !RhinoResults.Discarded(call) && !Presence(call)
                 && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } silent && Held(silent.Value) is { } held
-                && Extent(call).Descendants().Any(read => read != silent.Value && !Chain<IOperation>(read, static operation => operation.Parent).Contains(silent.Value)
-                    && read is ILocalReferenceOperation { IsDeclaration: false } or IMemberReferenceOperation && Same(Held(read), held))
+                && Extent(call).Descendants().Any(read => read != silent.Value && Read(read) && Same(Held(read), held) && (read switch {
+                    ILocalReferenceOperation { IsDeclaration: false } or IParameterReferenceOperation =>
+                        flow.Origins(ControlFlow.At(read), analysis.CancellationToken).Any(origin => origin.Originates(ControlFlow.At(silent), analysis.CancellationToken)),
+                    IMemberReferenceOperation => flow.Precedes(call, read, read, analysis.CancellationToken),
+                    _ => false,
+                }))
                     ? [Diagnostic.Create(Descriptors.s_loadProtectionBesideOut, call.Syntax.GetLocation(), call.TargetMethod.Name, held.Name)]
                     : [])]
             : [];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class LoadedPlugInIdAnalyzer() : RuleAnalyzer(Descriptors.s_loadedPlugInId) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        ImmutableArray<ISymbol> loads = Declared(compilation, "M:Rhino.PlugIns.PlugIn.LoadPlugIn(System.String,System.Guid@)");
+        ImmutableArray<ISymbol> successes = Declared(compilation, "F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
+        ImmutableArray<ISymbol> empty = Declared(compilation, "F:System.Guid.Empty");
+        INamedTypeSymbol? guid = WellKnownTypeProvider.GetOrCreate(compilation).Resolved(typeof(Guid));
+        INamedTypeSymbol? fin = LanguageExtTypes.For(compilation).Fin;
+        ControlFlow flow = ControlFlow.For(compilation);
+
+        bool Success(IOperation value) => Stripped(value) is IFieldReferenceOperation field && Among(field.Field, successes);
+        bool Empty(IOperation value) => Stripped(value) is IDefaultValueOperation || (Stripped(value) is IFieldReferenceOperation field && Among(field.Field, empty));
+        bool Returned(IOperation read) => Chain(read, value => Consumer(value) switch {
+            IConversionOperation { IsImplicit: true, OperatorMethod.ContainingType: { } declaring } wrapped when Same(declaring.OriginalDefinition, fin) => wrapped,
+            IConditionalOperation { Type: not null } choice when Stripped(choice.Condition) != value => choice,
+            ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation expression } arm when Stripped(arm.Value) == value => expression,
+            _ => null,
+        }).Last() is var result && Consumer(result) is IReturnOperation;
+
+        return loads.IsEmpty || successes.IsEmpty || guid is null ? [] : [new Rule.Operations<ILocalReferenceOperation>([OperationKind.LocalReference], (read, analysis) => {
+            CancellationToken token = analysis.CancellationToken;
+            return !read.IsDeclaration && Same(read.Type, guid) && Returned(read)
+                && flow.Origins(ControlFlow.At(read), token) is [{ Operation: IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation load } } output]
+                && Among(load.TargetMethod, loads)
+                && flow.Guarded(read, (condition, holds) => Compares(condition, value => From(value, load), Success, holds), token)
+                && !flow.Guarded(read, (condition, holds) => Compares(condition, value => From(value, output.Operation), Empty, !holds), token)
+                    ? [Diagnostic.Create(Descriptors.s_loadedPlugInId, read.Syntax.GetLocation(), read.Local.Name)]
+                    : [];
+
+            bool From(ControlFlow.Value value, IOperation source)
+                => flow.Origins(value, token) is { IsEmpty: false } origins
+                    && origins.All(origin => origin.Originates(ControlFlow.At(source), token));
+        })];
+
+        static bool Compares(ControlFlow.Value condition, Func<ControlFlow.Value, bool> input, Func<IOperation, bool> expected, bool equals)
+            => condition.Operation switch {
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, Operand: var operand } => Compares(condition.With(operand), input, expected, !equals),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } comparison
+                    => (comparison.OperatorKind is BinaryOperatorKind.Equals) == equals
+                        && ((expected(left) && input(condition.With(right))) || (expected(right) && input(condition.With(left)))),
+                IIsPatternOperation { Value: var tested, Pattern: var pattern } => input(condition.With(tested)) && Matches(pattern, expected, equals),
+                _ => false,
+            };
+
+        static bool Matches(IPatternOperation pattern, Func<IOperation, bool> expected, bool equals) => pattern switch {
+            IConstantPatternOperation { Value: var value } => equals && expected(value),
+            INegatedPatternOperation { Pattern: var negated } => Matches(negated, expected, !equals),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either when equals => Matches(either.LeftPattern, expected, equals) && Matches(either.RightPattern, expected, equals),
+            _ => false,
+        };
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class RenderChangeAnalyzer() : RuleAnalyzer(Descriptors.s_renderChange) {
+    private protected override IEnumerable<Rule> Rules(Compilation compilation) {
+        WellKnownTypeProvider types = WellKnownTypeProvider.GetOrCreate(compilation);
+        LanguageExtTypes effects = LanguageExtTypes.For(compilation);
+        ImmutableArray<IMethodSymbol> lifts = Members(effects.IOModule, "lift");
+        ImmutableArray<IMethodSymbol> finalizers = Members(effects.IO, "Finally");
+        ImmutableArray<IMethodSymbol> shifts = Members(types.GetOrCreateTypeByMetadataName("LanguageExt.IOExtensions"), WellKnownMemberNames.RightShiftOperatorName);
+        ImmutableArray<INamedTypeSymbol> changeOwners = types.Present(
+            "Rhino.Render.RenderContent", "Rhino.Render.RenderMaterialTable", "Rhino.Render.RenderEnvironmentTable", "Rhino.Render.RenderTextureTable",
+            "Rhino.Render.DocumentOrFreeFloatingBase", "Rhino.Render.PostEffects.PostEffect");
+        ImmutableArray<IMethodSymbol> begins = [.. changeOwners.SelectMany(static owner => Members(owner, "BeginChange"))];
+        ImmutableArray<IMethodSymbol> ends = [.. changeOwners.SelectMany(static owner => Members(owner, "EndChange"))];
+        ControlFlow flow = ControlFlow.For(compilation);
+
+        return begins.IsEmpty || ends.IsEmpty || lifts.IsEmpty || finalizers.IsEmpty || shifts.IsEmpty ? [] : [new Rule.Operations<IBinaryOperation>([OperationKind.Binary], (sequence, analysis) =>
+            sequence.OperatorKind is BinaryOperatorKind.RightShift && Among(sequence.OperatorMethod, shifts)
+                ? from begin in Lifted(sequence.LeftOperand, sequence.SemanticModel, analysis.CancellationToken)
+                  where Among(begin, begins)
+                  from assumed in flow.Origins(ControlFlow.At(sequence.RightOperand), analysis.CancellationToken).Select(static origin => origin.Operation).OfType<IInvocationOperation>()
+                  where Among(assumed.TargetMethod, finalizers)
+                  from cleanup in assumed.Arguments
+                  from end in Lifted(cleanup.Value, sequence.SemanticModel, analysis.CancellationToken)
+                  where Among(end, ends)
+                  select Diagnostic.Create(Descriptors.s_renderChange, assumed.Syntax.GetLocation(), Label(begin), Label(end))
+                : [])];
+
+        IEnumerable<IMethodSymbol> Lifted(IOperation source, SemanticModel? model, CancellationToken token)
+            => from call in flow.Origins(ControlFlow.At(source), token).Select(static origin => origin.Operation).OfType<IInvocationOperation>()
+               where call.Arguments.Length is 1 && Among(call.TargetMethod, lifts)
+               let original = call.SemanticModel is not null ? call : model?.GetOperation(call.Syntax, token) as IInvocationOperation
+               from method in original is null ? [] : Stripped(original.Arguments[0].Value) switch {
+                   IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method } } => [method],
+                   IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } } when Sole(body) is IInvocationOperation held => [held.TargetMethod],
+                   _ => Enumerable.Empty<IMethodSymbol>(),
+               }
+               select method;
     }
 }
 
@@ -326,20 +467,24 @@ public sealed class SingleFailureCodeAnalyzer() : RuleAnalyzer(Descriptors.s_sin
         ImmutableArray<IMethodSymbol> coded = Members(HostTypes.For(compilation).Mesh, "CollapseFacesByEdgeLength");
         ControlFlow flow = ControlFlow.For(compilation);
         static IOperation? Code(IOperation value) => Stripped(value) is { ConstantValue: { HasValue: true, Value: -1 or -2 } } code ? code : null;
+        static (IOperation? Status, IOperation? Code, bool Equality) Comparison(IOperation operation) => Stripped(operation) switch {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } comparison
+                => Code(right) is { } negative ? (left, negative, comparison.OperatorKind is BinaryOperatorKind.Equals)
+                    : (right, Code(left), comparison.OperatorKind is BinaryOperatorKind.Equals),
+            IIsPatternOperation { Value: var status, Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation { Value: var constant } } } => (status, Code(constant), false),
+            IIsPatternOperation { Value: var status, Pattern: IConstantPatternOperation { Value: var constant } } => (status, Code(constant), true),
+            _ => default,
+        };
+        bool CoversBoth(IOperation operation, IOperation code, bool equality, ImmutableArray<ControlFlow.Value> origins, CancellationToken token)
+            => Consumer(operation) is IBinaryOperation joined && (joined.OperatorKind, equality) is (BinaryOperatorKind.ConditionalOr, true) or (BinaryOperatorKind.ConditionalAnd, false)
+                && Comparison(Stripped(joined.LeftOperand) == operation ? joined.RightOperand : joined.LeftOperand) is ({ } other, { } second, var alsoEqual)
+                && equality == alsoEqual && !Equals(code.ConstantValue.Value, second.ConstantValue.Value)
+                && flow.Origins(ControlFlow.At(other), token).SequenceEqual(origins);
         return coded.IsEmpty ? [] : [new Rule.Operations<IOperation>([OperationKind.Binary, OperationKind.IsPattern], (operation, analysis) =>
-            (operation switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } =>
-                    Code(right) is { } negative ? (left, negative) : (right, Code(left)),
-                IIsPatternOperation { Value: var status, Pattern: var pattern } =>
-                    (status, pattern switch {
-                        INegatedPatternOperation { Pattern: IConstantPatternOperation { Value: var constant } } => Code(constant),
-                        IConstantPatternOperation { Value: var constant } => Code(constant),
-                        _ => null,
-                    }),
-                _ => default,
-            }) is ({ } tested, { } code)
+            Comparison(operation) is ({ } tested, { } code, var equality)
             && flow.Origins(ControlFlow.At(tested), analysis.CancellationToken) is [{ Operation: IInvocationOperation call }, ..] origins
             && origins.All(origin => origin.Operation is IInvocationOperation candidate && Among(candidate.TargetMethod, coded))
+            && !CoversBoth(operation, code, equality, origins, analysis.CancellationToken)
                 ? [Diagnostic.Create(Descriptors.s_singleFailureCode, operation.Syntax.GetLocation(), call.TargetMethod.Name, code.Syntax)]
                 : [])];
     }
@@ -415,15 +560,16 @@ public sealed class ForeignInstanceIndexAnalyzer() : RuleAnalyzer(Descriptors.s_
         bool Different(ControlFlow.Value condition, bool holds, ControlFlow.Value a, ControlFlow.Value b, CancellationToken token)
             => flow.Origins(condition, token) is { IsEmpty: false } origins && origins.All(origin => origin.Operation switch {
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not } negated => Different(origin.With(negated.Operand), !holds, a, b, token),
-                IBinaryOperation {
-                    OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: IPropertyReferenceOperation { Instance: { } first } left,
-                    RightOperand: IPropertyReferenceOperation { Instance: { } second } right
-                } comparison
-                    when (comparison.OperatorKind is BinaryOperatorKind.NotEquals) == holds && Among(left.Property, serials) && Among(right.Property, serials)
-                    => (receivers.Matches(a, origin.With(first), token) && receivers.Matches(b, origin.With(second), token))
-                        || (receivers.Matches(a, origin.With(second), token) && receivers.Matches(b, origin.With(first), token)),
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } comparison
+                    when (comparison.OperatorKind is BinaryOperatorKind.NotEquals) == holds
+                    => SerialOwner(origin.With(comparison.LeftOperand), token) is { } left && SerialOwner(origin.With(comparison.RightOperand), token) is { } right
+                        && ((receivers.Matches(a, left, token) && receivers.Matches(b, right, token))
+                            || (receivers.Matches(a, right, token) && receivers.Matches(b, left, token))),
                 _ => false,
             });
+        ControlFlow.Value? SerialOwner(ControlFlow.Value serial, CancellationToken token)
+            => flow.Origins(serial, token) is [var definition] && definition.Operation is IPropertyReferenceOperation { Instance: { } owner } property
+                && Among(property.Property, serials) ? definition.With(owner) : null;
         bool Distinct(ControlFlow.Value a, ControlFlow.Value b, IInvocationOperation placement, CancellationToken token)
             => ((flow.Origins(a, token), flow.Origins(b, token)) is ([var left], [var right])
                 && left.Operation is IInvocationOperation first && right.Operation is IInvocationOperation second

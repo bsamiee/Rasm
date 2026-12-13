@@ -17,7 +17,7 @@ import type { Script } from '#/syntax/script';
 
 type CommandWord = Arguments['subcommands'][number];
 type Redirection = Invocation['redirections'][number];
-type Channel = 'zero' | 'nonzero' | 'breaks' | 'continues' | 'returns' | 'exits';
+type Channel = keyof typeof channels;
 type Transfer = (simple: SimpleCommand, invocation: Invocation) => Effect.Effect<Flow, ShellError>;
 type Visit = { readonly node: Node; readonly parent: Node | null; readonly prop: string | null };
 type Hosts = {
@@ -69,10 +69,10 @@ const rebindStatus = ({ zero, nonzero }: Pick<FlowFields, 'zero' | 'nonzero'>) =
 });
 const reached = Option.makeReducer(Combiner.make((self: State, that: State) => self.join(that)));
 const channels = Struct.Record(['zero', 'nonzero', 'breaks', 'continues', 'returns', 'exits'], reached);
-const flowReducer = Struct.makeReducer({ ...channels, found: Array.getReadonlyReducerConcat<Invocation>() });
+const flowReducer = Struct.makeReducer(channels);
 
 class Flow extends Data.Class<FlowFields> {
-    static readonly none = new Flow(flowReducer.initialValue);
+    static readonly none = Flow.join([]);
 
     static of(channel: Channel, state: State, found: readonly Invocation[] = []): Flow {
         return new Flow({ ...flowReducer.initialValue, [channel]: Option.some(state), found });
@@ -87,7 +87,7 @@ class Flow extends Data.Class<FlowFields> {
     }
 
     static join(joining: readonly Flow[]): Flow {
-        return new Flow(flowReducer.combineAll(joining));
+        return new Flow({ ...flowReducer.combineAll(joining), found: Array.flatMap(joining, Struct.get('found')) });
     }
 
     prepend(found: readonly Invocation[]): Flow {
@@ -655,7 +655,11 @@ const forms: { readonly [T in Command['type']]: (form: Extract<Command, { readon
         return Array.match(found, {
             onEmpty: () => direct,
             onNonEmpty: (items) => {
-                const [rest, pieces] = Array.mapAccum(items, stmt.redirs.reduce((start, redirection) => Math.min(start, tree.start(redirection)), tree.start(expr)), (from, item) => [item.end, `${source.slice(from, item.start)}${item.written}`]);
+                const [rest, pieces] = Array.mapAccum(
+                    items,
+                    stmt.redirs.reduce((start, redirection) => Math.min(start, tree.start(redirection)), tree.start(expr)),
+                    (from, item) => [item.end, `${source.slice(from, item.start)}${item.written}`],
+                );
                 return context.hosts.parse(`${pieces.join('')}${source.slice(rest, tree.body(stmt))}`, dialect).pipe(
                     Effect.matchEffect({
                         onFailure: () => direct,

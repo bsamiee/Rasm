@@ -3,9 +3,6 @@
     "private": true,
     "description": "Benchmarks of UI theme and layout solves, Chromium collection rendering, and media placeholders",
     "type": "module",
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "devDependencies": {
         "@rasm/testing": "workspace:*",
         "@rasm/web-media": "workspace:*",

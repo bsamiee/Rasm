@@ -10,8 +10,8 @@ from typing import Annotated, Final, Self
 
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
@@ -22,7 +22,7 @@ from .processors import called, converted, processor
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Single = Annotated[float, msgspec.Meta(ge=-float(np.finfo(np.float32).max), le=float(np.finfo(np.float32).max))]
+type _Single = Annotated[float, msgspec.Meta(ge=-float(numpy.finfo(numpy.float32).max), le=float(numpy.finfo(numpy.float32).max))]
 
 
 class _LutLayout(IntEnum):
@@ -48,7 +48,7 @@ class _LutLayout(IntEnum):
             case _LutLayout.KEYSHOT:
                 pixels = cube.transpose(1, 0, 2, 3)[::-1].reshape(size, size * size, 3)
         height, width, channels = pixels.shape
-        return emitted(path, lambda _: (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(), pixels=lambda: Ok(np.ascontiguousarray(pixels))),))
+        return emitted(path, lambda _: (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.UINT16), attributes=(), pixels=lambda: Ok(numpy.ascontiguousarray(pixels))),))
 
     @classmethod
     def read(cls, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.GroupTransform]:
@@ -63,8 +63,8 @@ class _LutLayout(IntEnum):
             if (pixels := image.pixels).ndim != 3:
                 return Error(refused)
             height, width, channels = pixels.shape
-            rgb = pixels[..., :3] if channels >= 3 else np.broadcast_to(pixels[..., :1], (height, width, 3))
-            level = round(np.cbrt(width))
+            rgb = pixels[..., :3] if channels >= 3 else numpy.broadcast_to(pixels[..., :1], (height, width, 3))
+            level = round(numpy.cbrt(width))
             match height, width:
                 case _ if height == width == level**3:
                     size = level**2
@@ -84,8 +84,8 @@ class _LutLayout(IntEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 LATTICE_SIZES: Final = range(2, 130)
-_HALF_LOW: Final = math.log2(float(np.finfo(np.float16).smallest_subnormal))
-_HALF_HIGH: Final = math.log2(float(np.finfo(np.float16).max))
+_HALF_LOW: Final = math.log2(float(numpy.finfo(numpy.float16).smallest_subnormal))
+_HALF_HIGH: Final = math.log2(float(numpy.finfo(numpy.float16).max))
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -122,12 +122,12 @@ class Rational(Case, frozen=True):
     @property
     def shaper(self) -> Option[PyOpenColorIO.Transform]:
         """Half-domain table of x / (x + 1)."""
-        values = np.arange(int(np.array(np.inf, dtype=np.float16).view(np.uint16)), dtype=np.uint16).view(np.float16).astype(np.float32)
-        compressed = np.zeros(np.iinfo(np.uint16).max + 1, dtype=np.float32)
+        values = numpy.arange(int(numpy.array(numpy.inf, dtype=numpy.float16).view(numpy.uint16)), dtype=numpy.uint16).view(numpy.float16).astype(numpy.float32)
+        compressed = numpy.zeros(numpy.iinfo(numpy.uint16).max + 1, dtype=numpy.float32)
         compressed[: values.size] = values / (values + 1.0)
         compressed[values.size] = 1.0
         table = PyOpenColorIO.Lut1DTransform(length=compressed.size, inputHalfDomain=True)
-        table.setData(np.repeat(compressed, 3))
+        table.setData(numpy.repeat(compressed, 3))
         return Some(table)
 
 
@@ -140,14 +140,14 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
     size: Annotated[int, msgspec.Meta(ge=LATTICE_SIZES.start, le=LATTICE_SIZES[-1])] = 33
     spacing: Spacing = Uniform()
 
-    def samples(self) -> Outcome[npt.NDArray[np.float32]]:
+    def samples(self) -> Outcome[NDArray[numpy.float32]]:
         """Returns RGB node inputs, evenly spaced codes decoded through the inverse of the spacing's shaper, or `FAILED` fault."""
-        codes = np.repeat(np.linspace(0.0, 1.0, self.size, dtype=np.float64).astype(np.float32)[:, None], 3, axis=1)
+        codes = numpy.repeat(numpy.linspace(0.0, 1.0, self.size, dtype=numpy.float64).astype(numpy.float32)[:, None], 3, axis=1)
 
-        def planed(decoded: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        def planed(decoded: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
             grid = decoded[:, 0]
-            blue, green, red = np.meshgrid(grid, grid, grid, indexing="ij", copy=False)
-            return np.stack((red, green, blue), axis=-1).reshape(self.size, self.size * self.size, 3)
+            blue, green, red = numpy.meshgrid(grid, grid, grid, indexing="ij", copy=False)
+            return numpy.stack((red, green, blue), axis=-1).reshape(self.size, self.size * self.size, 3)
 
         return (
             self.spacing.shaper
@@ -156,10 +156,10 @@ class Lattice(msgspec.Struct, frozen=True, kw_only=True):
             .map(planed)
         )
 
-    def transform(self, outputs: npt.NDArray[np.float32]) -> PyOpenColorIO.GroupTransform:
+    def transform(self, outputs: NDArray[numpy.float32]) -> PyOpenColorIO.GroupTransform:
         """Builds tetrahedral table of `outputs` after node encoding."""
         table = PyOpenColorIO.Lut3DTransform(gridSize=self.size, interpolation=PyOpenColorIO.INTERP_TETRAHEDRAL)
-        table.setData(np.ascontiguousarray(outputs.reshape(self.size, self.size, self.size, 3).transpose(2, 1, 0, 3)).reshape(-1))
+        table.setData(numpy.ascontiguousarray(outputs.reshape(self.size, self.size, self.size, 3).transpose(2, 1, 0, 3)).reshape(-1))
         return PyOpenColorIO.GroupTransform(transforms=[*self.spacing.shaper.to_list(), table])
 
 
@@ -248,10 +248,10 @@ def corrections(path: pathlib.Path) -> Outcome[tuple[tuple[Option[str], PyOpenCo
 # --- [TABLES]
 
 
-def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, npt.NDArray[np.float32]]]]]:
+def cube_split(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
     """Returns the processor operations of `transform` before its first 3D table, and that table's lattice with the suffix sampled at its nodes."""
 
-    def sampled(built: PyOpenColorIO.Processor) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, npt.NDArray[np.float32]]]]]:
+    def sampled(built: PyOpenColorIO.Processor) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Option[tuple[Lattice, NDArray[numpy.float32]]]]]:
         operations = list(built.createGroupTransform())
         match next(((index, operation) for index, operation in enumerate(operations) if isinstance(operation, PyOpenColorIO.Lut3DTransform)), None):
             case (index, PyOpenColorIO.Lut3DTransform() as table):

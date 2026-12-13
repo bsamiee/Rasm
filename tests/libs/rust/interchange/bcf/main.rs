@@ -7,11 +7,9 @@ use indexmap::{IndexMap, IndexSet};
 use itertools::Either;
 use jiff::Timestamp;
 use nalgebra::{Isometry3, Point3, Translation3, UnitQuaternion};
-use newtype_uuid::GenericUuid as _;
+use newtype_uuid::TypedUuid;
 use nonempty_collections::NEVec;
-use rasm_bcf::{
-    AspectRatio, BcfError, Camera, Components, Document, DocumentUuid, Extension, FieldOfView, Image, Issues, Project, Text, Topic, TopicUuid, Uuid, Viewpoint, ViewpointUuid, Visualization,
-};
+use rasm_bcf::{AspectRatio, BcfError, Camera, Components, Document, Extension, FieldOfView, Image, Issues, Project, Text, Topic, Viewpoint, Visualization};
 use rasm_drawing::{PositiveLength, PositiveLengthError};
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
@@ -145,7 +143,7 @@ fn sample_topic(title: &str) -> Result<Topic, Failure> {
     })
 }
 
-fn sample_issues(topic_id: TopicUuid, topic: Topic) -> Result<Issues, Failure> {
+fn sample_issues(topic_id: TypedUuid<Topic>, topic: Topic) -> Result<Issues, Failure> {
     Ok(Issues::new(Some(Project { id: text("PRJ-01")?, name: Some(text("Tower")?) }), EnumMap::default(), IndexMap::new(), IndexMap::from([(topic_id, topic)]))?)
 }
 
@@ -156,11 +154,11 @@ fn sample_viewpoint(camera: Camera) -> Result<Viewpoint, Failure> {
     })
 }
 
-fn doc_uuid(raw: u128) -> DocumentUuid { DocumentUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
+fn doc_uuid(raw: u128) -> TypedUuid<Document> { TypedUuid::<Document>::from_u128(raw) }
 
-fn topic_uuid(raw: u128) -> TopicUuid { TopicUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
+fn topic_uuid(raw: u128) -> TypedUuid<Topic> { TypedUuid::<Topic>::from_u128(raw) }
 
-fn viewpoint_uuid(raw: u128) -> ViewpointUuid { ViewpointUuid::from_untyped_uuid(Uuid::from_u128(raw)) }
+fn viewpoint_uuid(raw: u128) -> TypedUuid<Viewpoint> { TypedUuid::<Viewpoint>::from_u128(raw) }
 
 fn doc_with(name: &str, bytes: &[u8]) -> Result<Document, Failure> { Ok(Document { filename: text(name)?, description: None, content: bytes.to_vec().into_boxed_slice() }) }
 

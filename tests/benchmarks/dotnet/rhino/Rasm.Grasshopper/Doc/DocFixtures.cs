@@ -9,7 +9,7 @@ using Grasshopper2.Undo;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 
 namespace Rasm.Grasshopper.Benchmarks.Doc;
 

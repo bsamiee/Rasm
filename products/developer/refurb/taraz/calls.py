@@ -10,7 +10,7 @@ from mypy.types import UnboundType
 from refurb.error import Error
 
 from .findings import called, Finding, fullname, spelled
-from .traversal import Collected, descended
+from .traversal import Collected, descended, evaluated
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -70,12 +70,6 @@ def check(node: MypyFile, errors: list[Error]) -> None:
             case _:
                 return ()
 
-    def direct[N: Node](scope: Node, kind: type[N]) -> tuple[N, ...]:
-        """Nodes of a kind a scope evaluates in its own frame, less those inside a nested scope's frame."""
-        found = tuple(chain.from_iterable(Collected(part, (kind, FuncDef, LambdaExpr, GeneratorExpr)).nodes for part in parts(scope)))
-        nested = frozenset(chain.from_iterable(Collected(part, (kind,)).nodes for inner in found for part in parts(inner)))
-        return tuple(item for item in found if isinstance(item, kind) and item not in nested)
-
     def annotated(declaration: TypeInfo) -> bool:
         """Whether a class of this module annotates a field with `typing.Annotated` anywhere in its declared type."""
         return declaration.module_name == node.fullname and any(
@@ -110,15 +104,18 @@ def check(node: MypyFile, errors: list[Error]) -> None:
     coroutines = tuple(
         scope
         for scope in nodes
-        if (isinstance(scope, FuncDef) and scope.is_coroutine) or (isinstance(scope, GeneratorExpr) and scope not in inlined and (any(scope.is_async) or bool(direct(scope, AwaitExpr))))
+        if (isinstance(scope, FuncDef) and scope.is_coroutine)
+        or (isinstance(scope, GeneratorExpr) and scope not in inlined and (any(scope.is_async) or any(evaluated(part, AwaitExpr) for part in parts(scope))))
     )
     errors.extend((
         *starmap(ErrorMisusedCall.from_node, chain.from_iterable(map(misused, nodes))),
         *(
-            ErrorMisusedCall.from_node(found, f"`{spelled(node, found)}` blocks the event loop inside a coroutine, call `await anyio.<name>(<arguments>)`")
+            ErrorMisusedCall.from_node(found, f"`{spelled(node, found)}` blocks the event loop inside a coroutine, await `anyio.{owner.rpartition('.')[2]}`")
             for scope in coroutines
-            for found in direct(scope, CallExpr)
-            if called(found.callee) in _BLOCKING
+            for part in parts(scope)
+            for found in evaluated(part, CallExpr)
+            if isinstance(found, CallExpr)
+            if (owner := called(found.callee)) in _BLOCKING
         ),
     ))
 

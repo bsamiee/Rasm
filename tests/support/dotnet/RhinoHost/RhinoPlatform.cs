@@ -5,7 +5,7 @@ using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InProcess;
 
-namespace Rasm.Rhino.Host;
+namespace Rasm.RhinoCommon.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

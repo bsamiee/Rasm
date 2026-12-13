@@ -4,7 +4,7 @@ import { assert, it } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Table } from '@rasm/database/schema/table';
-import { Cause, Deferred, Effect, Fiber, FileSystem, Function, Layer, Predicate, Schema, Stream } from 'effect';
+import { Effect, FileSystem, Function, Layer, Predicate, Schema } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import { Store } from '#/reconciling';
 import { Relational } from '#/rows';
@@ -79,23 +79,5 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }, Effect.provide(layer)),
     );
 
-    methods.effect(
-        'defers Table.watch invalidation until commit and ignores rolled-back transactions',
-        Effect.fnUntraced(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* Catalog.reconcile(Catalog.make({ tables: [records] }));
-            const firstSeen = yield* Deferred.make<void>();
-            const watcher = yield* Effect.forkChild(
-                Table.watch(records, {}, { order: ['id'] }).pipe(
-                    Stream.tap(() => Deferred.succeed(firstSeen, undefined)),
-                    Stream.take(2),
-                    Stream.runCollect,
-                ),
-            );
-            yield* Deferred.await(firstSeen);
-            const rolled = yield* Effect.flip(sql.withTransaction(Effect.andThen(Table.insert(records, [{ id: 'rolled' }]), Effect.fail(new Cause.IllegalArgumentError('abort')))));
-            yield* sql.withTransaction(Table.insert(records, [{ id: 'kept' }]));
-            assert.deepStrictEqual({ rolled: rolled._tag, snapshots: yield* Fiber.join(watcher) }, { rolled: 'IllegalArgumentError', snapshots: [[], [{ id: 'kept' }]] });
-        }),
-    );
+    methods.effect('defers Table.watch invalidation until commit and ignores rolled-back transactions', () => Sqlite.watchTransactions);
 });

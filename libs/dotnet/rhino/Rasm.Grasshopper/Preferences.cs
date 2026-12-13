@@ -6,8 +6,6 @@ using Grasshopper2.Types;
 using Grasshopper2.UI;
 using Grasshopper2.Undo.Actions;
 using Rasm.Grasshopper.Doc;
-using Rasm.Rhino;
-using Rasm.Rhino.Persistence;
 
 namespace Rasm.Grasshopper;
 

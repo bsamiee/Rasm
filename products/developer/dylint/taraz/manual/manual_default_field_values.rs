@@ -31,10 +31,7 @@ lint!(Pass; MANUAL_DEFAULT_FIELD_VALUES: "hand-written `Default` impls building 
 
 impl Pass {
     pub(crate) fn new(tcx: TyCtxt<'_>, msrv: Option<RustcVersion>) -> Self {
-        Self {
-            fields: Gate::language(tcx, msrv, sym::default_field_values),
-            derive: Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")),
-        }
+        Self { fields: Gate::language(tcx, msrv, sym::default_field_values), derive: Gate::item(tcx, msrv, path(tcx, PathNS::Macro, "core::prelude::v1::derive_const")) }
     }
 }
 

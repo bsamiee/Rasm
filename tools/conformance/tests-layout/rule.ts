@@ -21,6 +21,8 @@ const TRIVIAL_CONDITIONS = new Set(['', 'true']);
 const containsElement = (element: Xml.Element, matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) => boolean, ancestors: readonly Xml.Element[] = []): boolean =>
     matches(element, ancestors) || element.children.some((child) => !Predicate.isString(child) && containsElement(child, matches, [...ancestors, element]));
 
+const inMsbuildGroup = (ancestors: readonly Xml.Element[], group: string): boolean => ancestors[0]?.localName === 'Project' && ancestors.at(-1)?.localName === group && ancestors.slice(1, -1).every(({ localName }) => localName === 'Choose' || localName === 'When' || localName === 'Otherwise');
+
 const tomlViolations = (file: string, text: string, checks: readonly { readonly valid: Predicate.Predicate<Record<string, unknown>>; readonly message: string }[]): ConformanceViolation[] =>
     Toml.parse(text).pipe(
         Result.match({
@@ -63,12 +65,15 @@ const rule = createConformanceRule<{
                     {
                         entries: benchmarkFiles,
                         matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) =>
-                            element.localName === 'OutputType' && element.children.filter(Predicate.isString).join('').trim().toLowerCase() === 'library' && [...ancestors, element].every((node) => TRIVIAL_CONDITIONS.has((node.attributes['Condition'] ?? '').trim().toLowerCase())),
+                            element.localName === 'OutputType' &&
+                            inMsbuildGroup(ancestors, 'PropertyGroup') &&
+                            element.children.filter(Predicate.isString).join('').trim().toLowerCase() === 'library' &&
+                            [...ancestors, element].every((node) => TRIVIAL_CONDITIONS.has((node.attributes['Condition'] ?? '').trim().toLowerCase())),
                         message: 'benchmark manifests must not declare OutputType Library',
                     },
                     {
                         entries: tests,
-                        matches: (element: Xml.Element) => element.localName === 'PackageReference' && [element.attributes['Include'], element.attributes['Update']].some((name) => name !== undefined && BENCHMARK_PACKAGE.test(name)),
+                        matches: (element: Xml.Element, ancestors: readonly Xml.Element[]) => element.localName === 'PackageReference' && inMsbuildGroup(ancestors, 'ItemGroup') && [element.attributes['Include'], element.attributes['Update']].some((name) => name !== undefined && BENCHMARK_PACKAGE.test(name)),
                         message: `BenchmarkDotNet package references belong under ${benchmarks.folder} or ${support.folder}`,
                     },
                 ].flatMap(({ entries, matches, message }) => entries.filter(({ name }) => MSBUILD.test(name)).map(({ file }) => ({ file, matches, message }))),

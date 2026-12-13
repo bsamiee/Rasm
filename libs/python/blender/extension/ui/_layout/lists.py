@@ -127,7 +127,7 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
         if (found := collection.at(holder, context)).is_none():
             absent(layout, holder, context)
         for listing, picking in product(found.to_list(), selection.at(holder, context).to_list()):
-            match tuple(path for owner, key in (listing, picking) if isinstance(owner, bpy.types.bpy_struct) for path in context_path(owner, key).to_list()):
+            match tuple(path for owner, key in (listing, picking) for path in context_path(owner, key).to_list()):
                 case (items, index) if collection.descriptor.prop.is_runtime and self.move.is_none():
                     column: bpy.types.UILayout = draw_ui_list(layout, context, name, unique_id=owner_key(listing[0]), list_path=items, active_index_path=index, **keywords)  # ty: ignore[invalid-argument-type]
                 case _:
@@ -247,13 +247,14 @@ class ItemList(ConditionalRow, Generic[_T_co, _O_contra], frozen=True, kw_only=T
                         row.operator(grip, text="", icon="GRIP", emboss=False)
 
             def filter_items(ui: bpy.types.UIList, context: bpy.types.Context, data: Struct, propname: str) -> tuple[list[int], list[int]]:
-                if not isinstance(items := getattr(data, propname), bpy.types.bpy_prop_collection):
+                items: bpy.types.bpy_prop_collection[_O_contra] = getattr(data, propname)
+                if not isinstance(items, bpy.types.bpy_prop_collection):
                     raise TypeError(items)
-                flag, held = ui.bitflag_filter_item, identity.reports.reported(_held)
+                flag, held, where = ui.bitflag_filter_item, identity.reports.reported(_held), self.where.to_optional()
                 named = label.map(lambda member: bpy.types.UI_UL_list.filter_items_by_name(ui.filter_name, flag, items, member, reverse=ui.use_filter_invert)).default_value(list[int]()) or [
                     flag
                 ] * len(items)
-                flags = [kept if all(held(where, context, ui, item) == Some(True) for where in self.where.to_list()) else ui.bitflag_item_never_show for kept, item in zip(named, items)]
+                flags = [kept if where is None or held(where, context, ui, item) == Some(True) else ui.bitflag_item_never_show for kept, item in zip(named, items)]
                 match order, label:
                     case _ if ui.use_filter_sort_lock:
                         return flags, []

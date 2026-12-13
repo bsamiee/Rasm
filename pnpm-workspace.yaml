@@ -501,7 +501,7 @@ catalog:
 
     # --- [COMPILERS]
 
-    '@effect/tsgo': 0.77.1 # Effect diagnostics for native TypeScript compiler and language server
+    '@effect/tsgo': 0.78.0 # Effect diagnostics for native TypeScript compiler and language server
     '@swc/wasm': 1.16.30
     '@types/node': 26.6.11
     '@typescript/native': npm:typescript@7.2.0-dev.20261210.1 # Native TypeScript release `@effect/tsgo` supports

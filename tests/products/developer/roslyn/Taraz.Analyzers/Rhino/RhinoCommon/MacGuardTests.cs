@@ -15,6 +15,38 @@ public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
     private const string ArgsRemedy = "read `NSProcessInfo.ProcessInfo.Arguments`";
 
     [Fact]
+    public Task RejectsImmediateOpenFailureOnMacWhileAllowingDeferredReadinessAndWindows() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using System.Runtime.Versioning;
+        using Rhino;
+
+        internal static class Documents {
+            internal static RhinoDoc Open(string file)
+                => {|#0:RhinoDoc.Open(file, out _)|} ?? throw new InvalidOperationException(file);
+
+            internal static RhinoDoc OpenInteractive(string file)
+                => {|#1:RhinoDoc.OpenInteractive(file, out _)|} ?? throw new InvalidOperationException(file);
+
+            internal static RhinoDoc? OpenWhenReady(string file, Func<string, RhinoDoc?> waitForWindow)
+                => RhinoDoc.Open(file, out _) ?? waitForWindow(file);
+
+            internal static RhinoDoc OpenOnWindows(string file)
+                => OperatingSystem.IsWindows() ? (RhinoDoc.Open(file, out _) ?? throw new InvalidOperationException(file)) : throw new PlatformNotSupportedException();
+
+            internal static RhinoDoc OpenDetached(string file)
+                => RhinoDoc.OpenHeadless(file) ?? throw new InvalidOperationException(file);
+
+            [UnsupportedOSPlatform("macos99.0")]
+            internal static RhinoDoc OpenOnEarlierMac(string file)
+                => {|#2:RhinoDoc.Open(file, out _)|} ?? throw new InvalidOperationException(file);
+        }
+        """,
+        Diagnostic().WithLocation(0).WithArguments("RhinoDoc.Open(file, out _)", "can return null before the document window opens", "wait for document readiness before treating null as a failure"),
+        Diagnostic().WithLocation(1).WithArguments("RhinoDoc.OpenInteractive(file, out _)", "can return null before the document window opens", "wait for document readiness before treating null as a failure"),
+        Diagnostic().WithLocation(2).WithArguments("RhinoDoc.Open(file, out _)", "can return null before the document window opens", "wait for document readiness before treating null as a failure"));
+
+    [Fact]
     public Task ReportsMacBreakingMembersThatReachMacOSIncludingMultiPlatformSupportedIncludingMacOS() => VerifyAnalyzerAsync(
         """
         using System;
@@ -41,6 +73,11 @@ public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
                 if (windows || OperatingSystem.IsWindows()) {|#4:view.Floating = false|};
             }
 
+            internal static void BoundDock(RhinoView view) {
+                bool floated = false;
+                {|#6:view.Floating = floated|};
+            }
+
             [SupportedOSPlatform("windows")]
             [SupportedOSPlatform("macos")]
             internal static string[] BothPlatforms() => {|#5:Environment.GetCommandLineArgs()|};
@@ -51,7 +88,8 @@ public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
         Diagnostic().WithLocation(2).WithArguments("Environment.GetCommandLineArgs", ArgsFact, ArgsRemedy),
         Diagnostic().WithLocation(3).WithArguments("view.Floating = false", FloatingFact, GuardRemedy),
         Diagnostic().WithLocation(4).WithArguments("view.Floating = false", FloatingFact, GuardRemedy),
-        Diagnostic().WithLocation(5).WithArguments("Environment.GetCommandLineArgs()", ArgsFact, ArgsRemedy));
+        Diagnostic().WithLocation(5).WithArguments("Environment.GetCommandLineArgs()", ArgsFact, ArgsRemedy),
+        Diagnostic().WithLocation(6).WithArguments("view.Floating = floated", FloatingFact, GuardRemedy));
 
     [Fact]
     public Task IgnoresMembersGuardedByPlatformTestsOrMethodAndClassPlatformAttributes() => VerifyAnalyzerAsync(
@@ -95,10 +133,7 @@ public sealed class MacGuardTests : CSharpAnalyzerVerifier<MacGuardAnalyzer> {
 
             internal static Action? Deferred(RhinoView view) => HostUtils.RunningOnWindows ? () => view.Floating = false : null;
 
-            internal static void Floated(RhinoView view, bool floating) {
-                view.Floating = true;
-                view.Floating = floating;
-            }
+            internal static void Floated(RhinoView view) => view.Floating = true;
 
             [SupportedOSPlatform("windows")]
             [SupportedOSPlatform("linux")]

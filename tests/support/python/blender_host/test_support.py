@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from zipfile import ZipFile
 
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender_host.archive import ArchiveManifest, read_manifest, verify_archive_members
@@ -22,8 +22,8 @@ _PROBE_EXTENSION = Path(__file__).resolve().parent / "probe_extension"
 
 def _write_probe_zip(destination: Path, /) -> Path:
     with ZipFile(destination, "w") as packed:
-        for name in ("__init__.py", "blender_manifest.toml", "registration.py"):
-            packed.write(_PROBE_EXTENSION / name, arcname=name)
+        for source in sorted(path for path in _PROBE_EXTENSION.iterdir() if path.is_file() and path.suffix in {".py", ".toml"}):
+            packed.write(source, arcname=source.name)
     return destination
 
 
@@ -57,13 +57,14 @@ def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tm
         packed.extractall(installed)
 
     count, names = settled(verify_archive_members(archive, installed))
-    assert count == 3
-    assert names == frozenset({"__init__.py", "blender_manifest.toml", "registration.py"})
+    assert count == 2
+    assert names == frozenset({"__init__.py", "blender_manifest.toml"})
 
-    (installed / "registration.py").write_text("# tampered\n", encoding="utf-8")
+    entry = installed / "__init__.py"
+    entry.write_text("# tampered\n", encoding="utf-8")
     refused(verify_archive_members(archive, installed), Reason.INVALID)
 
-    (installed / "registration.py").unlink()
+    entry.unlink()
     refused(verify_archive_members(archive, installed), Reason.ABSENT)
 
     escaping = tmp_path / "escape.zip"
@@ -76,20 +77,20 @@ def test_read_exr_and_pixel_at_roundtrip_asymmetric_image(tmp_path: Path) -> Non
     """`read_exr` reads float32 OpenEXR data and `pixel_at` maps bottom-left `(x, y)` to top-first row `height - 1 - y`."""
     exr = tmp_path / "probe.exr"
     height, width, channels = 3, 4, 4
-    source = np.arange(height * width * channels, dtype=np.float32).reshape(height, width, channels) / 48.0
+    source = numpy.arange(height * width * channels, dtype=numpy.float32).reshape(height, width, channels) / 48.0
     write_exr(exr, source)
 
     loaded = read_exr(exr)
     assert loaded.shape == (3, 4, 4)
-    np.testing.assert_allclose(loaded, source, rtol=0.0, atol=1e-6)
+    numpy.testing.assert_allclose(loaded, source, rtol=0.0, atol=1e-6)
     assert pixel_at(loaded, 2, 0) == pytest.approx(tuple(map(float, source[2, 2])), abs=1e-6)
     assert pixel_at(loaded, 1, 2) == pytest.approx(tuple(map(float, source[0, 1])), abs=1e-6)
 
 
 def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tmp_path: Path) -> None:
     """`assert_pixels_close` rejects identical object refs, shape mismatch, NaNs, and out-of-tolerance pixels with `.npz` evidence."""
-    reference = np.array([[[0.25, 0.5, 0.75, 1.0], [0.1, 0.2, 0.3, 1.0]]], dtype=np.float32)
-    near = reference + np.float32(5e-5)
+    reference = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.1, 0.2, 0.3, 1.0]]], dtype=numpy.float32)
+    near = reference + numpy.float32(5e-5)
     assert_pixels_close(near, reference, atol=1e-4, artifacts=tmp_path, label="ok-run")
     assert not (tmp_path / "ok-run-failure.npz").exists()
 
@@ -97,23 +98,23 @@ def test_assert_pixels_close_passes_within_tolerance_and_dumps_npz_on_failure(tm
         assert_pixels_close(reference, reference, label="same-obj")
 
     with pytest.raises(pytest.fail.Exception, match="shape mismatch"):
-        assert_pixels_close(np.zeros((2, 2, 4), dtype=np.float32), reference, label="bad-shape")
+        assert_pixels_close(numpy.zeros((2, 2, 4), dtype=numpy.float32), reference, label="bad-shape")
 
     broken = reference.copy()
-    broken[0, 1, 2] += np.float32(0.25)
+    broken[0, 1, 2] += numpy.float32(0.25)
     with pytest.raises(pytest.fail.Exception, match=r"worst index: \(0, 1, 2\)") as caught:
         assert_pixels_close(broken, reference, atol=1e-4, artifacts=tmp_path, label="channel-drift")
     dump = tmp_path / "channel-drift-failure.npz"
     assert str(dump) in str(caught.value)
     assert dump.is_file()
-    with np.load(dump) as evidence:
+    with numpy.load(dump) as evidence:
         assert tuple(int(axis) for axis in evidence["worst_index"]) == (0, 1, 2)
         assert float(evidence["diff"][0, 1, 2]) == pytest.approx(0.25, abs=1e-6)
 
     with_nan = reference.copy()
-    with_nan[0, 0, 0] = np.nan
+    with_nan[0, 0, 0] = numpy.nan
     nan_ref = reference.copy()
-    nan_ref[0, 0, 0] = np.nan
+    nan_ref[0, 0, 0] = numpy.nan
     with pytest.raises(pytest.fail.Exception, match="pixel mismatch"):
         assert_pixels_close(with_nan, nan_ref, atol=1e-4, label="nan-pair")
 
@@ -214,7 +215,7 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
     assert result.verdict is not None
     assert result.verdict.exit_code == 0
     assert result.verdict.origins is not None
-    assert result.verdict.origins.verified_members == 3
+    assert result.verdict.origins.verified_members == 2
     assert not (tmp_path / "unused-profile").exists()
     xml_text = xml.read_text(encoding="utf-8")
     assert 'tests="5"' in xml_text

@@ -44,11 +44,7 @@ class Collection extends Schema.Opaque<Collection>()(Schema.Struct({ view: Schem
 
 const decodeRelationship = Schema.decodeUnknownOption(Relationship);
 
-const undated = (instant: DateTime.Utc | undefined): Date =>
-    Option.fromUndefinedOr(instant).pipe(
-        Option.getOrElse(() => DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 })),
-        DateTime.toDateUtc,
-    );
+const undated = (instant: DateTime.Utc | undefined): Date => DateTime.toDateUtc(instant ?? DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 }));
 
 const find = (document: PDFDocument, name: string): Effect.Effect<PDFObject, PdfError | Cause.NoSuchElementError> =>
     Effect.try({ try: () => Record.get(document.getEmbeddedFiles(), name), catch: PdfError.from(ENGINE, `attachment ${name}`) }).pipe(Effect.flatMap((found) => Effect.fromOption(found, () => new Cause.NoSuchElementError(`attachment ${name} absent from the document`))));

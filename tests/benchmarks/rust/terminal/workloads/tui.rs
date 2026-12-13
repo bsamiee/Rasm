@@ -86,7 +86,9 @@ impl Peer {
         );
         must(awaited(&master));
         must(fcntl(&master, FcntlArg::F_SETFL(OFlag::O_NONBLOCK)));
-        Self { child, master, report, keys: typed.into_bytes().into_iter().chain([REPORT]).collect(), expected: digest(actions.iter().map(|action| action.to_le_bytes())) }
+        let mut keys = typed.into_bytes();
+        keys.push(REPORT);
+        Self { child, master, report, keys, expected: digest(actions.iter().map(|action| action.to_le_bytes())) }
     }
 }
 

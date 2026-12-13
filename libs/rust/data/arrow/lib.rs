@@ -19,6 +19,7 @@ use newtype_uuid::{TypedUuid, TypedUuidKind};
 use nonempty_collections::NEVec;
 use parquet::errors::ParquetError;
 use serde::de::DeserializeOwned;
+use serde::de::value::MapDeserializer;
 use serde::{Deserializer, Serializer};
 use serde_with::{Bytes, DeserializeAs, SerializeAs};
 use uom::si::{self, Dimension, Quantity, Unit as _};
@@ -149,7 +150,13 @@ pub enum TablesError {
     Absent,
     #[error("required column holds nulls in {rows} rows")]
     Nulls { rows: usize },
-    #[error("extension {:?} with metadata {:?} differs from the record's {:?} with metadata {:?}", .found.extension_type_name(), .found.extension_type_metadata(), .expected.extension_type_name(), .expected.extension_type_metadata())]
+    #[error(
+        "extension {:?} with metadata {:?} differs from the record's {:?} with metadata {:?}",
+        .found.extension_type_name(),
+        .found.extension_type_metadata(),
+        .expected.extension_type_name(),
+        .expected.extension_type_metadata(),
+    )]
     Extension { expected: FieldRef, found: FieldRef },
     #[error("{found} does not conform to {expected}")]
     Shape { expected: DataType, found: DataType },
@@ -198,7 +205,12 @@ where T: DeserializeOwned {
         .collect::<Validated<Vec<_>, _>>()
         .ok()
         .map_err(|columns| TablesError::Columns { found: batch.schema(), columns })?;
-    Ok(serde_arrow::from_arrow(schema.fields(), &columns)?)
+    if columns.is_empty() {
+        iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect()
+    } else {
+        serde_arrow::from_arrow(schema.fields(), &columns)
+    }
+    .map_err(TablesError::from)
 }
 
 fn column(expected: &Field, found: &Fields, columns: &[ArrayRef], rows: usize) -> Result<ArrayRef, TablesError> {

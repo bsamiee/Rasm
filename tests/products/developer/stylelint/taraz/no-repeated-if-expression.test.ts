@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/no-repeated-if-expression';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { threshold: 2 }] }],
-    reject: [{ config: false }, { config: [true, 'bad'] }, { config: [true, { threshold: 1 }] }, { config: [true, { extra: true }] }],
-});
 
 testRule({
     description: 'flags 3 or more declarations repeating the same if() condition in one rule',

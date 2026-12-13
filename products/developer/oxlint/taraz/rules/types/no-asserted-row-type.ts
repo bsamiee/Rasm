@@ -4,11 +4,91 @@ import { Nodes } from '#/ast/nodes';
 import { Scopes } from '#/ast/scopes';
 import { Rule } from '#/rule';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const SQL = 'effect/sql';
+const SERVICES = new Map([
+    [SQL, 'SqlClient'],
+    ['@effect/sql-clickhouse', 'ClickhouseClient'],
+    ['@effect/sql-d1', 'D1Client'],
+    ['@effect/sql-libsql', 'LibsqlClient'],
+    ['@effect/sql-mssql', 'MssqlClient'],
+    ['@effect/sql-mysql2', 'MysqlClient'],
+    ['@effect/sql-pg', 'PgClient'],
+    ['@effect/sql-pglite', 'PgliteClient'],
+    ['@effect/sql-sqlite-bun', 'SqliteClient'],
+    ['@effect/sql-sqlite-do', 'SqliteClient'],
+    ['@effect/sql-sqlite-node', 'SqliteClient'],
+    ['@effect/sql-sqlite-wasm', 'SqliteClient'],
+]);
+const CONTEXT = { Context: ['get', 'getUnsafe'] };
+const EFFECT_ALL = { Effect: ['all'] };
+const STATEMENT = { Statement: ['statement'] };
+const USING_CLIENT = new Set(['use', 'useSync']);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const client = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => {
+const implementation = (source: string): string | undefined => {
+    const boundary = source.lastIndexOf('/');
+    const namespace = SERVICES.get(source.slice(0, boundary));
+    return namespace === source.slice(boundary + 1) ? namespace : undefined;
+};
+
+const service = (sourceCode: SourceCode, node: ESTree.Node | undefined): boolean => {
     const member = Members.of(sourceCode, Scopes.origin(sourceCode, node));
-    return member?.source === 'effect/sql' && member.module === 'SqlClient' && member.name === 'SqlClient';
+    return member !== undefined && member.module === member.name && (SERVICES.get(member.source) ?? implementation(member.source)) === member.name;
+};
+
+const qualified = (sourceCode: SourceCode, annotation: ESTree.TSType | null | undefined) => {
+    const type = annotation?.type === 'TSTypeReference' ? annotation.typeName : undefined;
+    const qualifier = type?.type === 'TSQualifiedName' ? type.left : type;
+    const local = qualifier?.type === 'TSQualifiedName' ? qualifier.left : qualifier;
+    const specifier = local?.type === 'Identifier' ? Scopes.definition(Scopes.resolve(sourceCode, local))?.node : undefined;
+    const source = specifier?.parent?.type === 'ImportDeclaration' ? specifier.parent.source.value : undefined;
+    const direct = qualifier?.type === 'Identifier' && specifier?.type === 'ImportSpecifier' && specifier.imported.type === 'Identifier' ? specifier.imported.name : undefined;
+    const root = qualifier?.type === 'TSQualifiedName' && specifier?.type === 'ImportNamespaceSpecifier' ? qualifier.right.name : undefined;
+    const driver = source === undefined ? undefined : implementation(source);
+    const name = type?.type === 'TSQualifiedName' ? type.right.name : undefined;
+    const owner = root ?? direct ?? driver;
+    return [source, owner, name ?? (driver === undefined ? undefined : direct), driver] as const;
+};
+
+const sqlType = (sourceCode: SourceCode, annotation: ESTree.TSType | null | undefined): boolean => {
+    const [source, owner, name, driver] = qualified(sourceCode, annotation);
+    return (
+        (source === SQL && ((owner === 'SqlClient' && name === 'Base') || (owner === 'Statement' && name === 'Constructor'))) ||
+        (source !== undefined && owner === name && owner !== undefined && (SERVICES.get(source) ?? driver) === owner) ||
+        (annotation?.type === 'TSIntersectionType' && annotation.types.some((entry) => sqlType(sourceCode, entry))) ||
+        (annotation?.type === 'TSParenthesizedType' && sqlType(sourceCode, annotation.typeAnnotation))
+    );
+};
+
+const receiver = (sourceCode: SourceCode, node: ESTree.Node | undefined, seen: readonly ESTree.Node[] = []): boolean => {
+    const origin = Scopes.origin(sourceCode, node);
+    const binding = node?.type === 'Identifier' ? Scopes.resolve(sourceCode, node) : undefined;
+    const definition = Scopes.definition(binding);
+    const stable = binding !== undefined && !binding.references.some((reference) => !reference.init && reference.isWrite());
+    const callback = definition?.type === 'Parameter' && Nodes.isCallable(definition.node) && definition.node.params[0] === definition.name ? definition.node : undefined;
+    const use = callback?.parent.type === 'CallExpression' && callback.parent.arguments[0] === callback ? callback.parent.callee : undefined;
+    const bindingPattern = definition?.node.type === 'VariableDeclarator' && definition.node.parent.type === 'VariableDeclaration' && definition.node.parent.kind === 'const' ? definition.node : undefined;
+    const pattern = bindingPattern?.id;
+    const yielded = bindingPattern?.init;
+    const packed = (pattern?.type === 'ArrayPattern' || pattern?.type === 'ObjectPattern') && yielded?.type === 'YieldExpression' && yielded.delegate ? yielded.argument : undefined;
+    const batch = packed?.type === 'CallExpression' && packed.arguments.length === 1 && Members.is(sourceCode, packed.callee, EFFECT_ALL) ? packed.arguments[0] : undefined;
+    const index = pattern?.type === 'ArrayPattern' ? pattern.elements.indexOf(definition?.name ?? null) : -1;
+    const key = pattern?.type === 'ObjectPattern' ? Nodes.key(pattern.properties.find((property) => property.type === 'Property' && property.value === definition?.name)) : undefined;
+    const array = batch?.type === 'ArrayExpression' && index >= 0 && batch.elements.slice(0, index).every((entry) => entry?.type !== 'SpreadElement') ? batch.elements[index] : undefined;
+    const record = batch?.type === 'ObjectExpression' && key !== undefined ? Scopes.property(sourceCode, batch, key) : undefined;
+    const unwrapped = (origin?.type === 'CallExpression' && origin.callee.type === 'MemberExpression' && Nodes.key(origin.callee) === 'withoutTransforms' ? origin.callee.object : undefined) ?? (origin?.type === 'MemberExpression' && Nodes.key(origin) === 'safe' ? origin.object : undefined);
+    return (
+        origin !== undefined &&
+        !seen.includes(origin) &&
+        ((origin.type === 'YieldExpression' && origin.delegate && service(sourceCode, origin.argument ?? undefined)) ||
+            (origin.type === 'CallExpression' && Members.is(sourceCode, origin.callee, CONTEXT) && service(sourceCode, origin.arguments[1])) ||
+            (stable && (sqlType(sourceCode, definition?.name.typeAnnotation?.typeAnnotation) || (use?.type === 'MemberExpression' && USING_CLIENT.has(Nodes.key(use) ?? '') && service(sourceCode, use.object)) || service(sourceCode, array ?? record ?? undefined))) ||
+            (origin.type === 'Identifier' && node !== undefined && origin !== node && receiver(sourceCode, origin, [...seen, node])) ||
+            (unwrapped !== undefined && receiver(sourceCode, unwrapped, [...seen, origin])))
+    );
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -24,34 +104,17 @@ const noAssertedRowType = Rule.make(import.meta.url, {
                 params: [row],
             } = node;
             const call = parent.type === 'CallExpression' ? parent.callee : undefined;
-            const callee = call ?? (parent.type === 'TSInstantiationExpression' ? parent.expression : undefined);
-            const method = callee?.type === 'MemberExpression' && Nodes.key(callee) === 'unsafe' ? callee.object : undefined;
-            const receiver = method ?? (parent.type === 'TaggedTemplateExpression' ? parent.tag : undefined);
-            const asserted = row !== undefined && row.type !== 'TSObjectKeyword' && (row.type !== 'TSTypeLiteral' || row.members.length > 0);
-            const origin = Scopes.origin(sourceCode, asserted ? receiver : undefined);
-            const obtained = (origin?.type === 'YieldExpression' && origin.delegate && client(sourceCode, origin.argument ?? undefined)) || (origin?.type === 'CallExpression' && Members.is(sourceCode, origin.callee, { Context: ['get'] }) && client(sourceCode, origin.arguments[1]));
-            const sql =
-                obtained ||
-                (asserted &&
-                    [receiver, origin].some((candidate) => {
-                        const binding = candidate?.type === 'Identifier' ? Scopes.resolve(sourceCode, candidate) : undefined;
-                        const definition = Scopes.definition(binding);
-                        const callback = definition?.type === 'Parameter' && Nodes.isCallable(definition.node) && definition.node.params[0] === definition.name ? definition.node : undefined;
-                        const use = callback?.parent.type === 'CallExpression' && callback.parent.arguments[0] === callback ? callback.parent.callee : undefined;
-                        const annotation = definition?.name.typeAnnotation?.typeAnnotation;
-                        const name = annotation?.type === 'TSTypeReference' ? annotation.typeName : undefined;
-                        const qualifier = name?.type === 'TSQualifiedName' ? name.left : undefined;
-                        const local = qualifier?.type === 'TSQualifiedName' ? qualifier.left : qualifier;
-                        const specifier = local === undefined ? undefined : Scopes.definition(Scopes.resolve(sourceCode, local))?.node;
-                        const imported = specifier?.type === 'ImportSpecifier' && qualifier?.type === 'Identifier' && specifier.imported.type === 'Identifier' ? specifier.imported.name : undefined;
-                        const namespace = specifier?.type === 'ImportNamespaceSpecifier' && qualifier?.type === 'TSQualifiedName' ? qualifier.right.name : undefined;
-                        const owner = specifier?.parent?.type === 'ImportDeclaration' && specifier.parent.source.value === 'effect/sql' ? (imported ?? namespace) : undefined;
-                        const type = name?.type === 'TSQualifiedName' ? name.right.name : undefined;
-                        const typed = (owner === 'SqlClient' && (type === 'SqlClient' || type === 'Base')) || (owner === 'Statement' && type === 'Constructor');
-                        const service = use?.type === 'MemberExpression' && Nodes.key(use) === 'use' && client(sourceCode, use.object);
-                        return (typed || service) && binding !== undefined && !binding.references.some((reference) => !reference.init && reference.isWrite());
-                    }));
-            return sql ? [{ node, messageId: 'asserted' }] : [];
+            const template = parent.type === 'TaggedTemplateExpression' ? parent.tag : undefined;
+            const value = parent.type === 'TSInstantiationExpression' ? parent.expression : undefined;
+            const callee = call ?? template ?? value;
+            const shape = row?.type === 'TSTypeLiteral' && row.members.length === 1 ? row.members[0] : undefined;
+            const open = shape?.type === 'TSIndexSignature' && shape.parameters[0]?.typeAnnotation.typeAnnotation.type === 'TSStringKeyword' && shape.typeAnnotation.typeAnnotation.type === 'TSUnknownKeyword';
+            const asserted = callee !== undefined && row !== undefined && row.type !== 'TSObjectKeyword' && (row.type !== 'TSTypeLiteral' || row.members.length > 0) && !open;
+            const [source, owner, name] = asserted ? qualified(sourceCode, row) : [];
+            const defaultRow = source === SQL && owner === 'SqlConnection' && name === 'Row';
+            const origin = Scopes.origin(sourceCode, asserted && !defaultRow ? callee : undefined);
+            const input = origin?.type === 'MemberExpression' && Nodes.key(origin) === 'unsafe' ? origin.object : callee;
+            return origin !== undefined && ((Members.of(sourceCode, origin)?.source === SQL && Members.is(sourceCode, origin, STATEMENT)) || receiver(sourceCode, input)) ? [{ node, messageId: 'asserted' }] : [];
         },
     },
 });

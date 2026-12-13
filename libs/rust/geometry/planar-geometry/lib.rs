@@ -346,7 +346,6 @@ where
     let (bodies, holes): (Vec<_>, Vec<_>) = loops.into_iter().partition_map(convert::identity);
     let ((body_subjects, bodies), (hole_subjects, holes)): ((Vec<_>, Vec<_>), (Vec<_>, Vec<_>)) = (bodies.into_iter().unzip(), holes.into_iter().unzip());
     let shape = oriented(bodies, holes);
-    let subjects = iter::chain(body_subjects, hole_subjects).collect_vec();
     let (pos_equal_eps, plines_index) = (tolerance.get(), &shape.plines_index);
     let remains = |left: &IndexedPolyline<f64>, right: &IndexedPolyline<f64>, operation: BooleanOp| {
         let BooleanResult { pos_plines: kept, neg_plines: carved, .. } =
@@ -379,7 +378,8 @@ where
     let containers = contained.into_iter().into_group_map();
     let area = |index: &usize| boundary(&shape, *index).polyline.area().abs();
     let solid = shape.ccw_plines.len();
-    let enclosure = subjects.iter().enumerate().flat_map(|(index, (_, owner))| {
+    let subjects = iter::chain(&body_subjects, &hole_subjects).enumerate();
+    let enclosure = subjects.clone().flat_map(|(index, (_, owner))| {
         let outer = containers.get(&index).map_or(&[][..], Vec::as_slice);
         let body = index < solid;
         let depth = outer
@@ -396,12 +396,15 @@ where
             (false, false) => [Some((index, Defect::Overlapping)), outer.iter().min_by(|left, right| area(left).total_cmp(&area(right))).map(|outer| (*outer, Defect::Overlapping))],
         }
     });
-    let defects =
-        enclosure.flatten().chain(overlapping.into_iter().flatten().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| (subjects[index].0, defect));
+    let defects = enclosure.flatten().chain(overlapping.into_iter().flatten().map(|index| (index, Defect::Overlapping))).unique_by(|(index, _)| *index).map(|(index, defect)| {
+        let boundary = body_subjects.len();
+        (if index < boundary { body_subjects[index].0 } else { hole_subjects[index - boundary].0 }, defect)
+    });
     match iter::chain(refused, defects).sorted_by_key(|(subject, _)| *subject).dedup().try_into_nonempty_iter().map(NonEmptyIterator::collect::<NEVec<_>>) {
         Some(defects) => Err(defects),
-        None => (solid..subjects.len())
-            .map(|hole| {
+        None => subjects
+            .skip(solid)
+            .map(|(hole, &(subject, _))| {
                 containers
                     .get(&hole)
                     .into_iter()
@@ -409,7 +412,7 @@ where
                     .filter(|&&body| body < solid)
                     .min_by(|left, right| area(left).total_cmp(&area(right)))
                     .copied()
-                    .ok_or_else(|| NEVec::new((subjects[hole].0, Defect::Unenclosed)))
+                    .ok_or_else(|| NEVec::new((subject, Defect::Unenclosed)))
             })
             .collect::<Result<Vec<_>, _>>()
             .map(|owners| Region { shape, owners }),

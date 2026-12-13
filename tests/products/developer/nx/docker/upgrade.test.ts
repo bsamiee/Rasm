@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import docker from '@rasm/nx-docker';
-import { upgrade } from '@rasm/nx-docker/executors/upgrade/executor';
+import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing/nx/workspace';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -27,7 +27,7 @@ const test = it
         const {
             commands: [step],
         } = Schema.decodeUnknownSync(Upgrade)(task.graph.nodes[task.project]?.data.targets?.[task.target]?.options);
-        return upgrade({ ...step.options, ...overrides }, workspace.context(task));
+        return upgradeImages({ ...step.options, ...overrides }, workspace.context(task));
     });
 
 describe('docker upgrade', () => {

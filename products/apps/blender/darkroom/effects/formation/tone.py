@@ -14,13 +14,13 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import httpx2
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Answer, Call, Done, Empty, Operator
 from rasm.blender.data import Identity, Key, Value
-from rasm.blender.nodes import composed, directed, Expr, functions, grouped, Interface, InterfacePanel, inverted, item_key, math, matrix, mixed, RESULT, Socket, StockInput, vector, where, xyz
+from rasm.blender.nodes import composed, Expr, functions, grouped, Interface, InterfacePanel, inverted, item_key, math, matrix, mixed, RESULT, Socket, StockInput, transformed, vector, where, xyz
 from rasm.blender.render import (
     AXES,
     captured,
@@ -60,7 +60,7 @@ _SCENE_WHITE: Final[InterfacePanel] = InterfacePanel.of(
     description="Manual white in stops from 1.0, read from frame when off",
 )
 _WHITE_STOPS: Final = _SCENE_WHITE.inputs[0]
-_DRAGO_WHITE: Final = float(np.log2(100.0))
+_DRAGO_WHITE: Final = float(numpy.log2(100.0))
 _TONY: Final = "TonyMcMapface Base"
 _TONY_FOLDER: Final = Path("tony-mc-mapface")
 _TONY_CONFIG: Final = Path("OCIO/config.ocio")
@@ -123,18 +123,18 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies the live per-channel curve between rendering primaries inset and rotated within the base gamut."""
 
-        def body(basis: npt.NDArray[np.float64]) -> Outcome[Expr]:
+        def body(basis: NDArray[numpy.float64]) -> Outcome[Expr]:
             normalized = basis / basis[1].sum()
             white_xyz = normalized.sum(axis=1)
             white = white_xyz[:2] / white_xyz.sum()
             offsets = (basis / basis.sum(axis=0))[:2].T - white
-            edges = np.roll(offsets, -1, axis=0) - offsets
+            edges = numpy.roll(offsets, -1, axis=0) - offsets
             normals, spans = edges[:, ::-1] * (1.0, -1.0), offsets[:, 0] * edges[:, 1] - offsets[:, 1] * edges[:, 0]
-            angles = np.sort(np.arctan2(offsets[:, 1], offsets[:, 0]))
-            limit = float((np.pi - np.diff(np.append(angles, angles[0] + 2.0 * np.pi)).max()) / 2.0)
+            angles = numpy.sort(numpy.arctan2(offsets[:, 1], offsets[:, 0]))
+            limit = float((numpy.pi - numpy.diff(numpy.append(angles, angles[0] + 2.0 * numpy.pi)).max()) / 2.0)
             planar = (*map(float, white), 0.0)
 
-            def primary(offset: npt.NDArray[np.float64], panel: InterfacePanel) -> tuple[Expr, Expr]:
+            def primary(offset: NDArray[numpy.float64], panel: InterfacePanel) -> tuple[Expr, Expr]:
                 inset, rotation = panel.inputs
                 turned = Expr(
                     kind=bpy.types.ShaderNodeVectorRotate,
@@ -150,9 +150,9 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
 
             insets, outsets = zip(*map(primary, offsets, _APPLICATION.panels))
             triple = tuple(map(float, white_xyz))
-            to_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in np.ndenumerate(normalized)})
-            from_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in np.ndenumerate(np.linalg.inv(normalized))})
-            rendering = directed(nonnegative(shell.color), composed(from_xyz, spanned(insets, triple)))
+            to_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(normalized)})
+            from_xyz = matrix({(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(numpy.linalg.inv(normalized))})
+            rendering = transformed(nonnegative(shell.color), composed(from_xyz, spanned(insets, triple)), kind=bpy.types.FunctionNodeTransformDirection)
             shaped = shell.menu(
                 _CURVE,
                 cases={
@@ -166,7 +166,7 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
                     for group, panel in _CASES
                 },
             )
-            return Ok(directed(preserved(rendering, shaped, shell.input(_PRESERVE_HUE)), composed(inverted(spanned(outsets, triple)), to_xyz)))
+            return Ok(transformed(preserved(rendering, shaped, shell.input(_PRESERVE_HUE)), composed(inverted(spanned(outsets, triple)), to_xyz), kind=bpy.types.FunctionNodeTransformDirection))
 
         return rendering_basis(shell.config, self.space).bind(body)
 
@@ -383,10 +383,10 @@ def logarithmic(
     def natural(operand: Expr | float) -> Expr:
         lifted = operand + 1.0
         delta = lifted - 1.0
-        return where(delta > 0.0, math("LOGARITHM", lifted, np.e) * (operand / delta), operand)
+        return where(delta > 0.0, math("LOGARITHM", lifted, numpy.e) * (operand / delta), operand)
 
     base = math("MULTIPLY_ADD", (clipped / white) ** math("LOGARITHM", bias, 0.5), 8.0, 2.0)
-    return natural(clipped) / (natural(white) / float(np.log(10.0)) * math("LOGARITHM", base, np.e)) * display_white
+    return natural(clipped) / (natural(white) / float(numpy.log(10.0)) * math("LOGARITHM", base, numpy.e)) * display_white
 
 
 @grouped(kind=bpy.types.CompositorNodeTree)
@@ -438,7 +438,7 @@ def _white(stops: Value, /, *, toggle: bool) -> InterfacePanel:
 # --- [WHITE]
 
 
-def _measured(config: PyOpenColorIO.Config, plane: npt.NDArray[np.float32]) -> Outcome[float]:
+def _measured(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32]) -> Outcome[float]:
     """Returns the scene white in stops from 1.0 read from covered scene-linear pixels, refusing a frame with no finite white."""
     refused = partial(Fault.of, Reason.OUTSIDE, "White metering", member="covered pixels holding finite luminance")
     return (
@@ -522,7 +522,7 @@ tone_curve: Final = CompositorEffect(
     record=ToneCurve, interface=Interface(inputs=(_CURVE,), panels=(*(panel for _, panel in _CASES), _APPLICATION)), mix=Mix.STRAIGHT, pointwise=True, registers=(_METER,)
 )
 hable: Final = CompositorEffect(
-    record=Hable, interface=Interface(inputs=(_A, _B, _C, _D, _E, _F), panels=(_white(float(np.log2(11.2)), toggle=True),)), mix=Mix.STRAIGHT, pointwise=True, registers=(_METER,)
+    record=Hable, interface=Interface(inputs=(_A, _B, _C, _D, _E, _F), panels=(_white(float(numpy.log2(11.2)), toggle=True),)), mix=Mix.STRAIGHT, pointwise=True, registers=(_METER,)
 )
 neutral: Final = CompositorEffect(record=Neutral, mix=Mix.STRAIGHT, pointwise=True)
 photoreceptor: Final = CompositorEffect(record=Photoreceptor, interface=Interface(inputs=_ADAPTATION), mix=Mix.RESULT)

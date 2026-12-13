@@ -10,7 +10,6 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
-using Rasm.Rhino;
 
 namespace Rasm.Grasshopper.Doc;
 
@@ -30,34 +29,34 @@ public static class DocumentEdits {
     ];
 
     public static IO<T> Commit<T>(Document document, VerbNoun name, Func<ActionList, IO<T>> body)
-        => IO.env.Bind(environment => (from actions in IO.lift(static () => ActionList.Empty)
-                                       let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
-                                           close(record);
-                                           document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
-                                               CreateObjectAction => AutoSaveReason.ObjectAdded,
-                                               DeleteObjectAction => AutoSaveReason.ObjectRemoved,
-                                               ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
-                                               ConnectAction => AutoSaveReason.WireAdded,
-                                               DisconnectAction => AutoSaveReason.WireRemoved,
-                                               PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
-                                               ObjectActivityAction => AutoSaveReason.ObjectEnabled,
-                                               ParameterModifierAction => AutoSaveReason.ModifiersChanged,
-                                               ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
-                                               _ => AutoSaveReason.ObjectChanged,
-                                           }));
-                                           AutoResponse(document.Undo, record.Response);
-                                       })))
-                                       from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(error =>
-                                           closed(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
-                                       from committed in closed(record => {
-                                           document.Undo.Do(record);
-                                           toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
-                                               .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
-                                                   s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
-                                                   Modified(target, entry.Value);
-                                               }));
-                                       })
-                                       select value).Uninterruptible());
+        => IO.env.Bind(IO<T> (EnvIO environment) => (from actions in IO.lift(static () => ActionList.Empty)
+                                                     let closed = fun((Action<Record> close) => IO.lift(() => Optional(actions.ToRecord(name)).Iter(record => {
+                                                         close(record);
+                                                         document.File.AutoSave(toSeq(actions.Actions).Fold(AutoSaveReason.Unspecified, static (reason, action) => reason | action switch {
+                                                             CreateObjectAction => AutoSaveReason.ObjectAdded,
+                                                             DeleteObjectAction => AutoSaveReason.ObjectRemoved,
+                                                             ReplaceObjectAction => AutoSaveReason.ObjectAdded | AutoSaveReason.ObjectRemoved,
+                                                             ConnectAction => AutoSaveReason.WireAdded,
+                                                             DisconnectAction => AutoSaveReason.WireRemoved,
+                                                             PinAttachAction or PinDetachAction => AutoSaveReason.PinChanged,
+                                                             ObjectActivityAction => AutoSaveReason.ObjectEnabled,
+                                                             ParameterModifierAction => AutoSaveReason.ModifiersChanged,
+                                                             ExpressionEnabledAction or ExpressionTextAction => AutoSaveReason.ExpressionChanged,
+                                                             _ => AutoSaveReason.ObjectChanged,
+                                                         }));
+                                                         AutoResponse(document.Undo, record.Response);
+                                                     })))
+                                                     from value in IO.lift(() => body(actions)).Flatten().Scoped(environment).Catch(IO<T> (Error error) =>
+                                                                                     closed(record => record.Undo(document)).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
+                                                     from committed in closed(record => {
+                                                         document.Undo.Do(record);
+                                                         toSeq(actions.Actions.OfType<ObjectAction>().AggregateBy(static action => action.Id, Effects.None, static (held, action) => held | action.Response))
+                                                             .Iter(entry => Optional(document.Objects.Find(entry.Key)).Iter(target => {
+                                                                 s_responses.Filter(row => entry.Value.HasFlag(row.Flag)).Iter(row => row.Apply(target));
+                                                                 Modified(target, entry.Value);
+                                                             }));
+                                                     })
+                                                     select value).Uninterruptible());
 
     public static IO<Unit> Assign<T>(Parameter<T> parameter, Tree<T> data, VerbNoun name)
         => Located(parameter).Bind(document => Commit(document, name, actions => IO.lift(() => {
@@ -103,7 +102,7 @@ public static class DocumentEdits {
                Source: atSource == int.MaxValue && held.Source >= 0 ? held.Source : int.Clamp(atSource, 0, source.Outputs.Count - (held.Source >= 0 ? 1 : 0)),
                Target: atTarget == int.MaxValue && held.Target >= 0 ? held.Target : int.Clamp(atTarget, 0, target.Inputs.Count - (held.Target >= 0 ? 1 : 0)))
            from wired in when(!whole || held != order,
-               when(whole, Products.Accepted(() => Connections.Disconnect(source, target, actions))).As()
+               when(whole, IO.lift(() => actions.Add(new DisconnectAction(source, target)))).As()
                >> Products.Accepted(() => Connections.Connect(source, target, order.Source, order.Target, actions))).As()
            select unit;
 

@@ -6,15 +6,15 @@ from typing import Final, Literal, Self
 import bpy
 from expression import Option, Some
 import msgspec
-import numpy as np
+import numpy
 import OpenImageIO
 
 from rasm.imaging.geometry.frames import Homography
 
 from ...data._lifecycle.identity import Key
 from ...data._rna.descriptors import Value
-from ...nodes._desired import MenuItem, MenuItems
-from ...nodes._graphs import cell, composed, directed, Expr, inverted, math, matrix, menu, projected, Scalar, switched, Term, transform, transformed, vector, where, xyz
+from ...nodes._desired import End, MenuItem, MenuItems
+from ...nodes._graphs import cell, composed, Expr, inverted, math, matrix, menu, Scalar, switched, Term, transform, transformed, vector, where, xyz
 from ...nodes._interfaces import Socket
 from .colors import AXES, with_alpha
 
@@ -168,7 +168,8 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         horizontal, vertical = matrix({(1, 2): math("TANGENT", skew_x)}), matrix({(2, 1): math("TANGENT", skew_y)})
         turn = transform("Rotation", Expr(kind=bpy.types.FunctionNodeEulerToRotation, inputs=(("Euler", xyz(z=rotation)),), socket="Rotation"))
         linear = composed(turn, composed(vertical, composed(horizontal, transform("Scale", xyz(scale_x, scale_y, 1.0)))))
-        return composed(transform("Translation", vector("SUBTRACT", vector("MULTIPLY_ADD", position, self.extent, pivot_point), directed(pivot_point, linear))), linear)
+        shift = vector("SUBTRACT", vector("MULTIPLY_ADD", position, self.extent, pivot_point), transformed(pivot_point, linear, kind=bpy.types.FunctionNodeTransformDirection))
+        return composed(transform("Translation", shift), linear)
 
     def placed(self, source: Scalar, forward: Expr) -> Expr:
         """Places the displayed rectangle through rotate, scale, rotate, and translate nodes of the matrix's singular value decomposition, keeping deferred bounds.
@@ -222,7 +223,7 @@ def shorter(extent: Expr) -> Expr:
 
 def pin_rows(homography: Option[Homography]) -> dict[Key, Value]:
     """Returns the `PIN_ROWS` values of the homography taking the unit plane onto an image quad, the identity rows without one."""
-    rows = homography.map(lambda found: found.matrix).default_with(lambda: np.eye(3)).tolist()
+    rows = homography.map(lambda found: found.matrix).default_with(lambda: numpy.eye(3)).tolist()
     return {socket.key: tuple(row) for socket, row in zip(PIN_ROWS, rows, strict=True)}
 
 
@@ -241,7 +242,7 @@ def pinned(fraction: Expr, rows: tuple[Expr, Expr, Expr], *, forward: bool) -> E
     mapping = homography if forward else inverted(homography)
     planar = vector("MULTIPLY", fraction, (1.0, 1.0, 0.0))
     front = vector("DOT_PRODUCT", xyz(cell(mapping, 4, 1), cell(mapping, 4, 2), cell(mapping, 4, 4)), vector("ADD", planar, (0.0, 0.0, 1.0))) > 0.0
-    position = where(front, projected(planar, mapping), (0.0, 0.0, 0.0))
+    position = where(front, transformed(planar, mapping, kind=bpy.types.FunctionNodeProjectPoint), (0.0, 0.0, 0.0))
     return vector("MULTIPLY_ADD", (0.0, 0.0, 1.0), fraction["Z"] * front, position)
 
 
@@ -305,17 +306,17 @@ def extended(source: Scalar, uv: Expr, borders: Border | Scalar | tuple[Border |
         mirrored = math("PINGPONG", coordinate, 1.0)
         edge = math("MULTIPLY_ADD", math("MINIMUM", coordinate, 1.0 - coordinate), sides[name], 0.5, clamp=True)
         match choice:
-            case Border.MIRROR:
-                return mirrored, 1.0, native[choice]
-            case Border.BLACK:
-                return coordinate, edge, native[choice]
-            case Border():
-                return coordinate, 1.0, native[choice]
+            case Border() as border:
+                return (mirrored if border is Border.MIRROR else coordinate), (edge if border is Border.BLACK else 1.0), native[border]
             case mode:
                 return switched(mode.at(MenuItem.of(Border.MIRROR).name), coordinate, mirrored), switched(mode.at(MenuItem.of(Border.BLACK).name), 1.0, edge), mode
 
-    across, up = (switch(borders[0]), switch(borders[1])) if isinstance(borders, tuple) else (switch(borders),) * 2
-    (x, x_coverage, x_extension), (y, y_coverage, y_extension) = axis("X", across), axis("Y", up)
+    match borders:
+        case Border() | Expr() | End() | float() | int() as border:
+            horizontal = vertical = switch(border)
+        case across, up:
+            horizontal, vertical = switch(across), switch(up)
+    (x, x_coverage, x_extension), (y, y_coverage, y_extension) = axis("X", horizontal), axis("Y", vertical)
     image, coverage = uv_mapped(source, xyz(x, y, uv["Z"]), interpolation=interpolation, extension=(x_extension, y_extension)), x_coverage * y_coverage
     return with_alpha(image, coverage, masked=True) if clipped and isinstance(coverage, Expr) else image
 

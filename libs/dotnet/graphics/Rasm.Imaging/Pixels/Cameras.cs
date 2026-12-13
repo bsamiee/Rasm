@@ -1,8 +1,10 @@
 using System.Numerics;
+using System.Numerics.Tensors;
 using MathNet.Numerics;
-using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;
+
+using UnitsNet;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -51,7 +53,7 @@ public sealed partial class LensDistortion {
         => TryCreate(k1, k2, p1, p2, k3, out LensDistortion? lens, out Fault<ImagingReason>? fault) ? lens : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref double k1, ref double k2, ref double p1, ref double p2, ref double k3)
-        => validationError = Seq(k1, k2, p1, p2, k3).ForAll(static coefficient => float.IsFinite((float)coefficient)) ? null : Fault.Of(ImagingReason.Range, (k1, k2, p1, p2, k3));
+        => validationError = TensorPrimitives.IsFiniteAll([(float)k1, (float)k2, (float)p1, (float)p2, (float)k3]) ? null : Fault.Of(ImagingReason.Range, (k1, k2, p1, p2, k3));
 }
 
 public sealed record Camera(Matrix4x4 ViewToWorld, Projection Lens, Option<LensFocus> Focus) {

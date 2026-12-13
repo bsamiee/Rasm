@@ -41,12 +41,17 @@ internal sealed class CallGraph(ControlFlow flow, Func<ISymbol, ImmutableArray<I
             static operation => operation is ILocalFunctionOperation or IAnonymousFunctionOperation ? ([], []) : (operation.ChildOperations, [operation]),
             depthFirst: true, token)]);
 
-    internal IEnumerable<IMethodSymbol> Invoked(IInvocationOperation call)
-        => call is { TargetMethod.MethodKind: MethodKind.DelegateInvoke, Instance: { } instance }
-            ? Delegates(instance)
-            : Sourced(call.TargetMethod) && (!call.IsVirtual || call.TargetMethod.IsSealed || call.TargetMethod.ContainingType.IsSealed)
-                ? [call.TargetMethod.OriginalDefinition]
-                : [];
+    internal IEnumerable<IMethodSymbol> Invoked(IOperation operation)
+        => operation switch {
+            IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, Instance: { } instance } => Delegates(instance),
+            IInvocationOperation call when Sourced(call.TargetMethod) && (!call.IsVirtual || call.TargetMethod.IsSealed || call.TargetMethod.ContainingType.IsSealed)
+                => [call.TargetMethod.OriginalDefinition],
+            IPropertyReferenceOperation { Property.GetMethod: { } getter } property when Sourced(getter)
+                && ((!getter.IsVirtual && !getter.IsOverride && !getter.IsAbstract) || getter.IsSealed || getter.ContainingType.IsSealed)
+                && (Consumer(property) is not ISimpleAssignmentOperation assignment || assignment.Target != property)
+                => [getter.OriginalDefinition],
+            _ => [],
+        };
 
     internal IEnumerable<IMethodSymbol> Delegates(IOperation value)
         => flow.Targets(ControlFlow.At(value), token).OfType<IMethodSymbol>();

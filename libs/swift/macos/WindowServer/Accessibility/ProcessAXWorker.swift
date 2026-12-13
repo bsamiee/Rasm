@@ -11,6 +11,7 @@ internal import Foundation
 internal import OrderedCollections
 package import Processes
 internal import Synchronization
+internal import System
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from functools import cache, partial
 from itertools import islice
-from typing import overload
+from typing import overload, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
@@ -71,12 +71,12 @@ def parsed_path(text: str) -> Outcome[RnaPath]:
         node = inner
 
 
-def defined(struct: Native | type[Struct]) -> Option[bpy.types.Struct]:
+def defined(struct: object) -> Option[bpy.types.Struct]:
     """Returns the RNA definition a live struct, collection, or struct type holds, Nothing for a collection declaring no members (`CurveMapping.curves`)."""
     return option.of_optional(try_downcast(bpy.types.Struct, getattr(struct, "bl_rna", None)))
 
 
-def rna_definition(struct: Native | type[Struct]) -> bpy.types.Struct:
+def rna_definition(struct: object) -> bpy.types.Struct:
     """Returns the RNA definition of a live struct, a collection holding its own definition, or a struct type, `TypeError` for a collection declaring no members (`CurveMapping.curves`)."""
     match defined(struct):
         case Some(held):
@@ -85,7 +85,7 @@ def rna_definition(struct: Native | type[Struct]) -> bpy.types.Struct:
             raise TypeError(struct)
 
 
-def id_path(struct: Struct) -> Option[RnaPath]:
+def id_path(struct: Native) -> Option[RnaPath]:
     """Returns path from ID to struct, empty for ID itself.
 
     Structs whose type builds no RNA path (`CurveMapping`, `Stereo3dFormat`) take their path through the ancestor they were reached from.
@@ -93,6 +93,8 @@ def id_path(struct: Struct) -> Option[RnaPath]:
     match struct:
         case bpy.types.ID():
             return Some(())
+        case bpy.types.bpy_prop_collection():
+            return NOTHING
         case _:
             return (
                 catch(struct.path_from_id, exception=ValueError)()
@@ -107,10 +109,17 @@ def id_data[K: bpy.types.ID](kind: type[K], struct: Struct, /) -> Option[K]:
     return Some(owner) if isinstance(owner := struct.id_data, kind) else NOTHING
 
 
-def context_path(owner: Struct, name: str = "", /) -> Option[str]:
+def is_collection(owner: Native | None, /) -> "TypeIs[bpy.types.bpy_prop_collection[Struct]]":
+    """Distinguishes a live RNA collection from a struct without losing the item type."""
+    return isinstance(owner, bpy.types.bpy_prop_collection)
+
+
+def context_path(owner: Native, name: str = "", /) -> Option[str]:
     """Returns the context data path of an owner, or of its member under name, through `blend_data` or preferences, Nothing for other data or a partial host path."""
     return (
-        catch(owner.path_from_module, exception=ValueError)(name)
+        NOTHING
+        if is_collection(owner)
+        else catch(owner.path_from_module, exception=ValueError)(name)
         .to_option()
         .filter(lambda path: " ... " not in path)
         .filter(lambda path: path.startswith(("bpy.data.", "bpy.context.")))
@@ -139,7 +148,7 @@ def struct_at(root: Native, path: RnaPath, kind: type[object] = object) -> Optio
             ),
             1,
         )
-        if isinstance(root, bpy.types.bpy_prop_collection)
+        if is_collection(root)
         else ((root, ()),)
     )
     for holder, prefix in starts:
@@ -244,6 +253,7 @@ __all__ = [
     "definition_at",
     "id_data",
     "id_path",
+    "is_collection",
     "parsed_path",
     "preferred",
     "rna",

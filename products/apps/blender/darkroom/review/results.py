@@ -10,8 +10,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.commands import Chord, Keymap, Placement
@@ -70,10 +70,10 @@ class _Frames(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     source: ImageFile
     encoding: Outcome[Option[PyOpenColorIO.Processor]]
     view: DisplayView
-    codes: Outcome[Option[npt.NDArray[np.uint8 | np.uint16]]]
+    codes: Outcome[Option[NDArray[numpy.uint8 | numpy.uint16]]]
 
     @cached_property
-    def chart(self) -> Callable[[Metrics, str, Callable[[Metrics, PyOpenColorIO.Config, npt.NDArray[np.float32], DisplayView], Outcome[Chart]]], Outcome[Chart]]:
+    def chart(self) -> Callable[[Metrics, str, Callable[[Metrics, PyOpenColorIO.Config, NDArray[numpy.float32], DisplayView], Outcome[Chart]]], Outcome[Chart]]:
         """Charts and native batches owned by this frame's lifetime."""
         linear = lru_cache(maxsize=1)(
             lambda _config_id: self.encoding.bind(lambda source: converted_image(PyOpenColorIO.GetCurrentConfig(), PyOpenColorIO.ROLE_SCENE_LINEAR, self.source, source=source))
@@ -84,10 +84,10 @@ class _Frames(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def textures(self) -> Outcome[tuple[Callable[[], Outcome[gpu.types.GPUTexture]], ...]]:
         """Uploads each clipping mask when drawing first selects it."""
 
-        def uploaded(read: Callable[[], npt.NDArray[np.bool]]) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
-            return cache(lambda: coverage(read().astype(np.float32)))
+        def uploaded(channels: NDArray[numpy.bool]) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
+            return cache(lambda: coverage(numpy.any(channels, axis=-1).astype(numpy.float32)))
 
-        return self.codes.map(lambda codes: codes.map(Clipping.of).map(lambda clip: tuple(map(uploaded, (lambda: clip.low, lambda: clip.high)))).default_value(()))
+        return self.codes.map(lambda codes: codes.map(Clipping.of).map(lambda clip: (uploaded(clip.low_channels), uploaded(clip.high_channels))).default_value(()))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -139,7 +139,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [CHARTS]
 
-    def charted(self, identity: Identity, on: Callable[[Charted], bool], chart: Callable[[Metrics, PyOpenColorIO.Config, npt.NDArray[np.float32], DisplayView], Outcome[Chart]]) -> DrawingPart[Chart]:
+    def charted(self, identity: Identity, on: Callable[[Charted], bool], chart: Callable[[Metrics, PyOpenColorIO.Config, NDArray[numpy.float32], DisplayView], Outcome[Chart]]) -> DrawingPart[Chart]:
         """Reads a chart of the shown last render while its switch is on."""
         return DrawingPart(
             drawn=Chart.drawn,

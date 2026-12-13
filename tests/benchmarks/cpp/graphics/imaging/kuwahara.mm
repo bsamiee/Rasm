@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <ranges>
+#include <variant>
 #include <vector>
 
 #include "cases.hpp"
@@ -20,7 +21,6 @@ using test::metal::Compute_error;
 using test::metal::Compute_harness;
 using test::metal::Dispatch;
 using test::metal::Gpu_interval;
-using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -63,17 +63,15 @@ constexpr std::array<float, 18> scharr_gradients{
             .transform([&](const auto& held) {
                 const auto& [settings, output, first_means, second_means, first_squares, second_squares] = held;
                 const auto frame = [&](id<MTLTexture> means, id<MTLTexture> squares) {
-                    return std::vector<Step>{
-                        Dispatch{
-                            .entry = "kuwahara_quadrants",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = settings}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = means}, {.index = 2, .texture = squares}},
-                        },
+                    return Dispatch{
+                        .entry = "kuwahara_quadrants",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = settings}},
+                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = means}, {.index = 2, .texture = squares}},
                     };
                 };
                 return Workload{
-                    .frames = {frame(first_means, first_squares), frame(second_means, second_squares)},
+                    .frames = {{frame(first_means, first_squares)}, {frame(second_means, second_squares)}},
                     .output = output,
                     .bytes = extent.pixels() * texel_bytes * 3U,
                     .complexity = extent.pixels(),
@@ -97,28 +95,26 @@ constexpr std::array<float, 18> scharr_gradients{
             .and_then([&](const auto& held) -> std::expected<Workload, Compute_error> {
                 const auto& [settings, origin, window, gradients, output, first_structure, second_structure, first, second] = held;
                 const auto tensor = [&](id<MTLTexture> source, id<MTLTexture> structure) {
-                    return Step{Dispatch{
+                    return Dispatch{
                         .entry = "convolution_tensor_tiled",
                         .grid = extent.size(),
                         .buffers = {{.index = 0, .buffer = window}, {.index = 1, .buffer = origin}, {.index = 2, .buffer = gradients}},
                         .textures = {{.index = 0, .texture = structure}, {.index = 1, .texture = source}},
                         .threadgroup = tile_group,
-                    }};
-                };
-                const auto frame = [&](id<MTLTexture> source, id<MTLTexture> structure) {
-                    return std::vector<Step>{
-                        Dispatch{
-                            .entry = "kuwahara_sectors",
-                            .grid = extent.size(),
-                            .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
-                            .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
-                        },
                     };
                 };
-                const std::array structures{tensor(first, first_structure), tensor(second, second_structure)};
+                const auto frame = [&](id<MTLTexture> source, id<MTLTexture> structure) {
+                    return Dispatch{
+                        .entry = "kuwahara_sectors",
+                        .grid = extent.size(),
+                        .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = origin}},
+                        .textures = {{.index = 0, .texture = output}, {.index = 1, .texture = source}, {.index = 2, .texture = structure}},
+                    };
+                };
+                const std::array<std::variant<Dispatch, test::metal::Fill, test::metal::Copy>, 2> structures{tensor(first, first_structure), tensor(second, second_structure)};
                 return harness.run(structures).transform([&](Gpu_interval) {
                     return Workload{
-                        .frames = {frame(first, first_structure), frame(second, second_structure)},
+                        .frames = {{frame(first, first_structure)}, {frame(second, second_structure)}},
                         .output = output,
                         .bytes = extent.pixels() * texel_bytes * 3U,
                         .complexity = extent.pixels(),

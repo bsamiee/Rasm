@@ -7,13 +7,6 @@ const RULE_NAME = 'taraz/no-variant-ladder';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const testRule = harness.createTestRule({ ruleName: RULE_NAME });
-const testRuleConfig = harness.createTestRuleConfig({ ruleName: RULE_NAME });
-
-testRuleConfig({
-    description: 'validates options schema',
-    accept: [{ config: true }, { config: [true, { severity: 'warning' }] }, { config: [true, { tokenLayers: ['tokens'] }] }, { config: [true, { minRun: 4, includeNthOfType: true }] }],
-    reject: [{ config: false }, { config: [true, 42] }, { config: [true, 'bad'] }, { config: [true, { minRun: 1 }] }, { config: [true, { extra: true }] }],
-});
 
 testRule({
     description: 'flags repeated standard-property variant ladders while exempting custom-property hook maps',

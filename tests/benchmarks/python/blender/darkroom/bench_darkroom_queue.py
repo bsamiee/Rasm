@@ -13,7 +13,7 @@ import bpy
 from expression import NOTHING, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
+import numpy
 import pytest
 
 from rasm.blender.render import Dispatcher, Sent
@@ -121,8 +121,8 @@ def test_queue_pipeline(
     render_log = darkroom.identity.reports.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
     logged = catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0)
     expected = tuple(range(1, frames + 1))
-    levels = np.asarray(ramp[1:-1], dtype=np.float32) * 2**_EXPOSURE
-    interior = np.stack((levels, levels, levels, np.ones_like(levels)), axis=-1)
+    levels = numpy.asarray(ramp[1:-1], dtype=numpy.float32) * 2**_EXPOSURE
+    interior = numpy.stack((levels, levels, levels, numpy.ones_like(levels)), axis=-1)
     digests: list[str] = []
 
     supervised = partial(supervision.Run, target=supervision.LocalMachine(retries=0, sampled=False))
@@ -169,10 +169,10 @@ def test_queue_pipeline(
             assert progress.ending is jobs.Ending.SUCCEEDED, (folder / "supervisor.log").read_text(encoding="utf-8", errors="replace")
             assert not progress.pending
             assert tuple((mark.job, mark.frame) for mark in progress.marks) == sent.queue.steps
-            written = np.stack(tuple(map(read_exr, sorted((folder / "composite" / Path(temporal.file).stem).glob("*.exr")))))
+            written = numpy.stack(tuple(map(read_exr, sorted((folder / "composite" / Path(temporal.file).stem).glob("*.exr")))))
             assert written.shape == (frames, height, width, 4)
-            np.testing.assert_allclose(written[:, 0, 0], np.zeros((frames, 4)), rtol=0.0, atol=0.004)
-            np.testing.assert_allclose(written[1:-1, height // 2, width // 2], interior, rtol=0.0, atol=0.004)
+            numpy.testing.assert_allclose(written[:, 0, 0], numpy.zeros((frames, 4)), rtol=0.0, atol=0.004)
+            numpy.testing.assert_allclose(written[1:-1, height // 2, width // 2], interior, rtol=0.0, atol=0.004)
             digests.append(digest_array(written))
         finally:
             released()

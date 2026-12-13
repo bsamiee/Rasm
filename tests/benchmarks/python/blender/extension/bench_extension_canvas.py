@@ -5,8 +5,8 @@ import math
 
 import bpy
 from expression import Ok, Some
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.ui import AreaQuery, Canvas, captured, draw_handler, Drawing, DrawingPart, FontStyle, Overlay, Rect
@@ -41,7 +41,7 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceView3D)
     space.overlay.show_overlays = False
-    planes: list[npt.NDArray[np.float32]] = []
+    planes: list[NDArray[numpy.float32]] = []
 
     def capture() -> None:
         if bpy.context.region == region:
@@ -64,7 +64,7 @@ def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump,
     sampled()
     blank, drawn = planes
     assert drawn.shape == blank.shape
-    assert not np.array_equal(drawn, blank)
+    assert not numpy.array_equal(drawn, blank)
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_array(drawn)
 

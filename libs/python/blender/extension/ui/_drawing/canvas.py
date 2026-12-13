@@ -16,8 +16,8 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 from typing_extensions import TypeForm
 
 from rasm.records import Fault, Outcome, Reason
@@ -88,7 +88,7 @@ class Shadow(msgspec.Struct, frozen=True, kw_only=True):
             case 0:
                 return NOTHING
             case level:
-                x, y = map(int, np.asarray(ui.text_shadow_offset))
+                x, y = map(int, numpy.asarray(ui.text_shadow_offset))
                 return Some(cls(level=level, color=display_color(ui.text_shadow_color), offset=(int(metrics.scaled(x)), int(metrics.scaled(y)))))
 
 
@@ -142,7 +142,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         origin_x, origin_y = pointer.map(lambda _: (0, 0)).default_value((region.x, region.y))
         match phase, area.spaces.active, region.data:
             case "PRE_VIEW" | "POST_VIEW", bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="WIREFRAME" | "SOLID")) as space, bpy.types.RegionView3D(use_clip_planes=True) as view:
-                values = np.concatenate((np.identity(4, np.float32).ravel(), np.asarray(view.clip_planes, np.float32).ravel()))
+                values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
                 clipping = Some(gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values))))
             case _, bpy.types.Space() as space, _:
                 clipping = NOTHING
@@ -204,7 +204,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         corners = ((rect.x, rect.y), (rect.x + rect.width, rect.y + rect.height))
         match view:
             case Some(held):
-                (left, bottom), (right, top) = (np.asarray(held.view_to_region(*corner, clip=False)) for corner in corners)
+                (left, bottom), (right, top) = (numpy.asarray(held.view_to_region(*corner, clip=False)) for corner in corners)
             case _:
                 (left, bottom), (right, top) = ((round(x), round(y)) for x, y in corners)
         held_x, held_y, held_width, held_height = found = gpu.state.scissor_get()
@@ -296,15 +296,15 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
     def checkered(self, rect: Rect, checker: Checker) -> None:
         """Draws the transparency checker as indexed cell quads, clipping edge cells to the rectangle, an empty rectangle holding no cell to draw."""
         size = float(checker.cell)
-        left, bottom = np.meshgrid(rect.x + np.arange(math.ceil(rect.width / size)) * size, rect.y + np.arange(math.ceil(rect.height / size)) * size)
+        left, bottom = numpy.meshgrid(rect.x + numpy.arange(math.ceil(rect.width / size)) * size, rect.y + numpy.arange(math.ceil(rect.height / size)) * size)
         if not left.size:
             return
-        right, top = np.minimum(left + size, rect.x + rect.width), np.minimum(bottom + size, rect.y + rect.height)
-        corners = np.stack((left, bottom, right, bottom, right, top, left, top), axis=-1).reshape(-1, 2).astype(np.float32)
-        rows, columns = np.indices(left.shape, sparse=True)
+        right, top = numpy.minimum(left + size, rect.x + rect.width), numpy.minimum(bottom + size, rect.y + rect.height)
+        corners = numpy.stack((left, bottom, right, bottom, right, top, left, top), axis=-1).reshape(-1, 2).astype(numpy.float32)
+        rows, columns = numpy.indices(left.shape, sparse=True)
         odd = ((rows + columns) % 2).reshape(-1, 1).astype(bool)
-        tints = np.repeat(np.where(odd, np.asarray(checker.primary, np.float32), np.asarray(checker.secondary, np.float32)), 4, axis=0)
-        indices = (np.arange(left.size, dtype=np.uint32)[:, None, None] * 4 + np.array(((0, 1, 2), (0, 2, 3)), np.uint32)).reshape(-1, 3)
+        tints = numpy.repeat(numpy.where(odd, numpy.asarray(checker.primary, numpy.float32), numpy.asarray(checker.secondary, numpy.float32)), 4, axis=0)
+        indices = (numpy.arange(left.size, dtype=numpy.uint32)[:, None, None] * 4 + numpy.array(((0, 1, 2), (0, 2, 3)), numpy.uint32)).reshape(-1, 3)
         program = self.shader("FLAT_COLOR")
         batch = batch_for_shader(
             program[0], "TRIS", {"pos": gpu.types.Buffer("FLOAT", corners.shape, memoryview(corners)), "color": gpu.types.Buffer("FLOAT", tints.shape, memoryview(tints))}, indices=memoryview(indices)
@@ -322,12 +322,12 @@ class Offscreen(msgspec.Struct, frozen=True, kw_only=True):
     height: int
     format: Literal["RGBA8", "RGBA16", "RGBA16F", "RGBA32F"] = "RGBA8"
 
-    def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None]) -> Outcome[npt.NDArray[np.float32]]:
+    def drawn(self, canvas: Canvas, draw: Callable[[Canvas], None]) -> Outcome[NDArray[numpy.float32]]:
         """Draws a cleared pixel canvas under pixel projection with depth test off into an owned framebuffer at its full viewport, returning top-first RGBA."""
         width, height = size = max(1, self.width), max(1, self.height)
         pixels = msgspec.structs.replace(canvas, extent=Rect(x=0.0, y=0.0, width=float(width), height=float(height)), clipping=NOTHING, pointer=NOTHING)
 
-        def painted(_: None) -> Outcome[npt.NDArray[np.float32]]:
+        def painted(_: None) -> Outcome[NDArray[numpy.float32]]:
             try:
                 color, depth = gpu.types.GPUTexture(size, format=self.format), gpu.types.GPUTexture(size, format="DEPTH32F_STENCIL8")
                 buffer = gpu.types.GPUFrameBuffer(depth_slot=depth, color_slots=color)
@@ -423,7 +423,7 @@ def viewed(
     *,
     do_color_management: bool = True,
     draw_background: bool = True,
-) -> Outcome[npt.NDArray[np.float32]]:
+) -> Outcome[NDArray[numpy.float32]]:
     """Captures a camera view through a caller-owned native offscreen allocated at a default-framebuffer boundary.
 
     Args:
@@ -442,7 +442,7 @@ def viewed(
     if not isinstance(space, bpy.types.SpaceView3D):
         return Error(Fault.of(Reason.ABSENT, located.area, member=bpy.types.SpaceView3D))
 
-    def painted(region: bpy.types.Region, view: Matrix) -> Outcome[npt.NDArray[np.float32]]:
+    def painted(region: bpy.types.Region, view: Matrix) -> Outcome[NDArray[numpy.float32]]:
         overlay = space.overlay
         with ExitStack() as stack:
             stack.callback(setattr, overlay, "show_overlays", overlay.show_overlays)
@@ -478,7 +478,7 @@ def viewed(
     )
 
 
-def captured(rect: Rect) -> Outcome[npt.NDArray[np.float32]]:
+def captured(rect: Rect) -> Outcome[NDArray[numpy.float32]]:
     """Reads normalized integer or stored floating RGBA as top-first float32 from the active framebuffer.
 
     Args:
@@ -489,7 +489,7 @@ def captured(rect: Rect) -> Outcome[npt.NDArray[np.float32]]:
     """
     return (
         catch(gpu.state.active_framebuffer_get().read_color, exception=ValueError)(round(rect.x), round(rect.y), round(rect.width), round(rect.height), 4, 0, "FLOAT")
-        .map(lambda read: np.ascontiguousarray(np.asarray(read, np.float32)[::-1]))
+        .map(lambda read: numpy.ascontiguousarray(numpy.asarray(read, numpy.float32)[::-1]))
         .map_error(partial(Fault.of, Refusal.REFUSED, "gpu.types.GPUFrameBuffer.read_color"))
     )
 

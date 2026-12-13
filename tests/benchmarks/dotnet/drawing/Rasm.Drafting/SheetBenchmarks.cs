@@ -5,6 +5,8 @@ using Rasm.Benchmarking;
 
 namespace Rasm.Drafting.Benchmarks;
 
+using UnitsNet;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SheetCase(string Name, SheetSize.Standard Size, SheetOrientation Orientation) {

@@ -1,8 +1,6 @@
 import { chromeExtension } from '@rasm/web-extension/vite.node';
-import type { UserConfig } from 'vite';
+import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const config: UserConfig = chromeExtension();
-
-export default config;
+export default defineConfig(chromeExtension());

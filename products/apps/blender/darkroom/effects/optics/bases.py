@@ -9,7 +9,7 @@ import bpy
 from expression import Option, Some
 import msgspec
 
-from rasm.blender.data import Key
+from rasm.blender.data import Key, Value
 from rasm.blender.nodes import Expr, Interface, InterfacePanel, item_key, math, MenuItem, MenuItems, menus, Scalar, Socket, switched, Term, textures, vector, xyz
 from rasm.blender.render import GraphInputs, origin
 from rasm.records import Case, Positive
@@ -141,8 +141,8 @@ def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Cal
     def operand(held: Scalar, *path: object) -> Scalar:
         return read.map(lambda reader: reader(*path)).default_value(held)
 
-    def linked(field: object) -> Option[Callable[[MemberDescriptorType], Option[Term]]]:
-        return read.map(lambda reader: lambda inner: Some(reader(field, inner)))
+    def linked(field: object) -> Callable[[MemberDescriptorType, Value], Term]:
+        return lambda member, default: read.map(lambda reader: reader(field, member)).default_value(default)
 
     raw: Expr
     match case:
@@ -153,7 +153,8 @@ def drawn(case: Basis, point: Expr, time: Scalar, offset: Expr, read: Option[Cal
         case Wave(texture=wave):
             phase: object = textures.Wave.phase_offset
             travel = math("MULTIPLY_ADD", time, -tau, operand(wave.phase_offset, Wave.texture, phase))
-            raw = wave.node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)), linked=Some(lambda field: Some(travel) if field == phase else linked(Wave.texture).bind(lambda reader: reader(field))))
+            lookup = linked(Wave.texture)
+            raw = wave.node(point + vector("MULTIPLY", offset, (0.0, 0.0, 1.0)), linked=lambda field, default: travel if field == phase else lookup(field, default))
         case Gabor(texture=oscillations):
             raw = textures.evolving(oscillations, point + offset, time, linked=linked(Gabor.texture))
         case Magic(texture=turbulence):

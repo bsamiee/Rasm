@@ -10,11 +10,12 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using UnitsNet;
 using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
+
+using UnitsNet;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -68,6 +69,14 @@ public sealed class PixelsWarpingProceduralTests {
     }
 
     // --- [CAMERAS_AND_PROJECTIONS]
+
+    [Fact]
+    public void LensDistortionTestsTheRoundedSinglePrecisionCoefficient() {
+        double roundsToFinite = double.BitIncrement(float.MaxValue);
+        Assert.Equal(roundsToFinite, LensDistortion.Validated(0d, 0d, roundsToFinite, -0d, 0d).ThrowIfFail().P1);
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, double.MaxValue, 0d, 0d), ImagingReason.Range);
+        _ = Expect.FailedReason(LensDistortion.Validated(0d, 0d, 0d, 0d, double.NaN), ImagingReason.Range);
+    }
 
     [Fact]
     public void LensDistortionFoldChoosesTheEarliestPositiveRootOfFactoredRadialPolynomials()

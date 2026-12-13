@@ -4,7 +4,7 @@
 
 ## [01]-[REASON]
 
-Interrupting an Effect stops its wait for a Promise. Passing its callback’s `AbortSignal` lets the underlying API cancel the work. Effect creates a signal only when the callback declares a first parameter without a default.
+Interruption stops the Effect's wait for a promise. Passing the callback's `AbortSignal` lets the underlying API cancel its work when the Effect loses a race or times out. Declare an ordinary first parameter so Effect creates a signal for the callback.
 
 ## [02]-[REFUSED]
 

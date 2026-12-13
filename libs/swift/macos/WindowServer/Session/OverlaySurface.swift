@@ -22,7 +22,7 @@ package enum OverlayCapability: CaseIterable, Sendable {
                     CALayer.instancesRespond(to:))
         case .layerContext:
             SLSSetWindowLayerContext != nil && NSClassFromString("CAContext") != nil && CAContext.responds(to: #selector(CAContext.init(cgsConnection:options:)))
-                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(setter: CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
+                && [#selector(setter: CAContext.layer), #selector(setter: CAContext.colorSpace), #selector(CAContext.invalidate)].allSatisfy(CAContext.instancesRespond(to:))
         case .glassVariant: [#selector(getter: NSGlassEffectView._variant), #selector(setter: NSGlassEffectView._variant)].allSatisfy(NSGlassEffectView.instancesRespond(to:))
         case .sdfLayer: NSClassFromString("CASDFLayer") != nil
         }

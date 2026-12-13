@@ -338,6 +338,8 @@ Tags:
 - {Name: Diffraction_lines, SwiftName: DiffractionLineParameters}
 - {Name: Spectral_gain, SwiftName: SpectralGain}
 - {Name: Anchor_parameters, SwiftName: FlareAnchorParameters}
+- {Name: Flare_ramp, SwiftName: FlareRamp}
+- {Name: Flare_spectra, SwiftName: FlareSpectra}
 - Name: Flare_layer
   SwiftName: FlareLayer
   Fields:

@@ -49,13 +49,12 @@ fn perspective_front_face_area_matches_inverse_square_depth_law() -> Result<(), 
 
 #[property_test(config = ProptestConfig { cases: 20, ..ProptestConfig::default() })]
 fn visible_faces_form_disjoint_partition_of_unity_within_window(#[strategy = 0.1_f64..1.4] az: f64, #[strategy = 0.2_f64..1.3] el: f64) -> Result<(), TestCaseError> {
-    let tolerance = TOLERANCE;
     let cube = box_solid([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
     let radius = 6.0;
     let eye_pos = Point3::new((radius * el.cos()).mul_add(az.cos(), 0.5), (radius * el.cos()).mul_add(az.sin(), 0.5), radius.mul_add(el.sin(), 0.5));
     let eye = Isometry3::look_at_rh(&eye_pos, &Point3::new(0.5, 0.5, 0.5), &Vector3::z());
     let proj = Projection::Parallel { volume: Orthographic3::new(-2.0, 2.0, -2.0, 2.0, 0.5, 20.0), receding: None };
-    let view = View::new(eye, proj, vec![Body::Solid(cube)], Deflection::try_new(Angle::new::<radian>(0.35))?, tolerance, None).map_err(Failure::from)?;
+    let view = View::new(eye, proj, vec![Body::Solid(cube)], Deflection::try_new(Angle::new::<radian>(0.35))?, TOLERANCE, None).map_err(Failure::from)?;
     let visible = faces(&view).map_err(Failure::from)?;
     let frame = window(&view);
     let sum_area: f64 = visible.iter().map(|face| face.region.area().abs()).sum();
@@ -67,7 +66,7 @@ fn visible_faces_form_disjoint_partition_of_unity_within_window(#[strategy = 0.1
         Ok(())
     })?;
     visible.iter().array_combinations().try_for_each(|[face, other]| {
-        let overlap = regions::boolean(&face.region, [&other.region], BinaryOp::Intersection, tolerance)?;
+        let overlap = regions::boolean(&face.region, [&other.region], BinaryOp::Intersection, TOLERANCE)?;
         prop_assert!(overlap.area().abs() <= 1.0e-3, "overlap area {} for sources {:?} and {:?}", overlap.area(), face.source, other.source);
         Ok(())
     })

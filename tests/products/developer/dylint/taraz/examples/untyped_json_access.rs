@@ -24,7 +24,7 @@ struct Carrier<'meta>(&'meta Map<String, Value>);
 impl Index<&str> for Carrier<'_> {
     type Output = str;
 
-    fn index(&self, key: &str) -> &str { self.0.get(key).and_then(Value::as_str).unwrap_or_default() }
+    fn index(&self, index: &str) -> &str { self.0.get(index).and_then(Value::as_str).unwrap_or_default() }
 }
 
 struct Flags<'meta>(&'meta Map<String, Value>);
@@ -32,7 +32,7 @@ struct Flags<'meta>(&'meta Map<String, Value>);
 impl Index<&str> for Flags<'_> {
     type Output = bool;
 
-    fn index(&self, key: &str) -> &bool { if let Some(Value::Bool(flag)) = self.0.get(key) { flag } else { &false } }
+    fn index(&self, index: &str) -> &bool { if let Some(Value::Bool(flag)) = self.0.get(index) { flag } else { &false } }
 }
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -41,21 +41,25 @@ impl Index<&str> for Flags<'_> {
 enum FixtureError {
     #[error("cannot decode the document")]
     Decode(#[from] Error<serde_json::Error>),
-    #[error("cannot encode the counts")]
-    Encode(#[from] serde_json::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn tool_name(text: &str) -> Result<Option<String>, Error<serde_json::Error>> {
-    let document: Value = deserialize(&mut Deserializer::from_str(text))?;
+fn tool_name(text: &str) -> Result<Option<String>, FixtureError> {
+    let mut input = Deserializer::from_str(text);
+    let document: Value = deserialize(&mut input)?;
+    input.end()?;
     //~vv untyped_json_access
     //~v untyped_json_access
     Ok(document.get("name").and_then(Value::as_str).map(str::to_owned))
 }
 
-fn tool_size(bytes: &[u8]) -> Result<u64, Error<serde_json::Error>> {
-    let document = deserialize::<_, Value>(&mut Deserializer::from_slice(bytes))?;
+fn tool_size(bytes: &[u8]) -> Result<u64, FixtureError> {
+    let mut input = Deserializer::from_slice(bytes);
+    let document = deserialize::<_, Value>(&mut input)?;
+    input.end()?;
     //~vv untyped_json_access
     //~v untyped_json_access
     Ok(document["size"]["bytes"].as_u64().unwrap_or_default())
@@ -93,15 +97,30 @@ fn forwarded(meta: &mut Map<String, Value>) { meta.retain(|key, _| !key.starts_w
 
 fn composite(document: &Value) -> bool { document.is_array() || document.is_object() }
 
-fn listed(text: &str) -> Result<Vec<Value>, Error<serde_json::Error>> { deserialize(&mut Deserializer::from_str(text)) }
+fn listed(text: &str) -> Result<Vec<Value>, FixtureError> {
+    let mut input = Deserializer::from_str(text);
+    let documents = deserialize(&mut input)?;
+    input.end()?;
+    Ok(documents)
+}
 
 fn head(documents: &[Value]) -> Option<&Value> { documents.first() }
 
 fn empty_object() -> Map<String, Value> { Map::with_capacity(1) }
 
-fn typed(text: &str) -> Result<Tool, Error<serde_json::Error>> { deserialize(&mut Deserializer::from_str(text)) }
+fn typed(text: &str) -> Result<Tool, FixtureError> {
+    let mut input = Deserializer::from_str(text);
+    let tool = deserialize(&mut input)?;
+    input.end()?;
+    Ok(tool)
+}
 
-fn counts(text: &str) -> Result<Vec<u32>, Error<serde_json::Error>> { deserialize(&mut Deserializer::from_str(text)) }
+fn counts(text: &str) -> Result<Vec<u32>, FixtureError> {
+    let mut input = Deserializer::from_str(text);
+    let parsed = deserialize(&mut input)?;
+    input.end()?;
+    Ok(parsed)
+}
 
 fn built(name: &str) -> Value { json!({ "name": name }) }
 
@@ -136,7 +155,7 @@ fn main() {
         picked(&object, &[NAME]);
         black_box(&(&Carrier(&object)[NAME], Flags(&object)[NAME]));
         streamed(text).transpose()?;
-        head(&listed(&tool.size.to_string())?);
+        head(&listed(&serde_json::to_string(&[tool.size])?)?);
         black_box((bound_key(&document), indirect_key(&document), composite(&document)));
         taken(&mut document);
         rendered(&counts("[1, 2]")?)?;

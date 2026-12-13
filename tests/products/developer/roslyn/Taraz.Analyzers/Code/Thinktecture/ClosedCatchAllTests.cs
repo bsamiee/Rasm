@@ -8,8 +8,9 @@ namespace Taraz.Analyzers.Tests.Code.Thinktecture;
 
 public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllAnalyzer> {
     [Fact]
-    public Task ReportsCatchAllOverRegularUnionSmartEnumKeyMemberAdHocUnionTuplesAndOpenPatterns() => VerifyThinktectureAnalyzerAsync(
+    public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases() => VerifyThinktectureAnalyzerAsync(
         """
+        using System.Collections.Generic;
         using Thinktecture;
 
         [RegularUnion]
@@ -39,6 +40,11 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
         [AdHocUnion<string, int>]
         internal sealed partial class TextOrCount;
 
+        [AdHocUnion<IReadOnlyList<TypeParamRef1>, int>(T1Name = "Rows", ValueMemberName = "Payload")]
+        internal sealed partial class RowsOrCount<T> where T : notnull {
+            internal object Display => "rows";
+        }
+
         internal static class ClosedSwitches {
             internal static double Discarded(Shape shape) => shape switch { Shape.Circle circle => circle.Radius, {|#0:_ => 0d|} };
 
@@ -66,20 +72,27 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
             internal static bool Present(Shape? shape) => shape switch { null => false, _ => true };
 
             internal static double GuardedCatchAll(Shape shape, bool fallback) => shape switch { Shape.Circle circle => circle.Radius, _ when fallback => 1d, {|#8:_ => 0d|} };
+
+            internal static int Constructed(RowsOrCount<string> value) => value.Payload switch { IReadOnlyList<string> rows => rows.Count, {|#9:_ => 0|} };
+
+            internal static int UnrelatedGeneric(RowsOrCount<string> value) => value.Payload switch { IReadOnlyList<decimal> rows => rows.Count, _ => 0 };
+
+            internal static int UnrelatedValue(RowsOrCount<string> value) => value.Display switch { int count => count, _ => 0 };
         }
         """,
-        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(2).WithArguments("Catch-all arm", "Tier", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(3).WithArguments("Catch-all arm", "Channel", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(4).WithArguments("Catch-all arm", "Channel", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(5).WithArguments("Catch-all arm", "Region", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(7).WithArguments("Catch-all arm", "Shape", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(8).WithArguments("Catch-all arm", "Shape", "Switch"));
+        Diagnostic().WithLocation(0).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic().WithLocation(1).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic().WithLocation(2).WithArguments("Catch-all arm", "Tier", "Switch"),
+        Diagnostic().WithLocation(3).WithArguments("Catch-all arm", "Channel", "Switch"),
+        Diagnostic().WithLocation(4).WithArguments("Catch-all arm", "Channel", "Switch"),
+        Diagnostic().WithLocation(5).WithArguments("Catch-all arm", "Region", "Switch"),
+        Diagnostic().WithLocation(6).WithArguments("Catch-all arm", "TextOrCount", "Switch"),
+        Diagnostic().WithLocation(7).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic().WithLocation(8).WithArguments("Catch-all arm", "Shape", "Switch"),
+        Diagnostic().WithLocation(9).WithArguments("Catch-all arm", "RowsOrCount", "Switch"));
 
     [Fact]
-    public Task ReportsConditionalDispatchAndAllowsCaseProjectionsAndSameCasePairing() => VerifyThinktectureAnalyzerAsync(
+    public Task ReportsDistinctCasesOfTheSameValue() => VerifyThinktectureAnalyzerAsync(
         """
         using Thinktecture;
 
@@ -94,7 +107,12 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
         internal abstract partial record Measure {
             internal sealed record Pixels(double Size) : Measure;
             internal sealed record Points(double Size) : Measure;
+
+            internal bool Switch(bool enabled) => enabled;
         }
+
+        [AdHocUnion<string, int, double>(ValueMemberName = "Payload")]
+        internal sealed partial class Scalar;
 
         internal static class Choices {
             internal static double Conditional(Shape shape) =>
@@ -102,6 +120,12 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
 
             internal static Shape Coalesced(Shape shape) =>
                 ({|#1:shape as Shape.Circle|}) ?? (shape as Shape.Square) ?? shape;
+
+            internal static int Project(Scalar value) =>
+                {|#2:value.Payload is string text|} ? text.Length : value.Payload is int count ? count : 0;
+
+            internal static int Separate(Scalar first, Scalar last) =>
+                first.Payload is string text ? text.Length : last.Payload is int count ? count : 0;
 
             internal static double? Radius(Shape shape) =>
                 shape is Shape.Circle { Radius: > 0d } circle ? circle.Radius : null;
@@ -122,6 +146,7 @@ public sealed class ClosedCatchAllTests : CSharpAnalyzerVerifier<ClosedCatchAllA
                 measure is Measure.Pixels pixels ? pixels.Size : measure is Measure.Points points ? points.Size : 0d;
         }
         """,
-        Diagnostic("TRZ1101").WithLocation(0).WithArguments("Conditional dispatch", "Shape", "Switch"),
-        Diagnostic("TRZ1101").WithLocation(1).WithArguments("Conditional dispatch", "Shape", "Switch"));
+        Diagnostic().WithLocation(0).WithArguments("Conditional dispatch", "Shape", "Switch"),
+        Diagnostic().WithLocation(1).WithArguments("Conditional dispatch", "Shape", "Switch"),
+        Diagnostic().WithLocation(2).WithArguments("Conditional dispatch", "Scalar", "Switch"));
 }

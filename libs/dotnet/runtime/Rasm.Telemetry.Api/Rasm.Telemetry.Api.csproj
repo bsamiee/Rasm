@@ -22,6 +22,6 @@
 
     <ItemGroup Label="Object Factory Access">
         <InternalsVisibleTo Include="Rasm.Imaging" />
-        <InternalsVisibleTo Include="Rasm.Rhino" />
+        <InternalsVisibleTo Include="Rasm.RhinoCommon" />
     </ItemGroup>
 </Project>

@@ -11,13 +11,22 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
     public Task AcceptsSpanWritesRefIterationAndOwnedResultArrays() => VerifyAnalyzerAsync(
         """
         using System;
+        using System.Buffers;
         using System.Buffers.Binary;
         using System.Globalization;
         using System.IO;
+        using System.IO.Hashing;
         using System.Numerics;
         using System.Text;
 
         internal static class Kernels {
+            internal static ulong Hash(ReadOnlySequence<byte> input) {
+                XxHash64 hash = new();
+                foreach (ReadOnlyMemory<byte> segment in input)
+                    hash.Append(segment.Span);
+                return hash.GetCurrentHashAsUInt64();
+            }
+
             internal static void Pack(ReadOnlySpan<ushort> values, Span<byte> output) {
                 int byteOffset = 0;
                 foreach (ushort value in values) {
@@ -110,6 +119,11 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
         using System.Text;
 
         internal static class Kernels {
+            internal static void Unread(System.Buffers.ReadOnlySequence<byte> input) {
+                {|#13:foreach|} (ReadOnlyMemory<byte> segment in input)
+                    Console.WriteLine("heartbeat");
+            }
+
             internal static int Unrelated(Span<int> destination) {
                 int measurements = 0;
                 for (int index = 0; index < destination.Length; index++) {
@@ -214,7 +228,8 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementAnalyzer> {
         Diagnostic().WithLocation(9).WithArguments("for", "loop", "a query or `Fold`"),
         Diagnostic().WithLocation(10).WithArguments("foreach", "loop", "a query or `Fold`"),
         Diagnostic().WithLocation(11).WithArguments("sample", "reassigned local", "one binding per value, or `with` for a changed copy"),
-        Diagnostic().WithLocation(12).WithArguments("for", "loop", "a query or `Fold`"));
+        Diagnostic().WithLocation(12).WithArguments("for", "loop", "a query or `Fold`"),
+        Diagnostic().WithLocation(13).WithArguments("foreach", "loop", "a query or `Fold`"));
 
     [Fact]
     public Task AcceptsImmediateSdkActionWithoutLosingStatementDiagnostics() => VerifyAnalyzerAsync(

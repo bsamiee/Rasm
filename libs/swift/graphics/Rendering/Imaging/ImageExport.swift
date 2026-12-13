@@ -151,7 +151,7 @@ public enum ImageStreamExporter: Sendable {
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
         try withImageDestination(to: destinationURL, as: targetType, count: 1) { destination, file throws(RenderingError) in
             let staging = try MappedStagingRegion.make(byteCount: totalBytes)
-            for stripStart in stride(from: 0, to: height, by: stripRows) {
+            try traverse(Array(stride(from: 0, to: height, by: stripRows))[...]) { stripStart throws(RenderingError) in
                 try RenderingError.checkCancellation()
                 let rowCount = min(stripRows, height - stripStart)
                 let yOrigin = extent.maxY - CGFloat(stripStart + rowCount)

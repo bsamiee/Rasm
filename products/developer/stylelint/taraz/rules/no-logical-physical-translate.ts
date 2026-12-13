@@ -1,7 +1,7 @@
 import { calc } from '@csstools/css-calc';
 import { type ComponentValue, isFunctionNode } from '@csstools/css-parser-algorithms';
 import { type CSSToken, isTokenDimension, isTokenPercentage } from '@csstools/css-tokenizer';
-import { Array, Option, Predicate, pipe, Record } from 'effect';
+import { Array, Option, Predicate, Record } from 'effect';
 import { AtRule, type Declaration, Rule } from 'postcss';
 import selectorParser from 'postcss-selector-parser';
 import { Selector } from '#/ast/selector';
@@ -57,7 +57,7 @@ const shifts = (nodes: readonly ComponentValue[], test: (token: CSSToken) => boo
 
 const INTENTS = [
     {
-        holds: (rule: Rule): boolean => Option.exists(Selector.resolve(rule), (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value))),
+        holds: (rule: Rule): boolean => Option.exists(Selector.of(rule).resolved, (ast) => Selector.nodes(ast).some((node) => (selectorParser.isAttribute(node) || selectorParser.isClassName(node)) && Predicate.isString(node.value) && INLINE_EDGE.test(node.value))),
         moves: (nodes: readonly ComponentValue[], reads: readonly string[]): boolean => reads.length > 0 || shifts(nodes, (token) => (isTokenDimension(token) || isTokenPercentage(token)) && token[4].value !== 0),
     },
     {
@@ -76,15 +76,15 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
     check: ({ root, result, sheet }) => {
         const directed = [...new Set([...result.stylelint.referenceRoots.map(Sheet.index), sheet])].flatMap(({ rules }) =>
             rules
-                .filter((rule) => Option.isSome(Selector.direction(rule)))
+                .filter((rule) => Option.isSome(Selector.of(rule).direction))
                 .flatMap((rule) => {
                     const ancestors = Sheet.ancestors(rule);
                     const parent = ancestors.find((node) => node instanceof Rule);
-                    const refinesDirection = Option.exists(Selector.parse(rule), ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && Selector.pseudoName(part) === ':dir')));
+                    const refinesDirection = Option.exists(Selector.of(rule).ast, ({ nodes }) => nodes.every(({ nodes: parts }) => parts.length === 2 && parts.some(selectorParser.isNesting) && parts.some((part) => selectorParser.isPseudo(part) && Selector.pseudoName(part) === ':dir')));
                     const declarations = Sheet.declarations(rule).filter((decl) => Record.has(TRANSLATIONS, decl.prop.toLowerCase()) || Option.isSome(Sheet.customProperty(decl)));
                     const families =
                         refinesDirection && parent !== undefined
-                            ? [Selector.canonical(parent)]
+                            ? [Selector.of(parent).canonical]
                             : Selector.families(rule, (node) => (selectorParser.isPseudo(node) && Selector.pseudoName(node) === ':dir' && node.parent?.type === 'selector' && node.parent.parent?.type === 'root' ? Option.some({ wildcard: '', variant: node.value }) : Option.none())).map(({ family }) => family);
                     const scope = ancestors.flatMap((node) => (node instanceof AtRule && node.name.toLowerCase() !== 'layer' ? [node] : []));
                     return families.flatMap((family) => declarations.map((decl) => ({ family, decl, scope })));
@@ -99,28 +99,35 @@ const noLogicalPhysicalTranslate = LintRule.make(import.meta.url, {
             ({ name }) => name,
         );
         return sheet.rules
-            .filter((rule) => Option.isNone(Selector.direction(rule)))
+            .filter((rule) => Option.isNone(Selector.of(rule).direction))
             .flatMap((rule) =>
                 Option.toArray(Array.findFirst(INTENTS, (intent) => intent.holds(rule))).flatMap((intent) => {
-                    const family = Selector.canonical(rule);
+                    const family = Selector.of(rule).canonical;
                     const ancestors = Sheet.ancestors(rule).filter((node) => node instanceof AtRule);
                     const inScope = ({ scope }: { readonly scope: readonly AtRule[] }): boolean => scope.every((guard) => ancestors.some((ancestor) => ancestor === guard || (CONDITIONS.has(guard.name.toLowerCase()) && ancestor.name.toLowerCase() === guard.name.toLowerCase() && ancestor.params === guard.params)));
                     const covered = overrides.get(family);
-                    return Sheet.declarations(rule).flatMap((decl) =>
-                        pipe(
-                            decl.prop.toLowerCase(),
-                            (property) => (covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true ? [] : Option.match(Record.get(TRANSLATIONS, property), { onNone: () => [], onSome: (translate) => translate(decl) })),
-                            (translations) =>
-                                translations
-                                    .filter(({ nodes }) =>
-                                        pipe(
-                                            Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] }),
-                                            (reads) => intent.moves(nodes, reads) && !reads.some((name) => variables.get(name)?.some((entry) => (entry.family === family || entry.family === ':root' || (sheet.shadow && entry.family === ':host')) && inScope(entry)) === true),
-                                        ),
-                                    )
-                                    .map(({ at }) => ({ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) })),
-                        ),
-                    );
+                    const declarations = Sheet.declarations(rule);
+                    const local = Map.groupBy(declarations, (decl) => Option.getOrUndefined(Sheet.customProperty(decl)));
+                    return declarations.flatMap((decl) => {
+                        const property = decl.prop.toLowerCase();
+                        const overridden = covered?.some((entry) => entry.decl.prop.toLowerCase() === property && (decl.important !== true || entry.decl.important === true) && inScope(entry)) === true;
+                        return overridden
+                            ? []
+                            : Option.toArray(Record.get(TRANSLATIONS, property)).flatMap((translate) =>
+                                  translate(decl).flatMap(({ nodes, at }) => {
+                                      const reads = Value.reads(nodes, { kind: 'var', guarded: true, property: ({ name }) => [name] });
+                                      return intent.moves(nodes, reads) &&
+                                          !reads.some((name) => {
+                                              const own = local.get(name);
+                                              const winner = own?.findLast(({ important }) => important) ?? own?.at(-1);
+                                              const numeric = winner !== undefined && ['number', 'length-percentage'].some((type) => Value.matches(result, type, Value.of(winner)));
+                                              return variables.get(name)?.some((entry) => inScope(entry) && (entry.family === family ? winner?.important !== true || entry.decl.important === true : !numeric && (entry.family === ':root' || (sheet.shadow && entry.family === ':host')))) === true;
+                                          })
+                                          ? [{ node: decl, message: 'rejected' as const, args: [rule.selector, at.toString()] as const, span: Value.at(decl, Value.span(at)) }]
+                                          : [];
+                                  }),
+                              );
+                    });
                 }),
             );
     },

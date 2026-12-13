@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 import msgspec
-import numpy as np
+import numpy
 import pytest
 
 from rasm.records import content_hash, Count, Name, RecordFile
@@ -20,7 +20,7 @@ _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 _RECORDS = (pytest.param(100, id="records=100"), pytest.param(10_000, id="records=10000"))
 _KEYS = (pytest.param(False, id="keys=ordered"), pytest.param(True, id="keys=shuffled"))
 _SIZES = (pytest.param((256, 256), id="size=256x256"), pytest.param((2160, 3840), id="size=3840x2160"))
-_WIDTHS = (pytest.param(np.float16, id="dtype=float16"), pytest.param(np.float32, id="dtype=float32"))
+_WIDTHS = (pytest.param(numpy.float16, id="dtype=float16"), pytest.param(numpy.float32, id="dtype=float32"))
 _MEMORY = (
     pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
     pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
@@ -122,13 +122,13 @@ def test_content_hash(benchmark: BenchmarkFixture, records: int, *, shuffled: bo
 
 @pytest.mark.parametrize("size", _SIZES)
 @pytest.mark.parametrize("width", _WIDTHS)
-def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[np.floating]) -> None:
+def test_content_hash_arrays(benchmark: BenchmarkFixture, size: tuple[int, int], width: type[numpy.floating]) -> None:
     """Framed BLAKE2b hash of one image plane widened to `float64` chunk by chunk in C order, one digest across element widths and memory layouts."""
-    held = np.random.default_rng(seed=42).random(size, dtype=np.float32).astype(width)
-    hashed = benchmark(content_hash, np.ndarray, arrays=(held,))
-    assert hashed == content_hash(np.ndarray, arrays=(held.astype(np.float64),)) == content_hash(np.ndarray, arrays=(np.asfortranarray(held),))
-    assert hashed != content_hash(np.ndarray, arrays=(np.roll(held, 1),))
-    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, np.ndarray, arrays=(held,)), calls=4), **traced(partial(content_hash, np.ndarray, arrays=(held,)))}
+    held = numpy.random.default_rng(seed=42).random(size, dtype=numpy.float32).astype(width)
+    hashed = benchmark(content_hash, numpy.ndarray, arrays=(held,))
+    assert hashed == content_hash(numpy.ndarray, arrays=(held.astype(numpy.float64),)) == content_hash(numpy.ndarray, arrays=(numpy.asfortranarray(held),))
+    assert hashed != content_hash(numpy.ndarray, arrays=(numpy.roll(held, 1),))
+    benchmark.extra_info |= {"digest": hashed.hex(), **counted(partial(content_hash, numpy.ndarray, arrays=(held,)), calls=4), **traced(partial(content_hash, numpy.ndarray, arrays=(held,)))}
 
 
 # --- [MEMORY]

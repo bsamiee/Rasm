@@ -62,7 +62,7 @@ internal sealed record GlyphCells(
     : IPixelStage<GlyphCells> {
     public static GlyphCells Default { get; } = new(
         " .:-=+*#%@", GlyphFont.Menlo, ShortSideLength.Create(1f / 24f), GlyphColoring.Input, new Unicolour(ColourSpace.Rgb, 1d, 1d, 1d), new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d),
-        1f, 0.1f, 0, Timing.Default, Hold.Create(Duration.FromSeconds(6d / 24d)), BlendingMode.Normal);
+        1f, 0.1f, 0, Timing.Default, Hold.Create(NodaTime.Duration.FromSeconds(6d / 24d)), BlendingMode.Normal);
 
     public static GlyphCells Binary { get; } = Default with { Characters = " 01" };
     public static GlyphCells Numbers { get; } = Default with { Characters = " 0123456789" };

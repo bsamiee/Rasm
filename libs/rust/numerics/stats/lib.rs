@@ -1,4 +1,4 @@
-#![feature(gen_blocks, integer_casts, mut_restriction)]
+#![feature(float_conversions, integer_casts, mut_restriction)]
 
 use core::num::NonZero;
 use core::range::RangeInclusive;

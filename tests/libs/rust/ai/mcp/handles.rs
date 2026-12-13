@@ -45,14 +45,7 @@ impl ReferenceStateMachine for HandleModelRef {
     type State = HandleModel;
     type Transition = Step;
 
-    fn init_state() -> BoxedStrategy<Self::State> {
-        Just(HandleModel {
-            live: BTreeMap::new(),
-            ended: BTreeSet::new(),
-            returned: Return::None,
-        })
-        .boxed()
-    }
+    fn init_state() -> BoxedStrategy<Self::State> { Just(HandleModel { live: BTreeMap::new(), ended: BTreeSet::new(), returned: Return::None }).boxed() }
 
     fn transitions(_: &Self::State) -> BoxedStrategy<Self::Transition> {
         prop_oneof![
@@ -76,12 +69,7 @@ impl ReferenceStateMachine for HandleModelRef {
                 state.ended.extend(closed.map(|_| key));
                 Return::Closed(closed)
             }
-            Step::Drain => Return::Drained(
-                mem::take(&mut state.live)
-                    .into_iter()
-                    .map(|(key, value)| (uuid_of(key), value))
-                    .collect(),
-            ),
+            Step::Drain => Return::Drained(mem::take(&mut state.live).into_iter().map(|(key, value)| (uuid_of(key), value)).collect()),
         };
         state
     }
@@ -94,34 +82,20 @@ struct LiveHandles {
 
 struct HandlesHarness;
 
-fn uuid_of(key: u8) -> Uuid {
-    Uuid::from_u128(u128::from(key) + 1)
-}
+fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
 impl StateMachineTest for HandlesHarness {
     type SystemUnderTest = LiveHandles;
     type Reference = HandleModelRef;
 
-    #[expect(
-        clippy::expect_used,
-        reason = "StateMachineTest::init_test is infallible and constructs a paused test runtime"
-    )]
+    #[expect(clippy::expect_used, reason = "StateMachineTest::init_test is infallible and constructs a paused test runtime")]
     fn init_test(_: &HandleModel) -> Self::SystemUnderTest {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .start_paused(true)
-            .build()
-            .expect("paused tokio runtime");
-        let handles = runtime
-            .block_on(async { Handles::new(SignedDuration::from_hours(1), TaskTracker::new()) });
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().expect("paused tokio runtime");
+        let handles = runtime.block_on(async { Handles::new(SignedDuration::from_hours(1), TaskTracker::new()) });
         LiveHandles { runtime, handles }
     }
 
-    fn apply(
-        state: Self::SystemUnderTest,
-        ref_state: &HandleModel,
-        transition: Step,
-    ) -> Self::SystemUnderTest {
+    fn apply(state: Self::SystemUnderTest, ref_state: &HandleModel, transition: Step) -> Self::SystemUnderTest {
         let returned = state.runtime.block_on(async {
             match transition {
                 Step::Hold(key, value) => {
@@ -141,20 +115,13 @@ impl StateMachineTest for HandlesHarness {
                 Step::Drain => Return::Drained(state.handles.drain().collect()),
             }
         });
-        assert_eq!(
-            returned, ref_state.returned,
-            "close and drain return the previously held values"
-        );
+        assert_eq!(returned, ref_state.returned, "close and drain return the previously held values");
         state
     }
 
     fn check_invariants(state: &Self::SystemUnderTest, ref_state: &HandleModel) {
         let live: BTreeMap<Uuid, u32> = state.handles.list().into_iter().collect();
-        let expected: BTreeMap<Uuid, u32> = ref_state
-            .live
-            .iter()
-            .map(|(&key, &val)| (uuid_of(key), val))
-            .collect();
+        let expected: BTreeMap<Uuid, u32> = ref_state.live.iter().map(|(&key, &val)| (uuid_of(key), val)).collect();
         assert_eq!(live, expected, "live handle table matches reference model");
     }
 }
@@ -170,33 +137,17 @@ async fn handle_get_resets_idle_ttl_and_expires_after_exact_retention() -> Resul
     handles.hold(key, "alive".to_owned());
 
     time::advance(Duration::from_secs(7)).await;
-    assert_eq!(
-        handles.get(key)?,
-        "alive",
-        "handle survives before retention and resets TTL"
-    );
+    assert_eq!(handles.get(key)?, "alive", "handle survives before retention and resets TTL");
 
     time::advance(Duration::from_secs(7)).await;
-    assert_eq!(
-        handles.get(key)?,
-        "alive",
-        "reset TTL extends lifetime past original deadline"
-    );
-    assert_eq!(
-        tracker.len(),
-        1,
-        "renewal leaves one tracked expiry even before canceled tasks could be polled"
-    );
+    assert_eq!(handles.get(key)?, "alive", "reset TTL extends lifetime past original deadline");
+    assert_eq!(tracker.len(), 1, "renewal leaves one tracked expiry even before canceled tasks could be polled");
 
     let renewed = time::Instant::now();
     tracker.close();
     tracker.wait().await;
     assert_matches!(handles.get(key), Err(HandleError::Ended { by: Ending::Idle(dur), .. }) if dur == retention, "idle handle expires at retention");
-    assert_eq!(
-        renewed.elapsed(),
-        retention.unsigned_abs(),
-        "the replacement expiry honors the full retention interval"
-    );
+    assert_eq!(renewed.elapsed(), retention.unsigned_abs(), "the replacement expiry honors the full retention interval");
     Ok(())
 }
 
@@ -205,29 +156,10 @@ async fn ended_history_keeps_64_most_recent_and_evicts_oldest_to_unknown() {
     let handles = Handles::<Uuid, u8>::new(SignedDuration::from_hours(1), TaskTracker::new());
     (0_u8..70).for_each(|key| {
         handles.hold(uuid_of(key), key);
-        assert_eq!(
-            handles.close(uuid_of(key)),
-            Some(key),
-            "close returns held value"
-        );
+        assert_eq!(handles.close(uuid_of(key)), Some(key), "close returns held value");
     });
-    (0_u8..6).for_each(|old| {
-        assert_matches!(
-            handles.get(uuid_of(old)),
-            Err(HandleError::Unknown { .. }),
-            "evicted handle {old} reports Unknown"
-        )
-    });
-    (6_u8..70).for_each(|recent| {
-        assert_matches!(
-            handles.get(uuid_of(recent)),
-            Err(HandleError::Ended {
-                by: Ending::Closed,
-                ..
-            }),
-            "recent handle {recent} reports Ended"
-        )
-    });
+    (0_u8..6).for_each(|old| assert_matches!(handles.get(uuid_of(old)), Err(HandleError::Unknown { .. }), "evicted handle {old} reports Unknown"));
+    (6_u8..70).for_each(|recent| assert_matches!(handles.get(uuid_of(recent)), Err(HandleError::Ended { by: Ending::Closed, .. }), "recent handle {recent} reports Ended"));
 }
 
 prop_state_machine! {

@@ -12,7 +12,7 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.blender.data import Identity, Key, Value
-from rasm.blender.nodes import composed, Expr, EXPRESSIONS, Interface, InterfacePanel, inverted, item_key, math, MenuItem, Socket, switched, textures, transformed, vector, xyz
+from rasm.blender.nodes import composed, Expr, EXPRESSIONS, Interface, InterfacePanel, inverted, item_key, math, MenuItem, Socket, switched, Term, textures, transformed, vector, xyz
 from rasm.blender.render import (
     AFFINE,
     Border,
@@ -90,7 +90,7 @@ _SHAKE: Final = InterfacePanel.of(
     description="Seeded camera motion over time, continuous within exposure",
     toggle=Some(False),
 )
-_POSES: Final = ShutterPoses(sockets=(_TRAVEL, _TURN, _ZOOM, *(item[0] for panel in (_PERSPECTIVE, _PLACEMENT, _SHAKE) for _, item, _, _ in panel.walked() if isinstance(item, tuple))))
+_POSES: Final = ShutterPoses(sockets=(_TRAVEL, _TURN, _ZOOM, *(item[0] for panel in (_PERSPECTIVE, _PLACEMENT, _SHAKE) for _, item, _, _ in panel.walked() if not isinstance(item, InterfacePanel))))
 
 # --- [PROJECTION]
 
@@ -141,11 +141,11 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             speed, hold = (shaken(CLOCK.socket(field)) for field in (Clock.speed, Clock.hold))
             time = math("MULTIPLY_ADD", offset * length / rate, speed, motion.clock(speed, hold, rate))
 
-            def linked(member: MemberDescriptorType) -> Option[Expr]:
-                return option.of_optional(noises.get(item_key(_NOISE.key, member))).map(shaken)
+            def linked(member: MemberDescriptorType, default: Value) -> Term:
+                return option.of_optional(noises.get(item_key(_NOISE.key, member))).map(shaken).default_value(default)
 
             x, y, angle, stops = (
-                math("MULTIPLY_ADD", textures.evolving(_SHAKE_NOISE, xyz(time + origin(shaken(SEED), float(stream(Transform, _SHAKE.key, axis)))["X"]), 0.0, linked=Some(linked)), 2.0, -1.0)
+                math("MULTIPLY_ADD", textures.evolving(_SHAKE_NOISE, xyz(time + origin(shaken(SEED), float(stream(Transform, _SHAKE.key, axis)))["X"]), 0.0, linked=linked), 2.0, -1.0)
                 for axis in range(4)
             )
             jitter = frame.placement(

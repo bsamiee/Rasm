@@ -47,9 +47,9 @@ tests/benchmarks/typescript/
     <concept>.ts              fixture generator or corpus shared by the category's files (corpus.ts)
     <concept>.worker.ts       worker entry a cold-start benchmark spawns
     fixtures/                 pinned inputs, README.md naming source, license, and SHA-256
-  typecheck/                  @rasm/bench-typecheck, type-check counts of every library
+  typecheck/                  @rasm/bench-typecheck, compiler counts for concrete library programs
   <product>/                  @rasm/bench-<product>, one project per benchmarked product (nx/ a hyperfine harness)
-  <host>/                     host harness with metadata.host <host> (adobe/ through Atelier)
+  atelier/                    @rasm/bench-atelier, Adobe host benchmarks with metadata.host set to adobe
 tests/support/typescript/bench/
   case.ts                     BenchmarkCase: registration with output capture and validation
   oracle.ts                   Oracle.scale: size-scaling assertion over registration rows
@@ -129,7 +129,7 @@ Noise sources and their control:
 |  [05]   | Shared vCPUs and neighbors       | Linux runners | Smoke and exact counts there, timing on owner's Mac      |
 |  [06]   | V8 compile cache across rounds   | Linux         | `NODE_DISABLE_COMPILE_CACHE=1` in benchmark `test.env`   |
 |  [07]   | Coarse `performance.now()`       | Chromium      | Batches of a millisecond or longer per sample            |
-|  [08]   | Event loop work from other tests | Any           | `fileParallelism: false`, `maxWorkers: 1`                |
+|  [08]   | Event loop work from other tests | Any           | Vitest benchmark groups run one worker and task at a time |
 
 ## [04]-[MEASUREMENTS]
 
@@ -150,6 +150,7 @@ Provider measures each registration in separate passes, so no profiler runs whil
 |  [08]   | `resident_peak_bytes` | `hyperfine` `memory_peak_resident` per process           | Sampled |
 |  [09]   | `type_instantiations` | `tsc --extendedDiagnostics` `Instantiations`             | Exact   |
 |  [10]   | `type_count`          | `tsc --extendedDiagnostics` `Types`                      | Exact   |
+|  [11]   | `symbol_count`        | `tsc --extendedDiagnostics` `Symbols`                    | Exact   |
 
 Measurement rules:
 - `sampleInterval: 1` samples every allocation, so per-operation bytes and counts repeat exactly after the first batch
@@ -164,6 +165,7 @@ Measurement rules:
 - `proc_pid_rusage` exists on macOS alone, so Linux suites hold no `instructions` series
 - `p_core_ratio` reads `ri_pcycles / ri_cycles` across the timing pass into `host`, and cold-start worker cases record it without the floor
 - Type-check counts repeat exactly only with a fresh `--tsBuildInfoFile`, as a composite project otherwise reuses its build info and checks nothing
+- The type-check harness excludes inherited bases and `files: []` solutions. Each program gets its own fresh build info file
 - `Memory allocs` and `Check time` from `tsc` vary between runs and stay out of `Suite` metrics
 - Browser benchmarks require layout, style, and script durations from CDP `Performance.getMetrics` and record their deltas in test metadata
 - Tinybench throughput goes to run context, as it derives per sample from latency

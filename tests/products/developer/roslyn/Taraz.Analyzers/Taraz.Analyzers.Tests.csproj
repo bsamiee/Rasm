@@ -15,7 +15,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" />
+        <PackageReference Include="QuikGraph" AdditionalReference="true" />
     </ItemGroup>
 
     <ItemGroup Label="Testing">
@@ -34,13 +34,23 @@
     <ItemGroup Label="Compiler Fixtures">
         <PackageReference Include="CommunityToolkit.HighPerformance" AdditionalReference="true" />
         <PackageReference Include="Grasshopper2" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="HyperJet" AdditionalReference="true" />
         <PackageReference Include="LanguageExt.Core" AdditionalReference="true" />
+        <PackageReference Include="MathNet.Numerics" AdditionalReference="true" />
+        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
+        <PackageReference Include="NodaTime" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageReference Include="SkiaSharp" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="Supercluster.KDTree.Net" AdditionalReference="true" />
+        <PackageReference Include="SuperLinq" AdditionalReference="true" />
         <PackageReference Include="System.Drawing.Common" IncludeAssets="compile" AdditionalReference="true" />
+        <PackageReference Include="System.IO.Hashing" AdditionalReference="true" />
+        <PackageReference Include="System.Numerics.Tensors" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" AdditionalReference="true" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.SourceGenerator" PrivateAssets="all" ExcludeAssets="analyzers" GeneratePathProperty="true" />
+        <PackageReference Include="UnitsNet" AdditionalReference="true" />
+        <PackageReference Include="UUIDNext" AdditionalReference="true" />
         <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
     </ItemGroup>

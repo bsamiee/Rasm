@@ -2,12 +2,6 @@
     "name": "@rasm/nx-swift",
     "version": "0.1.0",
     "description": "Standalone Nx plugin inferring SwiftPM packages, Xcode projects, and Xcode workspaces with Apple delivery and Sparkle R2 publishing",
-    "license": "MIT",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/bsamiee/Rasm.git",
-        "directory": "products/developer/nx/swift"
-    },
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -35,19 +29,6 @@
         "./package.json": "./package.json"
     },
     "publishConfig": {
-        "imports": {
-            "#/*": "./dist/*.js"
-        },
-        "exports": {
-            ".": "./dist/plugin.js",
-            "./executors.json": "./executors.json",
-            "./executors/*/executor": "./dist/executors/*/executor.js",
-            "./generators.json": "./generators.json",
-            "./generators/*/generator": "./dist/generators/*/generator.js",
-            "./version-actions": "./dist/version-actions.js",
-            "./package.json": "./package.json"
-        },
-        "access": "public",
         "executableFiles": [
             "./analyzer/.build/out/Products/Release/nx-swift-analyzer"
         ]
@@ -69,9 +50,6 @@
     "peerDependencies": {
         "@nx/devkit": "catalog:peers",
         "nx": "catalog:peers"
-    },
-    "engines": {
-        "node": ">=27.0.0-0"
     },
     "executors": "./executors.json",
     "generators": "./generators.json",

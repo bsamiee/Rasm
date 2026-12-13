@@ -95,7 +95,7 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             (DEST_OUTPUT_PROFILE, Object::Reference(destination)),
         ];
         let catalog = structure.catalog()?;
-        let existing = catalog.as_hashmap().get(OUTPUT_INTENTS).map(|value| structure.dereference(value)?.1.as_array().cloned()).transpose()?.unwrap_or_default();
+        let mut existing = catalog.as_hashmap().get(OUTPUT_INTENTS).map(|value| structure.dereference(value)?.1.as_array().cloned()).transpose()?.unwrap_or_default();
         existing
             .iter()
             .map(Object::as_reference)
@@ -103,7 +103,10 @@ pub(crate) fn close(structure: &mut lopdf::Document, standards: &Standards) -> R
             .into_iter()
             .try_for_each(|intent| structure.get_dictionary_mut(intent).map(|dictionary| described.iter().for_each(|(key, value)| dictionary.set(*key, value.clone()))))?;
         let press_intent = iter::chain([(TYPE, Object::Name(OUTPUT_INTENT.to_vec())), (S, Object::from("GTS_PDFX"))], described).collect::<Dictionary>();
-        structure.catalog_mut()?.set(OUTPUT_INTENTS, iter::chain(existing, [Object::from(press_intent)]).collect::<Vec<_>>());
+        structure.catalog_mut()?.set(OUTPUT_INTENTS, {
+            existing.push(press_intent.into());
+            existing
+        });
         (standards.archival.is_none() || older)
             .then(|| {
                 let entry = structure.trailer.as_hashmap().get(INFO).map(Object::as_reference).transpose()?.map_or_else(

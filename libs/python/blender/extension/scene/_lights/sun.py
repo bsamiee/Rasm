@@ -14,8 +14,8 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 
 from rasm.records import accumulated, Fault, Outcome, paired, Reason, Retention
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
@@ -247,11 +247,11 @@ def _sun_placed(scene: bpy.types.Scene, identity: Identity) -> Outcome[bpy.types
         sun: bpy.types.Object,
         following: tuple[tuple[bpy.types.NodeTree, tuple[bpy.types.ShaderNodeTexSky | bpy.types.ShaderNodeTexEnvironment, float]], ...],
     ) -> Outcome[None]:
-        frames, located = (scene.frame_start + np.arange(timing.frames)).tolist(), position.vectors * distance
+        frames, located = (scene.frame_start + numpy.arange(timing.frames)).tolist(), position.vectors * distance
         rows = (
             *((sun, ("location", axis), located[:, axis]) for axis in range(3)),
             (sun, ("rotation_euler", 0), position.elevation - math.pi / 2.0),
-            (sun, ("rotation_euler", 1), np.zeros_like(position.elevation)),
+            (sun, ("rotation_euler", 1), numpy.zeros_like(position.elevation)),
             (sun, ("rotation_euler", 2), -position.rotation),
             *((owner, path, value(position)) for tree, follower in following for owner, path, value in _channels(tree, *follower)),
         )
@@ -316,18 +316,18 @@ def _paths_placed(site: Site, year: int, paths: Option[SunSetup], scene: bpy.typ
         .filter(lambda shown: shown.analemmas)
         .map(
             lambda shown: accumulated(
-                Descriptor.quantized(_SPLINE_POINT, np.hstack((run * shown.distance, np.ones((len(run), 1))))).map(lambda points: (points, cyclic)) for run, cyclic in traced().arcs
-            ).map(Some[tuple[tuple[npt.NDArray[np.float32], bool], ...]])
+                Descriptor.quantized(_SPLINE_POINT, numpy.hstack((run * shown.distance, numpy.ones((len(run), 1))))).map(lambda points: (points, cyclic)) for run, cyclic in traced().arcs
+            ).map(Some[tuple[tuple[NDArray[numpy.float32], bool], ...]])
         )
         .default_value(Ok(NOTHING)),
     )
 
-    def curved(curve: bpy.types.Curve, loops: tuple[tuple[npt.NDArray[np.float32], bool], ...]) -> Outcome[None]:
-        def current(spline: bpy.types.Spline, loop: tuple[npt.NDArray[np.float32], bool]) -> bool:
+    def curved(curve: bpy.types.Curve, loops: tuple[tuple[NDArray[numpy.float32], bool], ...]) -> Outcome[None]:
+        def current(spline: bpy.types.Spline, loop: tuple[NDArray[numpy.float32], bool]) -> bool:
             points, cyclic = loop
-            live = np.empty(len(spline.points) * 4, np.float32)
+            live = numpy.empty(len(spline.points) * 4, numpy.float32)
             spline.points.foreach_get("co", live)
-            return spline.type == "POLY" and spline.use_cyclic_u == cyclic and np.array_equal(live.view(np.uint32), points.ravel().view(np.uint32))
+            return spline.type == "POLY" and spline.use_cyclic_u == cyclic and numpy.array_equal(live.view(numpy.uint32), points.ravel().view(numpy.uint32))
 
         if len(curve.splines) != len(loops) or not all(map(current, curve.splines, loops)):
             curve.splines.clear()
@@ -343,7 +343,7 @@ def _paths_placed(site: Site, year: int, paths: Option[SunSetup], scene: bpy.typ
             lambda pair: filled(pair[1]).bind(lambda _: camera.apply(pair[0]).outcome).map(lambda _: pair[0])
         )
 
-    def placed(prepared: tuple[Option[npt.NDArray[np.float32]], Option[tuple[tuple[npt.NDArray[np.float32], bool], ...]]]) -> Outcome[tuple[bpy.types.Object, ...]]:
+    def placed(prepared: tuple[Option[NDArray[numpy.float32]], Option[tuple[tuple[NDArray[numpy.float32], bool], ...]]]) -> Outcome[tuple[bpy.types.Object, ...]]:
         vertices, loops = prepared
         sky_band, analemmas = f"{scene.name} Sun Sky Band", f"{scene.name} Sun Analemmas"
         return _removed(tuple(item for row, value in ((_SceneSun.sky_band, vertices), (_SceneSun.analemmas, loops)) if value.is_none() for item in row.serving(identity, scene)), identity).bind(
@@ -383,7 +383,7 @@ def _unkeyed(
     return _tree(scene).map(cleared).default_value(Ok(None))
 
 
-def _channels(owner: bpy.types.NodeTree, node: bpy.types.Node, heading: float) -> tuple[tuple[bpy.types.ID, RnaPath, Callable[[SunPosition], npt.NDArray[np.float64]]], ...]:
+def _channels(owner: bpy.types.NodeTree, node: bpy.types.Node, heading: float) -> tuple[tuple[bpy.types.ID, RnaPath, Callable[[SunPosition], NDArray[numpy.float64]]], ...]:
     """Returns owner, channel path ending at the member or its element, and position value per sun channel, the image sun heading applied."""
     match node, id_path(node).to_optional():
         case bpy.types.ShaderNodeTexSky(), tuple(path):

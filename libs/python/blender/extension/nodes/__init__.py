@@ -3,7 +3,7 @@
 from ._addressing import InterfaceItem, InterfaceKeys, owned, OwnedNodes
 from ._content import CurveAxes, CurvePoints, Edited, Generated, ImageFrames, Loaded, Points, Ramp, Stop
 from ._desired import Choice, Content, End, FrameNode, Graph, INPUTS, item_key, ItemContent, Link, Membered, Members, MenuItem, MenuItems, Node, RESULT
-from ._graphs import cell, Component, composed, directed, equal, Expr, group_input, inverted, math, matrix, menu, menus, mixed, rgba, Scalar, switched, Term, transformed, vector, where, xyz
+from ._graphs import cell, Component, composed, equal, Expr, group_input, inverted, math, matrix, menu, menus, mixed, rgba, Scalar, switched, Term, transformed, vector, where, xyz
 from ._interfaces import decoded, DesiredItem, fielded, Interface, InterfacePanel, Socket, StockInput
 from ._trees import GraphTree, group_tree, Holder, OUTPUT_NODES
 from .changes import made, NodeGroup
@@ -64,7 +64,6 @@ __all__ = [
     "column",
     "composed",
     "decoded",
-    "directed",
     "equal",
     "fielded",
     "group_input",

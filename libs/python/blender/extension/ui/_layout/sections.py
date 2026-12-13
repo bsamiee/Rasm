@@ -16,7 +16,7 @@ from ...commands.operators import PopupKind, PopupTarget
 from ...data._lifecycle.identity import Identity, Key
 from ...data._lifecycle.registration import acquired_rows, Acquisitions
 from ...data._rna.conditions import Condition, satisfied
-from ...data._rna.paths import context_path, rna_definition, root_in, Struct, struct_at
+from ...data._rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
 from ...data._rna.properties import annotated
 from ...settings._attachments import Attached, Host
 from .lists import ItemList
@@ -331,13 +331,8 @@ def _customized(struct: type[Struct], layout: bpy.types.UILayout, holder: Struct
 
 def _held[P: bpy.types.Property](bound: ResolvedMember[P], holder: Struct, context: bpy.types.Context) -> tuple[Struct, ...]:
     """Struct the bound pointer reaches from the holder, or each item of the bound collection."""
-    match bound.at(holder, context).bind(lambda at: struct_at(at[0], at[1:])).to_optional():
-        case bpy.types.bpy_prop_collection() as items:
-            return tuple[Struct, ...](items)
-        case None:
-            return ()
-        case item:
-            return (item,)
+    found = bound.at(holder, context).bind(lambda at: struct_at(at[0], at[1:])).to_optional()
+    return tuple(found) if is_collection(found) else () if found is None else (found,)
 
 
 def _host[H: Host](bound: Option[ResolvedMember], owner: type[H], holder: Struct, context: bpy.types.Context) -> Option[H]:

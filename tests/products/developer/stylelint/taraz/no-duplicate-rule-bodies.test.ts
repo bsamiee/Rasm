@@ -1,0 +1,75 @@
+import { harness } from '#/harness';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+harness.createTestRule({ ruleName: 'taraz/no-duplicate-rule-bodies' })({
+    description: 'shares declaration bodies and copies of a custom function',
+    config: true,
+    accept: [
+        { code: '.card { color: currentcolor; } .banner { color: currentcolor !important; }' },
+        { code: '.card { color: currentcolor; } .card.banner { color: transparent; } .banner { color: currentcolor; }' },
+        { code: '.card { overflow-inline: clip; overflow: visible; } .banner { overflow: visible; overflow-inline: clip; }' },
+        { code: '.card { display: block; color: currentcolor; } .banner { display: grid; color: currentcolor; }' },
+        { code: '.card { --Tone: currentcolor; } .banner { --tone: currentcolor; }' },
+        { code: '.card::before { content: "a  b"; } .banner::before { content: "a b"; }' },
+        { code: '.card { content: "a  b"; } .banner { content: "a b"; }' },
+        { code: 'input::-webkit-slider-thumb { margin-inline: 0; } input::-moz-range-thumb { margin-inline: 0; }' },
+        { code: '.card { opacity: 1; } .banner:has(img) { opacity: 1; }' },
+        { code: '.card:not(.compact) { opacity: 1; } .banner:not(.wide, .compact) { opacity: 1; }' },
+        { code: '@layer base { .card { opacity: 1; } } @layer theme { .banner { opacity: 1; } }' },
+        { code: '@scope (.dialog) { .card { opacity: 1; } } @scope (.drawer) { .banner { opacity: 1; } }' },
+        { code: '@keyframes blink { 0% { opacity: 0; } 100% { opacity: 0; } }' },
+        { code: '.card { .title { line-height: 1; } } .banner { .title { line-height: 1; } }' },
+        { code: '.card { opacity: 1; } /* break */ .banner { opacity: 1; }' },
+        { code: '.card { opacity: 1; @media (hover: hover) { opacity: 0; } } .banner { opacity: 1; }' },
+        { code: '.card { opacity: 1; } .card { opacity: 1; }' },
+        { code: '@function --a(--x <number>: 2) { result: var(--x); } @function --b(--y <number>: 3) { result: var(--y); }' },
+        { code: '@function --a(--x <number>) returns <integer> { result: var(--x); } @function --b(--y <number>) returns <number> { result: var(--y); }' },
+        { code: '@function --a(--x, --y) { result: calc(var(--x) - var(--y)); } @function --b(--m, --n) { result: calc(var(--n) - var(--m)); }' },
+        { code: '@function --a(--x) { result: calc(var(--x) + var(--outer)); } @function --b(--y) { result: calc(var(--y) + var(--Outer)); }' },
+        { code: '@function --a(--x) { result: var(var(--x)); } @function --b(--y) { result: var(var(--y)); }' },
+        { code: '@function --a(--x) { result: --other(var(--x)); } @function --b(--y) { result: --other(var(--y)); }' },
+        { code: '@function --a(--x) { result: random(0, var(--x)); } @function --b(--y) { result: random(0, var(--y)); }' },
+        { code: '@function --a() { result: 1; } @function --b() { result: 1; } @function --a() { result: 2; }' },
+        { code: '@layer base { @function --a() { result: 1; } } @layer theme { @function --b() { result: 1; } }' },
+    ],
+    reject: [
+        {
+            code: '.card { padding-inline: var(--gap); }\n.banner { PADDING-INLINE: var(--gap); }',
+            message: 'These declarations repeat ".card". Share the block while preserving each selector\'s specificity (taraz/no-duplicate-rule-bodies)',
+            line: 2,
+            column: 1,
+            endLine: 2,
+            endColumn: 8,
+        },
+        {
+            code: '@layer cards {\n.card { display: block; display: grid; padding: var(--gap); }\n.banner { display: block; display: grid; padding: var(--gap); padding-inline: 0; }\n}',
+            message: 'This block starts with the declarations of ".card". Share that prefix and keep the overrides after it (taraz/no-duplicate-rule-bodies)',
+            line: 3,
+            column: 1,
+            endLine: 3,
+            endColumn: 8,
+        },
+        {
+            code: '.parent {\n&:hover { color: currentcolor; }\n&:focus { color: currentcolor; }\n}',
+            message: 'These declarations repeat "&:hover". Share the block while preserving each selector\'s specificity (taraz/no-duplicate-rule-bodies)',
+            line: 3,
+            column: 1,
+            endLine: 3,
+            endColumn: 8,
+        },
+        {
+            code: '@function --scale(--factor <number>) returns <length> { result: calc(var(--factor) * 2rem); }\n@function --space(--amount <number>) returns <length> { result: calc(var(--amount) * 2rem); }',
+            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            line: 2,
+            column: 1,
+        },
+        {
+            code: String.raw`@function --scale(--factor <number>: 2) { result: calc(var(--f\61 ctor) * 2rem); }
+@function --space(--amount <number>: 2) { result: calc(var(--amount) * 2rem); }`,
+            message: 'This function repeats the signature and result of "--scale". Use one implementation (taraz/no-duplicate-rule-bodies)',
+            line: 2,
+            column: 1,
+        },
+    ],
+});

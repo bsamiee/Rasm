@@ -10,8 +10,8 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import Lighting, LightingReading
@@ -83,27 +83,27 @@ def loaded(path: str, tag: Tag) -> Outcome[bpy.types.Image]:
 # --- [PIXELS]
 
 
-def pixels(image: bpy.types.Image) -> Outcome[npt.NDArray[np.float32]]:
+def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
     """Reads float32 pixels bottom row first as height, width, channels, refused fault for an image holding no buffer."""
-    (width, height), channels = np.asarray(image.size), image.channels
-    plane = np.empty((height, width, channels), np.float32)
+    (width, height), channels = numpy.asarray(image.size), image.channels
+    plane = numpy.empty((height, width, channels), numpy.float32)
     return catch(image.pixels.foreach_get, exception=TypeError)(plane.reshape(-1)).map_error(partial(Fault.of, Refusal.REFUSED, image)).map(lambda _: plane)
 
 
 def aspect(image: bpy.types.Image) -> Outcome[float]:
     """Returns the default image buffer's displayed width to height, absent fault without a buffer."""
-    (width, height), display = np.asarray(image.size), image.display_aspect
+    (width, height), display = numpy.asarray(image.size), image.display_aspect
     return Ok(width * display.x / (height * display.y)) if width and height else Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
 
 
 def read(image: bpy.types.Image, colorspace: str) -> Outcome[ImageFile]:
     """Returns associated float32 pixels top row first in their producer's encoding, absent fault when empty."""
 
-    def formed(plane: npt.NDArray[np.float32]) -> ImageFile:
-        flipped = np.ascontiguousarray(plane[::-1])
+    def formed(plane: NDArray[numpy.float32]) -> ImageFile:
+        flipped = numpy.ascontiguousarray(plane[::-1])
         return ImageFile(pixels=premultiplied(flipped) if _straight(image) else flipped, colorspace=colorspace)
 
-    return pixels(image).map(formed) if np.asarray(image.size).prod() else Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
+    return pixels(image).map(formed) if numpy.asarray(image.size).prod() else Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
 
 
 def normalized(image: bpy.types.Image, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:
@@ -153,11 +153,11 @@ def lighting(image: bpy.types.Image | None, config: PyOpenColorIO.Config) -> Out
     return option.of_optional(image).map(lambda held: normalized(held, config).bind(lambda file: Lighting().read(config, file.pixels))).default_value(Ok(NOTHING))
 
 
-def filled(image: bpy.types.Image, plane: npt.NDArray[np.float32]) -> Outcome[None]:
+def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[None]:
     """Writes associated plane into pixels, widening gray and padding channels."""
     straight = unassociated(plane) if _straight(image) else plane
-    color = np.repeat(straight, 3, axis=-1) if straight.shape[2] == 1 else straight
-    padded = np.pad(color, ((0, 0), (0, 0), (0, image.channels - color.shape[2])))
+    color = numpy.repeat(straight, 3, axis=-1) if straight.shape[2] == 1 else straight
+    padded = numpy.pad(color, ((0, 0), (0, 0), (0, image.channels - color.shape[2])))
     if color.shape[2] < 4 and image.channels == 4:
         padded[..., 3] = 1.0
     return catch(image.pixels.foreach_set, exception=TypeError)(padded[::-1].reshape(-1)).map_error(partial(Fault.of, Refusal.REFUSED, image)).map(lambda _: image.update())

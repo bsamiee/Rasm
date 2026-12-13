@@ -40,6 +40,7 @@ gungraun             = { workspace = true }
 itertools            = { workspace = true }
 kurbo                = { workspace = true }
 nalgebra             = { workspace = true }
+newtype-uuid         = { workspace = true }
 nonempty-collections = { workspace = true }
 parry3d-f64          = { workspace = true }
 rand                 = { workspace = true }

@@ -10,7 +10,7 @@ using Grasshopper2.UI.Snap;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Doc;
 using Rasm.Grasshopper.UI;
-using Rasm.Rhino;
+using Rasm.RhinoCommon;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.UI;

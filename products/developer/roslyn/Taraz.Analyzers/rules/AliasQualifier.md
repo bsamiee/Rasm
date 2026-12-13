@@ -15,7 +15,7 @@ Global namespace qualifier, import the name.
 
 ## [02]-[REFUSES]
 
-Remove redundant `global::` qualifiers and rename source declarations that hide the required name. Dependency-owned conflicts can require qualification.
+Import the intended namespace where it resolves directly. Resolve any conflicting source declarations or dependencies at their origin.
 
 ## [03]-[MESSAGE]
 

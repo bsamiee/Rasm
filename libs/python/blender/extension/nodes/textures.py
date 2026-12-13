@@ -1,27 +1,25 @@
 """Stock node settings records as expressions and group sockets, and textures evolving over time by their dimensions."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import math
 from types import MemberDescriptorType
 from typing import Annotated, ClassVar
 
 import bpy
-from expression import Error, NOTHING, Ok, Option
+from expression import Error, Ok
 import msgspec
-import numpy as np
-import numpy.typing as npt
+import numpy
+from numpy.typing import ArrayLike, NDArray
 
 from rasm.records import Fault, Outcome, Reason
 
 from ..data._rna.descriptors import Descriptor, Value
 from ..data._rna.paths import RnaPath
-from ._desired import Members
 from ._graphs import Expr, Scalar, Term, xyz
 from ._interfaces import Socket, StockInput
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Linked = Callable[[MemberDescriptorType], Option[Term]] | Mapping[object, Term]
 type Texture = Noise | Voronoi | Wave | Magic | Gabor | WhiteNoise
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -34,43 +32,35 @@ class NodeSettings(msgspec.Struct, frozen=True, kw_only=True):
     coordinates: ClassVar[tuple[str, ...]] = ("Vector", "W")
 
     @property
-    def members(self) -> Members:
-        """Values of the fields the node's RNA declares, by member name."""
-        rna = self.kind.bl_rna.properties
-        return dict[str | RnaPath, Value]((field, getattr(self, field)) for field in self.__struct_fields__ if field in rna)
-
-    @property
-    def inputs(self) -> dict[str, str]:
-        """Input socket identifier by field name, for every field the node's RNA declares no member of."""
-        rna = self.kind.bl_rna.properties
-        return {field: bpy.path.display_name(field) for field in self.__struct_fields__ if field not in rna}
-
-    @property
     def sockets(self) -> tuple[Socket, ...]:
         """Group sockets of every input field at its value by field name, each declared as the stock node declares its input."""
-        return tuple(Socket(key=field, kind=StockInput(node=self.kind, input=identifier), default_value=getattr(self, field)) for field, identifier in self.inputs.items())
+        rna = self.kind.bl_rna.properties
+        return tuple(
+            Socket(key=field, kind=StockInput(node=self.kind, input=bpy.path.display_name(field)), default_value=value)
+            for field, value in msgspec.structs.asdict(self).items()
+            if field not in rna
+        )
 
-    def node(self, *operands: Term, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, linked: Option[Linked] = NOTHING) -> Expr:
+    def node(
+        self, *operands: Term, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, linked: Callable[[MemberDescriptorType, Value], Term] | None = None
+    ) -> Expr:
         """Builds the node over its coordinate sockets and every field, the reconciler leaving sockets the members disable unlinked.
 
         Args:
             *operands: Coordinate operands in `coordinates` order (`Vector`, `W`), later coordinates keeping the node's own values.
             socket: Output identifier read, else position among the enabled outputs, the first enabled output by default.
             socket_type: Socket class of the output read.
-            linked: Operand mapping or reader per input field member descriptor, unlisted fields keeping their record values.
+            linked: Reads each field's operand by descriptor and record value.
 
         Returns:
             Output expression.
         """
-        match linked.to_optional():
-            case Mapping() as values:
-                read = values.get
-            case None:
-                read = lambda _member, value: value
-            case reader:
-                read = lambda member, value: reader(member).default_value(value)
-        inputs = tuple((identifier, read(getattr(type(self), field), getattr(self, field))) for field, identifier in self.inputs.items())
-        return Expr(kind=self.kind, inputs=(*zip(self.coordinates, operands), *inputs), members=self.members, socket=socket, socket_type=socket_type)
+
+        rna = self.kind.bl_rna.properties
+        fields: dict[str, Value] = msgspec.structs.asdict(self)
+        members = dict[str | RnaPath, Value]((field, value) for field, value in fields.items() if field in rna)
+        inputs = ((bpy.path.display_name(field), value if linked is None else linked(getattr(type(self), field), value)) for field, value in fields.items() if field not in rna)
+        return Expr(kind=self.kind, inputs=(*zip(self.coordinates, operands), *inputs), members=members, socket=socket, socket_type=socket_type)
 
 
 class Noise(NodeSettings, frozen=True, kw_only=True):
@@ -171,28 +161,28 @@ class MapRange(NodeSettings, frozen=True, kw_only=True):
     to_max: float = 1.0
     steps: float = 4.0
 
-    @np.errstate(over="raise", invalid="raise", under="ignore")
+    @numpy.errstate(over="raise", invalid="raise", under="ignore")
     def bounds(self) -> Outcome[tuple[float, float]]:
         """Encloses finite CPU Geometry Nodes outputs of record settings under separate round-to-nearest binary32 arithmetic, including flushed subnormals; unproved settings return a fault."""
-        limits = np.finfo(np.float32)
+        limits = numpy.finfo(numpy.float32)
 
-        def rounded(values: npt.ArrayLike) -> npt.NDArray[np.float32]:
-            native = np.asarray(values, dtype=np.float32)
-            ends = np.asarray((native.min(), native.max()), dtype=np.float32)
-            return np.where(np.abs(ends) <= limits.tiny, np.asarray((-limits.tiny, limits.tiny), dtype=np.float32), ends)
+        def rounded(values: ArrayLike) -> NDArray[numpy.float32]:
+            native = numpy.asarray(values, dtype=numpy.float32)
+            ends = numpy.asarray((native.min(), native.max()), dtype=numpy.float32)
+            return numpy.where(numpy.abs(ends) <= limits.tiny, numpy.asarray((-limits.tiny, limits.tiny), dtype=numpy.float32), ends)
 
         try:
-            targets = np.asarray((self.to_min, self.to_max), dtype=np.float32)
-            if not np.isfinite(targets).all():
+            targets = numpy.asarray((self.to_min, self.to_max), dtype=numpy.float32)
+            if not numpy.isfinite(targets).all():
                 return Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite binary32 targets"))
             a, b = (rounded(value) for value in targets)
             match self.interpolation_type:
                 case "LINEAR" | "STEPPED" if self.clamp:
-                    span = rounded(np.concatenate((a, b)))
+                    span = rounded(numpy.concatenate((a, b)))
                 case "SMOOTHSTEP" | "SMOOTHERSTEP" as mode:
                     factor = 1.0 + (2.0 if mode == "SMOOTHSTEP" else 12.0) * limits.eps
                     delta = rounded(b[:, None] - a)
-                    product = rounded(delta[:, None] * np.asarray((0.0, factor), dtype=np.float32))
+                    product = rounded(delta[:, None] * numpy.asarray((0.0, factor), dtype=numpy.float32))
                     span = rounded(a[:, None] + product)
                 case _:
                     return Error(Fault.of(Reason.OUTSIDE, type(self), self, member="finite output bounds"))
@@ -214,7 +204,16 @@ def dimensions(texture: Texture, /) -> int:
             return 3
 
 
-def evolving(texture: Texture, point: Expr, time: Scalar, /, *, socket: str | int = 0, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, linked: Option[Linked] = NOTHING) -> Expr:
+def evolving(
+    texture: Texture,
+    point: Expr,
+    time: Scalar,
+    /,
+    *,
+    socket: str | int = 0,
+    socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat,
+    linked: Callable[[MemberDescriptorType, Value], Term] | None = None,
+) -> Expr:
     """Builds a texture node at a point evolving over time by its dimensions: one reading the point's X as W, three taking time as Z, four as W, and two staying still.
 
     Args:
@@ -223,7 +222,7 @@ def evolving(texture: Texture, point: Expr, time: Scalar, /, *, socket: str | in
         time: Evolution coordinate.
         socket: Output identifier read, else position among the enabled outputs.
         socket_type: Socket class of the output read.
-        linked: Operand per input field member descriptor in place of its record value.
+        linked: Reads each field's operand by descriptor and record value.
 
     Returns:
         Output expression.
@@ -240,4 +239,4 @@ def evolving(texture: Texture, point: Expr, time: Scalar, /, *, socket: str | in
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Gabor", "Linked", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "evolving"]
+__all__ = ["Gabor", "Magic", "MapRange", "NodeSettings", "Noise", "Texture", "Voronoi", "Wave", "WhiteNoise", "dimensions", "evolving"]
