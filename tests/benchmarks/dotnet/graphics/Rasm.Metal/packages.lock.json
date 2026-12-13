@@ -81,6 +81,15 @@
         "resolved": "5.0.1",
         "contentHash": "sCZ0Di4B937wKa9pwKbdsE6Njr8A/FdCLw28+yDKyMaDZ/f8JWxcFn6NOCukzKhCG/eA6M2DbXlKkrPi0g0lIA=="
       },
+      "System.Drawing.Common": {
+        "type": "Direct",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "ecd2daLWqjQSGoMnvfITWsJkZWyUbrHyVwwVElLjcAO+POirHOVoM/ITrvj8UrdPXlY6Gb8IV3ZQARbEi4brCg==",
+        "dependencies": {
+          "Microsoft.Win32.SystemEvents": "10.0.15"
+        }
+      },
       "System.Security.Permissions": {
         "type": "Direct",
         "requested": "[11.0.1, )",
@@ -436,6 +445,12 @@
         "resolved": "4.0.1",
         "contentHash": "+AgZ8B7QIcy2MZyqp1eeJlSgt03h0oyPeEhNWb1aAdgV9C0l8HdboJ1yt/DMu9qv7HTOA18WJUzKWB3j/WlTqg=="
       },
+      "Microsoft.Win32.SystemEvents": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "kisX7LaeY4exvIgeyRfIp+xUmz2JoL+2n7pZv4W6na115P8659zw6vfB7IxD4sk6g9YZHwJ+vMzgS3Y5GMJqkA=="
+      },
       "Riok.Mapperly": {
         "type": "CentralTransitive",
         "requested": "[5.0.0-next.14, )",
@@ -535,6 +550,12 @@
         "type": "Transitive",
         "resolved": "11.0.1",
         "contentHash": "oA59gp+3iIxmn7ShG8W0AuyG9iQ3FHL/Tzm5MPwuNJrCZboIuGlCD/8M2MV7xA4uL1fzhDxvsm7QGOQ0GBJKTA=="
+      },
+      "Microsoft.Win32.SystemEvents": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.15, 11.0.0)",
+        "resolved": "10.0.15",
+        "contentHash": "kisX7LaeY4exvIgeyRfIp+xUmz2JoL+2n7pZv4W6na115P8659zw6vfB7IxD4sk6g9YZHwJ+vMzgS3Y5GMJqkA=="
       }
     }
   }

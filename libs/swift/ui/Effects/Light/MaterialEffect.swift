@@ -174,11 +174,9 @@ public struct MaterialEffect: InlineSurfaceEffect {
         }
     }
 
-    public func encode(
-        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: Output = .litColor, context: EffectContext = .idle
-    ) throws(RenderingError) {
-        try RenderingError.require(
-            (channels != .surfaceProperties && channels != .normal) || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
+    public func encode(to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: Output = .litColor, context: EffectContext = .idle) throws(RenderingError)
+    {
+        try RenderingError.require((channels != .surfaceProperties && channels != .normal) || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
         let parameters = parameters(context, output: channels, destination: output.pixelFormat)
         switch positions {
         case nil: try parameters.encode("finish_material_planar", output: output, into: &graph)

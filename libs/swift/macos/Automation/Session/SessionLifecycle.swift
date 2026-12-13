@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
@@ -232,9 +232,7 @@ extension ApplicationSession {
             answered.subtract(removed)
             removals.forEach { notification, answer in rejected[notification] = answer == .cannotComplete ? answer : nil }
             let routine: Set<AXError> = [.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered]
-            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in
-                send(.failure(AutomationError(answer, process: instance.process)))
-            }
+            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in send(.failure(AutomationError(answer, process: instance.process))) }
         }
     }
 
@@ -551,8 +549,7 @@ extension ApplicationSession {
                             case .success: nil
                             case .failure where instance.process.hasExited: nil
                             case .failure(let error) where error.reason[case: \.undelivered] == AppleEventStatus(OSStatus(procNotFound)): kill(SIGTERM)
-                            case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted):
-                                instance.application.terminate() ? nil : AutomationError(.event(error))
+                            case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted): instance.application.terminate() ? nil : AutomationError(.event(error))
                             case .failure(let error): AutomationError(.event(error))
                             }
                         return switch (refusal, asked) {

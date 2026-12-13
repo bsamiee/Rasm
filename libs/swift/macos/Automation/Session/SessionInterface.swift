@@ -1,7 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import Applications
 internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
@@ -268,7 +268,10 @@ extension ApplicationSession {
         let refs = Set(containers.map(\.ref))
         let front: Result<String?, AutomationError> =
             instance.isActive || refs.isEmpty
-            ? .success(nil) : Result { () throws(AutomationError) -> String? in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap(ServerConnection.processDisplayName(of:)) }
+            ? .success(nil)
+            : Result { () throws(AutomationError) -> String? in
+                try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap(ServerConnection.processDisplayName(of:))
+            }
         switch front {
         case .success: ()
         case .failure(let failure): send(.failure(failure))

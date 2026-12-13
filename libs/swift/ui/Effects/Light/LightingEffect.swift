@@ -234,15 +234,13 @@ public enum LightingEffect: InlineSurfaceEffect, ComputeEffect {
             bindings: [
                 .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(horizontal), .texture(1): .texture(source),
                 .threadgroupMemory(0): .threadgroupMemory(lineMemory(width))
-            ],
-            grid: .threadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: rowPipeline.threadExecutionWidth, height: 1, depth: 1)))
+            ], grid: .threadgroups(MTLSize(width: height, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: rowPipeline.threadExecutionWidth, height: 1, depth: 1)))
         let colPass = Pass(
             pipeline: colPipeline,
             bindings: [
                 .buffer(0): .value(edtUniforms), .buffer(1): .buffer(overflow), .texture(0): .texture(field), .texture(1): .texture(horizontal),
                 .threadgroupMemory(0): .threadgroupMemory(lineMemory(height))
-            ],
-            grid: .threadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: colPipeline.threadExecutionWidth, height: 1, depth: 1)))
+            ], grid: .threadgroups(MTLSize(width: width, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: colPipeline.threadExecutionWidth, height: 1, depth: 1)))
         let compositePass = EffectLibrary.pass(
             "layer_effects_composite", textures: [destination, source, field], buffers: [.value(uniforms)],
             grid: .threads(MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1)))

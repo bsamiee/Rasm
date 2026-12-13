@@ -44,8 +44,7 @@ public struct FlutedGlassEffect: InlineSurfaceEffect, ComputeEffect {
     }
 
     public func encode(source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
-        try RenderingError.require(
-            (source.width, source.height) == (destination.width, destination.height), .matchingExtent)
+        try RenderingError.require((source.width, source.height) == (destination.width, destination.height), .matchingExtent)
         try parameters.encode("finish_fluted_glass", output: destination, into: &graph, inputs: [source])
     }
 

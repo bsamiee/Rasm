@@ -48,8 +48,7 @@ public struct CoverageField: Equatable, Sendable {
             let size = pixelExtent.size
             let origin = pixelExtent.origin
             let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
-            try RenderingError.require(
-                size.width > 0 && size.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
+            try RenderingError.require(size.width > 0 && size.height > 0 && pixelExtent.integral == pixelExtent && bounds.contains(pixelExtent), .region)
             return SIMD4(Float(origin.x), Float(origin.y), Float(size.width), Float(size.height))
         }
     }

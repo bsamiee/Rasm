@@ -27,8 +27,7 @@ struct VisualShaderParameters {
         case nil: ()
         }
         try RenderingError.require(depth > 0 && depth <= output.arrayLength, .parameters)
-        let pass = EffectLibrary.pass(
-            function, textures: [output] + inputs, buffers: [.array(values)], grid: .threads(MTLSize(width: output.width, height: output.height, depth: depth)))
+        let pass = EffectLibrary.pass(function, textures: [output] + inputs, buffers: [.array(values)], grid: .threads(MTLSize(width: output.width, height: output.height, depth: depth)))
         try EffectLibrary.encode([pass], into: &graph)
     }
 }
