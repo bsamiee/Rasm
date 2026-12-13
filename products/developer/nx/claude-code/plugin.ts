@@ -6,19 +6,15 @@ import { Cause, Effect, FileSystem, Option, Schema } from 'effect';
 import { Manifest } from '#/manifest';
 import { Marketplace } from '#/marketplace';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Options = Schema.Struct({
-    outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
-    marketplace: Marketplace.Location,
-});
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const plugin = Plugin({
     module: import.meta.url,
     glob: `**/${Manifest.file}`,
-    options: Options,
+    options: Schema.Struct({
+        outputPath: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('{projectRoot}'))),
+        marketplace: Marketplace.Location,
+    }),
     technology: 'claude-code',
     versionActions: true,
     nodes: (_missed, { options, workspaceRoot, isProject, targetName, readJson, readProjectName, readDeclaredTargets, resolveOutput, pack, install }) =>
@@ -36,7 +32,6 @@ const plugin = Plugin({
             ]);
             const projectName = readProjectName(root, name);
             const archive = `${name}.zip`;
-            const outputPath = resolveOutput(options.outputPath, root, projectName);
             const built = [targetName('build')].filter((target) => target in readDeclaredTargets(root) || NxWorkspace.hasConfig(join(workspaceRoot, root), 'vite'));
             return {
                 projects: {
@@ -45,7 +40,7 @@ const plugin = Plugin({
                             ...(!isProject(root) && { name: projectName }),
                             ...(version !== undefined && { release: { version: { versionActionsOptions: { marketplace } } } }),
                             targets: [
-                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath, dependsOn: built, metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
+                                ...(version === undefined ? [] : [pack(root, { name: archive, outputPath: resolveOutput(options.outputPath, root, projectName), dependsOn: built, metadata: { description: `Packs ${name} into ${archive}`, help: { command: 'claude plugin validate --help', example: {} } } })]),
                                 install({
                                     dependsOn: built,
                                     ...(listed && { options: { marketplace } }),
