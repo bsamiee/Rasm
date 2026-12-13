@@ -1,4 +1,4 @@
-#![feature(array_try_map, default_field_values, deref_patterns, error_reporter, float_conversions, gen_blocks, integer_casts, iterator_try_collect)]
+#![feature(array_try_map, default_field_values, deref_patterns, error_reporter, float_conversions, gen_blocks, integer_casts, iterator_try_collect, try_blocks_heterogeneous)]
 
 use core::borrow::Borrow;
 use core::cell::LazyCell;
