@@ -21,10 +21,7 @@ const STYLELINT_OPTIONS = ['severity', 'message', 'url', 'reportDisables', 'disa
 const ENABLED = Schema.Literal(true);
 const Matcher = Schema.declare((input: unknown): input is Predicate.Predicate<string> => Predicate.isFunction(input), { expected: 'string predicate' });
 
-class LintRule {
-    // --- [OPTIONS]
-
-    static readonly Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
+const Pattern = Schema.Union([Schema.String, Schema.RegExp]).pipe(
         Schema.decodeTo(Matcher, {
             decode: SchemaGetter.transformEffect((pattern: string | RegExp, options) => {
                 const literal = typeof pattern === 'string' ? REGEX_LITERAL.exec(pattern)?.groups : undefined;
@@ -40,19 +37,21 @@ class LintRule {
             }),
             encode: SchemaGetter.forbidden(() => 'a compiled pattern keeps no source'),
         }),
-    );
+);
 
-    static readonly Patterns = Schema.Array(LintRule.Pattern).pipe(
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LintRule = {
+    Pattern,
+    Patterns: Schema.Array(Pattern).pipe(
         Schema.decodeTo(Matcher, {
             decode: SchemaGetter.transform((tests: readonly Predicate.Predicate<string>[]) => (text: string) => tests.some((test) => test(text))),
             encode: SchemaGetter.forbidden(() => 'compiled patterns keep no source'),
         }),
         Schema.withDecodingDefaultKey(Effect.succeed([])),
-    );
+    ),
 
-    // --- [CONSTRUCTION]
-
-    static make<const M extends RuleMessages, F extends Record.ReadonlyRecord<string, Decoder>, P extends Decoder = Schema.Never>(url: string, spec: {
+    make<const M extends RuleMessages, F extends Record.ReadonlyRecord<string, Decoder>, P extends Decoder = Schema.Never>(url: string, spec: {
         readonly fixable?: true;
         readonly messages: M;
         readonly primary?: P;
@@ -80,9 +79,9 @@ class LintRule {
             rule: Object.assign(
                 (primary: unknown, secondary: unknown) => {
                     const decodedPrimary = decodePrimary(primary);
-                    const decodedOptions = decodeOptions(secondary ?? {});
+                    const decodedOptions = Option.filter(decodeOptions(secondary ?? {}), () => Record.keys(Predicate.isObject(secondary) ? secondary : {}).every((key) => optionNames.has(key)));
                     return (root: Root, result: PostcssResult) =>
-                        stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: () => Option.isSome(decodedOptions) && Object.keys(secondary ?? {}).every((key) => optionNames.has(key)), optional: true }) &&
+                        stylelint.utils.validateOptions(result, ruleName, { actual: primary, possible: () => Option.isSome(decodedPrimary) }, { actual: secondary, possible: () => Option.isSome(decodedOptions), optional: true }) &&
                         Option.isSome(decodedPrimary) &&
                         Option.isSome(decodedOptions)
                             ? Iterator.from(spec.check({
@@ -108,8 +107,8 @@ class LintRule {
                 { ruleName, messages, meta: { url: manifest.page(name), ...(spec.fixable === true && { fixable: true }) } },
             ),
         } as const satisfies { readonly ruleName: string; readonly rule: Rule };
-    }
-}
+    },
+} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
