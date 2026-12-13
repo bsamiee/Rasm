@@ -105,6 +105,5 @@ $slices = @{
 }
 $slice = & ($slices[$Sdk] ?? { throw "SDK slice '$Sdk' is not one of: $($slices.Keys -join ', ')" })
 
-$variables = [ordered] @{ NX_WORKSPACE_DATA_DIRECTORY = Join-Path $env:GITHUB_WORKSPACE '.cache/nx/workspace-data' } + $slice.Variables
-Add-Content -LiteralPath $env:GITHUB_ENV -Value $variables.GetEnumerator().ForEach({ "$($_.Key)=$($_.Value)" })
+Add-Content -LiteralPath $env:GITHUB_ENV -Value $slice.Variables.GetEnumerator().ForEach({ "$($_.Key)=$($_.Value)" })
 Add-Content -LiteralPath $env:GITHUB_PATH -Value ($slice.Paths + (Join-Path $llvm 'bin') + (Join-Path $root "$cmake/bin"))
