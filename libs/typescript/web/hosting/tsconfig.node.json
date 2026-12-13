@@ -3,7 +3,7 @@
     "compilerOptions": {
         "types": ["node"]
     },
-    "include": ["server/node.ts", "**/*.node.ts"],
+    "include": ["server/node.ts", "**/*.node.ts", "package.json"],
     "references": [
         {
             "path": "./tsconfig.lib.json"

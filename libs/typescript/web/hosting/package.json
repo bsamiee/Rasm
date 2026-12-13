@@ -15,7 +15,8 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
     },
     "exports": {
         "./app": "./app.ts",
@@ -43,7 +44,8 @@
     },
     "publishConfig": {
         "imports": {
-            "#/*": "./dist/*.js"
+            "#/*": "./dist/*.js",
+            "#/*.json": "./*.json"
         },
         "exports": {
             "./app": "./dist/app.js",
@@ -158,5 +160,14 @@
     },
     "engines": {
         "node": ">=27.0.0-0"
+    },
+    "nx": {
+        "metadata": {
+            "docker": {
+                "images": {
+                    "debian": "debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
+                }
+            }
+        }
     }
 }

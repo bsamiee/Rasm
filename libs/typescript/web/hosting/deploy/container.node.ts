@@ -4,6 +4,7 @@ import { Config, Duration, Effect, Function, Match, Option, Record, Result, Sche
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
 import { HostingError } from '#/errors';
+import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -86,7 +87,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 '# syntax=docker/dockerfile:1',
                 ...archives,
                 'FROM ${TARGETARCH} AS release',
-                'FROM debian:trixie-slim',
+                `FROM ${manifest.nx.metadata.docker.images.debian}`,
                 `RUN apt-get update && apt-get install --yes --no-install-recommends libatomic1 && rm -rf /var/lib/apt/lists/* && useradd --uid 1000 --user-group node && install -d -o node -g node ${[MOUNT, ...volumes.map(({ target }) => target)].join(' ')}`,
                 `COPY --from=release /${release}-*/bin/node /usr/local/bin/`,
                 'WORKDIR /app',
