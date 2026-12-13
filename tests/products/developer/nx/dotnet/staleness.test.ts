@@ -26,14 +26,13 @@ const SHASUM = execFileSync('sh', ['-c', 'command -v shasum'], { encoding: 'utf-
 const DOTNET = execFileSync('sh', ['-c', 'command -v dotnet'], { encoding: 'utf-8' }).trim();
 const PUBLISHED = {
     'Directory.Build.props':
-        '<Project>\n  <PropertyGroup>\n    <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>\n    <ArtifactsPath>$(RepositoryRoot).artifacts</ArtifactsPath>\n    <TargetFramework>net11.0</TargetFramework>\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n  </PropertyGroup>\n</Project>\n',
+        '<Project>\n  <PropertyGroup>\n    <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>\n    <ArtifactsPath>$(RepositoryRoot).artifacts</ArtifactsPath>\n    <TargetFramework>net11.0</TargetFramework>\n    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>\n  </PropertyGroup>\n  <ItemGroup>\n    <GlobalAnalyzerConfigFiles Include="$(RepositoryRoot).config/dotnet/.globalconfig" />\n  </ItemGroup>\n</Project>\n',
     'Directory.Build.targets': `<Project>\n  <ItemGroup>\n    <PackageReference Remove="@(PackageReference)" />\n    <ProjectReference Include="$(MSBuildThisFileDirectory)roslyn/Rules/Rules.csproj" ReferenceOutputAssembly="false" Condition="'$(MSBuildProjectName)' != 'Rules'" />\n  </ItemGroup>\n</Project>\n`,
     'Directory.Packages.props': '<Project />\n',
     'global.json': '{}\n',
     'NuGet.config': '<configuration />\n',
     '.editorconfig': 'root = true\n',
-    '.config/.globalconfig': 'is_global = true\n',
-    '.config/ClangSharp.targets': '<Project />\n',
+    '.config/dotnet/.globalconfig': 'is_global = true\n',
     'README.md': '# Analyzer fixture\n',
     'roslyn/Rules/Rules.csproj': LIBRARY,
     'roslyn/Rules/Shapes.cs': 'namespace Rules;\n\npublic static class Shapes;\n',
@@ -59,7 +58,7 @@ const reporting = ({ folder, report }: { readonly folder: string; readonly repor
 
 const warnings = (logged: MockInstance<typeof console.warn>) => logged.mock.calls.map((call) => call.join(' ')).filter((line) => line.includes('MsbuildAnalyzer'));
 
-const predates = (files: readonly string[]) => refused(new RegExp(`MsbuildAnalyzer\\.dll: stale \\(changed ${files.map((file) => `\\S*/${RegExp.escape(file)}`).join(', ')}, rebuild dotnet publish \\S+/analyzer/MsbuildAnalyzer\\.csproj --output \\S+/analyzer/dist\\)$`, 'u'));
+const predates = (files: readonly string[]) => refused(new RegExp(`MsbuildAnalyzer\\.dll: stale \\(changed ${files.map((file) => `\\S*/${RegExp.escape(file)}`).join(', ')}, rebuild dotnet publish \\S+/analyzer/MsbuildAnalyzer\\.csproj\\)$`, 'u'));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -84,7 +83,7 @@ describe('analyzer build', () => {
 
         const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': LIBRARY, ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);
 
-        expect([graph.nodes, launches(), warnings(logged).filter((line) => /MsbuildAnalyzer\.dll absent, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj --output \S+\/analyzer\/dist builds it$/u.test(line)).length]).toStrictEqual([{}, 0, 1]);
+        expect([graph.nodes, launches(), warnings(logged).filter((line) => /MsbuildAnalyzer\.dll absent, dotnet publish \S+\/analyzer\/MsbuildAnalyzer\.csproj builds it$/u.test(line)).length]).toStrictEqual([{}, 0, 1]);
     });
 
     it.for([
@@ -104,9 +103,9 @@ describe('analyzer build', () => {
     });
 
     it('accepts unrelated files after a real dotnet publish and refuses edits to published analyzer inputs', async ({ workspace, analyzer, report }) => {
-        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config', '.editorconfig', '.config/.globalconfig', '.config/ClangSharp.targets'];
+        const changed = ['analyzer/MsbuildAnalyzer.csproj', 'analyzer/Program.cs', 'analyzer/packages.lock.json', 'Directory.Build.props', 'Directory.Build.targets', 'Directory.Packages.props', 'global.json', 'NuGet.config', '.editorconfig', '.config/dotnet/.globalconfig'];
         packaged(PUBLISHED);
-        execFileSync(...workspace.spawned(DOTNET, ['publish', 'analyzer/MsbuildAnalyzer.csproj', '--output', 'analyzer/dist'], { cwd: analyzerTemp.path, stdio: 'inherit' }));
+        execFileSync(...workspace.spawned(DOTNET, ['publish', 'analyzer/MsbuildAnalyzer.csproj'], { cwd: analyzerTemp.path, stdio: 'inherit' }));
         ['README.md', 'roslyn/Rules/Shapes.cs'].forEach((file) => appendFileSync(join(analyzerTemp.path, file), '\n'));
         const { logged } = reporting(analyzer);
 

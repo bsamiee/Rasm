@@ -50,7 +50,7 @@ const test = executor(
         const fs = yield* FileSystem.FileSystem;
         const projectFile = resolve(root, project);
         const directory = resolve(root, resultsDirectory, configuration);
-        yield* Effect.forEach(Array.fromNullishOr(assetsFile), (assets) => Effect.when(run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`, '-warnAsError'], { cwd: dirname(projectFile) }), Effect.map(fs.exists(resolve(root, assets)), Boolean.not)), { discard: true });
+        yield* Effect.forEach(Array.fromNullishOr(assetsFile), (assets) => Effect.when(run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`], { cwd: dirname(projectFile) }), Effect.map(fs.exists(resolve(root, assets)), Boolean.not)), { discard: true });
         const runner = yield* Config.String('DOTNET_TEST_RUNNER').pipe(
             Config.map(flow(String.trim, String.toLowerCase)),
             Config.option,

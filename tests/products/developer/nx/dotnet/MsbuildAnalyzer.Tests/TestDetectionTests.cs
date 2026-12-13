@@ -13,6 +13,19 @@ public sealed class TestDetectionWorkspace() : Analyzed(
         ("cases/DeclinedWithTestSdk/DeclinedWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestProject>false</IsTestProject></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/NoPlatformWithTestSdk/NoPlatformWithTestSdk.csproj", TempWorkspace.Project("<PropertyGroup><IsTestingPlatformApplication>false</IsTestingPlatformApplication></PropertyGroup>", Package("Microsoft.NET.Test.Sdk"))),
         ("cases/OneFramework/OneFramework.csproj", """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net9.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition="'$(TargetFramework)' == 'net9.0'"><IsTestProject>true</IsTestProject></PropertyGroup></Project>"""),
+        ("cases/RhinoBench/Directory.Build.props", """
+            <Project>
+              <PropertyGroup>
+                <Configurations>Interface;Headless;Debug</Configurations>
+                <Configuration Condition="'$(Configuration)' == ''">Headless</Configuration>
+                <RhinoMode>Interface</RhinoMode>
+                <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
+                <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>
+                <NxBenchArguments Condition="'$(RhinoMode)' == 'Interface'">--anyCategories Interface</NxBenchArguments>
+                <NxBenchSuite Condition="'$(RhinoMode)' == 'Interface'">Interface</NxBenchSuite>
+              </PropertyGroup>
+            </Project>
+            """),
         ("cases/RhinoBench/RhinoBench.csproj", TempWorkspace.Project("<PropertyGroup><OutputType>Exe</OutputType><BenchHost>rhino</BenchHost></PropertyGroup>", Package("BenchmarkDotNet")))
 ) {
     private static string Package(string id) => $"""<ItemGroup><PackageReference Include="{id}" Version="1.0.0" /></ItemGroup>""";
@@ -35,9 +48,12 @@ public sealed class TestDetectionTests(TestDetectionWorkspace analyzed) : IClass
         Assert.Equal(test, analyzed.Node($"cases/{project}/{project}.csproj").Test);
 
     [Fact]
-    public void ProjectCapturesBenchHostPropertyAlongsideBenchmarkAssemblies() {
+    public void ProjectReportsBenchHostAndEachOptimizedConfigurationOfItsBenchmarkAssembliesWithItsArgumentsAndSuite() {
         Node node = analyzed.Node("cases/RhinoBench/RhinoBench.csproj");
         Assert.Equal("rhino", node.BenchHost);
-        Assert.NotEmpty(node.Benchmarks);
+        Assert.Equal("Headless", node.Evaluated.Configuration);
+        Assert.Equal<(string, string, string)>(
+            [("Headless", "", ""), ("Interface", "--anyCategories Interface", "Interface")],
+            node.Benchmarks.Select(static benchmark => (benchmark.Configuration, string.Join(' ', benchmark.Arguments), benchmark.Suite)).OrderBy(static benchmark => benchmark.Configuration, StringComparer.Ordinal));
     }
 }

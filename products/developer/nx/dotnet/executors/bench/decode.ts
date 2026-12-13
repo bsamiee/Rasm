@@ -27,16 +27,13 @@ const Report = Schema.fromJsonString(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly text: string; readonly framework?: string }[], options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean; readonly expectedConfiguration?: string }): Effect.Effect<Suite, NxError> =>
+const decodeBdnFullJson = (reports: readonly { readonly file: string; readonly text: string; readonly framework?: string }[], options: { readonly ecosystem: string; readonly suiteName: string; readonly includeJob?: boolean }): Effect.Effect<Suite, NxError> =>
     Effect.forEach(reports, ({ file, text, framework }) =>
         Schema.decodeEffect(Report)(text).pipe(
             Effect.mapError(NxError.from({ _tag: 'Undecodable', files: [file] }, file)),
             Effect.filterOrFail(
-                ({ HostEnvironmentInfo }) => {
-                    const configuration = HostEnvironmentInfo.Configuration.toUpperCase();
-                    return !HostEnvironmentInfo.HasAttachedDebugger && configuration !== 'DEBUG' && (configuration === 'RELEASE' || configuration === (options.expectedConfiguration ?? 'Release').toUpperCase());
-                },
-                () => NxError.of({ _tag: 'Refused', detail: `BenchmarkDotNet requires an optimized ${options.expectedConfiguration ?? 'Release'} run without an attached debugger` }, file),
+                ({ HostEnvironmentInfo: { HasAttachedDebugger, Configuration } }) => !HasAttachedDebugger && Configuration === 'RELEASE',
+                () => NxError.of({ _tag: 'Refused', detail: 'BenchmarkDotNet requires an optimized assembly run without an attached debugger' }, file),
             ),
             Effect.map(({ HostEnvironmentInfo: host, Benchmarks }) => ({
                 host,

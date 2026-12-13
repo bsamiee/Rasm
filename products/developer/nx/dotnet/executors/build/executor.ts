@@ -1,4 +1,4 @@
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { executor } from '@rasm/nx/executor';
 import { run } from '@rasm/process/child/run';
@@ -21,6 +21,7 @@ const build = executor.batch(
         project: Schema.String.annotate({ description: 'Project file, relative to the workspace root' }),
         command: Schema.NonEmptyArray(Schema.String).annotate({ description: 'Arguments of dotnet, its verb first' }),
         outputs: executor.outputs,
+        artifacts: Schema.optionalKey(Schema.String).annotate({ description: 'MSBuild ArtifactsPath of the project, relative to the workspace root, whose logs folder keeps the binary log of a failed task' }),
         solution: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)).annotate({
             description: 'Configuration|Platform of each project file the build reaches, passed as CurrentSolutionConfigurationContents',
         }),
@@ -37,7 +38,7 @@ const build = executor.batch(
         const batches = Array.reduce(ordered, Array.empty<Array.NonEmptyArray<(typeof tasks)[number]>>(), (grouped, task) => {
             const required = Array.map(taskGraph?.dependencies[task.id] ?? [], Struct.get('id'));
             const after = grouped.findLastIndex((group) => Array.intersection(required, Array.map(group, Struct.get('id'))).length > 0);
-            const at = grouped.findIndex((group, index) => index >= after && Equal.equals(Struct.omit(Array.headNonEmpty(group).options, ['project', 'outputs']), Struct.omit(task.options, ['project', 'outputs'])));
+            const at = grouped.findIndex((group, index) => index >= after && Equal.equals(Struct.omit(Array.headNonEmpty(group).options, ['project', 'outputs', 'artifacts']), Struct.omit(task.options, ['project', 'outputs', 'artifacts'])));
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Stream.fromIterable(batches).pipe(
@@ -76,15 +77,15 @@ const build = executor.batch(
                             <Import Project="$(MSBuildToolsPath)/NuGet.targets" />
                         </Project>`,
                     );
-                    const built = yield* run(['dotnet', verb, join(folder, 'batch.proj'), ...switches, '-warnAsError', `-bl:${log}`, ...__unparsed__], { cwd: root }).pipe(
+                    const built = yield* run(['dotnet', verb, join(folder, 'batch.proj'), ...switches, '-check', '-mt', `-bl:${log}`, ...__unparsed__], { cwd: root }).pipe(
                         Effect.map(({ stdout, stderr }) => Result.succeed([stdout, stderr].filter(String.isNonEmpty).join('\n'))),
                         Effect.catchTag('ExitError', (error) => fs.access(log).pipe(Effect.as(Result.fail([error.stdout, error.stderr].filter(String.isNonEmpty).join('\n') || error.message)), Effect.mapError(Function.constant(error)))),
                     );
-                    const { stdout } = yield* run(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root, env: { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1' } });
+                    const { stdout } = yield* run(['dotnet', fileURLToPath(import.meta.resolve('#/analyzer/dist/MsbuildAnalyzer.dll')), 'results', root, log], { cwd: root });
                     const outcomes = yield* Schema.decodeEffect(Outcomes)(stdout);
                     const output = Result.merge(built);
                     const failed = outcomes.batchErrors || (Result.isFailure(built) && projects.every((project) => outcomes.projects[project]?.success === true) ? output : '');
-                    return Array.zipWith(
+                    const results = Array.zipWith(
                         group,
                         Array.map(projects, (project) => outcomes.projects[project]),
                         ({ id }, outcome) => ({
@@ -95,6 +96,12 @@ const build = executor.batch(
                             }),
                         }),
                     );
+                    yield* Effect.forEach(
+                        Array.zip(group, results).flatMap(([{ id, options }, { result }]) => (result.success ? [] : Array.fromNullishOr(options.artifacts).map((artifacts) => resolve(root, artifacts, 'logs', `${id.replaceAll(':', '.')}.binlog`)))),
+                        (kept) => fs.makeDirectory(dirname(kept), { recursive: true }).pipe(Effect.andThen(fs.copyFile(log, kept))),
+                        { discard: true },
+                    );
+                    return results;
                 }, Effect.scoped),
             ),
             Stream.flattenIterable,

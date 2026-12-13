@@ -8,6 +8,11 @@
             "minLength": 1,
             "description": "MSBuild project file relative to the workspace root"
         },
+        "configuration": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optimized MSBuild configuration the benchmarks build and run in"
+        },
         "frameworks": {
             "type": "array",
             "minItems": 1,
@@ -23,6 +28,18 @@
                 "minLength": 1
             }
         },
+        "arguments": {
+            "type": "array",
+            "items": {
+                "type": "string",
+                "minLength": 1
+            }
+        },
+        "suite": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Gated suite name, the project name qualified by MSBuild NxBenchSuite"
+        },
         "outputDir": {
             "type": "string",
             "minLength": 1,
@@ -35,7 +52,7 @@
         },
         "profile": {
             "type": "string",
-            "enum": ["default", "smoke", "proxy", "analysis", "simd", "headless", "interface"]
+            "enum": ["default", "smoke", "proxy", "analysis", "simd"]
         },
         "noBuild": {
             "type": "boolean"
@@ -98,7 +115,7 @@
             }
         }
     },
-    "required": ["project", "frameworks", "outputDir"],
+    "required": ["project", "configuration", "frameworks", "outputDir"],
     "additionalProperties": true,
-    "description": "Builds and runs Release BenchmarkDotNet assemblies, decodes Full JSON reports, and gates regressions via @rasm/nx/benchmark"
+    "description": "Builds and runs BenchmarkDotNet assemblies in an optimized configuration, decodes Full JSON reports, and gates regressions via @rasm/nx/benchmark"
 }

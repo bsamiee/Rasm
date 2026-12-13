@@ -50,12 +50,7 @@
                 "hostPackages": ["rhino_sdk_cpp"]
             }
         },
-        {
-            "plugin": "@rasm/nx-dotnet",
-            "options": {
-                "yakOutputPath": ".artifacts/dotnet/yak/{projectName}"
-            }
-        },
+        "@rasm/nx-dotnet",
         {
             "plugin": "@rasm/nx-chrome",
             "options": {

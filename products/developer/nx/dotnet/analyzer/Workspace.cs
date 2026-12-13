@@ -24,7 +24,7 @@ internal sealed record Tracking(string Shipped, string Unshipped);
 
 internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Published, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> TestFrameworks);
 
-internal sealed record Benchmark(string Configuration, string Framework, string Platform);
+internal sealed record Benchmark(string Configuration, string Framework, string Platform, ImmutableArray<string> Arguments, string Suite);
 
 internal sealed record Node(
     string File,
@@ -58,6 +58,7 @@ internal sealed record Node(
     ImmutableArray<string> Runtime,
     string TargetExt,
     ImmutableArray<string> Checks,
+    string Artifacts,
     Tracking? Releases);
 
 internal sealed record Failure(string File, string Message);
@@ -306,7 +307,7 @@ internal static partial class Workspace {
                 testHost,
                 benchHost,
                 [.. instances
-                    .Filter(static instance => instance.GetPropertyValue("Configuration") is "Release" or "Headless" or "Interface"
+                    .Filter(static instance => Flag(instance, "Optimize")
                         && instance.GetPropertyValue("OutputType").Equals("Exe", StringComparison.OrdinalIgnoreCase)
                         && instance.GetPropertyValue("TargetFramework").Length > 0
                         && !instance.GetPropertyValue("_IsHostTargetFramework").Equals("false", StringComparison.OrdinalIgnoreCase)
@@ -314,8 +315,11 @@ internal static partial class Workspace {
                     .Map(static instance => new Benchmark(
                         instance.GetPropertyValue("Configuration"),
                         instance.GetPropertyValue("TargetFramework"),
-                        instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))")))
-                    .Distinct()],
+                        instance.ExpandString("$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))"),
+                        [.. instance.GetPropertyValue("NxBenchArguments").Split([';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)],
+                        instance.GetPropertyValue("NxBenchSuite").Trim()))
+                    .AsEnumerable()
+                    .DistinctBy(static benchmark => (benchmark.Configuration, benchmark.Framework))],
                 Flag(outer, "IsPackable"),
                 Flag(outer, "IsPublishable"),
                 ProjectRootElement.Open(path, collection).Properties.Any(static property => property.Name.Equals("Version", StringComparison.Ordinal)),
@@ -361,6 +365,7 @@ internal static partial class Workspace {
                 Stated("NxRuntimeInput"),
                 outer.GetPropertyValue("TargetExt"),
                 Stated("NxCheckTarget"),
+                Relative(root, outer.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $([MSBuild]::ValueOrDefault('$(ArtifactsPath)', '$(BaseOutputPath)'))))")),
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(probing.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null),
             Seq(file.Replace('\\', '/')) + inside + held.Loaded,
             bases + hosted + instances.Bind(static instance => Seq("ArtifactsPath", "PublishDir", "PackageOutputPath").Map(instance.GetPropertyValue)).Filter(static at => at.Length > 0).Map(at => Path.GetFullPath(Path.Combine(folder, at)))));

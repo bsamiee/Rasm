@@ -27,6 +27,10 @@
                 "type": "string"
             }
         },
+        "artifacts": {
+            "type": "string",
+            "description": "MSBuild ArtifactsPath of the project, relative to the workspace root, whose logs folder keeps the binary log of a failed task"
+        },
         "solution": {
             "type": "object",
             "additionalProperties": {

@@ -13,7 +13,7 @@ const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const PLATFORMS: Record.ReadonlyRecord<string, NodeJS.Platform> = { windows: 'win32', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux' };
 const YAK_PLATFORMS: Record.ReadonlyRecord<string, 'mac' | 'win'> = { darwin: 'mac', win32: 'win' };
 const YAK_EXTENSIONS: ReadonlySet<string> = new Set(['.rhp', '.gha']);
-const ENVIRONMENT = { DOTNET_ROLL_FORWARD_TO_PRERELEASE: '1', DOTNET_DbgEnableMiniDump: '1', DOTNET_DbgMiniDumpType: '1', DOTNET_EnableCrashReport: '1', DOTNET_EnableDiagnostics_IPC: '0' } as const;
+const ENVIRONMENT = { DOTNET_EnableDiagnostics_IPC: '0' } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -28,13 +28,13 @@ const Mode = Schema.Struct({ ...Struct.Record(['configuration', 'packed'], Schem
 
 class Node extends Schema.Opaque<Node>()(
     Schema.Struct({
-        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt'], Schema.String),
+        ...Struct.Record(['file', 'name', 'language', 'platform', 'assetsFile', 'testResults', 'targetExt', 'artifacts'], Schema.String),
         ...Struct.Record(['test', 'packable', 'publishable', 'versioned'], Schema.Boolean),
         ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'bases', 'locks', 'restored', 'platforms', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
         projectType: Schema.Literals(['application', 'library']),
         testHost: Schema.NullOr(Schema.String),
         benchHost: Schema.NullOr(Schema.String),
-        benchmarks: Schema.Array(Schema.Struct(Struct.Record(['configuration', 'framework', 'platform'], Schema.String))),
+        benchmarks: Schema.Array(Schema.Struct({ ...Struct.Record(['configuration', 'framework', 'platform', 'suite'], Schema.String), arguments: Schema.Array(Schema.String) })),
         evaluated: Mode,
         declared: Schema.Array(Mode),
         references: Schema.Array(Schema.Struct({ root: Schema.String, declared: Schema.String, linked: Schema.Boolean })),
@@ -79,7 +79,7 @@ const plugin = Plugin({
         const [fs, { default: which }, { run }, { hash }, { CommandLine }] = yield* Effect.all([FileSystem.FileSystem, Effect.promise(() => import('which')), Effect.promise(() => import('@rasm/process/child/run')), Effect.promise(() => import('node:crypto')), Effect.promise(() => import('effect/process'))], {
             concurrency: 'unbounded',
         });
-        const publish = CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE), '--output', context.relativize(dirname(ANALYZER))]);
+        const publish = CommandLine.display(['dotnet', 'publish', context.relativize(SOURCE)]);
         const [dotnet, hasAnalyzer, editable] = yield* Effect.all(
             [
                 Effect.tryPromise({
@@ -117,7 +117,7 @@ const plugin = Plugin({
                     const folder = context.relativize(sourceDir);
                     const sources = yield* editable
                         ? Effect.gen(function* () {
-                              const at = (file: string) => context.relativize(join(sourceDir, file));
+                              const at = (file: string) => context.relativize(resolve(sourceDir, file));
                               const [text, compiled] = yield* Effect.all([fs.readFileString(CHECKSUM).pipe(Effect.orElseSucceed(() => '')), fs.glob('**/*.cs', { root: sourceDir }).pipe(Effect.orElseSucceed(Array.empty<string>))], { concurrency: 'unbounded' });
                               const recorded = Record.fromEntries(Array.filterMap(Array.fromIterable(String.linesIterator(text)), (row) => Result.map(Schema.decodeUnknownResult(ChecksumRow)(row), ([digest, , path]) => [at(normalizePath(path)), digest] as const)));
                               const files = Array.dedupe([
@@ -134,7 +134,6 @@ const plugin = Plugin({
                         : Effect.succeed(Array.empty<string>());
                     const realHost = yield* Effect.orElseSucceed(fs.realPath(host), () => host);
                     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-                    yield* Config.option(Config.String('DOTNET_DbgMiniDumpName')).pipe(Effect.map(Option.toArray), Effect.flatMap(Effect.forEach((at) => fs.makeDirectory(dirname(at), { recursive: true }), { discard: true })));
                     const argv = ['dotnet', ANALYZER, workspaceRoot] as const;
                     const { stdout } = yield* run(argv, {
                         cwd: workspaceRoot,
@@ -213,7 +212,7 @@ const plugin = Plugin({
                                                 tool: 'dotnet',
                                                 target: {
                                                     executor: 'nx:run-commands',
-                                                    options: { command: ['dotnet', 'restore', solution, '--locked-mode'], cwd: root },
+                                                    options: { command: ['dotnet', 'restore', solution], cwd: root },
                                                     cache: true,
                                                     inputs: [...declared, { runtime: 'dotnet --version' }],
                                                     metadata: { description: `Verifies locked NuGet restore for ${solution}` },
@@ -261,7 +260,7 @@ const plugin = Plugin({
                                 });
                                 const compile = (owned: string, command: (mode: Node['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
-                                    ...configure((mode) => ({ project: node.file, ...command(mode) })),
+                                    ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, ...command(mode) })),
                                     cache: true,
                                     inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], owned, '^default', context.platformInput, ...replay),
                                 });
@@ -358,7 +357,7 @@ const plugin = Plugin({
                                                         ...compile('default', ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
-                                                                command: [build, '--configuration', configuration, '-p:EnforceCodeStyleInBuild=false'],
+                                                                command: [build, '--configuration', configuration],
                                                                 outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
                                                                 solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                             };
@@ -414,19 +413,24 @@ const plugin = Plugin({
                                                           },
                                                       ]
                                                     : []),
-                                                ...Array.match(
-                                                    node.benchmarks.filter(({ configuration }) => configuration === 'Release'),
-                                                    {
-                                                        onEmpty: () => [],
-                                                        onNonEmpty: (benchmarks) => [
+                                                ...Array.match(node.benchmarks, {
+                                                    onEmpty: () => [],
+                                                    onNonEmpty: (benchmarks) => {
+                                                        const configured = ({ configuration, arguments: words, suite }: Node['benchmarks'][number]) => ({
+                                                            configuration,
+                                                            frameworks: Array.dedupe(benchmarks.filter((each) => each.configuration === configuration).map(Struct.get('framework'))),
+                                                            arguments: words,
+                                                            suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
+                                                        });
+                                                        return [
                                                             {
                                                                 verb: 'bench',
                                                                 target: {
                                                                     executor: context.executor('bench'),
                                                                     options: {
                                                                         project: node.file,
-                                                                        frameworks: Array.dedupe(benchmarks.map(Struct.get('framework'))),
-                                                                        outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/dotnet/bench/{projectName}', node.root, node.name),
+                                                                        ...configured(Array.findFirst(benchmarks, ({ configuration }) => configuration === node.evaluated.configuration).pipe(Option.getOrElse(() => Array.headNonEmpty(benchmarks)))),
+                                                                        outputDir: context.resolveOutput(options.benchOutputPath ?? posix.join(node.artifacts, 'bench', '{projectName}'), node.root, node.name),
                                                                         ...NxWorkspace.benchmarkPaths(node, context),
                                                                         ...Option.match(Option.fromNullishOr(node.benchHost), { onNone: Record.empty, onSome: (entry) => ({ benchHost: entry }) }),
                                                                     },
@@ -434,15 +438,8 @@ const plugin = Plugin({
                                                                         update: { updateBaseline: true },
                                                                         smoke: { profile: 'smoke' },
                                                                         proxy: { profile: 'proxy' },
-                                                                        ...(node.benchHost === 'rhino'
-                                                                            ? Record.map(
-                                                                                  Array.groupBy(
-                                                                                      node.benchmarks.filter(({ configuration }) => configuration === 'Headless' || configuration === 'Interface'),
-                                                                                      ({ configuration }) => configuration.toLowerCase(),
-                                                                                  ),
-                                                                                  (runs, profile) => ({ profile, frameworks: Array.dedupe(runs.map(Struct.get('framework'))) }),
-                                                                              )
-                                                                            : { analysis: { profile: 'analysis' }, simd: { profile: 'simd' } }),
+                                                                        ...(node.benchHost === 'rhino' ? {} : { analysis: { profile: 'analysis' }, simd: { profile: 'simd' } }),
+                                                                        ...Record.fromIterableWith(benchmarks, (benchmark) => [benchmark.configuration.toLowerCase(), configured(benchmark)] as const),
                                                                     },
                                                                     cache: false,
                                                                     parallelism: false,
@@ -451,9 +448,9 @@ const plugin = Plugin({
                                                                     metadata: { description: `Runs BenchmarkDotNet benchmarks of ${node.name} gated by @rasm/nx/benchmark` },
                                                                 },
                                                             },
-                                                        ],
+                                                        ];
                                                     },
-                                                ),
+                                                }),
                                                 ...archives.flatMap(({ marked, extension, pack, described, installs, push, credential, published }) => [
                                                     { verb: 'pack', ...marked, release: node.released, target: { ...pack, dependsOn: [buildName], metadata: { description: `Packs ${described}` } } },
                                                     ...installs,

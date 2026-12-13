@@ -51,6 +51,7 @@ const test = it
                 runtime: [],
                 targetExt: '.dll',
                 checks: [],
+                artifacts: '.artifacts/dotnet',
                 releases: null,
                 ...node,
             })),

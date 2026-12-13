@@ -11,6 +11,18 @@ import { Array, Effect, Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const RHINO = {
+    projectType: 'application',
+    benchHost: 'rhino',
+    evaluated: { configuration: 'Headless' },
+    benchmarks: [
+        { configuration: 'Headless', framework: 'net10.0', platform: '', arguments: [], suite: '' },
+        { configuration: 'Interface', framework: 'net10.0', platform: '', arguments: ['--anyCategories', 'Interface'], suite: 'Interface' },
+    ],
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bdnReport = ({
@@ -57,9 +69,9 @@ describe('@rasm/nx-dotnet bench inference', () => {
                 'benchmarks/Metal/Metal.csproj': '<Project />',
                 'benchmarks/Rhino/Rhino.csproj': '<Project />',
                 ...report({
-                    'benchmarks/Core/Core.csproj': { projectType: 'application', benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: '' }] },
-                    'benchmarks/Metal/Metal.csproj': { projectType: 'application', benchHost: 'metal', benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: '' }] },
-                    'benchmarks/Rhino/Rhino.csproj': { projectType: 'application', benchHost: 'rhino', benchmarks: ['Release', 'Headless', 'Interface'].map((configuration) => ({ configuration, framework: 'net10.0', platform: '' })) },
+                    'benchmarks/Core/Core.csproj': { projectType: 'application', benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: '', arguments: [], suite: '' }] },
+                    'benchmarks/Metal/Metal.csproj': { projectType: 'application', benchHost: 'metal', benchmarks: [{ configuration: 'Release', framework: 'net10.0', platform: '', arguments: [], suite: '' }] },
+                    'benchmarks/Rhino/Rhino.csproj': RHINO,
                 }),
             })
             .graph(plugin);
@@ -97,13 +109,14 @@ describe('@rasm/nx-dotnet bench inference', () => {
                 executor: '@rasm/nx-dotnet:bench',
                 options: {
                     project: 'benchmarks/Core/Core.csproj',
+                    configuration: 'Release',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Core',
                     baselinesDir: 'benchmarks/baselines',
                     ledgerPath: 'benchmarks/ledger/decision.tsv',
                     ecosystem: 'dotnet',
                 },
-                configs: ['analysis', 'proxy', 'simd', 'smoke', 'update'],
+                configs: ['analysis', 'proxy', 'release', 'simd', 'smoke', 'update'],
             },
             metal: {
                 tags: ['bench:host'],
@@ -123,6 +136,8 @@ describe('@rasm/nx-dotnet bench inference', () => {
                 host: 'rhino',
                 options: {
                     project: 'benchmarks/Rhino/Rhino.csproj',
+                    configuration: 'Headless',
+                    suite: 'Rhino',
                     frameworks: ['net10.0'],
                     outputDir: '.artifacts/dotnet/bench/Rhino',
                     baselinesDir: 'benchmarks/baselines',
@@ -163,12 +178,9 @@ describe('BDN full JSON decoder', () => {
         });
     });
 
-    test.each(['Headless', 'Interface'])('accepts optimized %s reports only when the profile matches', async (configuration) => {
-        const reports = [{ file: 'report-full.json', text: bdnReport({ configuration }) }];
-
-        await expect(Effect.runPromise(decodeBdnFullJson(reports, { ecosystem: 'rhino', suiteName: 'Rhino', expectedConfiguration: configuration }))).resolves.toMatchObject({ ecosystem: 'rhino', suite: 'Rhino' });
-        await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport() }], { ecosystem: 'rhino', suiteName: 'Rhino', expectedConfiguration: configuration }))).resolves.toMatchObject({ ecosystem: 'rhino', suite: 'Rhino' });
-        await expect(Effect.runPromise(decodeBdnFullJson(reports, { ecosystem: 'rhino', suiteName: 'Rhino', expectedConfiguration: 'Release' }))).rejects.toSatisfy(refused(/optimized Release/u));
+    test.each(['Headless', 'Interface'])('accepts the RELEASE report BenchmarkDotNet writes for an optimized %s assembly and refuses one labeled by the MSBuild configuration', async (configuration) => {
+        await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport() }], { ecosystem: 'rhino', suiteName: 'Rhino' }))).resolves.toMatchObject({ ecosystem: 'rhino', suite: 'Rhino' });
+        await expect(Effect.runPromise(decodeBdnFullJson([{ file: 'report-full.json', text: bdnReport({ configuration }) }], { ecosystem: 'rhino', suiteName: 'Rhino' }))).rejects.toSatisfy(refused(/optimized assembly/u));
     });
 });
 
@@ -179,7 +191,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 'benchmarks/Rhino/Rhino.csproj': '<Project />',
                 'benchmarks/Rhino/bin/Release/Rhino.dll': '',
                 ...report({
-                    'benchmarks/Rhino/Rhino.csproj': { projectType: 'application', benchHost: 'rhino', benchmarks: ['Release', 'Headless', 'Interface'].map((configuration) => ({ configuration, framework: 'net10.0', platform: '' })) },
+                    'benchmarks/Rhino/Rhino.csproj': RHINO,
                 }),
             })
             .graph(plugin, { benchOutputPath: '.artifacts/dotnet/bench/{projectName}', baselinesPath: 'baselines' });
