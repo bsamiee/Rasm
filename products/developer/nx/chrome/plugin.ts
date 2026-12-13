@@ -57,73 +57,74 @@ const plugin = Plugin({
             const root = posix.dirname(file);
             const listing = posix.join(root, Listing.file);
             const decoded = yield* Effect.flatMap(fs.readFileString(join(workspaceRoot, file)), (text) => Effect.mapError(decodeInspected(text), NxError.from({ _tag: 'Undecodable', files: [file] }, file)));
-            if (!isManifest(decoded)) {
-                return { sources: [escapeGlob(file)] };
-            }
-            yield* fs.readFileString(join(workspaceRoot, listing)).pipe(
-                Effect.flatMap((text) => Listing.decode(text, listing)),
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
-            );
-            const requirements = yield* members;
-            const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
-            const buildDependency = context.targetName('build');
-            const packTargetName = context.targetName('pack');
-            const deployTargetName = context.targetName('deploy');
-            const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
-            const packageName = requirements.get(root)?.packageName;
-            const dependents = requirements
-                .values()
-                .filter((member) => member.root !== root && Array.contains(member.names, packageName))
-                .map(Struct.get('projectName'))
-                .toArray()
-                .toSorted();
-            const mediaDependsOn = Array.isReadonlyArrayNonEmpty(dependents) ? [{ projects: dependents, target: packTargetName }] : [];
-            return {
-                projects: {
-                    [root]: {
-                        ...(!isProject(root) && { name: folderName }),
-                        release: { version: { versionActionsOptions } },
-                        targets: [
-                            context.pack(root, {
-                                name: `${folderName}.zip`,
-                                outputPath: context.resolveOutput(context.options.outputPath, root, isProject(root) ? undefined : folderName),
-                                dependsOn: [buildDependency],
-                                metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' },
-                            }),
-                            { verb: 'attach', target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration },
-                            context.install({ dependsOn: [buildDependency], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
-                            {
-                                verb: 'deploy',
-                                target: {
-                                    executor: context.executor('deploy'),
-                                    dependsOn: [packTargetName, ...mediaDependsOn],
-                                    inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }],
-                                    parallelism: false,
-                                    metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' },
-                                } satisfies TargetConfiguration,
-                            },
-                            {
-                                verb: 'dry-run',
-                                target: {
-                                    executor: context.executor('deploy'),
-                                    parallelism: false,
-                                    options: { dryRun: true, outputsOf: deployTargetName },
-                                    metadata: { description: `Prints each change ${deployTargetName} makes over the packages and images on disk without running builds` },
-                                } satisfies TargetConfiguration,
-                            },
-                            context.publish({
-                                executor: context.executor('publish'),
-                                dependsOn: [packTargetName],
-                                files: ['**/[!.]*.zip'],
-                                options: { ...versionActionsOptions, deployTarget: deployTargetName },
-                                description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
-                                help: `${context.exec()} nx run --help`,
-                            }),
-                        ],
-                    },
-                },
-                sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json')]),
-            };
+            return yield* isManifest(decoded)
+                ? Effect.gen(function* () {
+                      yield* fs.readFileString(join(workspaceRoot, listing)).pipe(
+                          Effect.flatMap((text) => Listing.decode(text, listing)),
+                          Effect.catchReason('PlatformError', 'NotFound', () => Effect.void),
+                      );
+                      const requirements = yield* members;
+                      const folderName = root === '.' ? basename(workspaceRoot) : posix.basename(root);
+                      const buildDependency = context.targetName('build');
+                      const packTargetName = context.targetName('pack');
+                      const deployTargetName = context.targetName('deploy');
+                      const versionActionsOptions = Struct.pick(context.options, ['credential', 'publisher']);
+                      const packageName = requirements.get(root)?.packageName;
+                      const dependents = requirements
+                          .values()
+                          .filter((member) => member.root !== root && Array.contains(member.names, packageName))
+                          .map(Struct.get('projectName'))
+                          .toArray()
+                          .toSorted();
+                      const mediaDependsOn = Array.isReadonlyArrayNonEmpty(dependents) ? [{ projects: dependents, target: packTargetName }] : [];
+                      return {
+                          projects: {
+                              [root]: {
+                                  ...(!isProject(root) && { name: folderName }),
+                                  release: { version: { versionActionsOptions } },
+                                  targets: [
+                                      context.pack(root, {
+                                          name: `${folderName}.zip`,
+                                          outputPath: context.resolveOutput(context.options.outputPath, root, isProject(root) ? undefined : folderName),
+                                          dependsOn: [buildDependency],
+                                          metadata: { description: 'Writes the Chrome extension ZIP archive from build outputs or project sources' },
+                                      }),
+                                      { verb: 'attach', target: { dependsOn: ['...', ...mediaDependsOn], inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }] } satisfies TargetConfiguration },
+                                      context.install({ dependsOn: [buildDependency], metadata: { description: 'Installs the unpacked Chrome extension build into the running Chrome via chrome-devtools and reloads it', help: { command: 'chrome-devtools --help', example: {} } } }),
+                                      {
+                                          verb: 'deploy',
+                                          target: {
+                                              executor: context.executor('deploy'),
+                                              dependsOn: [packTargetName, ...mediaDependsOn],
+                                              inputs: [{ dependentTasksOutputFiles: '**/[!.]*' }],
+                                              parallelism: false,
+                                              metadata: { description: 'Updates the Chrome Web Store Developer Dashboard item from store.json, PRIVACY.md, and store images, then submits for review' },
+                                          } satisfies TargetConfiguration,
+                                      },
+                                      {
+                                          verb: 'dry-run',
+                                          target: {
+                                              executor: context.executor('deploy'),
+                                              parallelism: false,
+                                              options: { dryRun: true, outputsOf: deployTargetName },
+                                              metadata: { description: `Prints each change ${deployTargetName} makes over the packages and images on disk without running builds` },
+                                          } satisfies TargetConfiguration,
+                                      },
+                                      context.publish({
+                                          executor: context.executor('publish'),
+                                          dependsOn: [packTargetName],
+                                          files: ['**/[!.]*.zip'],
+                                          options: { ...versionActionsOptions, deployTarget: deployTargetName },
+                                          description: 'Uploads the Chrome extension archive to the Chrome Web Store API and submits it for review',
+                                          help: `${context.exec()} nx run --help`,
+                                      }),
+                                  ],
+                              },
+                          },
+                          sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Array.fromNullishOr(packageName).map(() => '**/package.json')]),
+                      };
+                  })
+                : Effect.succeed({ sources: [escapeGlob(file)] });
         });
     }),
 });

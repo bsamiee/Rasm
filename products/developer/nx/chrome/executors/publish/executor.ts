@@ -22,12 +22,8 @@ const publish = executor(
         const fs = yield* FileSystem.FileSystem;
         const [released, store] = yield* Effect.all([Release.tag(context), WebStore.connect({ credential, publisher })], { concurrency: 'unbounded' });
         const stop = (reason: string) => (dryRun ? Console.log(`dry-run ${context.project.name}: ${reason}`) : Cause.done(`skipped ${context.project.name}: ${reason}`));
-        if (Option.isNone(released)) {
-            yield* stop('no tag at HEAD');
-        }
-        if (Option.isNone(store)) {
-            yield* stop(`${credential} or ${publisher} not set`);
-        }
+        yield* Option.isNone(released) ? stop('no tag at HEAD') : Effect.void;
+        yield* Option.isNone(store) ? stop(`${credential} or ${publisher} not set`) : Effect.void;
         const storeFile = join(context.root, context.project.data.root, Listing.file);
         yield* Effect.forEach(
             (yield* context.files).filter(ZipArchive.isFinished).map((file) => join(context.root, file)),
@@ -40,12 +36,8 @@ const publish = executor(
                 const { version } = yield* Manifest.read(archive);
                 const held = yield* Effect.fromOption(store, () => Cause.Done(`would publish ${archive} to ${WebStore.dashboard}`));
                 const status = yield* held.status(item);
-                if (status.live.includes(version)) {
-                    return yield* Cause.done(`skipped ${archive} for ${WebStore.dashboard}: ${status.summary}`);
-                }
-                if (dryRun) {
-                    return yield* Cause.done(`would publish ${archive} to ${WebStore.dashboard}: ${status.summary}`);
-                }
+                yield* status.live.includes(version) ? Cause.done(`skipped ${archive} for ${WebStore.dashboard}: ${status.summary}`) : Effect.void;
+                yield* dryRun ? Cause.done(`would publish ${archive} to ${WebStore.dashboard}: ${status.summary}`) : Effect.void;
                 yield* held.upload(item, archive);
                 yield* Console.log(`${archive} to ${WebStore.dashboard}: ${(yield* held.publish(item)).trim()}`);
             }, Pull.catchDone(Console.log)),
