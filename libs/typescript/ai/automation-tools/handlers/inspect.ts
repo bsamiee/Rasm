@@ -14,14 +14,15 @@ import { Tools } from '#/tools';
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
 const Inspect = {
+    clipboard: Effect.fnUntraced(function* () {
+        const [server, { live }] = yield* Effect.all([AutomationClient, Target.current]);
+        const pasteboard = yield* server.pasteboard({ content: true });
+        const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, pasteboard.locator)));
+        return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.clipboard>;
+    }),
     run: Effect.fnUntraced(function* ({ in: within, from = 0, wait, find, kind, unopened = false }: Tool.Parameters<typeof Tools.inspect>) {
         const [server, target, handle] = yield* Effect.all([AutomationClient, Target.current, Server.Handle]);
         const { row, live } = target;
-        if (within === Tools.Clipboard.literal) {
-            const pasteboard = yield* server.pasteboard({ content: true });
-            const ref = yield* Effect.flatMap(server.intern({ instance: live.instance, locators: [pasteboard.locator] }), (refs) => Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, pasteboard.locator)));
-            return { clipboard: { ...pasteboard, ref }, ...(yield* Target.condition([live.instance])) } satisfies Tool.Success<typeof Tools.inspect>;
-        }
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const next = yield* Option.fromUndefinedOr(wait).pipe(

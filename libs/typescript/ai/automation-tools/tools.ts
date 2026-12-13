@@ -88,7 +88,6 @@ const Step = Schema.Union([
     Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
-const Clipboard = Schema.Literal('clipboard');
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
 const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) });
@@ -175,7 +174,7 @@ const view = Tool.make('view', {
 const inspect = Tool.make('inspect', {
     description: 'Reads the target interface tree with references act and view take, or searches its shown and remembered items',
     parameters: Schema.Struct({
-        in: Schema.optionalKey(Schema.Union([Clipboard, At]).annotate({ description: `Container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions` })),
+        in: Schema.optionalKey(At.annotate({ description: `Container or control read in full: menu items, ${rows} rows of a collection, text runs, control actions` })),
         find: Schema.optionalKey(Schema.String.annotate({ description: 'Text of labels, values, and help' })),
         kind: Schema.optionalKey(Element.cases.control.fields.kind.annotate({ description: 'Works with or without find' })),
         unopened: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Lists openers of menus, dialogs, or options never seen open' })),
@@ -185,7 +184,6 @@ const inspect = Tool.make('inspect', {
     success: Schema.Struct({
         tree: Schema.optionalKey(Element.InterfaceTree),
         items: Schema.Union([Element, Remembered]).pipe(Schema.Array, Schema.optionalKey),
-        clipboard: Schema.optionalKey(Action.Pasteboard.mapFields(Struct.assign({ ref: Element.Ref }))),
         next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: Element.ReadScope.cases.rows.fields.from })),
         event: Schema.optionalKey(Event.InstanceEvent),
         unread: Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) }).pipe(Schema.Array, Schema.optionalKey),
@@ -201,6 +199,12 @@ const Tools = {
     view,
     viewWithObject: view.setParameters(parameters(Shown)),
     inspect,
+    clipboard: Tool.make('clipboard', {
+        description: 'Reads the clipboard with the reference a press step takes as to, copying its text',
+        success: Schema.Struct({ clipboard: Action.Pasteboard.mapFields(Struct.assign({ ref: Element.Ref })), ...condition }),
+        failure: Schema.ErrorInstance(),
+        dependencies: [Server.Handle],
+    }).annotate(Tool.Readonly, true),
     act: Tool.make('act', {
         description: 'Runs steps on the target in order until a step fails or goes unanswered, or the application exits. At by itself presses its element.',
         parameters: Schema.Struct({
@@ -259,7 +263,6 @@ const Tools = {
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.Readonly, true),
-    Clipboard,
     LogRecord,
     frames,
     rows,
