@@ -241,7 +241,7 @@ const plugin = Plugin({
                                 const runtimeHost = node.testHost ?? node.benchHost;
                                 const buildName = context.targetName('build');
                                 const packName = context.targetName('pack');
-                                const buildDependencies = [`^${buildName}`, ...(node.implicit.length > 0 ? [{ projects: [...node.implicit], target: buildName }] : [])];
+                                const buildDependencies = [`^${buildName}`];
                                 const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [
                                     ...rows,
                                     ...[...(node.root === '.' ? [] : node.bases), ...(node.test ? [node.testResults] : [])]
@@ -428,7 +428,6 @@ const plugin = Plugin({
                                                                         frameworks: Array.dedupe(benchmarks.map(Struct.get('framework'))),
                                                                         outputDir: context.resolveOutput(options.benchOutputPath ?? '.artifacts/dotnet/bench/{projectName}', node.root, node.name),
                                                                         ...NxWorkspace.benchmarkPaths(node, context),
-                                                                        ecosystem: node.benchHost === 'rhino' ? 'rhino' : 'dotnet',
                                                                         ...Option.match(Option.fromNullishOr(node.benchHost), { onNone: Record.empty, onSome: (entry) => ({ benchHost: entry }) }),
                                                                     },
                                                                     configurations: {

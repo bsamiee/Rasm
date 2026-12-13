@@ -93,10 +93,7 @@ const test = executor(
         );
         const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
             const { stdout, stderr } = yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile) });
-            const output = [stdout, stderr].filter(String.isNonEmpty);
-            if (Array.isReadonlyArrayNonEmpty(output)) {
-                yield* Console.log(output.join('\n'));
-            }
+            yield* Effect.forEach([stdout, stderr].filter(String.isNonEmpty), (text) => Console.log(text), { discard: true });
             const found = yield* fs.glob(TRX_REPORTS, { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${folder}`)));
             yield* Effect.forEach(
                 found,
